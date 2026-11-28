@@ -7,7 +7,7 @@ export default defineConfig({
   // Spring Boot under the context path /gecko
   base: './',
   build: {
-    chunkSizeWarningLimit: 1000,
+    chunkSizeWarningLimit: 650,
   },
   server: {
     proxy: {

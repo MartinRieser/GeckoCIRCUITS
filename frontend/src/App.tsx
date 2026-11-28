@@ -5,7 +5,7 @@
  *
  * Central keyboard interaction layer powered by keybindings.ts.
  */
-import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import type { EditorComponent } from './model/types';
 import { useEditor } from './hooks/useEditor';
 import { Sheet, type SheetFocusTarget } from './canvas/Sheet';
@@ -16,7 +16,6 @@ import { ScopePropertiesPanel } from './properties/ScopePropertiesPanel';
 import { ScopeViewTab } from './simulation/ScopeViewTab';
 import { useScopeController } from './simulation/useScopeController';
 import { CommandPalette } from './palette/CommandPalette';
-import { EXAMPLES } from './model/examples';
 import { resolveShortcut, KEYBINDINGS } from './model/keybindings';
 import { routeAvoidingObstacles, routingBlockedCells, densePoints } from './canvas/WireRouter';
 import {
@@ -48,10 +47,15 @@ import {
 import { DiagnosticsBadge, DiagnosticsDrawer } from './simulation/DiagnosticsDrawer';
 import { SaveAsModal } from './modals/SaveAsModal';
 import { SaveAsExampleModal } from './modals/SaveAsExampleModal';
-import { ExamplesModal } from './modals/ExamplesModal';
 import { addExample } from './model/examplesService';
 import { FileMenu } from './nav/FileMenu';
-import { ScriptViewTab } from './properties/ScriptViewTab';
+
+const LazyExamplesModal = lazy(() =>
+  import('./modals/ExamplesModal').then((m) => ({ default: m.ExamplesModal })),
+);
+const LazyScriptViewTab = lazy(() =>
+  import('./properties/ScriptViewTab').then((m) => ({ default: m.ScriptViewTab })),
+);
 import {
   resolveActiveSimSettings,
   suggestAutoTimeStep,
@@ -788,6 +792,7 @@ export function App() {
     let content = customContent;
     let name = customName;
     if (!content) {
+      const { EXAMPLES } = await import('./model/examples');
       const ex = EXAMPLES.find((e) => e.id === exampleId);
       if (ex) {
         content = ex.content;
@@ -1590,23 +1595,27 @@ export function App() {
               minHeight: 0,
             }}
           >
-            <ScriptViewTab
-              component={activeScriptComponent}
-              allComponents={state.components}
-              wires={state.wires}
-              scriptDebug={{
-                status: simState.status,
-                breakpoints: simState.scriptBreakpoints,
-                debugPause: simState.debugPause,
-                debugState: simState.debugState,
-                onToggleBreakpoint: actions.toggleScriptBreakpoint,
-                onDebugResume: actions.debugResume,
-                onDebugStep: actions.debugStep,
-              }}
-              onSetParameter={actions.setParameter}
-              onSetLabel={actions.setLabel}
-              theme={theme}
-            />
+            {activeTabId.startsWith(SCRIPT_TAB_PREFIX) && (
+              <Suspense fallback={<div className="dso-panel-loading">Loading Script Editor…</div>}>
+                <LazyScriptViewTab
+                  component={activeScriptComponent}
+                  allComponents={state.components}
+                  wires={state.wires}
+                  scriptDebug={{
+                    status: simState.status,
+                    breakpoints: simState.scriptBreakpoints,
+                    debugPause: simState.debugPause,
+                    debugState: simState.debugState,
+                    onToggleBreakpoint: actions.toggleScriptBreakpoint,
+                    onDebugResume: actions.debugResume,
+                    onDebugStep: actions.debugStep,
+                  }}
+                  onSetParameter={actions.setParameter}
+                  onSetLabel={actions.setLabel}
+                  theme={theme}
+                />
+              </Suspense>
+            )}
           </div>
 
           <DiagnosticsDrawer
@@ -1846,14 +1855,18 @@ export function App() {
       />
 
       {/* Examples Library Modal Dialog */}
-      <ExamplesModal
-        isOpen={examplesModalOpen}
-        onClose={() => setExamplesModalOpen(false)}
-        onSelectExample={handleSelectExample}
-        onAddNewExample={() => setSaveAsExampleOpen(true)}
-        canUpdateContent={!!state.circuitId}
-        onGetActiveContent={handleGetActiveContent}
-      />
+      {examplesModalOpen && (
+        <Suspense fallback={null}>
+          <LazyExamplesModal
+            isOpen={examplesModalOpen}
+            onClose={() => setExamplesModalOpen(false)}
+            onSelectExample={handleSelectExample}
+            onAddNewExample={() => setSaveAsExampleOpen(true)}
+            canUpdateContent={!!state.circuitId}
+            onGetActiveContent={handleGetActiveContent}
+          />
+        </Suspense>
+      )}
 
       {/* Save as Example Modal Dialog */}
       <SaveAsExampleModal

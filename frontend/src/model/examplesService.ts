@@ -3,7 +3,7 @@
  * Supports loading, adding, editing, and deleting examples with synchronization
  * between the backend examples/ directory and browser localStorage cache.
  */
-import { EXAMPLES, type CircuitExample } from './examples';
+import type { CircuitExample } from './examples';
 import {
   listExamplesApi,
   createExampleApi,
@@ -11,6 +11,15 @@ import {
   deleteExampleApi,
   type ExampleDto,
 } from '../api/client';
+
+let cachedBuiltInExamples: CircuitExample[] | null = null;
+async function getBuiltInExamples(): Promise<CircuitExample[]> {
+  if (!cachedBuiltInExamples) {
+    const mod = await import('./examples');
+    cachedBuiltInExamples = mod.EXAMPLES;
+  }
+  return cachedBuiltInExamples;
+}
 
 const CUSTOM_EXAMPLES_KEY = 'gecko-custom-examples';
 const CACHED_EXAMPLES_KEY = 'gecko-cached-examples';
@@ -63,7 +72,8 @@ function saveLocalCustomExamples(custom: ManagedExample[]) {
  */
 export async function loadAllExamples(): Promise<ManagedExample[]> {
   const map = new Map<string, ManagedExample>();
-  for (const ex of EXAMPLES) {
+  const builtInExamples = await getBuiltInExamples();
+  for (const ex of builtInExamples) {
     map.set(ex.id, { ...ex, custom: false });
   }
 
@@ -209,7 +219,8 @@ export async function updateExample(
     saveLocalCustomExamples(local);
   } else {
     // If it was a built-in example being edited locally
-    const builtIn = EXAMPLES.find((e) => e.id === id);
+    const builtInExamples = await getBuiltInExamples();
+    const builtIn = builtInExamples.find((e) => e.id === id);
     if (builtIn) {
       const customOverride: ManagedExample = {
         ...builtIn,

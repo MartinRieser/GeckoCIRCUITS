@@ -35,7 +35,7 @@ import {
 } from '../model/componentSchema';
 import { isScopeComponent, isScriptComponent, defaultGraphForSignal } from '../simulation/scopes';
 import { isGroundSignal } from '../simulation/chartData';
-import { BLANK_CIRCUIT_IPES } from '../model/examples';
+import { BLANK_CIRCUIT_IPES } from '../model/blankCircuit';
 import { SIMULATION_DEFAULTS, SENTINEL_UNSET } from '../model/constants';
 import { flipRoute, densePoints, routeWireWithAnchors, deconflictMovedWires } from '../canvas/WireRouter';
 import { addRecentFile, type RecentFileEntry } from '../model/recentFiles';

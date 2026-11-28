@@ -4,7 +4,7 @@
  * cursor measurements, stacked / overlay modes, channel toggles, and signal metrics.
  * Fully styled for both Dark and Light themes.
  */
-import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { lazy, Suspense, useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { EditorComponent, EditorWire, SimulationStatus, GraphRegister } from '../model/types';
 import { formatEngineeringValue } from '../model/componentSchema';
@@ -15,8 +15,12 @@ import {
   clampWindow,
   MIN_SPAN,
 } from './viewWindow';
-import { FftPanel } from './FftPanel';
-import { LossPanel } from './LossPanel';
+const LazyFftPanel = lazy(() =>
+  import('./FftPanel').then((m) => ({ default: m.FftPanel })),
+);
+const LazyLossPanel = lazy(() =>
+  import('./LossPanel').then((m) => ({ default: m.LossPanel })),
+);
 import type { ScopeController } from './useScopeController';
 import { useScopeController } from './useScopeController';
 import { ScopeChannelManager } from './ScopeChannelManager';
@@ -1280,25 +1284,29 @@ export function ScopeViewTab({
             )}
 
             {drawerTab === 'fft' && (
-              <FftPanel
-                time={timeArray}
-                signals={results}
-                activeSignals={visibleSignals}
-                viewStart={win.start}
-                viewEnd={win.end}
-              />
+              <Suspense fallback={<div className="dso-panel-loading">Loading FFT Spectrum…</div>}>
+                <LazyFftPanel
+                  time={timeArray}
+                  signals={results}
+                  activeSignals={visibleSignals}
+                  viewStart={win.start}
+                  viewEnd={win.end}
+                />
+              </Suspense>
             )}
 
             {drawerTab === 'losses' && (
-              <LossPanel
-                time={timeArray}
-                signals={results || undefined}
-                activeSignals={visibleSignals}
-                cursorA={cursorA}
-                cursorB={cursorB}
-                colorOf={colorOf}
-                components={components}
-              />
+              <Suspense fallback={<div className="dso-panel-loading">Loading Power &amp; Losses…</div>}>
+                <LazyLossPanel
+                  time={timeArray}
+                  signals={results || undefined}
+                  activeSignals={visibleSignals}
+                  cursorA={cursorA}
+                  cursorB={cursorB}
+                  colorOf={colorOf}
+                  components={components}
+                />
+              </Suspense>
             )}
           </div>
         )}
