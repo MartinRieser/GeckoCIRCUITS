@@ -190,5 +190,23 @@ describe('ExamplesModal Component', () => {
 
     expect(screen.getByText('Edit Example')).toBeDefined();
   });
+
+  it('opens themed confirmation dialog when deleting an example in browser mode', async () => {
+    vi.spyOn(desktop, 'isDesktop').mockReturnValue(false);
+    render(
+      <ExamplesModal
+        isOpen={true}
+        onClose={vi.fn()}
+        onSelectExample={vi.fn()}
+      />,
+    );
+
+    const deleteBtn = screen.getByLabelText(/Delete DC-DC Buck Converter/i);
+    fireEvent.click(deleteBtn);
+
+    expect(screen.getByTestId('confirm-dialog')).toBeDefined();
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+    expect(screen.queryByTestId('confirm-dialog')).toBeNull();
+  });
 });
 

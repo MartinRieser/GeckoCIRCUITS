@@ -36,6 +36,7 @@ import { getEngineVersion, getRawCircuit } from './api/client';
 import { findScopeBlocks, findScriptBlocks, isScopeComponent, isScriptComponent } from './simulation/scopes';
 import { SimConfigModal } from './simulation/SimConfigModal';
 import { SimToolbarStrip } from './simulation/SimToolbarStrip';
+import { ConfirmDialog } from './modals/ConfirmDialog';
 import {
   IconUndo,
   IconRedo,
@@ -43,6 +44,20 @@ import {
   IconRotateCcw,
   IconCopy,
   IconTrash,
+  IconClear,
+  IconCurves,
+  IconEdit,
+  IconGrid1,
+  IconLocate,
+  IconPlay,
+  IconPlus,
+  IconSchematic,
+  IconScope,
+  IconScript,
+  IconSearch,
+  IconSettings,
+  IconThemeDark,
+  IconThemeLight,
 } from './icons';
 import { DiagnosticsBadge, DiagnosticsDrawer } from './simulation/DiagnosticsDrawer';
 import { SaveAsModal } from './modals/SaveAsModal';
@@ -112,6 +127,21 @@ export function App() {
   const [activeTabId, setActiveTabId] = useState<string>('schematic');
   const [simConfigOpen, setSimConfigOpen] = useState(false);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
+  const [confirmState, setConfirmState] = useState<{
+    message: string;
+    title: string;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+  const [focusPropNameSeq, setFocusPropNameSeq] = useState(0);
+  const [renamingRegId, setRenamingRegId] = useState<string | null>(null);
+  const [renamingRegDraft, setRenamingRegDraft] = useState('');
+  const regRenameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!renamingRegId) return;
+    regRenameInputRef.current?.focus();
+    regRenameInputRef.current?.select();
+  }, [renamingRegId]);
   /** Right-click context menu state for workspace tabs. */
   const [tabContextMenu, setTabContextMenu] = useState<{
     x: number;
@@ -498,10 +528,7 @@ export function App() {
       actions.openProperties(name);
       setRightSidebarOpen(true);
       dispatch({ type: 'SELECT', name, additive: false });
-      const next = window.prompt(`Rename '${name}' to:`, name);
-      if (next && next.trim() && next.trim() !== name) {
-        void actions.rename(name, next.trim());
-      }
+      setFocusPropNameSeq((s) => s + 1);
     },
     [actions, dispatch],
   );
@@ -529,15 +556,14 @@ export function App() {
   const confirmDiscardCircuit = useCallback(async (): Promise<boolean> => {
     if (!isDirty) return true;
     if (state.components.length === 0 && state.wires.length === 0) return true;
+    const message =
+      'Replace the current circuit? Changes not saved as a .ipes file will be lost.';
     if (isDesktop()) {
-      return await confirmDialogNative(
-        'Replace the current circuit? Changes not saved as a .ipes file will be lost.',
-        'GeckoCIRCUITS',
-      );
+      return await confirmDialogNative(message, 'GeckoCIRCUITS');
     }
-    return window.confirm(
-      'Replace the current circuit? Changes not saved as a .ipes file will be lost.',
-    );
+    return await new Promise<boolean>((resolve) => {
+      setConfirmState({ message, title: 'Replace Circuit', resolve });
+    });
   }, [isDirty, state.components.length, state.wires.length]);
 
   const handleOpenCircuit = useCallback(async () => {
@@ -1076,8 +1102,9 @@ export function App() {
             className="nav-btn theme-toggle"
             onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
             title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} theme`}
+            aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} theme`}
           >
-            {theme === 'dark' ? '☀️' : '🌙'}
+            {theme === 'dark' ? <IconThemeLight size={15} /> : <IconThemeDark size={15} />}
           </button>
 
           <div className="connection-badge" title={wsConnected ? 'WebSocket live' : 'Offline / Polling'}>
@@ -1099,7 +1126,8 @@ export function App() {
           }}
           title="Circuit Diagram Schematic Editor"
         >
-          📐 Schematic
+          <IconSchematic size={13} />
+          <span>Schematic</span>
         </button>
 
         {state.graphRegisters && state.graphRegisters.length > 0 ? (
@@ -1110,32 +1138,67 @@ export function App() {
               simState.results &&
               (reg.signals || []).some((lbl) => lbl && simState.results?.[lbl])
             );
+            const isRenaming = renamingRegId === reg.id;
+            const commitRename = () => {
+              const next = renamingRegDraft.trim();
+              if (next && next !== reg.name) {
+                void actions.updateGraphRegister(reg.id, { name: next });
+              }
+              setRenamingRegId(null);
+            };
             return (
-              <div key={reg.id} style={{ display: 'inline-flex', alignItems: 'center' }}>
-                <button
-                  key={tabId}
-                  type="button"
-                  className={`workspace-tab ${isActive ? 'active' : ''}`}
-                  onClick={() => {
-                    setSelectedScope(reg.name);
-                    setActiveTabId(tabId);
-                  }}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    setTabContextMenu({
-                      x: e.clientX,
-                      y: e.clientY,
-                      tabKind: 'graph-register',
-                      tabId: reg.id,
-                    });
-                  }}
-                  title={`Oscilloscope Register: ${reg.name} (${reg.numGraphs} graph${reg.numGraphs > 1 ? 's' : ''}, ${reg.signals.length} signals)`}
-                >
-                  <span>📈</span>
-                  <span>{reg.name}</span>
-                  <span className="workspace-tab-badge">{reg.numGraphs}G</span>
-                  {hasData && <span className="tab-data-dot" title="Waveform data available" />}
-                </button>
+              <div key={reg.id} className="workspace-tab-wrap">
+                {isRenaming ? (
+                  <input
+                    ref={regRenameInputRef}
+                    type="text"
+                    className="workspace-tab-rename-input"
+                    data-testid="workspace-tab-rename-input"
+                    aria-label={`Rename ${reg.name}`}
+                    value={renamingRegDraft}
+                    onChange={(e) => setRenamingRegDraft(e.target.value)}
+                    onBlur={commitRename}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        commitRename();
+                      } else if (e.key === 'Escape') {
+                        e.preventDefault();
+                        setRenamingRegId(null);
+                      }
+                    }}
+                  />
+                ) : (
+                  <button
+                    key={tabId}
+                    type="button"
+                    className={`workspace-tab ${isActive ? 'active' : ''}`}
+                    onClick={() => {
+                      setSelectedScope(reg.name);
+                      setActiveTabId(tabId);
+                    }}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      setRenamingRegId(reg.id);
+                      setRenamingRegDraft(reg.name);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setTabContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        tabKind: 'graph-register',
+                        tabId: reg.id,
+                      });
+                    }}
+                    title={`Oscilloscope Register: ${reg.name} (${reg.numGraphs} graph${reg.numGraphs > 1 ? 's' : ''}, ${reg.signals.length} signals) — double-click to rename`}
+                  >
+                    <IconCurves size={13} />
+                    <span>{reg.name}</span>
+                    <span className="workspace-tab-badge">{reg.numGraphs}G</span>
+                    {hasData && <span className="tab-data-dot" title="Waveform data available" />}
+                  </button>
+                )}
                 {state.graphRegisters.length > 1 && (
                   <button
                     type="button"
@@ -1185,7 +1248,7 @@ export function App() {
                 }}
                 title={`Oscilloscope Instrument: ${sb.name}`}
               >
-                <span>📺</span>
+                <IconScope size={13} />
                 <span>{sb.name}</span>
                 {hasData && <span className="tab-data-dot" title="Waveform data available" />}
               </button>
@@ -1245,7 +1308,7 @@ export function App() {
               }}
               title={`Script IDE Editor: ${scr.name}`}
             >
-              <span>💻</span>
+              <IconScript size={13} />
               <span>{scr.name}</span>
             </button>
           );
@@ -1262,7 +1325,8 @@ export function App() {
             }}
             title="Circuit Simulation & Scope Waveforms"
           >
-            📊 Simulation
+            <IconCurves size={13} />
+            <span>Simulation</span>
           </button>
         )}
       </div>
@@ -1294,14 +1358,14 @@ export function App() {
               <>
                 <div className="context-menu-header"><span>Schematic</span></div>
                 <button type="button" className="context-menu-item" onClick={act(handleQuickRun)}>
-                  <span>▶ Run Simulation (F5)</span>
+                  <IconPlay size={13} /> <span>Run Simulation (F5)</span>
                 </button>
                 <button
                   type="button"
                   className="context-menu-item"
                   onClick={act(() => setDiagnosticsOpen((o) => !o))}
                 >
-                  <span>🔍 Toggle Diagnostics Drawer</span>
+                  <IconSearch size={13} /> <span>Toggle Diagnostics Drawer</span>
                 </button>
                 <button
                   type="button"
@@ -1310,7 +1374,7 @@ export function App() {
                     void actions.addGraphRegister({ numGraphs: 1 });
                   })}
                 >
-                  <span>➕ Add New Osci Tab</span>
+                  <IconPlus size={13} /> <span>Add New Osci Tab</span>
                 </button>
               </>
             )}
@@ -1321,13 +1385,11 @@ export function App() {
                   type="button"
                   className="context-menu-item"
                   onClick={act(() => {
-                    const next = window.prompt(`Rename '${reg.name}' to:`, reg.name);
-                    if (next && next.trim()) {
-                      void actions.updateGraphRegister(reg.id, { name: next.trim() });
-                    }
+                    setRenamingRegId(reg.id);
+                    setRenamingRegDraft(reg.name);
                   })}
                 >
-                  <span>✏️ Rename Osci Tab...</span>
+                  <IconEdit size={13} /> <span>Rename Osci Tab...</span>
                 </button>
                 <button
                   type="button"
@@ -1344,7 +1406,7 @@ export function App() {
                     });
                   })}
                 >
-                  <span>📋 Duplicate Osci Tab</span>
+                  <IconCopy size={13} /> <span>Duplicate Osci Tab</span>
                 </button>
                 <div className="context-menu-sep" />
                 {([1, 2, 3] as const).map((n) => (
@@ -1356,8 +1418,9 @@ export function App() {
                       void actions.updateGraphRegister(reg.id, { numGraphs: n });
                     })}
                   >
+                    <IconGrid1 size={13} />
                     <span>
-                      {reg.numGraphs === n ? '✓ ' : ''}📊 Layout: {n} Graph{n > 1 ? 's' : ''}
+                      {reg.numGraphs === n ? '✓ ' : ''}Layout: {n} Graph{n > 1 ? 's' : ''}
                     </span>
                   </button>
                 ))}
@@ -1373,7 +1436,7 @@ export function App() {
                     });
                   })}
                 >
-                  <span>🧹 Clear All Signals</span>
+                  <IconClear size={13} /> <span>Clear All Signals</span>
                 </button>
                 {state.graphRegisters.length > 1 && (
                   <button
@@ -1402,14 +1465,14 @@ export function App() {
                     focusCanvasAt(comp.position[0], comp.position[1]);
                   })}
                 >
-                  <span>🎯 Locate on Schematic</span>
+                  <IconLocate size={13} /> <span>Locate on Schematic</span>
                 </button>
                 <button
                   type="button"
                   className="context-menu-item"
                   onClick={act(() => handleRenameComponent(comp.name))}
                 >
-                  <span>✏️ Rename Component...</span>
+                  <IconEdit size={13} /> <span>Rename Component...</span>
                 </button>
               </>
             )}
@@ -1691,6 +1754,7 @@ export function App() {
                       onOpenScopeTab={(name) => openScopeTab(name)}
                       onCollapse={() => setRightSidebarOpen(false)}
                       onAttachNativeLibrary={actions.attachNativeLibrary}
+                      focusNameSeq={focusPropNameSeq}
                       theme={theme}
                     />
                   </div>
@@ -1760,7 +1824,7 @@ export function App() {
                   >
                     ◀
                   </button>
-                  <span className="collapsed-strip-icon">⚙</span>
+                  <span className="collapsed-strip-icon"><IconSettings size={13} /></span>
                   <span className="collapsed-strip-text">
                     {activeTabId === 'schematic'
                       ? 'PROPERTIES'
@@ -1875,6 +1939,24 @@ export function App() {
         activeExampleId={activeExample?.id}
         onClose={() => setSaveAsExampleOpen(false)}
         onSave={handleSaveAsExample}
+      />
+
+      <ConfirmDialog
+        isOpen={confirmState !== null}
+        title={confirmState?.title ?? 'Confirm'}
+        message={confirmState?.message ?? ''}
+        confirmLabel="Replace"
+        danger
+        onConfirm={() => {
+          const r = confirmState?.resolve;
+          setConfirmState(null);
+          r?.(true);
+        }}
+        onCancel={() => {
+          const r = confirmState?.resolve;
+          setConfirmState(null);
+          r?.(false);
+        }}
       />
     </div>
   );

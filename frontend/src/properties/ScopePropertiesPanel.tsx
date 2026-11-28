@@ -24,6 +24,22 @@ import { SCOPE_SETTING_KEYS, SENTINEL_UNSET } from '../model/constants';
 import type { ScopeDisplayLayout } from '../model/constants';
 import type { ScopeController } from '../simulation/useScopeController';
 import { isVoltmeterComponent, isAmmeterComponent } from '../model/componentSchema';
+import {
+  IconAutoGroup,
+  IconClock,
+  IconCursors,
+  IconEye,
+  IconEyeOff,
+  IconFft,
+  IconFit,
+  IconGrid1,
+  IconGrid2,
+  IconGrid3,
+  IconInfo,
+  IconLosses,
+  IconMetrics,
+  IconStacked,
+} from '../icons';
 
 export interface ScopePropertiesPanelProps {
   /** The oscilloscope component currently inspected (for legacy scope tabs). */
@@ -368,87 +384,74 @@ export function ScopePropertiesPanel({
         <div className="prop-section">
           <div className="prop-section-title">Display Layout</div>
           {graphRegister ? (
-            <div
-              className="segmented-control"
-              style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)' }}
-            >
+            <div className="segmented-control scope-layout-grid-3">
               <button
                 type="button"
-                className={`segmented-btn ${graphRegister.numGraphs === 1 ? 'active' : ''}`}
+                className={`segmented-btn scope-layout-btn ${graphRegister.numGraphs === 1 ? 'active' : ''}`}
                 onClick={() => {
                   onUpdateGraphRegister?.({ numGraphs: 1 });
                   onDisplayLayoutChange('overlay');
                 }}
-                style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
                 title="Overlay all channels on 1 combined graph"
               >
-                📈 1 Graph
+                <IconGrid1 size={12} /> 1 Graph
               </button>
               <button
                 type="button"
-                className={`segmented-btn ${graphRegister.numGraphs === 2 ? 'active' : ''}`}
+                className={`segmented-btn scope-layout-btn ${graphRegister.numGraphs === 2 ? 'active' : ''}`}
                 onClick={() => {
                   onUpdateGraphRegister?.({ numGraphs: 2 });
                   onDisplayLayoutChange('2-graphs');
                 }}
-                style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
                 title="Split channels across 2 separate subplots"
               >
-                📊 2 Graphs
+                <IconGrid2 size={12} /> 2 Graphs
               </button>
               <button
                 type="button"
-                className={`segmented-btn ${graphRegister.numGraphs === 3 ? 'active' : ''}`}
+                className={`segmented-btn scope-layout-btn ${graphRegister.numGraphs === 3 ? 'active' : ''}`}
                 onClick={() => {
                   onUpdateGraphRegister?.({ numGraphs: 3 });
                   onDisplayLayoutChange('3-graphs');
                 }}
-                style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
                 title="Split channels across 3 separate subplots"
               >
-                📑 3 Graphs
+                <IconGrid3 size={12} /> 3 Graphs
               </button>
             </div>
           ) : (
-            <div
-              className="segmented-control"
-              style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)' }}
-            >
+            <div className="segmented-control scope-layout-grid-4">
               <button
                 type="button"
-                className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
+                className={`segmented-btn scope-layout-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
                 onClick={() => handleLayoutChange('overlay')}
-                style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
                 title="Overlay all channels of this scope on a single combined graph"
               >
-                📈 1 Graph
+                <IconGrid1 size={12} /> 1 Graph
               </button>
               <button
                 type="button"
-                className={`segmented-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
+                className={`segmented-btn scope-layout-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
                 onClick={() => handleLayoutChange('2-graphs')}
-                style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
                 title="Split channels across 2 separate subplots"
               >
-                📊 2 Graphs
+                <IconGrid2 size={12} /> 2 Graphs
               </button>
               <button
                 type="button"
-                className={`segmented-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
+                className={`segmented-btn scope-layout-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
                 onClick={() => handleLayoutChange('3-graphs')}
-                style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
                 title="Split channels across 3 separate subplots"
               >
-                📑 3 Graphs
+                <IconGrid3 size={12} /> 3 Graphs
               </button>
               <button
                 type="button"
-                className={`segmented-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
+                className={`segmented-btn scope-layout-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
                 onClick={() => handleLayoutChange('stacked')}
-                style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
                 title="Stack each channel of this scope in its own subplot lane"
               >
-                🪜 Stacked
+                <IconStacked size={12} /> Stacked
               </button>
             </div>
           )}
@@ -476,7 +479,7 @@ export function ScopePropertiesPanel({
                   title="Auto-organize: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
                   style={{ fontSize: '10px', padding: '1px 6px' }}
                 >
-                  ⚡ Auto-Group
+                  <IconAutoGroup size={11} /> Auto-Group
                 </button>
               )}
             </div>
@@ -569,15 +572,7 @@ export function ScopePropertiesPanel({
                   return (
                     <div
                       key={sig.name}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '3px 6px',
-                        borderRadius: 4,
-                        background: isSelected ? 'var(--surface-hover)' : 'transparent',
-                        border: `1px solid ${isSelected ? 'var(--border)' : 'transparent'}`,
-                      }}
+                      className={`sim-signal-row ${isSelected ? 'selected' : ''}`}
                     >
                       {/* Checkbox to include/exclude */}
                       <input
@@ -607,59 +602,28 @@ export function ScopePropertiesPanel({
                             ? `Remove ${sig.name} from register`
                             : `Add ${sig.name} to register`
                         }
-                        style={{ cursor: 'pointer', margin: 0 }}
+                        className="sim-signal-checkbox"
                         aria-label={`Toggle ${sig.name}`}
                       />
 
                       {/* Color dot */}
                       <span
-                        style={{
-                          width: 8,
-                          height: 8,
-                          borderRadius: '50%',
-                          backgroundColor: color,
-                          flexShrink: 0,
-                        }}
+                        className="sim-signal-dot"
+                        style={{ backgroundColor: color }}
                       />
 
                       {/* Name & Domain Badge */}
                       <div
-                        style={{
-                          display: 'flex',
-                          alignItems: 'baseline',
-                          gap: 4,
-                          flex: 1,
-                          minWidth: 0,
-                          overflow: 'hidden',
-                          textOverflow: 'ellipsis',
-                          whiteSpace: 'nowrap',
-                        }}
+                        className="sim-signal-info"
                         title={`${sig.name} — ${sig.sourceDescription}`}
                       >
                         <span
-                          style={{
-                            fontSize: '11px',
-                            fontWeight: isSelected ? 600 : 400,
-                            color: isHidden ? 'var(--text-dim)' : 'var(--text)',
-                          }}
+                          className={`sim-signal-label ${isSelected ? 'selected' : ''} ${isHidden ? 'hidden' : ''}`}
                         >
                           {sig.name}
                         </span>
                         <span
-                          style={{
-                            fontSize: '9px',
-                            padding: '0 3px',
-                            borderRadius: 2,
-                            background:
-                              sig.domain === 'control'
-                                ? 'rgba(56, 189, 248, 0.15)'
-                                : 'rgba(234, 179, 8, 0.15)',
-                            color:
-                              sig.domain === 'control'
-                                ? 'var(--accent, #38bdf8)'
-                                : 'var(--warning, #eab308)',
-                            flexShrink: 0,
-                          }}
+                          className={`sim-signal-domain-tag ${sig.domain === 'control' ? 'control' : 'power'}`}
                         >
                           {sig.category === 'voltage'
                             ? 'V'
@@ -673,7 +637,7 @@ export function ScopePropertiesPanel({
 
                       {/* Quick G1 / G2 / G3 Buttons */}
                       {graphRegister.numGraphs > 1 && (
-                        <div style={{ display: 'inline-flex', gap: 2, flexShrink: 0 }}>
+                        <div className="sim-signal-graph-btns">
                           {([1, 2, ...(graphRegister.numGraphs === 3 ? [3] : [])] as const).map(
                             (g) => {
                               const isActive = assignedG === g && isSelected;
@@ -696,20 +660,7 @@ export function ScopePropertiesPanel({
                                     });
                                   }}
                                   title={`Assign ${sig.name} to Graph ${g}`}
-                                  style={{
-                                    border: isActive
-                                      ? '1px solid var(--accent, #38bdf8)'
-                                      : '1px solid var(--border)',
-                                    background: isActive
-                                      ? 'var(--accent, #38bdf8)'
-                                      : 'transparent',
-                                    color: isActive ? '#ffffff' : 'var(--text-muted)',
-                                    borderRadius: 3,
-                                    fontSize: '9px',
-                                    padding: '1px 3px',
-                                    cursor: 'pointer',
-                                    fontWeight: isActive ? 700 : 500,
-                                  }}
+                                  className={`sim-signal-graph-btn ${isActive ? 'active' : ''}`}
                                 >
                                   G{g}
                                 </button>
@@ -725,16 +676,9 @@ export function ScopePropertiesPanel({
                           type="button"
                           onClick={() => handleToggleChannel(sig.name)}
                           title={isHidden ? `Show ${sig.name}` : `Mute / Hide ${sig.name}`}
-                          style={{
-                            background: 'none',
-                            border: 'none',
-                            cursor: 'pointer',
-                            padding: '0 2px',
-                            fontSize: '11px',
-                            opacity: isHidden ? 0.4 : 0.9,
-                          }}
+                          className={`sim-signal-vis-btn ${isHidden ? 'hidden' : ''}`}
                         >
-                          {isHidden ? '🚫' : '👁'}
+                          {isHidden ? <IconEyeOff size={12} /> : <IconEye size={12} />}
                         </button>
                       )}
                     </div>
@@ -753,7 +697,7 @@ export function ScopePropertiesPanel({
           <div className="sim-sub-heading">Horizontal (Timebase)</div>
           <div className="sim-oszi-row">
             <span className="sim-oszi-badge" title="Time per major division">
-              ⏱ <strong>{formatEngineeringValue(scope.timePerDiv, 's')}/div</strong>
+              <IconClock size={12} /> <strong>{formatEngineeringValue(scope.timePerDiv, 's')}/div</strong>
             </span>
             <button
               type="button"
@@ -761,7 +705,7 @@ export function ScopePropertiesPanel({
               onClick={scope.fit}
               title="Fit Full Simulation Waveform"
             >
-              ⟲ Fit
+              <IconFit size={12} /> Fit
             </button>
           </div>
 
@@ -841,7 +785,7 @@ export function ScopePropertiesPanel({
                     title="Automatically organize: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
                     style={{ fontSize: '10px', padding: '1px 6px' }}
                   >
-                    ⚡ Auto-Group
+                    <IconAutoGroup size={11} /> Auto-Group
                   </button>
                 )}
               </div>
@@ -950,7 +894,7 @@ export function ScopePropertiesPanel({
                     title="Auto-add all probes (voltmeters, ammeters) from the circuit"
                     style={{ whiteSpace: 'nowrap', fontSize: '11px' }}
                   >
-                    ⚡ Auto Probes
+                    <IconAutoGroup size={11} /> Auto Probes
                   </button>
                 )}
               </div>
@@ -968,7 +912,7 @@ export function ScopePropertiesPanel({
               onClick={handleToggleCursors}
               style={{ flex: 1 }}
             >
-              📍 Cursors: {scope.cursorsEnabled ? 'ON' : 'OFF'}
+              <IconCursors size={12} /> Cursors: {scope.cursorsEnabled ? 'ON' : 'OFF'}
             </button>
           </div>
 
@@ -1012,7 +956,7 @@ export function ScopePropertiesPanel({
               </div>
 
               <div className="sim-hint-text">
-                💡 Drag [A] / [B] handles on plot, or click plot to position active cursor.
+                <IconInfo size={12} /> Drag [A] / [B] handles on plot, or click plot to position active cursor.
               </div>
 
               {scope.cursorMeasurements && (
@@ -1109,7 +1053,7 @@ export function ScopePropertiesPanel({
               onClick={() => scope.setDrawerTab((prev) => (prev === 'metrics' ? null : 'metrics'))}
               title="View detailed signal statistics table in bottom drawer"
             >
-              📊 Statistics
+              <IconMetrics size={12} /> Statistics
             </button>
             <button
               type="button"
@@ -1117,7 +1061,7 @@ export function ScopePropertiesPanel({
               onClick={() => scope.setDrawerTab((prev) => (prev === 'fft' ? null : 'fft'))}
               title="FFT Harmonic Spectrum Analyzer in bottom drawer"
             >
-              〰 FFT
+              <IconFft size={12} /> FFT
             </button>
             <button
               type="button"
@@ -1125,7 +1069,7 @@ export function ScopePropertiesPanel({
               onClick={() => scope.setDrawerTab((prev) => (prev === 'losses' ? null : 'losses'))}
               title="Waveform Power (p = v · i) and Semiconductor Loss Analysis in bottom drawer"
             >
-              ⚡ Power & Losses
+              <IconLosses size={12} /> Power & Losses
             </button>
           </div>
         </div>

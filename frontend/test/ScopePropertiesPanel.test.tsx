@@ -99,13 +99,13 @@ describe('ScopePropertiesPanel Component', () => {
 
     // Verify Display Layout exists
     expect(screen.getByText('Display Layout')).not.toBeNull();
-    expect(screen.getByRole('button', { name: /📈 1 Graph/i })).not.toBeNull();
-    expect(screen.getByRole('button', { name: /📊 2 Graphs/i })).not.toBeNull();
-    expect(screen.getByRole('button', { name: /📑 3 Graphs/i })).not.toBeNull();
-    expect(screen.getByRole('button', { name: /🪜 Stacked/i })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /1 Graph/i })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /2 Graphs/i })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /3 Graphs/i })).not.toBeNull();
+    expect(screen.getByRole('button', { name: /Stacked/i })).not.toBeNull();
 
     // Verify NO global simulation solver settings or run buttons
-    expect(screen.queryByText(/▶ Run Simulation/i)).toBeNull();
+    expect(screen.queryByText(/Run Simulation/i)).toBeNull();
     expect(screen.queryByText(/Duration \(tEnd\)/i)).toBeNull();
     expect(screen.queryByText(/Time Step \(dt\)/i)).toBeNull();
     expect(screen.queryByText(/Integration Method/i)).toBeNull();
@@ -136,18 +136,18 @@ describe('ScopePropertiesPanel Component', () => {
       />,
     );
 
-    const oneGraphBtn = screen.getByRole('button', { name: /📈 1 Graph/i });
+    const oneGraphBtn = screen.getByRole('button', { name: /1 Graph/i });
     fireEvent.click(oneGraphBtn);
 
     expect(onLayoutChange).toHaveBeenCalledWith('overlay');
     expect(onSetParameter).toHaveBeenCalledWith('SCOPE.1', 'scopeLayout', 'overlay');
 
-    const twoGraphBtn = screen.getByRole('button', { name: /📊 2 Graphs/i });
+    const twoGraphBtn = screen.getByRole('button', { name: /2 Graphs/i });
     fireEvent.click(twoGraphBtn);
     expect(onLayoutChange).toHaveBeenCalledWith('2-graphs');
     expect(onSetParameter).toHaveBeenCalledWith('SCOPE.1', 'scopeLayout', '2-graphs');
 
-    const threeGraphBtn = screen.getByRole('button', { name: /📑 3 Graphs/i });
+    const threeGraphBtn = screen.getByRole('button', { name: /3 Graphs/i });
     fireEvent.click(threeGraphBtn);
     expect(onLayoutChange).toHaveBeenCalledWith('3-graphs');
     expect(onSetParameter).toHaveBeenCalledWith('SCOPE.1', 'scopeLayout', '3-graphs');

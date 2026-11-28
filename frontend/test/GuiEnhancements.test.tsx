@@ -182,7 +182,7 @@ describe('Oscilloscope DSO right-click menu', () => {
         displayLayout="overlay"
       />,
     );
-    const svg = container.querySelector('svg.waveform-svg, .dso-screen svg, svg') as SVGElement;
+    const svg = container.querySelector('svg.full-waveform-svg, svg.waveform-svg, .dso-screen-bezel svg') as SVGElement;
     expect(svg).toBeTruthy();
     fireEvent.contextMenu(svg, { clientX: 120, clientY: 90 });
 
@@ -274,7 +274,7 @@ describe('App toolbar, diagnostics and tab context menu', () => {
     fetchMock.mockReset();
     fetchMock.mockImplementation(routeFetch);
     render(<App />);
-    const schematicTab = await screen.findByText('📐 Schematic');
+    const schematicTab = await screen.findByRole('button', { name: /Schematic/ });
     fireEvent.contextMenu(schematicTab);
     expect(screen.getByTestId('workspace-tab-context-menu')).toBeTruthy();
     expect(screen.getByText(/Run Simulation \(F5\)/)).toBeTruthy();
@@ -295,7 +295,20 @@ describe('App toolbar, diagnostics and tab context menu', () => {
     });
     await waitFor(() => expect(screen.getAllByText('2G').length).toBeGreaterThanOrEqual(1));
 
-    fireEvent.contextMenu(screen.getAllByTitle(/Oscilloscope Register: Osci/)[0]);
+    // Inline Osci tab rename via double-click: Escape cancels, Enter commits
+    fireEvent.doubleClick(screen.getAllByTitle(/Oscilloscope Register: Osci/)[0]);
+    const renameInputEsc = screen.getByTestId('workspace-tab-rename-input') as HTMLInputElement;
+    fireEvent.change(renameInputEsc, { target: { value: 'TempName' } });
+    fireEvent.keyDown(renameInputEsc, { key: 'Escape' });
+    expect(screen.queryByTestId('workspace-tab-rename-input')).toBeNull();
+
+    fireEvent.doubleClick(screen.getAllByTitle(/Oscilloscope Register: Osci/)[0]);
+    const renameInput = screen.getByTestId('workspace-tab-rename-input') as HTMLInputElement;
+    fireEvent.change(renameInput, { target: { value: 'Main Scope' } });
+    fireEvent.keyDown(renameInput, { key: 'Enter' });
+    await waitFor(() => expect(screen.getByText('Main Scope')).toBeTruthy());
+
+    fireEvent.contextMenu(screen.getAllByTitle(/Oscilloscope Register:/)[0]);
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByTestId('workspace-tab-context-menu')).toBeNull();
   });

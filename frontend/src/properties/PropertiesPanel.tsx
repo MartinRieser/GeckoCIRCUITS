@@ -114,6 +114,8 @@ export interface PropertiesPanelProps {
   onAttachNativeLibrary?: (componentName: string, file: File) => void | Promise<void>;
   /** Active UI theme; picks the light-calibrated channel badge palette. */
   theme?: 'dark' | 'light';
+  /** Monotonic counter requesting focus/selection of the Component Identifier field. */
+  focusNameSeq?: number;
 }
 
 /**
@@ -140,13 +142,24 @@ export function PropertiesPanel({
   onCollapse,
   onAttachNativeLibrary,
   theme = 'dark',
+  focusNameSeq,
 }: PropertiesPanelProps) {
   const CHANNEL_COLORS = theme === 'light' ? CHANNEL_TRACE_COLORS_LIGHT : CHANNEL_COLORS_DARK;
   const [name, setName] = useState('');
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setName(component?.name ?? '');
   }, [component?.name]);
+
+  useEffect(() => {
+    if (!focusNameSeq) return;
+    const timer = window.setTimeout(() => {
+      nameInputRef.current?.focus();
+      nameInputRef.current?.select();
+    }, 20);
+    return () => window.clearTimeout(timer);
+  }, [focusNameSeq]);
 
   const meta = useMemo(() => {
     if (!component) return null;
@@ -429,7 +442,9 @@ export function PropertiesPanel({
           </label>
           <div className="prop-input-wrap">
             <input
+              ref={nameInputRef}
               id="comp-name-input"
+              data-testid="prop-component-name-input"
               type="text"
               className="prop-input name-input"
               value={name}

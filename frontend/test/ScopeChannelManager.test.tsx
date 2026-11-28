@@ -110,8 +110,8 @@ describe('ScopeChannelManager Component', () => {
     );
 
     // Layout buttons are rendered
-    expect(screen.getByText('📊 2 Graphs')).toBeDefined();
-    expect(screen.getByText('📑 3 Graphs')).toBeDefined();
+    expect(screen.getByText(/2 Graphs/)).toBeDefined();
+    expect(screen.getByText(/3 Graphs/)).toBeDefined();
 
     // Auto-Group button is rendered
     const autoGroupBtn = screen.getByText('Auto-Group (V / I / Ctrl)');
@@ -119,7 +119,7 @@ describe('ScopeChannelManager Component', () => {
     expect(onAutoGroupByCategory).toHaveBeenCalledTimes(1);
 
     // Change layout to 3-graphs
-    fireEvent.click(screen.getByText('📑 3 Graphs'));
+    fireEvent.click(screen.getByText(/3 Graphs/));
     expect(onDisplayLayoutChange).toHaveBeenCalledWith('3-graphs');
 
     // Click G2 button on v_sw
@@ -225,8 +225,8 @@ describe('ScopeChannelManager Component', () => {
       // Switch to Flat View
       fireEvent.click(screen.getByTestId('scope-picker-flat-view-btn'));
       expect(screen.queryByTestId('scope-tree-power-section')).toBeNull();
-      expect(screen.getByText('⚡ Voltages')).toBeDefined();
-      expect(screen.getByText('🔌 Currents')).toBeDefined();
+      expect(screen.getByText(/Voltages/)).toBeDefined();
+      expect(screen.getByText(/Currents/)).toBeDefined();
 
       // Switch back to Tree View
       fireEvent.click(screen.getByTestId('scope-picker-tree-view-btn'));

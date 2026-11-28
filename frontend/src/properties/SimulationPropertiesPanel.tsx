@@ -20,6 +20,25 @@ import {
 } from '../simulation/simSteps';
 import type { ScopeController } from '../simulation/useScopeController';
 import type { ScopeDisplayLayout } from '../model/constants';
+import {
+  IconChannels,
+  IconClock,
+  IconCursors,
+  IconFft,
+  IconFit,
+  IconGrid1,
+  IconGrid2,
+  IconGrid3,
+  IconInfo,
+  IconLosses,
+  IconMetrics,
+  IconPause,
+  IconPlay,
+  IconScope,
+  IconStacked,
+  IconStop,
+  IconWarning,
+} from '../icons';
 
 /**
  * Properties for the {@link SimulationPropertiesPanel} sidebar component.
@@ -229,7 +248,7 @@ export function SimulationPropertiesPanel({
                 style={{ width: '100%', justifyContent: 'center', padding: '9px 12px', fontSize: '13px' }}
                 title="Run circuit simulation"
               >
-                ▶ Run Simulation
+                <IconPlay size={12} /> Run Simulation
               </button>
             )}
 
@@ -263,7 +282,7 @@ export function SimulationPropertiesPanel({
                     style={{ flex: 1, justifyContent: 'center' }}
                     title="Pause simulation"
                   >
-                    ⏸ Pause
+                    <IconPause size={12} /> Pause
                   </button>
                 )}
                 {onCancelSimulation && (
@@ -274,7 +293,7 @@ export function SimulationPropertiesPanel({
                     style={{ flex: 1, justifyContent: 'center' }}
                     title="Cancel simulation"
                   >
-                    ⏹ Cancel
+                    <IconStop size={11} /> Cancel
                   </button>
                 )}
               </div>
@@ -290,7 +309,7 @@ export function SimulationPropertiesPanel({
                     style={{ flex: 1, justifyContent: 'center' }}
                     title="Resume simulation"
                   >
-                    ▶ Resume
+                    <IconPlay size={12} /> Resume
                   </button>
                 )}
                 {onCancelSimulation && (
@@ -301,7 +320,7 @@ export function SimulationPropertiesPanel({
                     style={{ flex: 1, justifyContent: 'center' }}
                     title="Cancel simulation"
                   >
-                    ⏹ Cancel
+                    <IconStop size={11} /> Cancel
                   </button>
                 )}
               </div>
@@ -326,7 +345,7 @@ export function SimulationPropertiesPanel({
             {!isRunning && engineWarnings && engineWarnings.length > 0 && (
               <div className="sim-warnings" style={{ marginTop: 6 }}>
                 <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                  ⚠️ Simulation ran, but:
+                  <IconWarning size={12} /> Simulation ran, but:
                 </div>
                 <ul style={{ margin: '0 0 0 16px', padding: 0 }}>
                   {engineWarnings.map((w, i) => (
@@ -398,7 +417,7 @@ export function SimulationPropertiesPanel({
               </div>
               {isHeavyRun && (
                 <div style={{ fontSize: '10px', color: 'var(--wire)', marginTop: 2 }}>
-                  ⚠ ≥ {STEP_WARNING_THRESHOLD.toLocaleString()} steps may take noticeable runtime depending on circuit complexity.
+                  <IconWarning size={11} /> ≥ {STEP_WARNING_THRESHOLD.toLocaleString()} steps may take noticeable runtime depending on circuit complexity.
                 </div>
               )}
             </div>
@@ -408,42 +427,38 @@ export function SimulationPropertiesPanel({
         {/* Display Layout Mode Section */}
         <div className="prop-section">
           <div className="prop-section-title">Display Layout</div>
-          <div className="segmented-control" style={{ width: '100%', display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)' }}>
+          <div className="segmented-control scope-layout-grid-4">
             <button
               type="button"
-              className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
+              className={`segmented-btn scope-layout-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
               onClick={() => onDisplayLayoutChange('overlay')}
-              style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
               title="Overlay all channels on a single combined graph"
             >
-              📈 1 Graph
+              <IconGrid1 size={12} /> 1 Graph
             </button>
             <button
               type="button"
-              className={`segmented-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
+              className={`segmented-btn scope-layout-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
               onClick={() => onDisplayLayoutChange('2-graphs')}
-              style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
               title="Split channels across 2 separate subplots"
             >
-              📊 2 Graphs
+              <IconGrid2 size={12} /> 2 Graphs
             </button>
             <button
               type="button"
-              className={`segmented-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
+              className={`segmented-btn scope-layout-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
               onClick={() => onDisplayLayoutChange('3-graphs')}
-              style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
               title="Split channels across 3 separate subplots"
             >
-              📑 3 Graphs
+              <IconGrid3 size={12} /> 3 Graphs
             </button>
             <button
               type="button"
-              className={`segmented-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
+              className={`segmented-btn scope-layout-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
               onClick={() => onDisplayLayoutChange('stacked')}
-              style={{ textAlign: 'center', justifyContent: 'center', padding: '4px 2px', fontSize: '11px' }}
               title="Stack each channel in its own subplot lane"
             >
-              🪜 Stacked
+              <IconStacked size={12} /> Stacked
             </button>
           </div>
         </div>
@@ -460,13 +475,13 @@ export function SimulationPropertiesPanel({
               onChange={(e) => onSelectScope(e.target.value)}
               title="Select Scope instrument to view"
             >
-              <option value="all">🌐 All Scopes & Signals ({signalNames.length})</option>
+              <option value="all">All Scopes & Signals ({signalNames.length})</option>
               {scopeBlocks.map((sb) => {
                 const chCount = sb.inputLabels.filter(Boolean).length;
                 const labels = sb.inputLabels.filter(Boolean).join(', ');
                 return (
                   <option key={sb.name} value={sb.name}>
-                    📺 {sb.name} ({chCount} ch{labels ? `: ${labels}` : ''})
+                    {sb.name} ({chCount} ch{labels ? `: ${labels}` : ''})
                   </option>
                 );
               })}
@@ -474,26 +489,13 @@ export function SimulationPropertiesPanel({
           </div>
 
           {/* Scope List Item Buttons */}
-          <div className="prop-scopes-list" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <div className="prop-scopes-list">
             <button
               type="button"
               className={`scope-nav-item ${selectedScope === 'all' ? 'active' : ''}`}
               onClick={() => onSelectScope('all')}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                padding: '7px 10px',
-                borderRadius: '6px',
-                border: '1px solid var(--border)',
-                background: selectedScope === 'all' ? 'var(--surface-hover)' : 'var(--surface)',
-                color: selectedScope === 'all' ? 'var(--accent)' : 'var(--text)',
-                cursor: 'pointer',
-                fontSize: '12px',
-                fontWeight: selectedScope === 'all' ? 700 : 500,
-              }}
             >
-              <span>🌐 All Scopes & Signals</span>
+              <span><IconChannels size={12} /> All Scopes & Signals</span>
               <span className="workspace-tab-badge">{signalNames.length}</span>
             </button>
 
@@ -506,21 +508,8 @@ export function SimulationPropertiesPanel({
                   type="button"
                   className={`scope-nav-item ${isSelected ? 'active' : ''}`}
                   onClick={() => onSelectScope(sb.name)}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    padding: '7px 10px',
-                    borderRadius: '6px',
-                    border: '1px solid var(--border)',
-                    background: isSelected ? 'var(--surface-hover)' : 'var(--surface)',
-                    color: isSelected ? 'var(--accent)' : 'var(--text)',
-                    cursor: 'pointer',
-                    fontSize: '12px',
-                    fontWeight: isSelected ? 700 : 500,
-                  }}
                 >
-                  <span>📺 {sb.name}</span>
+                  <span><IconScope size={12} /> {sb.name}</span>
                   <span className="workspace-tab-badge">{chCount} ch</span>
                 </button>
               );
@@ -537,7 +526,7 @@ export function SimulationPropertiesPanel({
             <div className="sim-sub-heading">Horizontal (Timebase)</div>
             <div className="sim-oszi-row">
               <span className="sim-oszi-badge" title="Time per major division">
-                ⏱ <strong>{formatEngineeringValue(scope.timePerDiv, 's')}/div</strong>
+                <IconClock size={12} /> <strong>{formatEngineeringValue(scope.timePerDiv, 's')}/div</strong>
               </span>
               <button
                 type="button"
@@ -545,7 +534,7 @@ export function SimulationPropertiesPanel({
                 onClick={scope.fit}
                 title="Fit Full Simulation Waveform"
               >
-                ⟲ Fit
+                <IconFit size={12} /> Fit
               </button>
             </div>
 
@@ -640,7 +629,7 @@ export function SimulationPropertiesPanel({
                 }}
                 style={{ flex: 1 }}
               >
-                📍 Cursors: {scope.cursorsEnabled ? 'ON' : 'OFF'}
+                <IconCursors size={12} /> Cursors: {scope.cursorsEnabled ? 'ON' : 'OFF'}
               </button>
             </div>
 
@@ -684,7 +673,7 @@ export function SimulationPropertiesPanel({
                 </div>
 
                 <div className="sim-hint-text">
-                  💡 Drag [A] / [B] handles on plot, or click plot to position active cursor.
+                  <IconInfo size={12} /> Drag [A] / [B] handles on plot, or click plot to position active cursor.
                 </div>
 
                 {scope.cursorMeasurements && (
@@ -779,7 +768,7 @@ export function SimulationPropertiesPanel({
                 onClick={() => scope.setDrawerTab((prev) => (prev === 'metrics' ? null : 'metrics'))}
                 title="View detailed signal statistics table in bottom drawer"
               >
-                📊 Statistics
+                <IconMetrics size={12} /> Statistics
               </button>
               <button
                 type="button"
@@ -787,7 +776,7 @@ export function SimulationPropertiesPanel({
                 onClick={() => scope.setDrawerTab((prev) => (prev === 'fft' ? null : 'fft'))}
                 title="FFT Harmonic Spectrum Analyzer in bottom drawer"
               >
-                〰 FFT
+                <IconFft size={12} /> FFT
               </button>
               <button
                 type="button"
@@ -795,7 +784,7 @@ export function SimulationPropertiesPanel({
                 onClick={() => scope.setDrawerTab((prev) => (prev === 'losses' ? null : 'losses'))}
                 title="Waveform Power (p = v · i) and Semiconductor Loss Analysis in bottom drawer"
               >
-                ⚡ Power & Losses
+                <IconLosses size={12} /> Power & Losses
               </button>
             </div>
           </div>

@@ -44,7 +44,7 @@ describe('SimToolbarStrip', () => {
 
     const chip = screen.getByTestId('toolbar-timing-chip');
     expect(chip.textContent).toContain('20m · 1u · BE');
-    expect(screen.getByRole('button', { name: /▶ Run/i })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /Run/i })).toBeTruthy();
 
     fireEvent.click(chip);
     expect((screen.getByTestId('toolbar-dt-input') as HTMLInputElement).value).toBe('1u');
@@ -123,7 +123,7 @@ describe('SimToolbarStrip', () => {
     // 10 us at 100 kHz is 1 step/period -> warning reflected directly on timing chip
     const chip = screen.getByTestId('toolbar-timing-chip');
     expect(chip.className).toContain('warn');
-    expect(chip.textContent).toContain('⚠');
+    expect(chip.querySelector('.sim-timing-warn')).not.toBeNull();
 
     fireEvent.click(chip);
     expect(screen.getByTestId('toolbar-steps-pill').className).toContain('warn');
@@ -394,7 +394,7 @@ describe('SimToolbarStrip', () => {
         onOpenConfigModal={vi.fn()}
       />,
     );
-    expect((screen.getByRole('button', { name: /▶ Run/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: /Run/i }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId('toolbar-timing-chip') as HTMLButtonElement).disabled).toBe(true);
   });
 });

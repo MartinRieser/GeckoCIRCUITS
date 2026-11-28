@@ -19,6 +19,15 @@ import {
   suggestAutoTimeStep,
 } from './simSettings';
 import { STEP_WARNING_THRESHOLD, estimateStepCount, isHighStepCount } from './simSteps';
+import {
+  IconAutoGroup,
+  IconChevronDown,
+  IconPause,
+  IconPlay,
+  IconSettings,
+  IconStop,
+  IconWarning,
+} from '../icons';
 
 /** Props for the always-visible top-bar inline simulation control strip. */
 export interface SimToolbarStripProps {
@@ -263,7 +272,7 @@ export function SimToolbarStrip({
             onClick={status === 'PAUSED' ? onResume : onPause}
             title={status === 'PAUSED' ? 'Resume Simulation' : 'Pause Simulation'}
           >
-            {status === 'PAUSED' ? '▶' : '⏸'}
+            {status === 'PAUSED' ? <IconPlay size={13} /> : <IconPause size={13} />}
           </button>
           <button
             type="button"
@@ -271,7 +280,7 @@ export function SimToolbarStrip({
             onClick={onCancel}
             title="Cancel Simulation"
           >
-            ⏹
+            <IconStop size={12} />
           </button>
         </>
       ) : (
@@ -283,7 +292,9 @@ export function SimToolbarStrip({
             disabled={!circuitId}
             title="Run Simulation with current parameters (F5)"
           >
-            ▶ Run <span className="kbd-shortcut run-kbd">F5</span>
+            <IconPlay size={12} />
+            <span>Run</span>{' '}
+            <span className="kbd-shortcut run-kbd">F5</span>
           </button>
 
           {/* Compact Timing Chip + Popover */}
@@ -302,8 +313,10 @@ export function SimToolbarStrip({
               <span>
                 {resolved.tEndStr} · {resolved.dtStr} · {solverShort}
               </span>
-              {stepHealth.tone !== 'ok' && <span className="sim-timing-warn">⚠</span>}
-              <span className="sim-timing-caret">▾</span>
+              {stepHealth.tone !== 'ok' && (
+                <span className="sim-timing-warn"><IconWarning size={12} /></span>
+              )}
+              <span className="sim-timing-caret"><IconChevronDown size={11} /></span>
             </button>
 
             {timingOpen && (
@@ -389,7 +402,7 @@ export function SimToolbarStrip({
                       <option value="" disabled>
                         ▾
                       </option>
-                      <option value="__auto__">⚡ Auto-dt (from circuit)</option>
+                      <option value="__auto__">Auto-dt (from circuit)</option>
                       {DT_PRESETS.map((preset) => (
                         <option key={preset} value={preset}>
                           {preset}s
@@ -404,7 +417,7 @@ export function SimToolbarStrip({
                       disabled={!circuitId}
                       title="Auto-calculate optimal time step (dt) from circuit frequencies"
                     >
-                      ⚡ Auto
+                      <IconAutoGroup size={12} /> Auto
                     </button>
                   </div>
                 </div>
@@ -451,7 +464,7 @@ export function SimToolbarStrip({
                       onOpenConfigModal();
                     }}
                   >
-                    ⚙ Full Simulation Setup…
+                    <IconSettings size={12} /> Full Simulation Setup…
                   </button>
                 </div>
               </div>

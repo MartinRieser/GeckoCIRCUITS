@@ -209,7 +209,7 @@ describe('Oscilloscope GUI & Controls', () => {
     expect(container.querySelector('.sim-oszi-badge')?.textContent).toContain('/div');
     expect(screen.getByText('Zoom +')).toBeDefined();
     expect(screen.getByText('Zoom −')).toBeDefined();
-    expect(screen.getByText('⟲ Fit')).toBeDefined();
+    expect(screen.getByText('Fit')).toBeDefined();
 
     // Channel toggles in sidebar
     const chBadges = container.querySelectorAll('.sim-channel-badge');
@@ -244,7 +244,7 @@ describe('Oscilloscope GUI & Controls', () => {
     );
 
     // Click "Cursors: OFF" button to turn ON cursors
-    const cursorToggle = screen.getByText(/📍 Cursors:/i);
+    const cursorToggle = screen.getByText(/Cursors:/i);
     fireEvent.click(cursorToggle);
 
     // Re-render with updated hook state
@@ -311,7 +311,7 @@ describe('Oscilloscope GUI & Controls', () => {
 
     // Initially cursors are OFF
     expect(result.current.cursorsEnabled).toBe(false);
-    expect(screen.getByText('📍 Cursors: OFF')).toBeDefined();
+    expect(screen.getByText('Cursors: OFF')).toBeDefined();
 
     // Click SVG plot to place cursor
     const svg = container.querySelector('.full-waveform-svg');
@@ -359,7 +359,7 @@ describe('Oscilloscope GUI & Controls', () => {
       </div>,
     );
 
-    expect(screen.getByText('📍 Cursors: ON')).toBeDefined();
+    expect(screen.getByText('Cursors: ON')).toBeDefined();
     expect(container.querySelector('.sim-cursor-card')).not.toBeNull();
   });
 
@@ -678,7 +678,7 @@ describe('Oscilloscope GUI & Controls', () => {
       fireEvent.wheel(svg, { clientX: 1094, clientY: 200, deltaY: -300 });
       expect(result.current.view).not.toBeNull();
       syncOverlay();
-      fireEvent.click(screen.getByRole('button', { name: /⟲ Fit/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Fit/i }));
       expect(result.current.view).toBeNull();
       syncOverlay();
 
@@ -706,7 +706,7 @@ describe('Oscilloscope GUI & Controls', () => {
       syncOverlay();
 
       // Enable cursors via header button and drag Cursor A & B handles
-      fireEvent.click(screen.getByRole('button', { name: /📍 Cursors/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Cursors/i }));
       expect(result.current.cursorsEnabled).toBe(true);
       syncOverlay();
 
@@ -755,7 +755,7 @@ describe('Oscilloscope GUI & Controls', () => {
       const pill = container.querySelector('.dso-osd-channel-tag') as HTMLElement;
       fireEvent.click(pill);
       expect(result.current.hiddenSignals.V_out).toBe(true);
-      fireEvent.click(screen.getByRole('button', { name: /⇥ Focus/i }));
+      fireEvent.click(screen.getByRole('button', { name: /Focus/i }));
       expect(onToggleSidebar).toHaveBeenCalledTimes(1);
     });
 

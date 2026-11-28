@@ -166,7 +166,7 @@ describe('Multi-Tab Workspace & Unified Simulation Setup', () => {
       expect(screen.getByText('multitab_test.ipes')).not.toBeNull();
     });
 
-    const runBtn = screen.getByRole('button', { name: /▶ Run/i });
+    const runBtn = screen.getByRole('button', { name: /Run/i });
     fireEvent.click(runBtn);
 
     // Verify simulation POST was triggered

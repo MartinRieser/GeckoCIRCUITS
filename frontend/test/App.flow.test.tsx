@@ -5,7 +5,7 @@
  * live subscription is not under test here).
  */
 import { describe, expect, it, vi, afterEach } from 'vitest';
-import { cleanup, fireEvent, render, waitFor, act } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, act } from '@testing-library/react';
 import { App } from '../src/App';
 
 const fetchMock = vi.fn();
@@ -144,15 +144,16 @@ describe('App user flow', () => {
     });
 
     // opening a file through the hidden input reloads the model from the
-    // server; the app asks for confirmation because the workspace has content
-    const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    // server; the app opens the themed ConfirmDialog because the workspace has content
     const fileInput = container.querySelector('input[type=file]') as HTMLInputElement;
     fireEvent.change(fileInput, { target: { files: [new File(['x'], 'test.ipes')] } });
+
+    const confirmBtn = await screen.findByTestId('confirm-dialog-confirm');
+    fireEvent.click(confirmBtn);
 
     await waitFor(() => {
       expect(container.querySelector('.status-bar')!.textContent).toContain('Loaded test.ipes');
     });
-    confirmSpy.mockRestore();
     // the reload replaced the workspace with the file's snapshot content
     expect(container.querySelectorAll('g.component')).toHaveLength(1);
   });

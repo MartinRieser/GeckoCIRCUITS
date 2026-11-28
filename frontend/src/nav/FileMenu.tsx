@@ -11,6 +11,17 @@ import {
   MAX_RECENT_FILES,
   type RecentFileEntry,
 } from '../model/recentFiles';
+import {
+  IconChevronDown,
+  IconChevronRight,
+  IconClock,
+  IconExamples,
+  IconExport,
+  IconFileNew,
+  IconFileOpen,
+  IconFileSave,
+  IconTrash,
+} from '../icons';
 
 const SUBMENU_CLOSE_DELAY_MS = 220;
 
@@ -129,7 +140,7 @@ export function FileMenu({
         title="File Operations (New, Open, Save, Recent Files)"
       >
         <span>File</span>
-        <span className="file-menu-caret">▾</span>
+        <span className="file-menu-caret"><IconChevronDown size={11} /></span>
       </button>
 
       {isOpen && (
@@ -144,7 +155,7 @@ export function FileMenu({
               onNew();
             }}
           >
-            <span className="file-menu-icon">📄</span>
+            <span className="file-menu-icon"><IconFileNew size={14} /></span>
             <span className="file-menu-label">New Circuit</span>
             <span className="file-menu-shortcut">Ctrl+N</span>
           </button>
@@ -160,7 +171,7 @@ export function FileMenu({
               onOpen();
             }}
           >
-            <span className="file-menu-icon">📂</span>
+            <span className="file-menu-icon"><IconFileOpen size={14} /></span>
             <span className="file-menu-label">Open...</span>
             <span className="file-menu-shortcut">Ctrl+O</span>
           </button>
@@ -177,7 +188,7 @@ export function FileMenu({
                 onOpenExamples();
               }}
             >
-              <span className="file-menu-icon">💡</span>
+              <span className="file-menu-icon"><IconExamples size={14} /></span>
               <span className="file-menu-label">Open Example...</span>
             </button>
           )}
@@ -196,9 +207,9 @@ export function FileMenu({
               aria-expanded={recentSubmenuOpen}
               onClick={() => setRecentSubmenuOpen(!recentSubmenuOpen)}
             >
-              <span className="file-menu-icon">🕒</span>
+              <span className="file-menu-icon"><IconClock size={14} /></span>
               <span className="file-menu-label">Open Recent</span>
-              <span className="file-menu-arrow">▸</span>
+              <span className="file-menu-arrow"><IconChevronRight size={12} /></span>
             </button>
 
             {/* Cascading Flyout Submenu: Last 8 Recent Files */}
@@ -248,7 +259,7 @@ export function FileMenu({
                       role="menuitem"
                       onClick={handleClearRecent}
                     >
-                      <span className="file-menu-icon">🗑️</span>
+                      <span className="file-menu-icon"><IconTrash size={14} /></span>
                       <span className="file-menu-label">Clear Recent Files</span>
                     </button>
                   </>
@@ -270,7 +281,7 @@ export function FileMenu({
               onSave();
             }}
           >
-            <span className="file-menu-icon">💾</span>
+            <span className="file-menu-icon"><IconFileSave size={14} /></span>
             <span className="file-menu-label">Save</span>
             <span className="file-menu-shortcut">Ctrl+S</span>
           </button>
@@ -286,7 +297,7 @@ export function FileMenu({
               onSaveAs();
             }}
           >
-            <span className="file-menu-icon">📥</span>
+            <span className="file-menu-icon"><IconExport size={14} /></span>
             <span className="file-menu-label">Save As...</span>
             <span className="file-menu-shortcut">Ctrl+Shift+S</span>
           </button>
@@ -303,7 +314,7 @@ export function FileMenu({
                 onSaveAsExample();
               }}
             >
-              <span className="file-menu-icon">💡</span>
+              <span className="file-menu-icon"><IconExamples size={14} /></span>
               <span className="file-menu-label">
                 {activeExampleName ? `Save Example "${activeExampleName}"...` : 'Save as Example...'}
               </span>

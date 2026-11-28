@@ -34,6 +34,28 @@ import {
   defaultGraphForSignal,
   resolveSignalGraph,
 } from './scopes';
+import {
+  IconAutoGroup,
+  IconChannels,
+  IconClock,
+  IconCurves,
+  IconCursors,
+  IconExport,
+  IconFft,
+  IconFit,
+  IconFocus,
+  IconGrid1,
+  IconGrid2,
+  IconGrid3,
+  IconLosses,
+  IconMetrics,
+  IconPlay,
+  IconPlus,
+  IconScope,
+  IconSidebar,
+  IconStacked,
+  IconWarning,
+} from '../icons';
 
 /**
  * Properties for the {@link ScopeViewTab} full-viewport oscilloscope view.
@@ -610,31 +632,25 @@ export function ScopeViewTab({
     <div className="scope-view-tab-container">
       {/* Row 1: Scope Title, Channels, Flat Result View Switcher & Status */}
       <div className="scope-tab-header dso-screen-osd">
-        <div
-          className="scope-tab-title-group"
-          style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 260px', overflow: 'hidden' }}
-        >
-          <div className="scope-badge-icon" style={{ flexShrink: 0 }}>
-            {selectedScope === 'all' ? '📊' : '📺'}
+        <div className="scope-tab-title-group">
+          <div className="scope-badge-icon">
+            {selectedScope === 'all' ? <IconChannels size={15} /> : <IconScope size={15} />}
           </div>
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, flexShrink: 0 }}>
+          <div className="scope-tab-title-wrap">
             <span className="scope-tab-title" title={filename ? `Circuit: ${filename}` : undefined}>
               {graphRegister
                 ? (graphRegister.name.startsWith('SCOPE.') ? `Scope: ${graphRegister.name}` : graphRegister.name)
                 : (selectedScope === 'all' ? 'All Signals' : `Scope: ${selectedScope}`)}
             </span>
             {filename && (
-              <span className="scope-tab-subtitle" style={{ fontSize: '11px', opacity: 0.6 }}>
+              <span className="scope-tab-subtitle">
                 • {filename}
               </span>
             )}
           </div>
 
           {/* Active channel pills with color dots */}
-          <div
-            className="dso-channels-wrap"
-            style={{ display: 'flex', alignItems: 'center', gap: 4, overflowX: 'auto', scrollbarWidth: 'none', minWidth: 0, flexShrink: 1, margin: '0 4px' }}
-          >
+          <div className="dso-channels-wrap">
             {filteredChannels.map((sig) => {
               const color = colorOf(sig);
               const isHovered = hoveredSignal === sig;
@@ -643,34 +659,19 @@ export function ScopeViewTab({
                 <button
                   key={sig}
                   type="button"
-                  className={`dso-osd-channel-tag ${isHovered ? 'highlighted' : ''}`}
+                  className={`dso-osd-channel-tag ${isHovered ? 'highlighted' : ''} ${isHidden ? 'muted' : ''}`}
                   style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    padding: '2px 8px',
-                    borderRadius: 4,
-                    border: `1px solid ${isHovered ? color : 'var(--border)'}`,
-                    background: isHovered
-                      ? (theme === 'light' ? 'rgba(226, 232, 240, 0.95)' : 'rgba(51, 65, 85, 0.95)')
-                      : 'var(--surface)',
-                    cursor: 'pointer',
-                    fontSize: 11,
-                    fontFamily: 'var(--font-mono, monospace)',
-                    whiteSpace: 'nowrap',
-                    flexShrink: 0,
-                    color: isHovered ? color : 'var(--text)',
+                    borderColor: isHovered ? color : undefined,
+                    color: isHovered ? color : undefined,
                     boxShadow: isHovered ? `0 0 6px ${color}60` : undefined,
-                    opacity: isHidden ? 0.45 : 1,
-                    textDecoration: isHidden ? 'line-through' : undefined,
                   }}
                   onMouseEnter={() => setHoveredSignal(sig)}
                   onMouseLeave={() => setHoveredSignal(null)}
                   onClick={() => handleToggleSignal(sig)}
                   title={`Click to ${isHidden ? 'show' : 'hide'} ${sig}. Hover to highlight trace.`}
                 >
-                  <span style={{ width: 6, height: 6, borderRadius: '50%', background: color, display: 'inline-block' }} />
-                  <span style={{ fontWeight: isHovered ? 700 : 500 }}>{sig}</span>
+                  <span className="dso-osd-channel-dot" style={{ background: color }} />
+                  <span>{sig}</span>
                 </button>
               );
             })}
@@ -680,31 +681,18 @@ export function ScopeViewTab({
           {(Boolean(graphRegister) || selectedScope !== 'all') && (
             <button
               type="button"
-              className="sim-mini-btn"
+              className="sim-mini-btn scope-manage-channels-btn"
               onClick={() => setIsChannelManagerOpen(true)}
               title="Add or remove signals on this scope"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                padding: '2px 8px',
-                fontSize: '11px',
-                background: 'rgba(56, 189, 248, 0.08)',
-                borderColor: 'rgba(56, 189, 248, 0.4)',
-                color: 'var(--accent, #38bdf8)',
-                fontWeight: 600,
-                flexShrink: 0,
-                whiteSpace: 'nowrap',
-              }}
               data-testid="scope-manage-channels-btn"
             >
-              <span>➕</span> Channels ({graphRegister ? graphRegister.signals.length : (assignedChannels.length || scopeChannelNames.length)})
+              <IconPlus size={11} /> Channels ({graphRegister ? graphRegister.signals.length : (assignedChannels.length || scopeChannelNames.length)})
             </button>
           )}
         </div>
 
         {/* Right: Flat Result View Switcher & Acquisition Status */}
-        <div className="scope-tab-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+        <div className="scope-tab-actions">
           <div className="segmented-control scope-view-switcher" data-testid="scope-view-switcher">
             <button
               type="button"
@@ -713,7 +701,7 @@ export function ScopeViewTab({
               onClick={() => setDrawerTab(null)}
               title="Oscilloscope waveform traces"
             >
-              📈 Curves
+              <IconCurves size={12} /> Curves
             </button>
             <button
               type="button"
@@ -722,7 +710,7 @@ export function ScopeViewTab({
               onClick={() => setDrawerTab('metrics')}
               title="Signal statistics table (Min, Max, Pk-Pk, RMS, Mean)"
             >
-              📊 Metrics
+              <IconMetrics size={12} /> Metrics
             </button>
             <button
               type="button"
@@ -731,7 +719,7 @@ export function ScopeViewTab({
               onClick={() => setDrawerTab('fft')}
               title="Harmonic FFT frequency spectrum"
             >
-              〰 FFT
+              <IconFft size={12} /> FFT
             </button>
             <button
               type="button"
@@ -740,7 +728,7 @@ export function ScopeViewTab({
               onClick={() => setDrawerTab('losses')}
               title="Waveform power (p = v · i) and semiconductor losses"
             >
-              ⚡ Losses
+              <IconLosses size={12} /> Losses
             </button>
           </div>
 
@@ -757,7 +745,7 @@ export function ScopeViewTab({
         <div className="scope-controls-row" data-testid="scope-controls-row">
           <div className="scope-controls-group">
             {graphRegister ? (
-              <div className="segmented-control" style={{ display: 'flex' }} data-testid="scope-tab-layout-switcher">
+              <div className="segmented-control scope-segmented-flex" data-testid="scope-tab-layout-switcher">
                 <button
                   type="button"
                   className={`segmented-btn ${graphRegister.numGraphs === 1 ? 'active' : ''}`}
@@ -767,7 +755,7 @@ export function ScopeViewTab({
                   }}
                   title="1 Graph: Overlay all traces on a single plot"
                 >
-                  📈 1 Graph
+                  <IconGrid1 size={12} /> 1 Graph
                 </button>
                 <button
                   type="button"
@@ -778,7 +766,7 @@ export function ScopeViewTab({
                   }}
                   title="2 Graphs: Split traces across 2 subplots"
                 >
-                  📊 2 Graphs
+                  <IconGrid2 size={12} /> 2 Graphs
                 </button>
                 <button
                   type="button"
@@ -789,18 +777,18 @@ export function ScopeViewTab({
                   }}
                   title="3 Graphs: Split traces across 3 subplots"
                 >
-                  📑 3 Graphs
+                  <IconGrid3 size={12} /> 3 Graphs
                 </button>
               </div>
             ) : onDisplayLayoutChange && (
-              <div className="segmented-control" style={{ display: 'flex' }} data-testid="scope-tab-layout-switcher">
+              <div className="segmented-control scope-segmented-flex" data-testid="scope-tab-layout-switcher">
                 <button
                   type="button"
                   className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
                   onClick={() => onDisplayLayoutChange('overlay')}
                   title="1 Graph: Overlay all traces on a single plot"
                 >
-                  📈 1 Graph
+                  <IconGrid1 size={12} /> 1 Graph
                 </button>
                 <button
                   type="button"
@@ -808,7 +796,7 @@ export function ScopeViewTab({
                   onClick={() => onDisplayLayoutChange('2-graphs')}
                   title="2 Graphs: Split traces across 2 subplots"
                 >
-                  📊 2 Graphs
+                  <IconGrid2 size={12} /> 2 Graphs
                 </button>
                 <button
                   type="button"
@@ -816,7 +804,7 @@ export function ScopeViewTab({
                   onClick={() => onDisplayLayoutChange('3-graphs')}
                   title="3 Graphs: Split traces across 3 subplots"
                 >
-                  📑 3 Graphs
+                  <IconGrid3 size={12} /> 3 Graphs
                 </button>
                 <button
                   type="button"
@@ -824,7 +812,7 @@ export function ScopeViewTab({
                   onClick={() => onDisplayLayoutChange('stacked')}
                   title="Stacked Lanes: Each trace in its own individual lane"
                 >
-                  🪜 Stacked
+                  <IconStacked size={12} /> Stacked
                 </button>
               </div>
             )}
@@ -832,12 +820,11 @@ export function ScopeViewTab({
             {(effectiveDisplayLayout === '2-graphs' || effectiveDisplayLayout === '3-graphs') && (
               <button
                 type="button"
-                className="sim-mini-btn"
+                className="sim-mini-btn scope-ctrl-btn"
                 onClick={handleAutoGroupSignals}
                 title="Auto-organize traces: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
-                style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: '11px' }}
               >
-                <span>⚡</span> Auto-Group
+                <IconAutoGroup size={12} /> Auto-Group
               </button>
             )}
           </div>
@@ -846,39 +833,26 @@ export function ScopeViewTab({
             {/* Timebase Badge */}
             <span
               className="dso-osd-item"
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-                fontSize: '11px',
-                fontFamily: 'var(--font-mono, monospace)',
-                color: 'var(--text-muted)',
-                background: 'var(--surface)',
-                padding: '2px 7px',
-                borderRadius: 4,
-                border: '1px solid var(--border)',
-                whiteSpace: 'nowrap',
-              }}
               title={`Timebase: ${formatEngineeringValue(timePerDiv, 's')}/div (Span: ${formatEngineeringValue(win.end - win.start, 's')})`}
             >
-              ⏱ <strong className="dso-osd-val" style={{ color: 'var(--text)' }}>{formatEngineeringValue(timePerDiv, 's')}/div</strong>
+              <IconClock size={12} />
+              <strong className="dso-osd-val">{formatEngineeringValue(timePerDiv, 's')}/div</strong>
             </span>
 
             {/* Fit Button */}
             <button
               type="button"
-              className="sim-mini-btn"
+              className="sim-mini-btn scope-ctrl-btn"
               onClick={resetZoom}
-              title="Reset zoom & pan to fit full waveform (⟲)"
-              style={{ padding: '2px 8px', fontSize: '11px' }}
+              title="Reset zoom & pan to fit full waveform"
             >
-              ⟲ Fit
+              <IconFit size={12} /> Fit
             </button>
 
             {/* Cursors Toggle */}
             <button
               type="button"
-              className={`sim-mini-btn ${cursorsEnabled ? 'active' : ''}`}
+              className={`sim-mini-btn scope-ctrl-btn scope-cursors-btn ${cursorsEnabled ? 'active' : ''}`}
               onClick={() => {
                 if (cursorsEnabled) {
                   ctrl.clearCursors();
@@ -889,35 +863,19 @@ export function ScopeViewTab({
                 }
               }}
               title={cursorsEnabled ? 'Turn cursors OFF' : 'Turn cursors ON (places markers A & B)'}
-              style={{
-                padding: '2px 8px',
-                fontSize: '11px',
-                fontWeight: cursorsEnabled ? 700 : 500,
-                background: cursorsEnabled ? 'rgba(56, 189, 248, 0.2)' : undefined,
-                borderColor: cursorsEnabled ? 'var(--accent, #38bdf8)' : undefined,
-                color: cursorsEnabled ? 'var(--accent, #38bdf8)' : undefined,
-              }}
             >
-              📍 Cursors{cursorsEnabled ? ' (ON)' : ''}
+              <IconCursors size={12} /> Cursors{cursorsEnabled ? ' (ON)' : ''}
             </button>
 
             {/* Focus Mode (Sidebar Collapse/Restore) */}
             {onToggleSidebar && (
               <button
                 type="button"
-                className={`sim-mini-btn ${!isSidebarOpen ? 'active' : ''}`}
+                className={`sim-mini-btn scope-ctrl-btn scope-focus-btn ${!isSidebarOpen ? 'active' : ''}`}
                 onClick={onToggleSidebar}
                 title={isSidebarOpen ? 'Full-Width Focus Mode (Hide Settings Sidebar)' : 'Restore Settings Sidebar'}
-                style={{
-                  padding: '2px 8px',
-                  fontSize: '11px',
-                  fontWeight: 600,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 4,
-                }}
               >
-                <span>{isSidebarOpen ? '⇥ Focus' : '⇤ Sidebar'}</span>
+                {isSidebarOpen ? <><IconFocus size={12} /> Focus</> : <><IconSidebar size={12} /> Sidebar</>}
               </button>
             )}
           </div>
@@ -931,22 +889,12 @@ export function ScopeViewTab({
             className="sim-error-box scope-error-banner"
             role="alert"
             data-testid="scope-sim-error"
-            style={{
-              margin: '12px 16px 0 16px',
-              padding: '10px 14px',
-              borderRadius: 6,
-              border: '1px solid var(--danger, #ef4444)',
-              background: 'rgba(239, 68, 68, 0.14)',
-              color: 'var(--danger, #f87171)',
-              fontSize: 13,
-              lineHeight: 1.45,
-            }}
           >
-            <div style={{ fontWeight: 700, marginBottom: warnings.length > 0 ? 4 : 0 }}>
-              ⚠️ Simulation Failed: {errorMessage || 'An error occurred during simulation.'}
+            <div className="scope-banner-title">
+              <IconWarning size={14} /> Simulation Failed: {errorMessage || 'An error occurred during simulation.'}
             </div>
             {warnings.length > 0 && (
-              <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: 12 }}>
+              <ul className="scope-banner-list">
                 {warnings.map((w, idx) => (
                   <li key={idx}>{w}</li>
                 ))}
@@ -959,21 +907,11 @@ export function ScopeViewTab({
             className="sim-warning-box scope-warning-banner"
             role="status"
             data-testid="scope-sim-warnings"
-            style={{
-              margin: '12px 16px 0 16px',
-              padding: '10px 14px',
-              borderRadius: 6,
-              border: '1px solid var(--warning, #f59e0b)',
-              background: 'rgba(245, 158, 11, 0.14)',
-              color: 'var(--warning, #fbbf24)',
-              fontSize: 13,
-              lineHeight: 1.45,
-            }}
           >
-            <div style={{ fontWeight: 700, marginBottom: 4 }}>
-              ⚠️ Simulation Diagnostics ({warnings.length} {warnings.length === 1 ? 'warning' : 'warnings'}):
+            <div className="scope-banner-title">
+              <IconWarning size={14} /> Simulation Diagnostics ({warnings.length} {warnings.length === 1 ? 'warning' : 'warnings'}):
             </div>
-            <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: 12 }}>
+            <ul className="scope-banner-list">
               {warnings.map((w, idx) => (
                 <li key={idx}>{w}</li>
               ))}
@@ -983,7 +921,7 @@ export function ScopeViewTab({
         {!results || signalNames.length === 0 ? (
           graphRegister ? (
             <div className="scope-empty-state pre-sim-screen" data-testid="scope-pre-sim-state">
-              <div className="empty-icon">📈</div>
+              <div className="empty-icon"><IconCurves size={32} /></div>
               <h3>{graphRegister.name}</h3>
               <p>
                 {status === 'COMPLETED'
@@ -993,17 +931,7 @@ export function ScopeViewTab({
                     : `Configured for ${graphRegister.signals.length} signal${graphRegister.signals.length > 1 ? 's' : ''} across ${graphRegister.numGraphs} graph${graphRegister.numGraphs > 1 ? 's' : ''}.`}
               </p>
               {graphRegister.signals.length > 0 && (
-                <div
-                  className="pre-sim-signals-preview"
-                  style={{
-                    display: 'flex',
-                    flexWrap: 'wrap',
-                    gap: 6,
-                    margin: '12px 0',
-                    maxWidth: 480,
-                    justifyContent: 'center',
-                  }}
-                >
+                <div className="pre-sim-signals-preview">
                   {graphRegister.signals.map((sig) => {
                     const color = colorOf(sig);
                     const g = graphRegister.signalGraphs[sig] || 1;
@@ -1011,29 +939,12 @@ export function ScopeViewTab({
                       <span
                         key={sig}
                         className="dso-osd-channel-tag"
-                        style={{
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 5,
-                          padding: '3px 8px',
-                          borderRadius: 4,
-                          border: `1px solid ${color}`,
-                          background: 'var(--surface)',
-                          fontSize: 11,
-                          fontFamily: 'var(--font-mono, monospace)',
-                        }}
+                        style={{ borderColor: color }}
                       >
-                        <span
-                          style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: '50%',
-                            background: color,
-                          }}
-                        />
+                        <span className="dso-osd-channel-dot" style={{ background: color }} />
                         <span>{sig}</span>
                         {graphRegister.numGraphs > 1 && (
-                          <span style={{ opacity: 0.7, fontSize: 10 }}>(G{g})</span>
+                          <span className="pre-sim-graph-tag">(G{g})</span>
                         )}
                       </span>
                     );
@@ -1041,41 +952,31 @@ export function ScopeViewTab({
                 </div>
               )}
               {onRunSimulation && (
-                <div style={{ marginTop: 16 }}>
+                <div className="scope-empty-actions">
                   <button
                     type="button"
-                    className="sim-mini-btn active"
+                    className="sim-mini-btn active scope-primary-run-btn"
                     onClick={onRunSimulation}
-                    style={{
-                      padding: '8px 20px',
-                      fontSize: '14px',
-                      fontWeight: 700,
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      borderRadius: 6,
-                      background: 'var(--accent, #38bdf8)',
-                      color: '#000000',
-                      cursor: 'pointer',
-                    }}
                   >
-                    <span>▶</span> Run Simulation (F5)
+                    <IconPlay size={13} /> Run Simulation (F5)
                   </button>
                 </div>
               )}
             </div>
           ) : (
             <div className="scope-empty-state">
-              <div className="empty-icon">{selectedScope === 'all' ? '📊' : '📺'}</div>
+              <div className="empty-icon">
+                {selectedScope === 'all' ? <IconChannels size={32} /> : <IconScope size={32} />}
+              </div>
               <h3>{status === 'COMPLETED' ? 'No Observable Signals Recorded' : 'No simulation data available'}</h3>
               <p>
                 {status === 'COMPLETED' ? (
                   <>
-                    The simulation finished, but <strong>0 signals</strong> were recorded. Ensure Voltmeters, Ammeters, or net labels are connected to valid circuit nodes or components, then click <strong>"▶ Run Simulation"</strong>.
+                    The simulation finished, but <strong>0 signals</strong> were recorded. Ensure Voltmeters, Ammeters, or net labels are connected to valid circuit nodes or components, then click <strong>Run Simulation</strong>.
                   </>
                 ) : (
                   <>
-                    Configure parameters in the <strong>Simulation Settings</strong> panel on the right and click <strong>"▶ Run Simulation"</strong> to calculate waveforms.
+                    Configure parameters in the <strong>Simulation Settings</strong> panel on the right and click <strong>Run Simulation</strong> to calculate waveforms.
                   </>
                 )}
               </p>
@@ -1083,25 +984,23 @@ export function ScopeViewTab({
           )
         ) : (Boolean(graphRegister) || selectedScope !== 'all') && filteredChannels.length === 0 ? (
           <div className="scope-empty-state" data-testid="scope-no-channels-state">
-            <div className="empty-icon">📺</div>
+            <div className="empty-icon"><IconScope size={32} /></div>
             <h3>No channels assigned to {graphRegister?.name || selectedScope}</h3>
             <p>Select labeled electrical or control signals in the right panel (or click Assign Signals below) to plot waveforms.</p>
-            <div style={{ display: 'flex', gap: 10, marginTop: 16 }}>
+            <div className="scope-empty-btn-row">
               <button
                 type="button"
-                className="sim-mini-btn active"
+                className="sim-mini-btn active scope-empty-action-btn"
                 onClick={() => setIsChannelManagerOpen(true)}
-                style={{ padding: '6px 14px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: 6 }}
               >
-                <span>➕</span> Assign Signals
+                <IconPlus size={12} /> Assign Signals
               </button>
               <button
                 type="button"
-                className="sim-mini-btn"
+                className="sim-mini-btn scope-empty-action-btn"
                 onClick={handleAutoAddProbes}
-                style={{ padding: '6px 14px', fontSize: '13px', display: 'flex', alignItems: 'center', gap: 6 }}
               >
-                <span>⚡</span> Auto-Add Probes
+                <IconAutoGroup size={12} /> Auto-Add Probes
               </button>
             </div>
           </div>
@@ -1377,7 +1276,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>📍 Place Cursor A Here</span>
+            <IconCursors size={12} /> <span>Place Cursor A Here</span>
           </button>
           <button
             type="button"
@@ -1391,7 +1290,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>📍 Place Cursor B Here</span>
+            <IconCursors size={12} /> <span>Place Cursor B Here</span>
           </button>
           <button
             type="button"
@@ -1414,7 +1313,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>⟲ Zoom to Fit Full Waveform</span>
+            <IconFit size={12} /> <span>Zoom to Fit Full Waveform</span>
             <span className="context-menu-shortcut">2× Click</span>
           </button>
           <button
@@ -1435,7 +1334,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>⚡ Auto-Group Signals (V→G1, I→G2, Ctrl→G3)</span>
+            <IconAutoGroup size={12} /> <span>Auto-Group Signals (V→G1, I→G2, Ctrl→G3)</span>
           </button>
 
           <div
@@ -1447,7 +1346,7 @@ export function ScopeViewTab({
               className="context-menu-item"
               onClick={() => setScopeContextLayoutOpen((prev) => !prev)}
             >
-              <span>📊 Graph Layout</span>
+              <IconGrid2 size={12} /> <span>Graph Layout</span>
               <span className="context-menu-shortcut">▸</span>
             </button>
             {scopeContextLayoutOpen && (
@@ -1507,7 +1406,7 @@ export function ScopeViewTab({
                 setScopeContextMenu(null);
               }}
             >
-              <span>➕ Add / Manage Channels...</span>
+              <IconPlus size={12} /> <span>Add / Manage Channels...</span>
             </button>
           )}
 
@@ -1520,7 +1419,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>{drawerTab === 'fft' ? '✓ ' : ''}〰 Toggle FFT Spectrum</span>
+            <IconFft size={12} /> <span>{drawerTab === 'fft' ? '✓ ' : ''}Toggle FFT Spectrum</span>
           </button>
           <button
             type="button"
@@ -1530,7 +1429,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>{drawerTab === 'losses' ? '✓ ' : ''}⚡ Toggle Power & Losses</span>
+            <IconLosses size={12} /> <span>{drawerTab === 'losses' ? '✓ ' : ''}Toggle Power & Losses</span>
           </button>
           <button
             type="button"
@@ -1540,7 +1439,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>{drawerTab === 'metrics' ? '✓ ' : ''}📊 Toggle Statistics</span>
+            <IconMetrics size={12} /> <span>{drawerTab === 'metrics' ? '✓ ' : ''}Toggle Statistics</span>
           </button>
 
           <div className="context-menu-sep" />
@@ -1552,7 +1451,7 @@ export function ScopeViewTab({
               setScopeContextMenu(null);
             }}
           >
-            <span>📥 Export CSV...</span>
+            <IconExport size={12} /> <span>Export CSV...</span>
           </button>
         </div>
       )}
@@ -2357,7 +2256,7 @@ function FullScreenOverlayChart({
                 fontSize={10}
                 fontWeight={700}
               >
-                🔍 {is2D ? '2D Box Zoom' : 'Time Zoom'} ({formatEngineeringValue(dt, 's')})
+                {is2D ? '2D Box Zoom' : 'Time Zoom'} ({formatEngineeringValue(dt, 's')})
               </text>
             </g>
           );
@@ -3097,7 +2996,7 @@ function FullScreenMultiGraphChart({
               fontSize={10}
               fontWeight={700}
             >
-              🔍 Time Zoom
+              Time Zoom
             </text>
           </g>
         )}
@@ -3752,7 +3651,7 @@ function FullScreenStackedChart({
               fontSize={10}
               fontWeight={700}
             >
-              🔍 Drag to Zoom
+              Drag to Zoom
             </text>
           </g>
         )}

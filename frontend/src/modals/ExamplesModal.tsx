@@ -12,8 +12,18 @@ import {
   type ManagedExample,
 } from '../model/examplesService';
 import { EXAMPLES } from '../model/examples';
-import { openExamplesFolder, confirmDialogNative } from '../desktop';
+import { openExamplesFolder, confirmDialogNative, isDesktop } from '../desktop';
 import { EditExampleModal } from './EditExampleModal';
+import { ConfirmDialog } from './ConfirmDialog';
+import {
+  IconEdit,
+  IconExamples,
+  IconFileOpen,
+  IconInfo,
+  IconPlus,
+  IconSearch,
+  IconTrash,
+} from '../icons';
 
 export interface ExamplesModalProps {
   /** Whether the dialog is visible. */
@@ -45,6 +55,7 @@ export function ExamplesModal({
   const [category, setCategory] = useState<string>('All');
   const [folderStatus, setFolderStatus] = useState<string | null>(null);
   const [editingExample, setEditingExample] = useState<ManagedExample | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<ManagedExample | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
 
   // Load examples on mount or open
@@ -126,12 +137,16 @@ export function ExamplesModal({
 
   const handleDelete = async (e: React.MouseEvent, ex: ManagedExample) => {
     e.stopPropagation();
-    const confirmed = await confirmDialogNative(
-      `Are you sure you want to delete the example "${ex.name}"? This removes it from the examples library.`,
-      'Delete Example',
-    );
-    if (!confirmed) return;
-    await deleteExample(ex.id);
+    if (isDesktop()) {
+      const confirmed = await confirmDialogNative(
+        `Are you sure you want to delete the example "${ex.name}"? This removes it from the examples library.`,
+        'Delete Example',
+      );
+      if (!confirmed) return;
+      await deleteExample(ex.id);
+      return;
+    }
+    setPendingDelete(ex);
   };
 
   const handleEditClick = (e: React.MouseEvent, ex: ManagedExample) => {
@@ -177,7 +192,7 @@ export function ExamplesModal({
         {/* Modal Header */}
         <div className="modal-header">
           <div className="modal-title-group">
-            <span className="modal-icon">💡</span>
+            <span className="modal-icon"><IconExamples size={18} /></span>
             <div>
               <h2 id="examples-modal-title" className="modal-title">
                 Example Circuits Library
@@ -200,7 +215,7 @@ export function ExamplesModal({
         {/* Toolbar: Search, Add Example & Reveal Folder */}
         <div className="examples-modal-toolbar">
           <div className="examples-search-box">
-            <span className="examples-search-icon">🔍</span>
+            <span className="examples-search-icon"><IconSearch size={14} /></span>
             <input
               ref={searchInputRef}
               type="text"
@@ -229,7 +244,7 @@ export function ExamplesModal({
                 onClick={() => onAddNewExample()}
                 title="Save current circuit as a new example"
               >
-                <span className="add-btn-icon">➕</span>
+                <span className="add-btn-icon"><IconPlus size={13} /></span>
                 <span>Add Example</span>
               </button>
             )}
@@ -240,7 +255,7 @@ export function ExamplesModal({
               onClick={handleRevealFolder}
               title="Open the local examples folder in Windows Explorer or system file manager"
             >
-              <span className="reveal-btn-icon">📂</span>
+              <span className="reveal-btn-icon"><IconFileOpen size={13} /></span>
               <span>Open Folder in Explorer</span>
             </button>
           </div>
@@ -271,7 +286,7 @@ export function ExamplesModal({
 
           {folderStatus && (
             <div className="examples-folder-status" role="status">
-              ℹ️ {folderStatus}
+              <IconInfo size={13} /> {folderStatus}
             </div>
           )}
         </div>
@@ -280,7 +295,7 @@ export function ExamplesModal({
         <div className="examples-modal-body">
           {filtered.length === 0 ? (
             <div className="examples-empty-state">
-              <span className="empty-icon">🔍</span>
+              <span className="empty-icon"><IconSearch size={24} /></span>
               <div className="empty-title">No matching circuits found</div>
               <div className="empty-desc">
                 Try searching for other terms like &quot;buck&quot;, &quot;inverter&quot;, &quot;filter&quot;, or clear the search.
@@ -336,7 +351,7 @@ export function ExamplesModal({
                         title="Edit example title, description, or update circuit"
                         aria-label={`Edit ${ex.name}`}
                       >
-                        ✏️
+                        <IconEdit size={13} />
                       </button>
                       <button
                         type="button"
@@ -345,7 +360,7 @@ export function ExamplesModal({
                         title="Delete example"
                         aria-label={`Delete ${ex.name}`}
                       >
-                        🗑️
+                        <IconTrash size={13} />
                       </button>
                       <span className="example-id-tag">#{ex.id}</span>
                     </div>
@@ -367,7 +382,7 @@ export function ExamplesModal({
         {/* Modal Footer */}
         <div className="modal-footer examples-modal-footer">
           <div className="examples-footer-hint">
-            💡 Examples open as a clean copy in your workspace. You can edit, simulate, and save changes using <strong>File → Save as Example...</strong>.
+            <IconInfo size={13} /> Examples open as a clean copy in your workspace. You can edit, simulate, and save changes using <strong>File → Save as Example...</strong>.
           </div>
           <button
             type="button"
@@ -387,6 +402,24 @@ export function ExamplesModal({
         onSave={handleSaveEdit}
         existingCategories={categories.filter((c) => c !== 'All')}
         canUpdateContent={canUpdateContent}
+      />
+
+      <ConfirmDialog
+        isOpen={pendingDelete !== null}
+        title="Delete Example"
+        message={
+          pendingDelete
+            ? `Are you sure you want to delete the example "${pendingDelete.name}"? This removes it from the examples library.`
+            : ''
+        }
+        confirmLabel="Delete"
+        danger
+        onConfirm={() => {
+          const target = pendingDelete;
+          setPendingDelete(null);
+          if (target) void deleteExample(target.id);
+        }}
+        onCancel={() => setPendingDelete(null)}
       />
     </div>
   );

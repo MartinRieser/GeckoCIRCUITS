@@ -13,6 +13,21 @@ import type { ScopeDisplayLayout } from '../model/constants';
 import { resolveSignalGraph, defaultGraphForSignal } from './scopes';
 import { type AvailableSignalMetadata } from '../model/componentSchema';
 import { buildCleanSignalCatalog } from './signalCatalog';
+import {
+  IconAutoGroup,
+  IconChevronDown,
+  IconChevronRight,
+  IconCurves,
+  IconGrid1,
+  IconGrid2,
+  IconGrid3,
+  IconInfo,
+  IconLosses,
+  IconMetrics,
+  IconScope,
+  IconSettings,
+  IconStacked,
+} from '../icons';
 
 /**
  * Extracts pure net label from single-ended or differential virtual voltage signal.
@@ -500,7 +515,7 @@ export function ScopeChannelManager({
           }}
         >
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-            <span style={{ fontSize: '20px' }}>📺</span>
+            <IconScope size={18} />
             <div>
               <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text)' }}>
                 Scope Channel Manager: {scopeName}
@@ -558,7 +573,7 @@ export function ScopeChannelManager({
                     onClick={() => onDisplayLayoutChange('overlay')}
                     title="Overlay all channels on 1 combined graph"
                   >
-                    📈 1 Graph
+                    <IconGrid1 size={12} /> 1 Graph
                   </button>
                   <button
                     type="button"
@@ -566,7 +581,7 @@ export function ScopeChannelManager({
                     onClick={() => onDisplayLayoutChange('2-graphs')}
                     title="Split into 2 subplots (e.g. Voltages / Currents)"
                   >
-                    📊 2 Graphs
+                    <IconGrid2 size={12} /> 2 Graphs
                   </button>
                   <button
                     type="button"
@@ -574,7 +589,7 @@ export function ScopeChannelManager({
                     onClick={() => onDisplayLayoutChange('3-graphs')}
                     title="Split into 3 subplots (e.g. Voltages / Currents / Control)"
                   >
-                    📑 3 Graphs
+                    <IconGrid3 size={12} /> 3 Graphs
                   </button>
                   <button
                     type="button"
@@ -582,7 +597,7 @@ export function ScopeChannelManager({
                     onClick={() => onDisplayLayoutChange('stacked')}
                     title="Stack each channel in its own individual lane"
                   >
-                    🪜 Stacked
+                    <IconStacked size={12} /> Stacked
                   </button>
                 </div>
               )}
@@ -598,7 +613,7 @@ export function ScopeChannelManager({
                     title="Automatically organize signals: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
                     style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: 4 }}
                   >
-                    <span>⚡</span> Auto-Group (V / I / Ctrl)
+                    <IconAutoGroup size={12} /> Auto-Group (V / I / Ctrl)
                   </button>
                 )}
 
@@ -680,7 +695,7 @@ export function ScopeChannelManager({
                     title="Automatically add all measurement probes (voltmeters, ammeters) from the circuit"
                     style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: 4 }}
                   >
-                    <span>⚡</span> Auto-Add Probes
+                    <IconAutoGroup size={12} /> Auto-Add Probes
                   </button>
                 )}
                 {onClearChannels && assignedChannels.length > 0 && (
@@ -828,7 +843,7 @@ export function ScopeChannelManager({
                 title="Hierarchical Tree View: Grouped by Power components, Nets, Control, and Thermal"
                 data-testid="scope-picker-tree-view-btn"
               >
-                🌳 Tree View
+                <IconCurves size={12} /> Tree View
               </button>
               <button
                 type="button"
@@ -837,7 +852,7 @@ export function ScopeChannelManager({
                 title="Flat List View: Filterable list with category tabs"
                 data-testid="scope-picker-flat-view-btn"
               >
-                📋 Flat View
+                <IconStacked size={12} /> Flat View
               </button>
             </div>
 
@@ -856,21 +871,21 @@ export function ScopeChannelManager({
                   className={`segmented-btn ${activeCategory === 'voltages' ? 'active' : ''}`}
                   onClick={() => setActiveCategory('voltages')}
                 >
-                  ⚡ Voltages
+                  <IconLosses size={12} /> Voltages
                 </button>
                 <button
                   type="button"
                   className={`segmented-btn ${activeCategory === 'currents' ? 'active' : ''}`}
                   onClick={() => setActiveCategory('currents')}
                 >
-                  🔌 Currents
+                  <IconCurves size={12} /> Currents
                 </button>
                 <button
                   type="button"
                   className={`segmented-btn ${activeCategory === 'control' ? 'active' : ''}`}
                   onClick={() => setActiveCategory('control')}
                 >
-                  🎛️ Control
+                  <IconSettings size={12} /> Control
                 </button>
               </div>
             )}
@@ -926,9 +941,9 @@ export function ScopeChannelManager({
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            {collapsedSections.has('power') ? '▶' : '▼'}
+                            {collapsedSections.has('power') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
-                          <span style={{ fontSize: '14px' }}>⚡</span>
+                          <IconLosses size={14} />
                           <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
                             Power Components
                           </strong>
@@ -971,9 +986,8 @@ export function ScopeChannelManager({
                                 >
                                   <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                                     <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
-                                      {isCompCollapsed ? '▶' : '▼'}
+                                      {isCompCollapsed ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
                                     </span>
-                                    <span style={{ fontSize: '12px' }}>📦</span>
                                     <strong style={{ fontSize: '12px', color: 'var(--text)' }}>
                                       {group.componentName}
                                     </strong>
@@ -1040,9 +1054,9 @@ export function ScopeChannelManager({
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            {collapsedSections.has('nets') ? '▶' : '▼'}
+                            {collapsedSections.has('nets') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
-                          <span style={{ fontSize: '14px' }}>🌐</span>
+                          <IconCurves size={14} />
                           <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
                             Nets & Circuit Nodes
                           </strong>
@@ -1094,9 +1108,9 @@ export function ScopeChannelManager({
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            {collapsedSections.has('control') ? '▶' : '▼'}
+                            {collapsedSections.has('control') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
-                          <span style={{ fontSize: '14px' }}>🎛️</span>
+                          <IconSettings size={14} />
                           <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
                             Control Signals
                           </strong>
@@ -1148,9 +1162,9 @@ export function ScopeChannelManager({
                       >
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                           <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                            {collapsedSections.has('thermal_magnetic') ? '▶' : '▼'}
+                            {collapsedSections.has('thermal_magnetic') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
-                          <span style={{ fontSize: '14px' }}>🌡️</span>
+                          <IconMetrics size={14} />
                           <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
                             Thermal & Magnetic
                           </strong>
@@ -1204,7 +1218,7 @@ export function ScopeChannelManager({
           }}
         >
           <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
-            <span>💡</span>
+            <IconInfo size={13} />
             <span>Signals are resolved by simulation engine without needing physical meters on schematic canvas.</span>
           </div>
 
