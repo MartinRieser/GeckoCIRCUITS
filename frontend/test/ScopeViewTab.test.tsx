@@ -984,6 +984,46 @@ describe('Oscilloscope GUI & Controls', () => {
       expect(screen.getByText('Ploss_S.1')).not.toBeNull();
       expect(screen.queryByText('Tj_S.1')).toBeNull();
     });
+
+    it('hides duplicate Row 2 layout switcher when right sidebar is open and shows it when collapsed or standalone', () => {
+      const reg = {
+        id: 'osci_row2',
+        name: 'Osci 1',
+        numGraphs: 2 as const,
+        signals: ['V_out', 'I_L'],
+        signalGraphs: { V_out: 1 as const, I_L: 2 as const },
+        hiddenSignals: [],
+        yScaleMode: 'auto' as const,
+        cursorsEnabled: false,
+      };
+      const onToggleSidebar = vi.fn();
+
+      const { rerender } = render(
+        <ScopeViewTab
+          selectedScope="Osci 1"
+          graphRegister={reg}
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="2-graphs"
+          isSidebarOpen={true}
+          onToggleSidebar={onToggleSidebar}
+        />,
+      );
+      expect(screen.queryByTestId('scope-tab-layout-switcher')).toBeNull();
+
+      rerender(
+        <ScopeViewTab
+          selectedScope="Osci 1"
+          graphRegister={reg}
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="2-graphs"
+          isSidebarOpen={false}
+          onToggleSidebar={onToggleSidebar}
+        />,
+      );
+      expect(screen.getByTestId('scope-tab-layout-switcher')).not.toBeNull();
+    });
   });
 });
 

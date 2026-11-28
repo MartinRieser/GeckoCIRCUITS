@@ -628,6 +628,8 @@ export function ScopeViewTab({
     [],
   );
 
+  const showRow2LayoutControls = !isSidebarOpen || !onToggleSidebar;
+
   return (
     <div className="scope-view-tab-container">
       {/* Row 1: Scope Title, Channels, Flat Result View Switcher & Status */}
@@ -743,93 +745,95 @@ export function ScopeViewTab({
       {/* Row 2: Compact Chart Controls Bar (Layout, Timebase, Fit, Cursors, Focus) */}
       {drawerTab === null && (
         <div className="scope-controls-row" data-testid="scope-controls-row">
-          <div className="scope-controls-group">
-            {graphRegister ? (
-              <div className="segmented-control scope-segmented-flex" data-testid="scope-tab-layout-switcher">
-                <button
-                  type="button"
-                  className={`segmented-btn ${graphRegister.numGraphs === 1 ? 'active' : ''}`}
-                  onClick={() => {
-                    onUpdateGraphRegister?.({ numGraphs: 1 });
-                    onDisplayLayoutChange?.('overlay');
-                  }}
-                  title="1 Graph: Overlay all traces on a single plot"
-                >
-                  <IconGrid1 size={12} /> 1 Graph
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${graphRegister.numGraphs === 2 ? 'active' : ''}`}
-                  onClick={() => {
-                    onUpdateGraphRegister?.({ numGraphs: 2 });
-                    onDisplayLayoutChange?.('2-graphs');
-                  }}
-                  title="2 Graphs: Split traces across 2 subplots"
-                >
-                  <IconGrid2 size={12} /> 2 Graphs
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${graphRegister.numGraphs === 3 ? 'active' : ''}`}
-                  onClick={() => {
-                    onUpdateGraphRegister?.({ numGraphs: 3 });
-                    onDisplayLayoutChange?.('3-graphs');
-                  }}
-                  title="3 Graphs: Split traces across 3 subplots"
-                >
-                  <IconGrid3 size={12} /> 3 Graphs
-                </button>
-              </div>
-            ) : onDisplayLayoutChange && (
-              <div className="segmented-control scope-segmented-flex" data-testid="scope-tab-layout-switcher">
-                <button
-                  type="button"
-                  className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
-                  onClick={() => onDisplayLayoutChange('overlay')}
-                  title="1 Graph: Overlay all traces on a single plot"
-                >
-                  <IconGrid1 size={12} /> 1 Graph
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
-                  onClick={() => onDisplayLayoutChange('2-graphs')}
-                  title="2 Graphs: Split traces across 2 subplots"
-                >
-                  <IconGrid2 size={12} /> 2 Graphs
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
-                  onClick={() => onDisplayLayoutChange('3-graphs')}
-                  title="3 Graphs: Split traces across 3 subplots"
-                >
-                  <IconGrid3 size={12} /> 3 Graphs
-                </button>
-                <button
-                  type="button"
-                  className={`segmented-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
-                  onClick={() => onDisplayLayoutChange('stacked')}
-                  title="Stacked Lanes: Each trace in its own individual lane"
-                >
-                  <IconStacked size={12} /> Stacked
-                </button>
-              </div>
-            )}
+          {showRow2LayoutControls && (
+            <div className="scope-controls-group">
+              {graphRegister ? (
+                <div className="segmented-control scope-segmented-flex" data-testid="scope-tab-layout-switcher">
+                  <button
+                    type="button"
+                    className={`segmented-btn ${graphRegister.numGraphs === 1 ? 'active' : ''}`}
+                    onClick={() => {
+                      onUpdateGraphRegister?.({ numGraphs: 1 });
+                      onDisplayLayoutChange?.('overlay');
+                    }}
+                    title="1 Graph: Overlay all traces on a single plot"
+                  >
+                    <IconGrid1 size={12} /> 1 Graph
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${graphRegister.numGraphs === 2 ? 'active' : ''}`}
+                    onClick={() => {
+                      onUpdateGraphRegister?.({ numGraphs: 2 });
+                      onDisplayLayoutChange?.('2-graphs');
+                    }}
+                    title="2 Graphs: Split traces across 2 subplots"
+                  >
+                    <IconGrid2 size={12} /> 2 Graphs
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${graphRegister.numGraphs === 3 ? 'active' : ''}`}
+                    onClick={() => {
+                      onUpdateGraphRegister?.({ numGraphs: 3 });
+                      onDisplayLayoutChange?.('3-graphs');
+                    }}
+                    title="3 Graphs: Split traces across 3 subplots"
+                  >
+                    <IconGrid3 size={12} /> 3 Graphs
+                  </button>
+                </div>
+              ) : onDisplayLayoutChange && (
+                <div className="segmented-control scope-segmented-flex" data-testid="scope-tab-layout-switcher">
+                  <button
+                    type="button"
+                    className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
+                    onClick={() => onDisplayLayoutChange('overlay')}
+                    title="1 Graph: Overlay all traces on a single plot"
+                  >
+                    <IconGrid1 size={12} /> 1 Graph
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
+                    onClick={() => onDisplayLayoutChange('2-graphs')}
+                    title="2 Graphs: Split traces across 2 subplots"
+                  >
+                    <IconGrid2 size={12} /> 2 Graphs
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
+                    onClick={() => onDisplayLayoutChange('3-graphs')}
+                    title="3 Graphs: Split traces across 3 subplots"
+                  >
+                    <IconGrid3 size={12} /> 3 Graphs
+                  </button>
+                  <button
+                    type="button"
+                    className={`segmented-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
+                    onClick={() => onDisplayLayoutChange('stacked')}
+                    title="Stacked Lanes: Each trace in its own individual lane"
+                  >
+                    <IconStacked size={12} /> Stacked
+                  </button>
+                </div>
+              )}
 
-            {(effectiveDisplayLayout === '2-graphs' || effectiveDisplayLayout === '3-graphs') && (
-              <button
-                type="button"
-                className="sim-mini-btn scope-ctrl-btn"
-                onClick={handleAutoGroupSignals}
-                title="Auto-organize traces: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
-              >
-                <IconAutoGroup size={12} /> Auto-Group
-              </button>
-            )}
-          </div>
+              {(effectiveDisplayLayout === '2-graphs' || effectiveDisplayLayout === '3-graphs') && (
+                <button
+                  type="button"
+                  className="sim-mini-btn scope-ctrl-btn"
+                  onClick={handleAutoGroupSignals}
+                  title="Auto-organize traces: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
+                >
+                  <IconAutoGroup size={12} /> Auto-Group
+                </button>
+              )}
+            </div>
+          )}
 
-          <div className="scope-controls-group">
+          <div className="scope-controls-group scope-controls-group-right">
             {/* Timebase Badge */}
             <span
               className="dso-osd-item"

@@ -307,5 +307,25 @@ describe('FileMenu Component', () => {
     expect(onSaveAsExample).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole('menu')).toBeNull();
   });
+
+  it('closes menu and restores focus to trigger button on Escape', () => {
+    render(
+      <FileMenu
+        onNew={vi.fn()}
+        onOpen={vi.fn()}
+        onSave={vi.fn()}
+        onSaveAs={vi.fn()}
+        onOpenRecent={vi.fn()}
+        canSave={true}
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: /file/i });
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeDefined();
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
 });
 

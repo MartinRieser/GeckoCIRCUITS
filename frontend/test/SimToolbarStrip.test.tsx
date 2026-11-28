@@ -397,4 +397,31 @@ describe('SimToolbarStrip', () => {
     expect((screen.getByRole('button', { name: /Run/i }) as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId('toolbar-timing-chip') as HTMLButtonElement).disabled).toBe(true);
   });
+
+  it('closes timing popover and restores focus to timing chip on Escape', () => {
+    render(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status={null}
+        progress={0}
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler' }}
+        components={[]}
+        onSettingsChange={vi.fn()}
+        onQuickRun={vi.fn()}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onCancel={vi.fn()}
+        onOpenConfigModal={vi.fn()}
+      />,
+    );
+
+    const chip = screen.getByTestId('toolbar-timing-chip');
+    fireEvent.click(chip);
+    expect(screen.getByTestId('toolbar-timing-popover')).toBeTruthy();
+
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('toolbar-timing-popover')).toBeNull();
+    expect(document.activeElement).toBe(chip);
+  });
 });

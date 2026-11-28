@@ -111,6 +111,7 @@ export function SimToolbarStrip({
   const [tEndDraft, setTEndDraft] = useState(resolved.tEndStr);
   const [timingOpen, setTimingOpen] = useState(false);
   const timingWrapRef = useRef<HTMLDivElement>(null);
+  const timingChipRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     setDtDraft(resolved.dtStr);
@@ -130,6 +131,7 @@ export function SimToolbarStrip({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setTimingOpen(false);
+        timingChipRef.current?.focus();
       }
     };
     window.addEventListener('mousedown', onMouseDown);
@@ -300,6 +302,7 @@ export function SimToolbarStrip({
           {/* Compact Timing Chip + Popover */}
           <div className="sim-timing-wrap" ref={timingWrapRef}>
             <button
+              ref={timingChipRef}
               type="button"
               data-testid="toolbar-timing-chip"
               className={`sim-timing-chip ${stepHealth.tone}${timingOpen ? ' open' : ''}`}

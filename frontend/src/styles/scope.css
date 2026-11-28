@@ -1708,3 +1708,7 @@
   color: var(--text-muted);
   font-size: 12px;
 }
+
+.scope-controls-group-right {
+  margin-left: auto;
+}

@@ -67,6 +67,7 @@ export function FileMenu({
   const [recentSubmenuOpen, setRecentSubmenuOpen] = useState(false);
   const [recentList, setRecentList] = useState<RecentFileEntry[]>([]);
   const menuRef = useRef<HTMLDivElement>(null);
+  const triggerBtnRef = useRef<HTMLButtonElement>(null);
   const submenuCloseTimerRef = useRef<number | null>(null);
 
   const refreshRecent = useCallback(() => {
@@ -98,6 +99,7 @@ export function FileMenu({
       if (e.key === 'Escape') {
         e.preventDefault();
         closeMenu();
+        triggerBtnRef.current?.focus();
       }
     };
 
@@ -132,6 +134,7 @@ export function FileMenu({
   return (
     <div className="file-menu-wrap" ref={menuRef}>
       <button
+        ref={triggerBtnRef}
         type="button"
         className={`file-menu-btn ${isOpen ? 'active' : ''}`}
         onClick={() => (isOpen ? closeMenu() : openMenu())}
