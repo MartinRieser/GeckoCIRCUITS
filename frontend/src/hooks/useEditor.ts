@@ -4,18 +4,13 @@
  * execution and polling, and keeps the WebSocket subscription alive.
  */
 import { useCallback, useEffect, useReducer, useRef, useState } from 'react';
-import type { Dispatch } from 'react';
 import * as api from '../api/client';
-import { initialState, editorReducer, type Action as EditorAction } from '../model/store';
+import { initialState, editorReducer } from '../model/store';
 import type {
   CatalogEntry,
   ComponentPayload,
   ComponentPatch,
   WirePayload,
-  SimulationDefaults,
-  SimRunSettings,
-  SimulationStatus,
-  GraphRegister,
 } from '../model/types';
 import {
   nextOrientation,
@@ -31,12 +26,10 @@ import {
   isAmmeterComponent,
   getCoupledComponentName,
   getComponentMeta,
-  extractAvailableSignals,
 } from '../model/componentSchema';
-import { isScopeComponent, isScriptComponent, defaultGraphForSignal } from '../simulation/scopes';
-import { isGroundSignal } from '../simulation/chartData';
+import { isScopeComponent, isScriptComponent } from '../simulation/scopes';
 import { BLANK_CIRCUIT_IPES } from '../model/blankCircuit';
-import { SIMULATION_DEFAULTS, SENTINEL_UNSET } from '../model/constants';
+import { SENTINEL_UNSET } from '../model/constants';
 import { flipRoute, densePoints, routeWireWithAnchors, deconflictMovedWires } from '../canvas/WireRouter';
 import { addRecentFile, type RecentFileEntry } from '../model/recentFiles';
 import {
@@ -47,6 +40,12 @@ import {
   saveFileNative,
   saveFileDirectNative,
 } from '../desktop';
+import {
+  cleanGraphRegistersForDeletedComponents,
+  propagateComponentRenameToGraphRegisters,
+  useGraphRegisters,
+} from './useGraphRegisters';
+import { useSimulationRunner } from './useSimulationRunner';
 
 export function useEditor() {
   const [state, dispatch] = useReducer(editorReducer, initialState);
@@ -57,86 +56,44 @@ export function useEditor() {
   const versionRef = useRef(0);
   const unsubscribeRef = useRef<(() => void) | null>(null);
 
-  // Simulation state
-  const [simStatus, setSimStatus] = useState<SimulationStatus | null>(null);
-  const [simProgress, setSimProgress] = useState(0);
-  const [simResults, setSimResults] = useState<Record<string, number[]> | null>(null);
-  const [simError, setSimError] = useState<string | null>(null);
-  const [simWarnings, setSimWarnings] = useState<string[]>([]);
-  const [simDefaults, setSimDefaults] = useState<SimulationDefaults | null>(null);
-  // Script debugging: breakpoints per block name, the SSE pause event, and
-  // the polled watch/debug state of the active run
-  const [scriptBreakpoints, setScriptBreakpointsState] = useState<Record<string, number[]>>({});
-  const [debugPause, setDebugPause] = useState<api.ScriptDebugSnapshot | null>(null);
-  const [debugState, setDebugState] = useState<api.ScriptDebugState | null>(null);
-  // Simulation run settings as displayed (engineering strings); null until the
-  // user edits them, so a newly loaded circuit's own defaults show through
-  const [simSettings, setSimSettings] = useState<SimRunSettings | null>(null);
-  const simPollTimerRef = useRef<number | null>(null);
-  const simStreamStopRef = useRef<(() => void) | null>(null);
-  const currentSimIdRef = useRef<string | null>(null);
-  const simDefaultsRef = useRef<SimulationDefaults | null>(null);
-  simDefaultsRef.current = simDefaults;
-
   // latest state for callbacks that need current values without re-creating
   const stateRef = useRef(state);
   stateRef.current = state;
-  const scriptBreakpointsRef = useRef(scriptBreakpoints);
-  scriptBreakpointsRef.current = scriptBreakpoints;
-  const simStatusRef = useRef(simStatus);
-  simStatusRef.current = simStatus;
 
-  const stopPolling = useCallback(() => {
-    if (simPollTimerRef.current !== null) {
-      clearInterval(simPollTimerRef.current);
-      simPollTimerRef.current = null;
-    }
-  }, []);
+  const {
+    simState,
+    setSimDefaults,
+    setSimWarnings,
+    resetSimulationState,
+    runSimulation,
+    cancelSimulation,
+    pauseSimulation,
+    resumeSimulation,
+    toggleScriptBreakpoint,
+    debugStep,
+    debugResume,
+    updateSimSettings,
+  } = useSimulationRunner({ stateRef, dispatch });
 
-  const stopStream = useCallback(() => {
-    simStreamStopRef.current?.();
-    simStreamStopRef.current = null;
-  }, []);
-
-  /** Clears simulation UI state and stops live updates; used when switching
-   *  circuits so results from the previous example never leak through. */
-  const resetSimulationState = useCallback(() => {
-    stopPolling();
-    stopStream();
-    if (currentSimIdRef.current) {
-      // cancel a still-running simulation of the old circuit (best effort)
-      void api.cancelSimulation(currentSimIdRef.current).catch(() => {});
-      currentSimIdRef.current = null;
-    }
-    setSimStatus(null);
-    setSimProgress(0);
-    setSimResults(null);
-    setSimError(null);
-    setSimWarnings([]);
-    setDebugPause(null);
-    setDebugState(null);
-    setScriptBreakpointsState({});
-    scriptBreakpointsRef.current = {};
-    // A new circuit brings its own stored defaults: drop the previous
-    // circuit's user-edited run settings so they don't leak through
-    setSimSettings(null);
-  }, [stopPolling, stopStream]);
+  const {
+    setGraphRegisters,
+    addGraphRegister,
+    updateGraphRegister,
+    addSignalToScope,
+    removeSignalFromScope,
+    removeGraphRegister,
+  } = useGraphRegisters({
+    stateRef,
+    versionRef,
+    dispatch,
+    setGraphRegsDirty,
+  });
 
   useEffect(() => {
     api
       .getCatalog()
       .then((c) => setCatalog(c.types))
       .catch(() => setCatalog([]));
-  }, []);
-
-  // Cleanup simulation polling timer and SSE stream on unmount
-  useEffect(() => {
-    return () => {
-      if (simPollTimerRef.current !== null) {
-        clearInterval(simPollTimerRef.current);
-      }
-      simStreamStopRef.current?.();
-    };
   }, []);
 
   const refresh = useCallback(async (circuitId: string) => {
@@ -911,89 +868,6 @@ export function useEditor() {
     [refresh, reportError],
   );
 
-function propagateComponentRenameToGraphRegisters(
-  regs: GraphRegister[],
-  oldName: string,
-  newName: string,
-): { nextRegs: GraphRegister[]; changed: boolean } {
-  let changed = false;
-  const oldCurrent = `I(${oldName})`;
-  const newCurrent = `I(${newName})`;
-  const oldVolt = `V(${oldName})`;
-  const newVolt = `V(${newName})`;
-
-  const renameSig = (s: string) => {
-    if (s === oldName) return newName;
-    if (s === oldCurrent) return newCurrent;
-    if (s === oldVolt) return newVolt;
-    return s;
-  };
-
-  const nextRegs = regs.map((reg) => {
-    const hasOld =
-      reg.signals.some((s) => s === oldName || s === oldCurrent || s === oldVolt) ||
-      (reg.signalGraphs &&
-        (oldName in reg.signalGraphs || oldCurrent in reg.signalGraphs || oldVolt in reg.signalGraphs)) ||
-      reg.hiddenSignals.some((s) => s === oldName || s === oldCurrent || s === oldVolt);
-    if (!hasOld) return reg;
-    changed = true;
-    const nextSignals = Array.from(new Set(reg.signals.map(renameSig)));
-    const nextSignalGraphs = { ...reg.signalGraphs };
-    for (const [o, n] of [
-      [oldName, newName],
-      [oldCurrent, newCurrent],
-      [oldVolt, newVolt],
-    ] as const) {
-      if (o in nextSignalGraphs) {
-        nextSignalGraphs[n] = nextSignalGraphs[o];
-        delete nextSignalGraphs[o];
-      }
-    }
-    const nextHidden = Array.from(new Set(reg.hiddenSignals.map(renameSig)));
-    return {
-      ...reg,
-      signals: nextSignals,
-      signalGraphs: nextSignalGraphs,
-      hiddenSignals: nextHidden,
-    };
-  });
-  return { nextRegs, changed };
-}
-
-function cleanGraphRegistersForDeletedComponents(
-  regs: GraphRegister[],
-  deletedNames: string[],
-): { nextRegs: GraphRegister[]; changed: boolean } {
-  const targetSet = new Set<string>();
-  for (const n of deletedNames) {
-    targetSet.add(n);
-    targetSet.add(`I(${n})`);
-    targetSet.add(`V(${n})`);
-  }
-  let changed = false;
-  const nextRegs = regs.map((reg) => {
-    const hasAny =
-      reg.signals.some((s) => targetSet.has(s)) ||
-      (reg.signalGraphs && Object.keys(reg.signalGraphs).some((s) => targetSet.has(s))) ||
-      reg.hiddenSignals.some((s) => targetSet.has(s));
-    if (!hasAny) return reg;
-    changed = true;
-    const nextSignals = reg.signals.filter((s) => !targetSet.has(s));
-    const nextSignalGraphs = { ...reg.signalGraphs };
-    for (const s of targetSet) {
-      delete nextSignalGraphs[s];
-    }
-    const nextHidden = reg.hiddenSignals.filter((s) => !targetSet.has(s));
-    return {
-      ...reg,
-      signals: nextSignals,
-      signalGraphs: nextSignalGraphs,
-      hiddenSignals: nextHidden,
-    };
-  });
-  return { nextRegs, changed };
-}
-
   const deleteComponent = useCallback(
     (name: string) => {
       const circuitId = stateRef.current.circuitId;
@@ -1526,481 +1400,7 @@ function cleanGraphRegistersForDeletedComponents(
         reportError(e);
       }
     },
-    [reportError, setParameter],
-  );
-
-  // ========== Simulation Actions ==========
-
-  /** REST polling fallback for when the SSE stream cannot be established. */
-  const startPolling = useCallback((simId: string) => {
-    stopPolling();
-    const pollInterval = window.setInterval(async () => {
-      if (currentSimIdRef.current !== simId) {
-        clearInterval(pollInterval);
-        return;
-      }
-      try {
-        const current = await api.getSimulation(simId);
-        setSimStatus(current.status);
-        if (current.progressDetails) {
-          const { currentStep, totalSteps } = current.progressDetails;
-          if (totalSteps > 0) {
-            setSimProgress(currentStep / totalSteps);
-          }
-        }
-        if (current.status === 'COMPLETED') {
-          clearInterval(pollInterval);
-          simPollTimerRef.current = null;
-          setSimProgress(1.0);
-          setSimResults(current.results || (await api.getSimulationResults(simId)));
-          setSimWarnings(current.warnings || []);
-          announceCompletionWarnings(current.warnings, dispatch);
-        } else if (current.status === 'FAILED' || current.status === 'CANCELLED') {
-          clearInterval(pollInterval);
-          simPollTimerRef.current = null;
-          const errMsg = current.errorMessage || 'Simulation failed or was cancelled';
-          setSimError(errMsg);
-          // Failed runs keep their engine warnings too — they often explain why.
-          setSimWarnings(current.warnings || []);
-          dispatch({ type: 'STATUS', status: `Simulation failed: ${errMsg}` });
-        }
-      } catch (err) {
-        clearInterval(pollInterval);
-        simPollTimerRef.current = null;
-        setSimStatus('FAILED');
-        const errMsg = (err as Error).message;
-        setSimError(errMsg);
-        dispatch({ type: 'STATUS', status: `Simulation failed: ${errMsg}` });
-      }
-    }, SIMULATION_DEFAULTS.POLL_INTERVAL_MS);
-    simPollTimerRef.current = pollInterval;
-  }, [stopPolling]);
-
-  const finalizeSimulation = useCallback(async (simId: string) => {
-    stopStream();
-    setDebugPause(null);
-    setDebugState(null);
-    try {
-      const current = await api.getSimulation(simId);
-      setSimStatus(current.status);
-      if (current.status === 'COMPLETED') {
-        setSimProgress(1.0);
-        setSimResults(current.results || (await api.getSimulationResults(simId)));
-        setSimWarnings(current.warnings || []);
-        announceCompletionWarnings(current.warnings, dispatch);
-      } else if (current.status === 'FAILED' || current.status === 'CANCELLED') {
-        const errMsg = current.errorMessage || 'Simulation failed or was cancelled';
-        setSimError(errMsg);
-        setSimWarnings(current.warnings || []);
-        dispatch({ type: 'STATUS', status: `Simulation failed: ${errMsg}` });
-      } else {
-        startPolling(simId);
-      }
-    } catch (err) {
-      setSimStatus('FAILED');
-      const errMsg = (err as Error).message;
-      setSimError(errMsg);
-      dispatch({ type: 'STATUS', status: `Simulation failed: ${errMsg}` });
-    }
-  }, [startPolling, stopStream]);
-
-  const runSimulation = useCallback(
-    async (config?: {
-      simulationTime?: number;
-      timeStep?: number;
-      solverType?: string;
-      backend?: string;
-      signals?: string[];
-    }) => {
-      const circuitId = stateRef.current.circuitId;
-      if (!circuitId) return;
-
-      const simTime = config?.simulationTime ?? simDefaultsRef.current?.duration ?? 0.02;
-      const tStep = config?.timeStep ?? simDefaultsRef.current?.timeStep ?? 1e-6;
-      const solver = config?.solverType ?? simDefaultsRef.current?.solverType ?? 'backward-euler';
-
-      // Dynamically collect active signals from available signals (probes, wires, control terminals)
-      // plus all signals configured in any graphRegister
-      const activeSignals = new Set<string>();
-      if (config?.signals && config.signals.length > 0) {
-        config.signals.forEach((s) => s && s.trim() && !isGroundSignal(s.trim()) && activeSignals.add(s.trim()));
-      } else if (simDefaultsRef.current?.signals) {
-        simDefaultsRef.current.signals.forEach((s) => s && s.trim() && !isGroundSignal(s.trim()) && activeSignals.add(s.trim()));
-      }
-
-      const availableSigs = extractAvailableSignals(stateRef.current.components, stateRef.current.wires);
-      for (const sig of availableSigs) {
-        if (sig && sig.trim() && !isGroundSignal(sig.trim())) {
-          const s = sig.trim();
-          // Speculative domain signals (semiconductor loss maps, thermal networks, non-linear magnetic cores)
-          // only exist when those specific modules are configured. Do not request them automatically unless
-          // the user or saved circuit explicitly added them to graphRegisters or simDefaults.
-          if (s.startsWith('Ploss_') || s.startsWith('Tj_') || s.startsWith('Phi_')) {
-            continue;
-          }
-          activeSignals.add(s);
-        }
-      }
-
-      for (const reg of (stateRef.current.graphRegisters || [])) {
-        if (reg.signals) {
-          for (const s of reg.signals) {
-            if (s && s.trim() && !isGroundSignal(s.trim())) {
-              activeSignals.add(s.trim());
-            }
-          }
-        }
-      }
-
-      const signalsToSimulate = activeSignals.size > 0 ? Array.from(activeSignals) : undefined;
-
-      stopPolling();
-      stopStream();
-
-      setSimStatus('RUNNING');
-      setSimProgress(0.05);
-      setSimError(null);
-      setSimWarnings([]);
-      setDebugPause(null);
-      setDebugState(null);
-
-      try {
-        const sim = await api.submitSimulation({
-          circuitId,
-          simulationTime: simTime,
-          timeStep: tStep,
-          solverType: solver,
-          backend: config?.backend,
-          signals: signalsToSimulate,
-          breakpoints: Object.keys(scriptBreakpointsRef.current).length > 0
-            ? scriptBreakpointsRef.current
-            : undefined,
-        });
-        currentSimIdRef.current = sim.simulationId;
-
-        // Live progress via SSE; REST polling only as connection fallback
-        simStreamStopRef.current = api.streamSimulationProgress(sim.simulationId, {
-          onProgress: (progress) => setSimProgress(Math.max(0.05, progress)),
-          onComplete: () => void finalizeSimulation(sim.simulationId),
-          onSimError: () => void finalizeSimulation(sim.simulationId),
-          onConnectionError: () => startPolling(sim.simulationId),
-          onDebugPaused: (snapshot) => setDebugPause(snapshot),
-        });
-      } catch (err) {
-        setSimStatus('FAILED');
-        const msg = (err as Error).message;
-        setSimError(msg);
-        dispatch({ type: 'STATUS', status: `Simulation failed: ${msg}` });
-      }
-    },
-    [finalizeSimulation, startPolling, stopPolling, stopStream],
-  );
-
-  const cancelSimulation = useCallback(async () => {
-    stopPolling();
-    stopStream();
-    const simId = currentSimIdRef.current;
-    if (simId) {
-      try {
-        await api.cancelSimulation(simId);
-      } catch {
-        // ignore
-      }
-    }
-    setSimStatus('CANCELLED');
-  }, [stopPolling, stopStream]);
-
-  const pauseSimulation = useCallback(async () => {
-    const simId = currentSimIdRef.current;
-    if (!simId) return;
-    try {
-      const response = await api.pauseSimulation(simId);
-      setSimStatus(response.status);
-    } catch (err) {
-      setSimError((err as Error).message);
-    }
-  }, []);
-
-  const resumeSimulation = useCallback(async () => {
-    const simId = currentSimIdRef.current;
-    if (!simId) return;
-    try {
-      const response = await api.resumeSimulation(simId);
-      setSimStatus(response.status);
-    } catch (err) {
-      setSimError((err as Error).message);
-    }
-  }, []);
-
-  /** Toggles a breakpoint line of a script block; live-updates a running sim. */
-  const toggleScriptBreakpoint = useCallback((blockName: string, line: number) => {
-    const current = scriptBreakpointsRef.current[blockName] ?? [];
-    const next = current.includes(line)
-      ? current.filter((l) => l !== line)
-      : [...current, line].sort((a, b) => a - b);
-    const updated = { ...scriptBreakpointsRef.current };
-    if (next.length > 0) {
-      updated[blockName] = next;
-    } else {
-      delete updated[blockName];
-    }
-    scriptBreakpointsRef.current = updated;
-    setScriptBreakpointsState(updated);
-
-    // Push the new breakpoint set to a debug session of an active run
-    const simId = currentSimIdRef.current;
-    const status = simStatusRef.current;
-    if (simId && (status === 'RUNNING' || status === 'PAUSED')) {
-      void api.setScriptBreakpoints(simId, updated).catch(() => {});
-    }
-  }, []);
-
-  /** Steps one statement of the script block paused at a breakpoint. */
-  const debugStep = useCallback(async () => {
-    const simId = currentSimIdRef.current;
-    if (!simId) return;
-    setDebugPause(null);
-    try {
-      await api.debugStep(simId);
-    } catch (err) {
-      setSimError((err as Error).message);
-    }
-  }, []);
-
-  /** Continues the script paused at a breakpoint until the next one. */
-  const debugResume = useCallback(async () => {
-    const simId = currentSimIdRef.current;
-    if (!simId) return;
-    setDebugPause(null);
-    try {
-      await api.debugResume(simId);
-    } catch (err) {
-      setSimError((err as Error).message);
-    }
-  }, []);
-
-  /** Stores user-edited simulation run settings (duration, dt, solver). */
-  const updateSimSettings = useCallback((settings: SimRunSettings) => {
-    setSimSettings(settings);
-  }, []);
-
-  // Poll the script debug state while a run is active: this drives the watch
-  // panel while the simulation runs and recovers the paused state when the
-  // SSE 'debug' event was missed (e.g. breakpoint hit before subscribing)
-  useEffect(() => {
-    if (simStatus !== 'RUNNING' && simStatus !== 'PAUSED') {
-      setDebugState(null);
-      return;
-    }
-    const simId = currentSimIdRef.current;
-    if (!simId) {
-      return;
-    }
-    let cancelled = false;
-    const poll = async () => {
-      try {
-        const next = await api.getScriptDebugState(simId);
-        if (!cancelled) {
-          setDebugState(next);
-        }
-      } catch {
-        // run finished between polls; the next tick or status change cleans up
-      }
-    };
-    void poll();
-    const timer = window.setInterval(() => void poll(), 800);
-    return () => {
-      cancelled = true;
-      clearInterval(timer);
-    };
-  }, [simStatus]);
-
-  const setGraphRegisters = useCallback(
-    async (registers: GraphRegister[]) => {
-      dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: registers });
-      setGraphRegsDirty(true);
-      if (stateRef.current.circuitId) {
-        try {
-          const msg = await api.setGraphRegisters(stateRef.current.circuitId, registers);
-          if (msg?.modelVersion !== undefined) {
-            versionRef.current = msg.modelVersion;
-          }
-        } catch (e) {
-          console.warn('Failed to persist graph registers to backend:', e);
-        }
-      }
-    },
-    [],
-  );
-
-  const addGraphRegister = useCallback(
-    async (initial?: Partial<GraphRegister>) => {
-      const currentRegs = stateRef.current.graphRegisters || [];
-      let idx = currentRegs.length + 1;
-      while (
-        currentRegs.some(
-          (r) =>
-            r.name.toLowerCase() === `osci ${idx}` ||
-            r.id === `osci_${idx}`,
-        )
-      ) {
-        idx++;
-      }
-      const newReg: GraphRegister = {
-        id: `osci_${Date.now()}_${idx}`,
-        name: `Osci ${idx}`,
-        numGraphs: 1,
-        signals: [],
-        signalGraphs: {},
-        hiddenSignals: [],
-        yScaleMode: 'auto',
-        cursorsEnabled: false,
-        ...initial,
-      };
-      const nextRegs = [...currentRegs, newReg];
-      dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: nextRegs });
-      setGraphRegsDirty(true);
-      if (stateRef.current.circuitId) {
-        try {
-          const msg = await api.setGraphRegisters(stateRef.current.circuitId, nextRegs);
-          if (msg?.modelVersion !== undefined) {
-            versionRef.current = msg.modelVersion;
-          }
-        } catch (e) {
-          console.warn('Failed to persist graph registers to backend:', e);
-        }
-      }
-      return newReg;
-    },
-    [],
-  );
-
-  const updateGraphRegister = useCallback(
-    async (id: string, patch: Partial<GraphRegister>) => {
-      const currentRegs = stateRef.current.graphRegisters || [];
-      const nextRegs = currentRegs.map((reg) => (reg.id === id ? { ...reg, ...patch } : reg));
-      dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: nextRegs });
-      setGraphRegsDirty(true);
-      if (stateRef.current.circuitId) {
-        try {
-          const msg = await api.setGraphRegisters(stateRef.current.circuitId, nextRegs);
-          if (msg?.modelVersion !== undefined) {
-            versionRef.current = msg.modelVersion;
-          }
-        } catch (e) {
-          console.warn('Failed to persist graph registers to backend:', e);
-        }
-      }
-    },
-    [],
-  );
-
-  const addSignalToScope = useCallback(
-    async (signalName: string, targetGraph?: number) => {
-      const trimmed = signalName.trim();
-      if (!trimmed || isGroundSignal(trimmed)) return;
-      const regs = stateRef.current.graphRegisters || [];
-      if (regs.length === 0) {
-        const defaultG = (targetGraph || defaultGraphForSignal(trimmed, 'overlay')) as 1 | 2 | 3;
-        const newReg: GraphRegister = {
-          id: 'osci_1',
-          name: 'Osci 1',
-          numGraphs: 1,
-          signals: [trimmed],
-          signalGraphs: { [trimmed]: defaultG },
-          hiddenSignals: [],
-          yScaleMode: 'auto',
-          cursorsEnabled: false,
-        };
-        dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: [newReg] });
-        if (stateRef.current.circuitId) {
-          try {
-            await api.setGraphRegisters(stateRef.current.circuitId, [newReg]);
-          } catch {
-            // ignore
-          }
-        }
-        return;
-      }
-
-      const targetReg = regs[0];
-      if (targetReg.signals.includes(trimmed)) return;
-      const nextSignals = [...targetReg.signals, trimmed];
-      const defaultG = (targetGraph ||
-        defaultGraphForSignal(
-          trimmed,
-          targetReg.numGraphs === 2 ? '2-graphs' : targetReg.numGraphs === 3 ? '3-graphs' : 'overlay',
-        )) as 1 | 2 | 3;
-      const nextGraphs = {
-        ...targetReg.signalGraphs,
-        [trimmed]: defaultG,
-      };
-      await updateGraphRegister(targetReg.id, {
-        signals: nextSignals,
-        signalGraphs: nextGraphs,
-      });
-      dispatch({
-        type: 'STATUS',
-        status: `Added '${trimmed}' to Scope (Graph ${defaultG})`,
-      });
-    },
-    [updateGraphRegister],
-  );
-
-  const removeSignalFromScope = useCallback(
-    async (signalName: string) => {
-      const trimmed = signalName.trim();
-      const regs = stateRef.current.graphRegisters || [];
-      if (regs.length === 0) return;
-      const targetReg = regs[0];
-      if (!targetReg.signals.includes(trimmed)) return;
-      const nextSignals = targetReg.signals.filter((s) => s !== trimmed);
-      const nextGraphs = { ...targetReg.signalGraphs };
-      delete nextGraphs[trimmed];
-      await updateGraphRegister(targetReg.id, {
-        signals: nextSignals,
-        signalGraphs: nextGraphs,
-      });
-      dispatch({
-        type: 'STATUS',
-        status: `Removed '${trimmed}' from Scope`,
-      });
-    },
-    [updateGraphRegister],
-  );
-
-  const removeGraphRegister = useCallback(
-    async (id: string) => {
-      const currentRegs = stateRef.current.graphRegisters || [];
-      let nextRegs = currentRegs.filter((reg) => reg.id !== id);
-      if (nextRegs.length === 0) {
-        nextRegs = [
-          {
-            id: 'osci_1',
-            name: 'Osci 1',
-            numGraphs: 1,
-            signals: [],
-            signalGraphs: {},
-            hiddenSignals: [],
-            yScaleMode: 'auto',
-            cursorsEnabled: false,
-          },
-        ];
-      }
-      dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: nextRegs });
-      setGraphRegsDirty(true);
-      if (stateRef.current.circuitId) {
-        try {
-          const msg = await api.setGraphRegisters(stateRef.current.circuitId, nextRegs);
-          if (msg?.modelVersion !== undefined) {
-            versionRef.current = msg.modelVersion;
-          }
-        } catch (e) {
-          console.warn('Failed to persist graph registers to backend:', e);
-        }
-      }
-    },
-    [],
+    [reportError, setParameter, setSimWarnings],
   );
 
   const isBlankUntitled =
@@ -2019,18 +1419,7 @@ function cleanGraphRegistersForDeletedComponents(
     catalog,
     wsConnected,
     isDirty,
-    simState: {
-      status: simStatus,
-      progress: simProgress,
-      results: simResults,
-      errorMessage: simError,
-      warnings: simWarnings,
-      defaults: simDefaults,
-      simSettings,
-      scriptBreakpoints,
-      debugPause,
-      debugState,
-    },
+    simState,
     actions: {
       open,
       openContent,
@@ -2095,22 +1484,4 @@ function toEditorComponent(payload: ComponentPayload, family: string) {
     inputLabels: [],
     outputLabels: [],
   };
-}
-
-/**
- * A run that finishes with engine warnings (dropped couplers, skipped
- * elements) looks identical to a clean one unless the status bar says
- * otherwise — point the user at the Simulation panel warning list.
- */
-function announceCompletionWarnings(
-  warnings: string[] | undefined,
-  dispatch: Dispatch<EditorAction>,
-) {
-  const count = warnings?.length ?? 0;
-  if (count > 0) {
-    dispatch({
-      type: 'STATUS',
-      status: `⚠️ Simulation completed with ${count} warning${count > 1 ? 's' : ''} — see the Simulation panel for details`,
-    });
-  }
 }

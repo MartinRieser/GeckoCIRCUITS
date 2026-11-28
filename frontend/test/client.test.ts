@@ -253,4 +253,161 @@ describe('api client with injected backend origin', () => {
     expect(fetchMock.mock.calls[2][0]).toContain('/simulations/s1');
     expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
   });
+
+  it('handles network TypeError, invalid JSON SyntaxError, text responses, and fallback error parsing', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    await expect(client.getCatalog()).rejects.toThrow(client.ENGINE_UNREACHABLE_PREFIX);
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: () => Promise.reject(new SyntaxError('Unexpected end of JSON')),
+    } as unknown as Response);
+    await expect(client.getSimulationResults('sim-trunc')).rejects.toThrow(/Invalid or truncated JSON/);
+
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'text/plain' }),
+      text: () => Promise.resolve('RAW_IPES_TEXT'),
+    } as unknown as Response);
+    expect(await client.getRawCircuit('c1')).toBe('RAW_IPES_TEXT');
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      headers: new Headers({ 'content-type': 'application/json' }),
+      json: () => Promise.reject(new Error('not json')),
+    } as unknown as Response);
+    await expect(client.getCatalog()).rejects.toThrow('HTTP 503');
+  });
+
+  it('covers script debug endpoints, examples endpoints, native library upload, and engine version', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ version: '3.2.0' }));
+    expect(await client.getEngineVersion()).toBe('3.2.0');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ version: '   ' }));
+    expect(await client.getEngineVersion()).toBeNull();
+
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    expect(await client.getEngineVersion()).toBeNull();
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await client.setScriptBreakpoints('sim-1', { 'SCRIPT.1': [2, 5] });
+    expect(fetchMock.mock.calls[3][0]).toContain('/simulations/sim-1/debug/breakpoints');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await client.debugResume('sim-1');
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await client.debugStep('sim-1');
+    fetchMock.mockResolvedValueOnce(jsonResponse({ simulationId: 'sim-1', paused: true, blocks: [] }));
+    const dbgState = await client.getScriptDebugState('sim-1');
+    expect(dbgState.paused).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'ok', circuitId: 'c1', filename: 'ctrl.dll' }));
+    await client.uploadNativeLibrary('c1', 'ctrl.dll', 'AQID');
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/native-library'))).toBe(true);
+
+    fetchMock.mockResolvedValueOnce(jsonResponse([{ id: 'buck', name: 'Buck', category: 'Power', description: '' }]));
+    expect(await client.listExamplesApi()).toHaveLength(1);
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'ex1', name: 'Ex1', category: 'Power', description: '' }));
+    await client.createExampleApi({ name: 'Ex1', category: 'Power', description: 'd', content: 'x' });
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'ex1', name: 'Ex2', category: 'Power', description: '' }));
+    await client.updateExampleApi('ex1', { name: 'Ex2' });
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await client.deleteExampleApi('ex1');
+  });
+
+  it('streams SSE simulation events (progress, debug, complete, error) and handles STOMP frames', () => {
+    const listeners = new Map<string, ((ev: unknown) => void)[]>();
+    const closeSpy = vi.fn();
+    class FakeEventSource {
+      constructor(public url: string) {}
+      addEventListener(type: string, cb: (ev: unknown) => void) {
+        const list = listeners.get(type) ?? [];
+        list.push(cb);
+        listeners.set(type, list);
+      }
+      close() {
+        closeSpy();
+      }
+    }
+    vi.stubGlobal('EventSource', FakeEventSource);
+
+    const onProgress = vi.fn();
+    const onDebugPaused = vi.fn();
+    const onComplete = vi.fn();
+    const onSimError = vi.fn();
+    const onConnectionError = vi.fn();
+
+    const stop = client.streamSimulationProgress('s1', {
+      onProgress,
+      onDebugPaused,
+      onComplete,
+      onSimError,
+      onConnectionError,
+    });
+
+    listeners.get('progress')?.forEach((cb) =>
+      cb({ data: JSON.stringify({ progress: 0.4, currentTime: 1e-3, endTime: 2e-3 }) }),
+    );
+    expect(onProgress).toHaveBeenCalledWith(0.4, 1e-3, 2e-3);
+
+    listeners.get('debug')?.forEach((cb) =>
+      cb({ data: JSON.stringify({ blockName: 'SCRIPT.1', line: 3, time: 0, dt: 1e-6, variables: {}, inputs: [], outputs: [] }) }),
+    );
+    expect(onDebugPaused).toHaveBeenCalledWith(expect.objectContaining({ blockName: 'SCRIPT.1', line: 3 }));
+
+    listeners.get('complete')?.forEach((cb) => cb({}));
+    expect(onComplete).toHaveBeenCalledTimes(1);
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    stop();
+
+    // Test SSE error branches (MessageEvent vs connection error)
+    listeners.clear();
+    client.streamSimulationProgress('s2', { onSimError, onConnectionError });
+    listeners.get('error')?.forEach((cb) =>
+      cb(new MessageEvent('error', { data: JSON.stringify({ errorMessage: 'Matrix singular' }) })),
+    );
+    expect(onSimError).toHaveBeenCalledWith('Matrix singular');
+
+    listeners.clear();
+    client.streamSimulationProgress('s3', { onSimError, onConnectionError });
+    listeners.get('error')?.forEach((cb) => cb(new Event('error')));
+    expect(onConnectionError).toHaveBeenCalledTimes(1);
+
+    // STOMP WebSocket frame decode & status callbacks
+    const sent: string[] = [];
+    const activeSocket: {
+      onopen: (() => void) | null;
+      onmessage: ((e: { data: string }) => void) | null;
+      onclose: (() => void) | null;
+      onerror: (() => void) | null;
+      send: (msg: string) => void;
+      close: () => void;
+    } = {
+      onopen: null,
+      onmessage: null,
+      onclose: null,
+      onerror: null,
+      send: (msg: string) => sent.push(msg),
+      close: vi.fn(),
+    };
+    vi.stubGlobal('WebSocket', vi.fn(() => activeSocket));
+    const onMsg = vi.fn();
+    const onStatus = vi.fn();
+    const dispose = client.subscribeCircuitChanges('c1', onMsg, onStatus);
+    activeSocket.onopen?.();
+    expect(onStatus).toHaveBeenCalledWith(true);
+    expect(sent.length).toBe(2);
+
+    activeSocket.onmessage?.({
+      data: 'MESSAGE\ndestination:/topic/circuits/c1\n\n{"circuitId":"c1","modelVersion":9}\0MESSAGE\n\n{bad-json\0',
+    });
+    expect(onMsg).toHaveBeenCalledWith({ circuitId: 'c1', modelVersion: 9 });
+    dispose();
+    activeSocket.onclose?.();
+    expect(onStatus).toHaveBeenCalledWith(false);
+  });
 });

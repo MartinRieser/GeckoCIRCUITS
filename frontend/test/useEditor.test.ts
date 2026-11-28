@@ -17,6 +17,15 @@ vi.mock('../src/api/client', () => ({
   uploadIpesString: vi.fn().mockResolvedValue('test-c1'),
   subscribeCircuitChanges: vi.fn().mockReturnValue(() => {}),
   cancelSimulation: vi.fn().mockResolvedValue(undefined),
+  pauseSimulation: vi.fn().mockResolvedValue({ simulationId: 'sim-run-1', status: 'PAUSED' }),
+  resumeSimulation: vi.fn().mockResolvedValue({ simulationId: 'sim-run-1', status: 'RUNNING' }),
+  setScriptBreakpoints: vi.fn().mockResolvedValue(undefined),
+  debugStep: vi.fn().mockResolvedValue(undefined),
+  debugResume: vi.fn().mockResolvedValue(undefined),
+  getScriptDebugState: vi.fn().mockResolvedValue({ simulationId: 'sim-run-1', paused: false, blocks: [] }),
+  getSimulationResults: vi.fn().mockResolvedValue({ t: [0, 1e-6], V_out: [0, 5] }),
+  uploadNativeLibrary: vi.fn().mockResolvedValue({ status: 'ok', circuitId: 'test-c1', filename: 'libctrl.dll' }),
+  fileToBase64: vi.fn().mockResolvedValue('AQID'),
   setGraphRegisters: vi.fn().mockResolvedValue({ modelVersion: 2 }),
   patchComponent: vi.fn().mockResolvedValue({ modelVersion: 2 }),
   deleteComponent: vi.fn().mockResolvedValue({ modelVersion: 2 }),
@@ -224,5 +233,137 @@ describe('useEditor hook', () => {
     expect(signals.some((s: string) => s.startsWith('Ploss_'))).toBe(false);
     expect(signals.some((s) => s.startsWith('Tj_'))).toBe(false);
     expect(signals.some((s) => s.startsWith('Phi_'))).toBe(false);
+  });
+
+  it('supports adding/removing signals on scope, fallback Osci 1 when removing last register, and setGraphRegisters', async () => {
+    const { result } = await renderEditor();
+
+    await act(async () => {
+      await result.current.actions.addSignalToScope('0');
+    });
+    expect(result.current.state.graphRegisters[0].signals).toEqual([]);
+
+    await act(async () => {
+      await result.current.actions.addSignalToScope('I(L.1)');
+    });
+    expect(result.current.state.graphRegisters[0].signals).toEqual(['I(L.1)']);
+    expect(result.current.state.status).toContain("Added 'I(L.1)'");
+
+    await act(async () => {
+      await result.current.actions.removeSignalFromScope('I(L.1)');
+    });
+    expect(result.current.state.graphRegisters[0].signals).toEqual([]);
+    expect(result.current.state.status).toContain("Removed 'I(L.1)'");
+
+    const onlyId = result.current.state.graphRegisters[0].id;
+    await act(async () => {
+      await result.current.actions.removeGraphRegister(onlyId);
+    });
+    expect(result.current.state.graphRegisters).toHaveLength(1);
+    expect(result.current.state.graphRegisters[0].name).toBe('Osci 1');
+
+    await act(async () => {
+      await result.current.actions.setGraphRegisters([
+        {
+          id: 'osci_custom',
+          name: 'Custom Osci',
+          numGraphs: 2,
+          signals: ['V_out'],
+          signalGraphs: { V_out: 1 },
+          hiddenSignals: [],
+          yScaleMode: 'fixed',
+          cursorsEnabled: false,
+        },
+      ]);
+    });
+    expect(result.current.state.graphRegisters[0].name).toBe('Custom Osci');
+  });
+
+  it('manages simulation lifecycle: progress, completion warnings, pause/resume/cancel, breakpoints, and debug step/resume', async () => {
+    const api = await import('../src/api/client');
+    let capturedHandlers: Parameters<typeof api.streamSimulationProgress>[1] | null = null;
+    vi.mocked(api.submitSimulation).mockResolvedValueOnce({
+      simulationId: 'sim-run-1',
+      status: 'RUNNING',
+      progress: 0,
+      warnings: [],
+    } as never);
+    vi.mocked(api.streamSimulationProgress).mockImplementationOnce((_id, handlers) => {
+      capturedHandlers = handlers;
+      return () => {};
+    });
+    vi.mocked(api.getSimulation).mockResolvedValueOnce({
+      simulationId: 'sim-run-1',
+      status: 'COMPLETED',
+      progress: 1,
+      results: { t: [0, 1e-3], V_out: [0, 12] },
+      warnings: ['Minor step clamp'],
+    } as never);
+
+    const { result } = await renderEditor();
+
+    act(() => {
+      result.current.actions.updateSimSettings({ tEnd: '10m', dt: '1u', solver: 'trapezoidal' });
+      result.current.actions.toggleScriptBreakpoint('SCRIPT.1', 4);
+      result.current.actions.toggleScriptBreakpoint('SCRIPT.1', 8);
+      result.current.actions.toggleScriptBreakpoint('SCRIPT.1', 4);
+    });
+    expect(result.current.simState.scriptBreakpoints).toEqual({ 'SCRIPT.1': [8] });
+
+    await act(async () => {
+      await result.current.actions.runSimulation({ simulationTime: 0.01, timeStep: 1e-6, signals: ['V_out', '0'] });
+    });
+
+    expect(result.current.simState.status).toBe('RUNNING');
+    act(() => {
+      capturedHandlers?.onProgress?.(0.5, 0.005, 0.01);
+      capturedHandlers?.onDebugPaused?.({
+        blockName: 'SCRIPT.1',
+        line: 8,
+        time: 0.005,
+        dt: 1e-6,
+        variables: { x: 1 },
+        inputs: [],
+        outputs: [],
+      });
+    });
+    expect(result.current.simState.progress).toBe(0.5);
+    expect(result.current.simState.debugPause?.line).toBe(8);
+
+    await act(async () => {
+      await result.current.actions.pauseSimulation();
+    });
+    expect(result.current.simState.status).toBe('PAUSED');
+
+    await act(async () => {
+      await result.current.actions.debugStep();
+      await result.current.actions.debugResume();
+      await result.current.actions.resumeSimulation();
+    });
+    expect(api.debugStep).toHaveBeenCalledWith('sim-run-1');
+    expect(api.debugResume).toHaveBeenCalledWith('sim-run-1');
+    expect(result.current.simState.status).toBe('RUNNING');
+
+    await act(async () => {
+      capturedHandlers?.onComplete?.();
+      await new Promise((r) => setTimeout(r, 10));
+    });
+    expect(result.current.simState.status).toBe('COMPLETED');
+    expect(result.current.simState.results).toEqual({ t: [0, 1e-3], V_out: [0, 12] });
+    expect(result.current.state.status).toContain('1 warning');
+
+    await act(async () => {
+      await result.current.actions.cancelSimulation();
+    });
+    expect(result.current.simState.status).toBe('CANCELLED');
+  });
+
+  it('attaches a native library and updates component libraryPath', async () => {
+    const { result } = await renderEditor();
+    const dll = new File(['MZ'], 'ctrl.dll');
+    await act(async () => {
+      await result.current.actions.attachNativeLibrary('C_BLOCK.1', dll);
+    });
+    expect(result.current.state.status).toContain("Attached native library 'ctrl.dll'");
   });
 });
