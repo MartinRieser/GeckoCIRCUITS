@@ -21,7 +21,7 @@ import type { ScopeController } from './useScopeController';
 import { useScopeController } from './useScopeController';
 import { ScopeChannelManager } from './ScopeChannelManager';
 import { isVoltmeterComponent, isAmmeterComponent } from '../model/componentSchema';
-import { isGroundSignal } from './chartData';
+import { isGroundSignal, buildEnvelopeSvgPath } from './chartData';
 import { SCOPE_SETTING_KEYS, SENTINEL_UNSET } from '../model/constants';
 import type { ScopeDisplayLayout } from '../model/constants';
 import {
@@ -1763,27 +1763,19 @@ function FullScreenOverlayChart({
     return ticks;
   }, [padLeft, padTop, plotW, plotH]);
 
-  // trace decimation limited to the visible slice
+  // Min/max envelope decimation limited to the visible slice
   const tracePaths = useMemo(() => {
     const i0 = sampleIndexAt(time, minT);
     const i1 = sampleIndexAt(time, maxT);
+    const maxBuckets = Math.max(400, Math.round(plotW));
     return activeSignals.map((name) => {
       const arr = signals[name] || [];
-      const iEnd = Math.min(i1, arr.length - 1);
-      const len = iEnd - i0 + 1;
-      if (len <= 0) return { name, path: '' };
-
-      const step = Math.max(1, Math.floor(len / 3000));
-      let d = `M ${mapX(time[i0])} ${mapY(arr[i0])}`;
-      for (let i = i0 + step; i <= iEnd; i += step) {
-        d += ` L ${mapX(time[i])} ${mapY(arr[i])}`;
-      }
-      if ((iEnd - i0) % step !== 0) {
-        d += ` L ${mapX(time[iEnd])} ${mapY(arr[iEnd])}`;
-      }
-      return { name, path: d };
+      return {
+        name,
+        path: buildEnvelopeSvgPath(time, arr, i0, i1, mapX, mapY, maxBuckets),
+      };
     });
-  }, [activeSignals, time, signals, minT, maxT, minY, maxY]);
+  }, [activeSignals, time, signals, minT, maxT, minY, maxY, plotW]);
 
   // Compute collision-free direct trace end badges at right plot edge
   const traceBadges = useMemo(() => {
@@ -1993,19 +1985,10 @@ function FullScreenOverlayChart({
     }
   };
 
-  return (
-    <div className="full-waveform-wrap">
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${width} ${height}`}
-        className="full-waveform-svg"
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => onHoverIndex(null)}
-        onClick={handleClick}
-        onDoubleClick={onResetZoom}
-        onContextMenu={handleContextMenu}
-        onPointerDown={handlePointerDown}
-      >
+  // Memoize static grid, axes, traces, and end-badges separately from hover/cursor/dragBox
+  const staticOverlayLayer = useMemo(
+    () => (
+      <>
         <rect width={width} height={height} className="waveform-bg" rx={8} />
         <rect
           x={padLeft}
@@ -2101,23 +2084,23 @@ function FullScreenOverlayChart({
 
         {/* Waveform Traces (clipped to the visible window) */}
         <g clipPath="url(#overlay-plot-clip)">
-        {tracePaths.map(({ name, path }) => {
-          const color = colorOf(name);
-          const isHighlighted = currentHoveredSignal === name;
-          const isDimmed = currentHoveredSignal !== null && !isHighlighted;
-          return (
-            <path
-              key={name}
-              d={path}
-              fill="none"
-              stroke={color}
-              strokeWidth={isHighlighted ? 3.2 : 2.2}
-              opacity={isDimmed ? 0.25 : 1}
-              strokeLinejoin="round"
-              style={{ transition: 'opacity 0.15s ease, stroke-width 0.15s ease' }}
-            />
-          );
-        })}
+          {tracePaths.map(({ name, path }) => {
+            const color = colorOf(name);
+            const isHighlighted = currentHoveredSignal === name;
+            const isDimmed = currentHoveredSignal !== null && !isHighlighted;
+            return (
+              <path
+                key={name}
+                d={path}
+                fill="none"
+                stroke={color}
+                strokeWidth={isHighlighted ? 3.2 : 2.2}
+                opacity={isDimmed ? 0.25 : 1}
+                strokeLinejoin="round"
+                style={{ transition: 'opacity 0.15s ease, stroke-width 0.15s ease' }}
+              />
+            );
+          })}
         </g>
 
         {/* Signal End-Trace Badges (Direct Signal Identification by Name) */}
@@ -2183,6 +2166,49 @@ function FullScreenOverlayChart({
             </g>
           );
         })}
+      </>
+    ),
+    [
+      width,
+      height,
+      padLeft,
+      padTop,
+      padRight,
+      padBottom,
+      plotW,
+      plotH,
+      yTicks,
+      xTicks,
+      centerTicks,
+      gridColor,
+      textColor,
+      zeroColor,
+      minY,
+      maxY,
+      tracePaths,
+      traceBadges,
+      colorOf,
+      currentHoveredSignal,
+      setHovered,
+      onToggleSignal,
+      theme,
+    ],
+  );
+
+  return (
+    <div className="full-waveform-wrap">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${width} ${height}`}
+        className="full-waveform-svg"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => onHoverIndex(null)}
+        onClick={handleClick}
+        onDoubleClick={onResetZoom}
+        onContextMenu={handleContextMenu}
+        onPointerDown={handlePointerDown}
+      >
+        {staticOverlayLayer}
 
         {/* Cursor A */}
         {cursorsEnabled && cursorA !== null && time[cursorA] !== undefined && (
@@ -2621,131 +2647,96 @@ function FullScreenMultiGraphChart({
     }
   };
 
-  const iWin0 = sampleIndexAt(time, t0);
-  const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
-  const winLen = Math.max(1, iWin1 - iWin0 + 1);
-  const step = Math.max(1, Math.floor(winLen / 3000));
-
   const layoutMode = numGraphs === 2 ? '2-graphs' : '3-graphs';
-  const graphData: {
-    graphIdx: number;
-    signals: string[];
-    minY: number;
-    maxY: number;
-    paths: Record<string, string>;
-    primaryUnit: string;
-    laneY: number;
-    mapLaneY: (v: number) => number;
-  }[] = [];
+  const { graphData, timeTicks } = useMemo(() => {
+    const iWin0 = sampleIndexAt(time, t0);
+    const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
+    const maxBuckets = Math.max(400, Math.round(plotW));
 
-  for (let g = 1; g <= numGraphs; g++) {
-    const gSignals = activeSignals.filter((s) => resolveSignalGraph(s, layoutMode, signalGraphs) === g);
-    let y0 = Infinity;
-    let y1 = -Infinity;
-    const unitsCount: Record<string, number> = {};
+    const data: {
+      graphIdx: number;
+      signals: string[];
+      minY: number;
+      maxY: number;
+      paths: Record<string, string>;
+      primaryUnit: string;
+      laneY: number;
+      mapLaneY: (v: number) => number;
+    }[] = [];
 
-    for (const name of gSignals) {
-      const u = inferSignalUnit(name);
-      if (u) unitsCount[u] = (unitsCount[u] || 0) + 1;
-      const arr = signals[name] || [];
-      for (let i = iWin0; i <= iWin1; i++) {
-        const v = arr[i];
-        if (v !== undefined) {
-          if (v < y0) y0 = v;
-          if (v > y1) y1 = v;
-        }
-      }
-    }
+    for (let g = 1; g <= numGraphs; g++) {
+      const gSignals = activeSignals.filter((s) => resolveSignalGraph(s, layoutMode, signalGraphs) === g);
+      let y0 = Infinity;
+      let y1 = -Infinity;
+      const unitsCount: Record<string, number> = {};
 
-    if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
-      y0 = -1;
-      y1 = 1;
-    }
-    if (y0 === y1) {
-      y0 -= 1;
-      y1 += 1;
-    }
-    const yPad = (y1 - y0) * 0.12;
-    const minY = y0 - yPad;
-    const maxY = y1 + yPad;
-
-    const laneY = padTop + (g - 1) * (laneH + laneGap);
-    const mapLaneY = (v: number) => laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
-
-    const paths: Record<string, string> = {};
-    for (const name of gSignals) {
-      const arr = signals[name] || [];
-      let pathD = '';
-      if (winLen > 0 && arr.length > 0) {
-        const startIdx = Math.max(0, Math.min(iWin0, arr.length - 1));
-        const endIdx = Math.max(0, Math.min(iWin1, arr.length - 1));
-        if (startIdx <= endIdx) {
-          pathD = `M ${mapX(time[startIdx])} ${mapLaneY(arr[startIdx] ?? 0)}`;
-          for (let i = startIdx + step; i <= endIdx; i += step) {
-            pathD += ` L ${mapX(time[i])} ${mapLaneY(arr[i] ?? 0)}`;
-          }
-          if ((endIdx - startIdx) % step !== 0) {
-            pathD += ` L ${mapX(time[endIdx])} ${mapLaneY(arr[endIdx] ?? 0)}`;
+      for (const name of gSignals) {
+        const u = inferSignalUnit(name);
+        if (u) unitsCount[u] = (unitsCount[u] || 0) + 1;
+        const arr = signals[name] || [];
+        for (let i = iWin0; i <= iWin1; i++) {
+          const v = arr[i];
+          if (v !== undefined) {
+            if (v < y0) y0 = v;
+            if (v > y1) y1 = v;
           }
         }
       }
-      paths[name] = pathD;
-    }
 
-    let primaryUnit = '';
-    let maxUnitCount = 0;
-    for (const [u, cnt] of Object.entries(unitsCount)) {
-      if (cnt > maxUnitCount) {
-        maxUnitCount = cnt;
-        primaryUnit = u;
+      if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
+        y0 = -1;
+        y1 = 1;
       }
+      if (y0 === y1) {
+        y0 -= 1;
+        y1 += 1;
+      }
+      const yPad = (y1 - y0) * 0.12;
+      const minY = y0 - yPad;
+      const maxY = y1 + yPad;
+
+      const laneY = padTop + (g - 1) * (laneH + laneGap);
+      const mapLaneY = (v: number) => laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
+
+      const paths: Record<string, string> = {};
+      for (const name of gSignals) {
+        const arr = signals[name] || [];
+        paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
+      }
+
+      let primaryUnit = '';
+      let maxUnitCount = 0;
+      for (const [u, cnt] of Object.entries(unitsCount)) {
+        if (cnt > maxUnitCount) {
+          maxUnitCount = cnt;
+          primaryUnit = u;
+        }
+      }
+
+      data.push({
+        graphIdx: g,
+        signals: gSignals,
+        minY,
+        maxY,
+        paths,
+        primaryUnit,
+        laneY,
+        mapLaneY,
+      });
     }
 
-    graphData.push({
-      graphIdx: g,
-      signals: gSignals,
-      minY,
-      maxY,
-      paths,
-      primaryUnit,
-      laneY,
-      mapLaneY,
-    });
-  }
+    const numTimeTicks = Math.max(4, Math.floor(plotW / 120));
+    const ticks: number[] = [];
+    for (let i = 0; i <= numTimeTicks; i++) {
+      ticks.push(t0 + (i / numTimeTicks) * (t1 - t0));
+    }
 
-  // Time ticks for bottom axis
-  const numTimeTicks = Math.max(4, Math.floor(plotW / 120));
-  const timeTicks: number[] = [];
-  for (let i = 0; i <= numTimeTicks; i++) {
-    timeTicks.push(t0 + (i / numTimeTicks) * (t1 - t0));
-  }
+    return { graphData: data, timeTicks: ticks };
+  }, [time, signals, activeSignals, signalGraphs, layoutMode, numGraphs, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
 
-  return (
-    <div className="full-waveform-wrap">
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${width} ${totalH}`}
-        className="full-waveform-svg"
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => onHoverIndex(null)}
-        onClick={handleClick}
-        onDoubleClick={onResetZoom}
-        onContextMenu={(e) => {
-          e.preventDefault();
-          if (suppressContextMenuRef.current) {
-            suppressContextMenuRef.current = false;
-            return;
-          }
-          if (!onOpenContextMenu) return;
-          const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
-          const inPlot = svgX >= padLeft && svgX <= width - padRight && time.length > 0;
-          const targetIdx = inPlot
-            ? sampleIndexAt(time, t0 + ((svgX - padLeft) / plotW) * (t1 - t0))
-            : null;
-          onOpenContextMenu(e.clientX, e.clientY, targetIdx);
-        }}
-        onPointerDown={handlePointerDown}
-      >
+  const staticMultiLayer = useMemo(
+    () => (
+      <>
         <rect width={width} height={totalH} className="waveform-bg" rx={8} />
 
         <defs>
@@ -2921,6 +2912,55 @@ function FullScreenMultiGraphChart({
             </g>
           ))}
         </g>
+      </>
+    ),
+    [
+      width,
+      totalH,
+      padLeft,
+      padRight,
+      padBottom,
+      plotW,
+      laneH,
+      graphData,
+      timeTicks,
+      gridColor,
+      zeroColor,
+      textColor,
+      colorOf,
+      hoveredSignal,
+      t0,
+      t1,
+    ],
+  );
+
+  return (
+    <div className="full-waveform-wrap">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${width} ${totalH}`}
+        className="full-waveform-svg"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => onHoverIndex(null)}
+        onClick={handleClick}
+        onDoubleClick={onResetZoom}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          if (suppressContextMenuRef.current) {
+            suppressContextMenuRef.current = false;
+            return;
+          }
+          if (!onOpenContextMenu) return;
+          const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
+          const inPlot = svgX >= padLeft && svgX <= width - padRight && time.length > 0;
+          const targetIdx = inPlot
+            ? sampleIndexAt(time, t0 + ((svgX - padLeft) / plotW) * (t1 - t0))
+            : null;
+          onOpenContextMenu(e.clientX, e.clientY, targetIdx);
+        }}
+        onPointerDown={handlePointerDown}
+      >
+        {staticMultiLayer}
 
         {/* Measurement Cursor A */}
         {cursorsEnabled && cursorA !== null && cursorA >= 0 && cursorA < time.length && (
@@ -3358,74 +3398,53 @@ function FullScreenStackedChart({
     }
   };
 
-  const signalMinMax: Record<string, { min: number; max: number }> = {};
-  const lanePaths: Record<string, string> = {};
+  const { signalMinMax, lanePaths } = useMemo(() => {
+    const mm: Record<string, { min: number; max: number }> = {};
+    const paths: Record<string, string> = {};
 
-  const iWin0 = sampleIndexAt(time, t0);
-  const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
-  const winLen = Math.max(1, iWin1 - iWin0 + 1);
-  const step = Math.max(1, Math.floor(winLen / 3000));
+    const iWin0 = sampleIndexAt(time, t0);
+    const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
+    const maxBuckets = Math.max(400, Math.round(plotW));
 
-  for (let k = 0; k < activeSignals.length; k++) {
-    const name = activeSignals[k];
-    const arr = signals[name] || [];
-    const laneY = padTop + k * (laneH + laneGap);
+    for (let k = 0; k < activeSignals.length; k++) {
+      const name = activeSignals[k];
+      const arr = signals[name] || [];
+      const laneY = padTop + k * (laneH + laneGap);
 
-    let y0 = Infinity;
-    let y1 = -Infinity;
-    for (let i = iWin0; i <= iWin1; i++) {
-      const v = arr[i];
-      if (v !== undefined) {
-        if (v < y0) y0 = v;
-        if (v > y1) y1 = v;
-      }
-    }
-    if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
-      y0 = -1;
-      y1 = 1;
-    }
-    if (y0 === y1) {
-      y0 -= 1;
-      y1 += 1;
-    }
-    const yPad = (y1 - y0) * 0.1;
-    const minY = y0 - yPad;
-    const maxY = y1 + yPad;
-    signalMinMax[name] = { min: minY, max: maxY };
-
-    const mapLaneY = (v: number) =>
-      laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
-
-    let pathD = '';
-    if (winLen > 0 && arr.length > 0) {
-      const startIdx = Math.max(0, Math.min(iWin0, arr.length - 1));
-      const endIdx = Math.max(0, Math.min(iWin1, arr.length - 1));
-      if (startIdx <= endIdx) {
-        pathD = `M ${mapX(time[startIdx])} ${mapLaneY(arr[startIdx] ?? 0)}`;
-        for (let i = startIdx + step; i <= endIdx; i += step) {
-          pathD += ` L ${mapX(time[i])} ${mapLaneY(arr[i] ?? 0)}`;
-        }
-        if ((endIdx - startIdx) % step !== 0) {
-          pathD += ` L ${mapX(time[endIdx])} ${mapLaneY(arr[endIdx] ?? 0)}`;
+      let y0 = Infinity;
+      let y1 = -Infinity;
+      for (let i = iWin0; i <= iWin1; i++) {
+        const v = arr[i];
+        if (v !== undefined) {
+          if (v < y0) y0 = v;
+          if (v > y1) y1 = v;
         }
       }
-    }
-    lanePaths[name] = pathD;
-  }
+      if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
+        y0 = -1;
+        y1 = 1;
+      }
+      if (y0 === y1) {
+        y0 -= 1;
+        y1 += 1;
+      }
+      const yPad = (y1 - y0) * 0.1;
+      const minY = y0 - yPad;
+      const maxY = y1 + yPad;
+      mm[name] = { min: minY, max: maxY };
 
-  return (
-    <div className="full-waveform-wrap">
-      <svg
-        ref={svgRef}
-        viewBox={`0 0 ${width} ${totalH}`}
-        className="full-waveform-svg"
-        onMouseMove={handleMouseMove}
-        onMouseLeave={() => onHoverIndex(null)}
-        onClick={handleClick}
-        onDoubleClick={onResetZoom}
-        onContextMenu={handleContextMenu}
-        onPointerDown={handlePointerDown}
-      >
+      const mapLaneY = (v: number) =>
+        laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
+
+      paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
+    }
+
+    return { signalMinMax: mm, lanePaths: paths };
+  }, [time, signals, activeSignals, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
+
+  const staticStackedLayer = useMemo(
+    () => (
+      <>
         <rect width={width} height={totalH} className="waveform-bg" rx={8} />
 
         <defs>
@@ -3557,6 +3576,44 @@ function FullScreenStackedChart({
         >
           {formatEngineeringValue(t1, 's')}
         </text>
+      </>
+    ),
+    [
+      width,
+      totalH,
+      padLeft,
+      padRight,
+      padTop,
+      padBottom,
+      plotW,
+      laneH,
+      laneGap,
+      activeSignals,
+      colorOf,
+      lanePaths,
+      signalMinMax,
+      zeroColor,
+      textColor,
+      theme,
+      t0,
+      t1,
+    ],
+  );
+
+  return (
+    <div className="full-waveform-wrap">
+      <svg
+        ref={svgRef}
+        viewBox={`0 0 ${width} ${totalH}`}
+        className="full-waveform-svg"
+        onMouseMove={handleMouseMove}
+        onMouseLeave={() => onHoverIndex(null)}
+        onClick={handleClick}
+        onDoubleClick={onResetZoom}
+        onContextMenu={handleContextMenu}
+        onPointerDown={handlePointerDown}
+      >
+        {staticStackedLayer}
 
         {/* Cursor A */}
         {cursorsEnabled && cursorA !== null && time[cursorA] !== undefined && (
