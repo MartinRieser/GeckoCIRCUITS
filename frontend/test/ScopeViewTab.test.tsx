@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup, renderHook } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, renderHook, within } from '@testing-library/react';
 import { ScopeViewTab, sampleIndexAt, inferSignalUnit } from '../src/simulation/ScopeViewTab';
 import { SimulationPropertiesPanel } from '../src/properties/SimulationPropertiesPanel';
 import { useScopeController } from '../src/simulation/useScopeController';
@@ -590,6 +590,399 @@ describe('Oscilloscope GUI & Controls', () => {
       expect(warningBanner.textContent).toContain("Gate 'GATE.1'");
       expect(warningBanner.textContent).toContain("Voltmeter 'VOLT.1'");
       expect(screen.getByText(/No Observable Signals Recorded/i)).not.toBeNull();
+    });
+  });
+
+  describe('Interactive Chart Interactions (Overlay, Multi-Graph, Stacked) & Header Actions', () => {
+    const mockSvgGeometry = (
+      svg: SVGSVGElement,
+      opts: { width?: number; height?: number; scale?: number; offsetX?: number } = {},
+    ) => {
+      const width = opts.width ?? 1000;
+      const height = opts.height ?? 480;
+      const scale = opts.scale ?? 1;
+      const offsetX = opts.offsetX ?? 0;
+      const matrix = {
+        a: scale,
+        b: 0,
+        c: 0,
+        d: scale,
+        e: offsetX,
+        f: 0,
+        inverse: () => ({ a: 1 / scale, b: 0, c: 0, d: 1 / scale, e: -offsetX / scale, f: 0 }),
+      };
+      (svg as unknown as { getScreenCTM: () => typeof matrix }).getScreenCTM = () => matrix;
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        width: width * scale + offsetX * 2,
+        height: height * scale,
+        right: width * scale + offsetX * 2,
+        bottom: height * scale,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      });
+    };
+
+    it('supports hover crosshair, wheel zoom, pan, 2D drag zoom, cursor dragging, and context menu actions in Overlay mode', () => {
+      const { result } = renderHook(() =>
+        useScopeController({
+          results: dummyResults,
+          components: dummyComponents,
+          selectedScope: 'SCOPE.1',
+        }),
+      );
+      const onToggleSidebar = vi.fn();
+
+      const { container, rerender } = render(
+        <ScopeViewTab
+          selectedScope="SCOPE.1"
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="overlay"
+          scope={result.current}
+          isSidebarOpen={true}
+          onToggleSidebar={onToggleSidebar}
+        />,
+      );
+
+      const syncOverlay = () =>
+        rerender(
+          <ScopeViewTab
+            selectedScope="SCOPE.1"
+            components={dummyComponents}
+            results={dummyResults}
+            displayLayout="overlay"
+            scope={result.current}
+            isSidebarOpen={true}
+            onToggleSidebar={onToggleSidebar}
+          />,
+        );
+
+      const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement;
+      expect(svg).not.toBeNull();
+      mockSvgGeometry(svg, { scale: 2, offsetX: 50 });
+
+      // Hover inside plot (svgX = 522 -> screenX = 2*522 + 50 = 1094) shows crosshair & tooltip
+      fireEvent.mouseMove(svg, { clientX: 1094, clientY: 200 });
+      expect(container.querySelector('.hover-crosshair')).not.toBeNull();
+      expect(container.querySelector('.waveform-tooltip')).not.toBeNull();
+
+      // Hover in left margin clears crosshair
+      fireEvent.mouseMove(svg, { clientX: 60, clientY: 200 });
+      expect(container.querySelector('.hover-crosshair')).toBeNull();
+      fireEvent.mouseLeave(svg);
+
+      // Wheel zoom zooms in around cursor anchor, then Fit resets
+      fireEvent.wheel(svg, { clientX: 1094, clientY: 200, deltaY: -300 });
+      expect(result.current.view).not.toBeNull();
+      syncOverlay();
+      fireEvent.click(screen.getByRole('button', { name: /⟲ Fit/i }));
+      expect(result.current.view).toBeNull();
+      syncOverlay();
+
+      // 2D Box zoom via left-click drag
+      fireEvent.pointerDown(svg, { button: 0, clientX: 500, clientY: 150 });
+      fireEvent.pointerMove(window, { clientX: 1100, clientY: 350 });
+      expect(container.textContent).toContain('2D Box Zoom');
+      fireEvent.pointerUp(window);
+      expect(result.current.view).not.toBeNull();
+      expect(result.current.yView).not.toBeNull();
+      syncOverlay();
+
+      // Middle-click drag pans zoomed view
+      const prevStart = result.current.view!.start;
+      fireEvent.pointerDown(svg, { button: 1, clientX: 800, clientY: 200 });
+      fireEvent.pointerMove(window, { clientX: 920, clientY: 200 });
+      fireEvent.pointerUp(window);
+      expect(result.current.view!.start).not.toBe(prevStart);
+      syncOverlay();
+
+      // Double-click resets zoom
+      fireEvent.doubleClick(svg);
+      expect(result.current.view).toBeNull();
+      expect(result.current.yView).toBeNull();
+      syncOverlay();
+
+      // Enable cursors via header button and drag Cursor A & B handles
+      fireEvent.click(screen.getByRole('button', { name: /📍 Cursors/i }));
+      expect(result.current.cursorsEnabled).toBe(true);
+      syncOverlay();
+
+      const handleA = container.querySelector('.cursor-handle-a') as Element;
+      const handleB = container.querySelector('.cursor-handle-b') as Element;
+      expect(handleA).not.toBeNull();
+      expect(handleB).not.toBeNull();
+
+      fireEvent.pointerDown(handleA, { clientX: 500, clientY: 20 });
+      fireEvent.pointerMove(window, { clientX: 2 * (68 + 0.18 * 908) + 50, clientY: 20 });
+      fireEvent.pointerUp(window);
+      expect(result.current.cursorA).toBe(2);
+
+      fireEvent.pointerDown(handleB, { clientX: 800, clientY: 20 });
+      fireEvent.pointerMove(window, { clientX: 2 * (68 + 0.68 * 908) + 50, clientY: 20 });
+      fireEvent.pointerUp(window);
+      expect(result.current.cursorB).toBe(7);
+
+      // Context menu: layout submenu, view toggles, CSV export, and Escape close
+      const origCreateObjUrl = window.URL.createObjectURL;
+      const origRevokeObjUrl = window.URL.revokeObjectURL;
+      window.URL.createObjectURL = vi.fn(() => 'blob:mock-csv');
+      window.URL.revokeObjectURL = vi.fn();
+      try {
+        fireEvent.contextMenu(svg, { clientX: 1094, clientY: 200 });
+        expect(screen.getByTestId('scope-context-menu')).not.toBeNull();
+        fireEvent.click(screen.getByText(/Export CSV/i));
+        expect(window.URL.createObjectURL).toHaveBeenCalledTimes(1);
+
+        fireEvent.contextMenu(svg, { clientX: 1094, clientY: 200 });
+        fireEvent.click(screen.getByText(/Toggle FFT Spectrum/i));
+        syncOverlay();
+        expect(screen.getByTestId('scope-flat-fft')).not.toBeNull();
+
+        fireEvent.click(screen.getByTestId('scope-view-tab-curves'));
+        syncOverlay();
+        fireEvent.contextMenu(svg, { clientX: 1094, clientY: 200 });
+        fireEvent.keyDown(window, { key: 'Escape' });
+        expect(screen.queryByTestId('scope-context-menu')).toBeNull();
+      } finally {
+        window.URL.createObjectURL = origCreateObjUrl;
+        window.URL.revokeObjectURL = origRevokeObjUrl;
+      }
+
+      // Header channel pill toggle + Focus button
+      const pill = container.querySelector('.dso-osd-channel-tag') as HTMLElement;
+      fireEvent.click(pill);
+      expect(result.current.hiddenSignals.V_out).toBe(true);
+      fireEvent.click(screen.getByRole('button', { name: /⇥ Focus/i }));
+      expect(onToggleSidebar).toHaveBeenCalledTimes(1);
+    });
+
+    it('renders Multi-Graph (2/3 graphs) with Auto-Group, CTM interactions, right-click pan, and drag zoom', () => {
+      const reg = {
+        id: 'osci_mg',
+        name: 'Osci Multi',
+        numGraphs: 3 as const,
+        signals: ['V_out', 'I_L'],
+        signalGraphs: { V_out: 1 as const, I_L: 2 as const },
+        hiddenSignals: [],
+        yScaleMode: 'auto' as const,
+        cursorsEnabled: false,
+      };
+      const onUpdateReg = vi.fn();
+
+      const { result } = renderHook(() =>
+        useScopeController({
+          results: dummyResults,
+          components: dummyComponents,
+          selectedScope: 'Osci Multi',
+          graphRegister: reg,
+          onUpdateGraphRegister: onUpdateReg,
+        }),
+      );
+
+      const { container, rerender } = render(
+        <ScopeViewTab
+          selectedScope="Osci Multi"
+          graphRegister={reg}
+          onUpdateGraphRegister={onUpdateReg}
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="3-graphs"
+          scope={result.current}
+        />,
+      );
+
+      const syncMulti = () =>
+        rerender(
+          <ScopeViewTab
+            selectedScope="Osci Multi"
+            graphRegister={reg}
+            onUpdateGraphRegister={onUpdateReg}
+            components={dummyComponents}
+            results={dummyResults}
+            displayLayout="3-graphs"
+            scope={result.current}
+          />,
+        );
+
+      // 3 subplots + empty placeholder on Graph 3
+      expect(container.querySelectorAll('.multi-graph-subplot').length).toBe(3);
+      expect(container.textContent).toContain('(No traces in Graph 3)');
+
+      // Auto-Group button routes signals
+      fireEvent.click(screen.getByRole('button', { name: /Auto-Group/i }));
+      expect(onUpdateReg).toHaveBeenCalledWith(
+        expect.objectContaining({
+          signalGraphs: expect.objectContaining({ V_out: 1, I_L: 2 }),
+        }),
+      );
+
+      const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement;
+      // MultiGraph uses padLeft = 72, padRight = 24 -> plotW = 904
+      mockSvgGeometry(svg, { scale: 2, offsetX: 40 });
+
+      // Hover crosshair + tooltip
+      fireEvent.mouseMove(svg, { clientX: 2 * (72 + 0.5 * 904) + 40, clientY: 120 });
+      expect(container.querySelector('.hover-crosshair')).not.toBeNull();
+      fireEvent.mouseLeave(svg);
+
+      // CTM click places cursor A at exact sample 6
+      fireEvent.click(svg, { clientX: 2 * (72 + 0.58 * 904) + 40, clientY: 120 });
+      expect(result.current.cursorA).toBe(6);
+      syncMulti();
+
+      // Drag cursor handle A
+      const handleA = container.querySelector('.cursor-handle-a') as Element;
+      expect(handleA).not.toBeNull();
+      fireEvent.pointerDown(handleA, { clientX: 1000, clientY: 10 });
+      fireEvent.pointerMove(window, { clientX: 2 * (72 + 0.28 * 904) + 40, clientY: 10 });
+      fireEvent.pointerUp(window);
+      expect(result.current.cursorA).toBe(3);
+      syncMulti();
+
+      // Left-click drag time zoom
+      fireEvent.pointerDown(svg, { button: 0, clientX: 400, clientY: 100 });
+      fireEvent.pointerMove(window, { clientX: 900, clientY: 100 });
+      expect(container.textContent).toContain('Time Zoom');
+      fireEvent.pointerUp(window);
+      expect(result.current.view).not.toBeNull();
+      syncMulti();
+
+      // Right-click drag pan suppresses context menu
+      const startBeforePan = result.current.view!.start;
+      fireEvent.pointerDown(svg, { button: 2, clientX: 600, clientY: 100 });
+      fireEvent.pointerMove(window, { clientX: 700, clientY: 100 });
+      fireEvent.pointerUp(window);
+      expect(result.current.view!.start).not.toBe(startBeforePan);
+      fireEvent.contextMenu(svg, { clientX: 700, clientY: 100 });
+      expect(screen.queryByTestId('scope-context-menu')).toBeNull();
+
+      // Stationary right-click opens context menu
+      fireEvent.contextMenu(svg, { clientX: 700, clientY: 100 });
+      expect(screen.getByTestId('scope-context-menu')).not.toBeNull();
+
+      // Wheel zoom
+      fireEvent.wheel(svg, { clientX: 800, clientY: 120, deltaY: -200 });
+    });
+
+    it('renders Stacked lanes with CTM interactions, cursor drag, pan, and time zoom', () => {
+      const { result } = renderHook(() =>
+        useScopeController({
+          results: dummyResults,
+          components: dummyComponents,
+          selectedScope: 'SCOPE.1',
+        }),
+      );
+
+      const { container, rerender } = render(
+        <ScopeViewTab
+          selectedScope="SCOPE.1"
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="stacked"
+          scope={result.current}
+        />,
+      );
+
+      const syncStacked = () =>
+        rerender(
+          <ScopeViewTab
+            selectedScope="SCOPE.1"
+            components={dummyComponents}
+            results={dummyResults}
+            displayLayout="stacked"
+            scope={result.current}
+          />,
+        );
+
+      expect(container.querySelectorAll('.stacked-lane').length).toBe(2);
+
+      const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement;
+      // Stacked uses padLeft = 68, padRight = 24 -> plotW = 908
+      mockSvgGeometry(svg, { scale: 1.5, offsetX: 30 });
+
+      // Hover crosshair
+      fireEvent.mouseMove(svg, { clientX: 1.5 * (68 + 0.5 * 908) + 30, clientY: 120 });
+      expect(container.querySelector('.hover-crosshair')).not.toBeNull();
+      fireEvent.mouseLeave(svg);
+
+      // CTM click places cursor A at exact sample 4
+      fireEvent.click(svg, { clientX: 1.5 * (68 + 0.38 * 908) + 30, clientY: 120 });
+      expect(result.current.cursorA).toBe(4);
+      syncStacked();
+
+      // Drag cursor handle A
+      const handleA = container.querySelector('.cursor-handle-a') as Element;
+      expect(handleA).not.toBeNull();
+      fireEvent.pointerDown(handleA, { clientX: 500, clientY: 10 });
+      fireEvent.pointerMove(window, { clientX: 1.5 * (68 + 0.78 * 908) + 30, clientY: 10 });
+      fireEvent.pointerUp(window);
+      expect(result.current.cursorA).toBe(8);
+      syncStacked();
+
+      // Drag zoom
+      fireEvent.pointerDown(svg, { button: 0, clientX: 300, clientY: 120 });
+      fireEvent.pointerMove(window, { clientX: 900, clientY: 120 });
+      expect(container.textContent).toContain('Drag to Zoom');
+      fireEvent.pointerUp(window);
+      expect(result.current.view).not.toBeNull();
+      syncStacked();
+
+      // Middle-click pan
+      const beforePan = result.current.view!.start;
+      fireEvent.pointerDown(svg, { button: 1, clientX: 600, clientY: 120 });
+      fireEvent.pointerMove(window, { clientX: 750, clientY: 120 });
+      fireEvent.pointerUp(window);
+      expect(result.current.view!.start).not.toBe(beforePan);
+
+      // Wheel zoom & context menu
+      fireEvent.wheel(svg, { clientX: 700, clientY: 120, deltaY: 200 });
+      fireEvent.contextMenu(svg, { clientX: 700, clientY: 120 });
+      expect(screen.getByTestId('scope-context-menu')).not.toBeNull();
+    });
+
+    it('toggles signal visibility from Metrics table and forwards results to ScopeChannelManager', () => {
+      const compsWithMosfet: EditorComponent[] = [
+        ...dummyComponents,
+        {
+          type: 28,
+          name: 'S.1',
+          family: 'LK',
+          position: [50, 50],
+          orientation: 0,
+          parameters: {},
+          inputLabels: [],
+          outputLabels: [],
+        },
+      ];
+      const resultsWithLoss = {
+        ...dummyResults,
+        Ploss_S1: [],
+        'Ploss_S.1': [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1],
+      };
+
+      render(
+        <ScopeViewTab
+          selectedScope="SCOPE.1"
+          components={compsWithMosfet}
+          results={resultsWithLoss}
+          displayLayout="overlay"
+        />,
+      );
+
+      // Metrics row click toggles Active -> Hidden
+      fireEvent.click(screen.getByTestId('scope-view-tab-metrics'));
+      const table = screen.getByTestId('scope-flat-metrics');
+      expect(table.textContent).toContain('Active');
+      fireEvent.click(within(table).getByText('V_out'));
+      expect(table.textContent).toContain('Hidden');
+
+      // Channel Manager receives `results`, so recorded Ploss_S.1 appears while unrecorded Tj_S.1 is hidden
+      fireEvent.click(screen.getByTestId('scope-manage-channels-btn'));
+      expect(screen.getByText('Ploss_S.1')).not.toBeNull();
+      expect(screen.queryByText('Tj_S.1')).toBeNull();
     });
   });
 });

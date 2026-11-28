@@ -64,4 +64,53 @@ describe('signalCatalog', () => {
     expect(names).toContain('out'); // legacy assigned channel preserved
     expect(names).not.toContain('Phi_L.1');
   });
+
+  it('reveals bare net aliases and unrecorded speculative signals when hideDuplicatesAndSpeculative is false, while still filtering ground', () => {
+    const list = buildCleanSignalCatalog({
+      components,
+      wires,
+      hideDuplicatesAndSpeculative: false,
+    });
+    const names = list.map((s) => s.name);
+
+    expect(names).toContain('out');
+    expect(names).toContain('V(out)');
+    expect(names).toContain('Ploss_S.1');
+    expect(names).toContain('Tj_S.1');
+    expect(names).toContain('Phi_L.1');
+    expect(names).not.toContain('0');
+  });
+
+  it('classifies fallback signals from extraSignalNames and results accurately', () => {
+    const list = buildCleanSignalCatalog({
+      components,
+      wires,
+      results: {
+        time: [0, 1],
+        'I(R.9)': [1, 2],
+        'V(L.1)': [3, 4],
+        'V(custom_net)': [5, 6],
+        Ploss_M9: [0.5, 0.6],
+        Tj_M9: [40, 41],
+        Phi_L9: [0.01, 0.02],
+        v_bus: [12, 12],
+        i_load: [2, 2],
+        duty_cmd: [0.5, 0.5],
+      },
+      extraSignalNames: ['u_in'],
+      hideDuplicatesAndSpeculative: true,
+    });
+
+    const byName = new Map(list.map((s) => [s.name, s]));
+    expect(byName.get('I(R.9)')).toMatchObject({ group: 'power', category: 'current', componentName: 'R.9' });
+    expect(byName.get('V(L.1)')).toMatchObject({ group: 'power', category: 'voltage', componentName: 'L.1' });
+    expect(byName.get('V(custom_net)')).toMatchObject({ group: 'nets', category: 'voltage', componentName: undefined });
+    expect(byName.get('Ploss_M9')).toMatchObject({ group: 'power', domain: 'other', componentName: 'M9' });
+    expect(byName.get('Tj_M9')).toMatchObject({ group: 'thermal_magnetic', domain: 'thermal', componentName: 'M9' });
+    expect(byName.get('Phi_L9')).toMatchObject({ group: 'thermal_magnetic', domain: 'electrical', componentName: 'L9' });
+    expect(byName.get('v_bus')).toMatchObject({ group: 'nets', category: 'voltage' });
+    expect(byName.get('u_in')).toMatchObject({ group: 'nets', category: 'voltage' });
+    expect(byName.get('i_load')).toMatchObject({ group: 'power', category: 'current' });
+    expect(byName.get('duty_cmd')).toMatchObject({ group: 'control', category: 'other' });
+  });
 });

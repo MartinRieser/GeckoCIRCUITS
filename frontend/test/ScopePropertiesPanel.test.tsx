@@ -3,7 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { ScopePropertiesPanel } from '../src/properties/ScopePropertiesPanel';
 import type { EditorComponent } from '../src/model/types';
-import { ControlComponentType } from '../src/model/constants';
+import { ControlComponentType, LkComponentType, Orientation } from '../src/model/constants';
 import type { ScopeController } from '../src/simulation/useScopeController';
 
 describe('ScopePropertiesPanel Component', () => {
@@ -293,6 +293,128 @@ describe('ScopePropertiesPanel Component', () => {
     expect(screen.getByTestId('scope-signals-matrix')).not.toBeNull();
     expect(screen.getByText('V(out)')).not.toBeNull();
     expect(screen.getByText('I(L1)')).not.toBeNull();
+  });
+
+  it('deduplicates signals in GraphRegister mode, filters by search/domain, toggles advanced signals, and supports Auto-Group & collapse', () => {
+    const mockScope = createMockScopeController(['V(out)', 'I(L.1)', 'pwm']);
+    const onUpdateRegister = vi.fn();
+    const onCollapse = vi.fn();
+
+    const allComponents: EditorComponent[] = [
+      {
+        type: LkComponentType.MOSFET,
+        name: 'S.1',
+        family: 'LK',
+        position: [10, 10],
+        orientation: Orientation.WEST_EAST,
+        parameters: {},
+        inputLabels: [],
+        outputLabels: [],
+      },
+      {
+        type: LkComponentType.INDUCTOR,
+        name: 'L.1',
+        family: 'LK',
+        position: [20, 10],
+        orientation: Orientation.WEST_EAST,
+        parameters: {},
+        inputLabels: [],
+        outputLabels: [],
+      },
+    ];
+    const wires = [
+      { index: 0, points: [[0, 0], [5, 0]] as [number, number][], label: 'out', type: 'LK' as const, domain: 'electrical' as const },
+      { index: 1, points: [[0, 5], [5, 5]] as [number, number][], label: 'pwm', type: 'CONTROL' as const, domain: 'CONTROL' as const },
+    ];
+
+    const reg = {
+      id: 'osci_1',
+      name: 'Osci 1',
+      numGraphs: 2 as const,
+      signals: ['V(out)', 'I(L.1)'],
+      signalGraphs: { 'V(out)': 1 as const, 'I(L.1)': 2 as const },
+      hiddenSignals: [],
+      yScaleMode: 'auto' as const,
+      cursorsEnabled: false,
+    };
+
+    render(
+      <ScopePropertiesPanel
+        allComponents={allComponents}
+        wires={wires}
+        graphRegister={reg}
+        results={{ time: [0, 1], 'V(out)': [12, 12], 'I(L.1)': [1, 2], pwm: [0, 1], Ploss_S1: [], 'Ploss_S.1': [1.5, 1.6] }}
+        displayLayout="2-graphs"
+        onDisplayLayoutChange={vi.fn()}
+        scope={mockScope}
+        onUpdateGraphRegister={onUpdateRegister}
+        onCollapse={onCollapse}
+      />,
+    );
+
+    // Clean signal catalog hides bare 'out' and unrecorded Tj_S.1 / Phi_L.1, while keeping recorded Ploss_S.1
+    expect(screen.getByText('V(out)')).not.toBeNull();
+    expect(screen.getByText('I(L.1)')).not.toBeNull();
+    expect(screen.getByText('pwm')).not.toBeNull();
+    expect(screen.getByText('Ploss_S.1')).not.toBeNull();
+    expect(screen.queryByText('Tj_S.1')).toBeNull();
+    expect(screen.queryByText('Phi_L.1')).toBeNull();
+
+    // Toggle "Show advanced signals" reveals unrecorded Tj_S.1 and Phi_L.1
+    fireEvent.click(screen.getByTestId('scope-props-show-advanced-signals'));
+    expect(screen.getByText('Tj_S.1')).not.toBeNull();
+    expect(screen.getByText('Phi_L.1')).not.toBeNull();
+
+    // Filter by Control domain
+    fireEvent.click(screen.getByRole('button', { name: 'Control (CTRL)' }));
+    expect(screen.getByText('pwm')).not.toBeNull();
+    expect(screen.queryByText('I(L.1)')).toBeNull();
+
+    // Filter back to All, then search for non-existent signal
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    const searchInput = screen.getByLabelText('Search signals');
+    fireEvent.change(searchInput, { target: { value: 'does_not_exist' } });
+    expect(screen.getByText('No matching signals found.')).not.toBeNull();
+    fireEvent.change(searchInput, { target: { value: '' } });
+
+    // Check/uncheck a signal checkbox
+    fireEvent.click(screen.getByLabelText('Toggle pwm'));
+    expect(onUpdateRegister).toHaveBeenCalledWith(
+      expect.objectContaining({
+        signals: ['V(out)', 'I(L.1)', 'pwm'],
+      }),
+    );
+
+    // Assign signal directly to G2 via quick button
+    const g2Btns = screen.getAllByTitle('Assign pwm to Graph 2');
+    fireEvent.click(g2Btns[0]);
+    expect(onUpdateRegister).toHaveBeenCalledWith(
+      expect.objectContaining({
+        signalGraphs: expect.objectContaining({ pwm: 2 }),
+      }),
+    );
+
+    // Toggle channel visibility eye
+    fireEvent.click(screen.getByTitle('Mute / Hide V(out)'));
+    expect(onUpdateRegister).toHaveBeenCalledWith({ hiddenSignals: ['V(out)'] });
+
+    // Auto-Group button
+    fireEvent.click(screen.getByRole('button', { name: /Auto-Group/i }));
+    expect(onUpdateRegister).toHaveBeenCalledWith(
+      expect.objectContaining({
+        signalGraphs: expect.any(Object),
+      }),
+    );
+
+    // Edit register name input
+    const nameInput = screen.getByDisplayValue('Osci 1');
+    fireEvent.change(nameInput, { target: { value: 'Main Osci' } });
+    fireEvent.blur(nameInput);
+    expect(onUpdateRegister).toHaveBeenCalledWith({ name: 'Main Osci' });
+
+    // Collapse button
+    fireEvent.click(screen.getByTitle('Collapse scope settings (Ctrl+I)'));
+    expect(onCollapse).toHaveBeenCalledTimes(1);
   });
 });
 

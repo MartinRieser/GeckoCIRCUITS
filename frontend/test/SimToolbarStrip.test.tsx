@@ -211,4 +211,190 @@ describe('SimToolbarStrip', () => {
     fireEvent.click(screen.getByTitle('Cancel Simulation'));
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
+
+  it('closes timing popover on Escape or outside mousedown, but keeps open on inside mousedown', () => {
+    render(
+      <div>
+        <div data-testid="outside-area">Outside</div>
+        <SimToolbarStrip
+          circuitId="ckt-1"
+          isRunning={false}
+          status={null}
+          progress={0}
+          settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler' }}
+          components={[]}
+          onSettingsChange={vi.fn()}
+          onQuickRun={vi.fn()}
+          onPause={vi.fn()}
+          onResume={vi.fn()}
+          onCancel={vi.fn()}
+          onOpenConfigModal={vi.fn()}
+        />
+      </div>,
+    );
+
+    const chip = screen.getByTestId('toolbar-timing-chip');
+    fireEvent.click(chip);
+    expect(screen.getByTestId('toolbar-timing-popover')).toBeTruthy();
+
+    // Inside click keeps popover open
+    fireEvent.mouseDown(screen.getByTestId('toolbar-dt-input'));
+    expect(screen.getByTestId('toolbar-timing-popover')).toBeTruthy();
+
+    // Outside click dismisses popover
+    fireEvent.mouseDown(screen.getByTestId('outside-area'));
+    expect(screen.queryByTestId('toolbar-timing-popover')).toBeNull();
+
+    // Re-open and dismiss with Escape
+    fireEvent.click(chip);
+    expect(screen.getByTestId('toolbar-timing-popover')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('toolbar-timing-popover')).toBeNull();
+  });
+
+  it('handles t_end validation, dt > t_end error state, heavy step count warning, and Enter quick run', () => {
+    const onSettingsChange = vi.fn();
+    const onQuickRun = vi.fn();
+    const onOpenConfigModal = vi.fn();
+
+    const { rerender } = render(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status={null}
+        progress={0}
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler' }}
+        components={[]}
+        onSettingsChange={onSettingsChange}
+        onQuickRun={onQuickRun}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onCancel={vi.fn()}
+        onOpenConfigModal={onOpenConfigModal}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('toolbar-timing-chip'));
+
+    // Valid t_end change & Enter runs simulation
+    const tEndInput = screen.getByTestId('toolbar-tend-input') as HTMLInputElement;
+    fireEvent.change(tEndInput, { target: { value: '10m' } });
+    expect(onSettingsChange).toHaveBeenCalledWith({
+      tEnd: '10m',
+      dt: '1u',
+      solver: 'backward-euler',
+    });
+    fireEvent.keyDown(tEndInput, { key: 'Enter' });
+    expect(onQuickRun).toHaveBeenCalledTimes(1);
+
+    // Invalid t_end flags error, ignores Enter, and restores on blur
+    onQuickRun.mockClear();
+    fireEvent.change(tEndInput, { target: { value: 'bad' } });
+    expect(tEndInput.className).toContain('invalid');
+    expect(screen.getByTestId('toolbar-timing-chip').className).toContain('error');
+    expect(screen.getByTestId('toolbar-steps-pill').textContent).toBe('Invalid');
+    fireEvent.keyDown(tEndInput, { key: 'Enter' });
+    expect(onQuickRun).not.toHaveBeenCalled();
+    fireEvent.blur(tEndInput);
+    expect(tEndInput.value).toBe('20m');
+
+    // dt > t_end error state
+    rerender(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status={null}
+        progress={0}
+        settings={{ tEnd: '1u', dt: '10u', solver: 'trapezoidal' }}
+        components={[]}
+        onSettingsChange={onSettingsChange}
+        onQuickRun={onQuickRun}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onCancel={vi.fn()}
+        onOpenConfigModal={onOpenConfigModal}
+      />,
+    );
+    expect(screen.getByTestId('toolbar-timing-chip').textContent).toContain('1u · 10u · Trap');
+    expect(screen.getByTestId('toolbar-timing-chip').className).toContain('error');
+    expect(screen.getByTestId('toolbar-steps-pill').textContent).toBe('dt > t_end');
+
+    // Heavy step count (>= 10M steps) shows M steps warning
+    rerender(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status={null}
+        progress={0}
+        settings={{ tEnd: '1', dt: '50n', solver: 'gear-shichman' }}
+        components={[]}
+        onSettingsChange={onSettingsChange}
+        onQuickRun={onQuickRun}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onCancel={vi.fn()}
+        onOpenConfigModal={onOpenConfigModal}
+      />,
+    );
+    expect(screen.getByTestId('toolbar-timing-chip').textContent).toContain('1 · 50n · Gear');
+    expect(screen.getByTestId('toolbar-timing-chip').className).toContain('warn');
+    expect(screen.getByTestId('toolbar-steps-pill').textContent).toContain('20M steps ⚠');
+
+    // Clicking steps pill closes popover and opens full config modal
+    fireEvent.click(screen.getByTestId('toolbar-steps-pill'));
+    expect(onOpenConfigModal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId('toolbar-timing-popover')).toBeNull();
+
+    // Clicking "Full Simulation Setup…" link also opens config modal and closes popover
+    fireEvent.click(screen.getByTestId('toolbar-timing-chip'));
+    fireEvent.click(screen.getByTestId('toolbar-open-setup-btn'));
+    expect(onOpenConfigModal).toHaveBeenCalledTimes(2);
+    expect(screen.queryByTestId('toolbar-timing-popover')).toBeNull();
+  });
+
+  it('supports PAUSED resume/cancel controls and disables Run/timing chip when circuitId is null', () => {
+    const onResume = vi.fn();
+    const onCancel = vi.fn();
+    const { rerender } = render(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status="PAUSED"
+        progress={0.75}
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler' }}
+        components={[]}
+        onSettingsChange={vi.fn()}
+        onQuickRun={vi.fn()}
+        onPause={vi.fn()}
+        onResume={onResume}
+        onCancel={onCancel}
+        onOpenConfigModal={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText('75%')).toBeTruthy();
+    fireEvent.click(screen.getByTitle('Resume Simulation'));
+    expect(onResume).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByTitle('Cancel Simulation'));
+    expect(onCancel).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <SimToolbarStrip
+        circuitId={null}
+        isRunning={false}
+        status={null}
+        progress={0}
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler' }}
+        components={[]}
+        onSettingsChange={vi.fn()}
+        onQuickRun={vi.fn()}
+        onPause={vi.fn()}
+        onResume={onResume}
+        onCancel={onCancel}
+        onOpenConfigModal={vi.fn()}
+      />,
+    );
+    expect((screen.getByRole('button', { name: /▶ Run/i }) as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('toolbar-timing-chip') as HTMLButtonElement).disabled).toBe(true);
+  });
 });
