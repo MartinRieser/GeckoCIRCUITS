@@ -81,9 +81,6 @@ export interface ScopeViewTabProps {
   onHighlightNet?: (netLabelOrId: string | null) => void;
 }
 
-export const DEFAULT_DRAWER_HEIGHT = 280;
-export const MIN_DRAWER_HEIGHT = 140;
-
 /**
  * Binary-searches the sample index closest to time t (time must be sorted in ascending order).
  *
@@ -100,6 +97,34 @@ export function sampleIndexAt(time: number[], t: number): number {
     else high = mid;
   }
   return low;
+}
+
+/**
+ * Converts browser viewport `(clientX, clientY)` to exact SVG viewBox coordinates,
+ * accounting cleanly for SVG `preserveAspectRatio` scaling/letterboxing via `getScreenCTM`.
+ */
+function clientToSvgCoords(
+  svg: SVGSVGElement,
+  clientX: number,
+  clientY: number,
+  vbWidth: number,
+  vbHeight: number,
+): { x: number; y: number } {
+  if (typeof svg.getScreenCTM === 'function') {
+    const ctm = svg.getScreenCTM();
+    if (ctm && ctm.a !== 0 && ctm.d !== 0) {
+      const inv = ctm.inverse();
+      return {
+        x: inv.a * clientX + inv.c * clientY + inv.e,
+        y: inv.b * clientX + inv.d * clientY + inv.f,
+      };
+    }
+  }
+  const rect = svg.getBoundingClientRect();
+  return {
+    x: ((clientX - rect.left) / (rect.width || 1)) * vbWidth,
+    y: ((clientY - rect.top) / (rect.height || 1)) * vbHeight,
+  };
 }
 
 /**
@@ -577,95 +602,14 @@ export function ScopeViewTab({
     [],
   );
 
-  // Analysis drawer resizable height state
-  const [drawerHeight, setDrawerHeight] = useState<number>(() => {
-    try {
-      const saved = localStorage.getItem('gecko.scope.drawerHeight');
-      if (saved) {
-        const val = parseInt(saved, 10);
-        if (Number.isFinite(val) && val >= MIN_DRAWER_HEIGHT && val <= 1400) {
-          return val;
-        }
-      }
-    } catch {
-      // ignore
-    }
-    return DEFAULT_DRAWER_HEIGHT;
-  });
-
-  const [isDraggingDrawer, setIsDraggingDrawer] = useState(false);
-  const dragStartYRef = useRef<number>(0);
-  const startHeightRef = useRef<number>(DEFAULT_DRAWER_HEIGHT);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('gecko.scope.drawerHeight', String(drawerHeight));
-    } catch {
-      // ignore
-    }
-  }, [drawerHeight]);
-
-  const handleSplitterMouseDown = useCallback((e: React.MouseEvent) => {
-    e.preventDefault();
-    setIsDraggingDrawer(true);
-    dragStartYRef.current = e.clientY;
-    startHeightRef.current = drawerHeight;
-
-    const onMouseMove = (moveEvent: MouseEvent) => {
-      const deltaY = moveEvent.clientY - dragStartYRef.current;
-      // Dragging UP decreases clientY (deltaY < 0), expanding drawer height
-      const newHeight = startHeightRef.current - deltaY;
-      const viewportEl = chartContainerRef.current?.closest('.dso-viewport');
-      const maxH = viewportEl ? Math.max(220, viewportEl.clientHeight - 150) : 800;
-      const clamped = Math.max(MIN_DRAWER_HEIGHT, Math.min(maxH, newHeight));
-      setDrawerHeight(clamped);
-    };
-
-    const onMouseUp = () => {
-      setIsDraggingDrawer(false);
-      window.removeEventListener('mousemove', onMouseMove);
-      window.removeEventListener('mouseup', onMouseUp);
-    };
-
-    window.addEventListener('mousemove', onMouseMove);
-    window.addEventListener('mouseup', onMouseUp);
-  }, [drawerHeight, chartContainerRef]);
-
-  const handleSplitterTouchStart = useCallback((e: React.TouchEvent) => {
-    if (e.touches.length === 0) return;
-    setIsDraggingDrawer(true);
-    dragStartYRef.current = e.touches[0].clientY;
-    startHeightRef.current = drawerHeight;
-
-    const onTouchMove = (moveEvent: TouchEvent) => {
-      if (moveEvent.touches.length === 0) return;
-      const deltaY = moveEvent.touches[0].clientY - dragStartYRef.current;
-      const newHeight = startHeightRef.current - deltaY;
-      const viewportEl = chartContainerRef.current?.closest('.dso-viewport');
-      const maxH = viewportEl ? Math.max(220, viewportEl.clientHeight - 150) : 800;
-      const clamped = Math.max(MIN_DRAWER_HEIGHT, Math.min(maxH, newHeight));
-      setDrawerHeight(clamped);
-    };
-
-    const onTouchEnd = () => {
-      setIsDraggingDrawer(false);
-      window.removeEventListener('touchmove', onTouchMove);
-      window.removeEventListener('touchend', onTouchEnd);
-    };
-
-    window.addEventListener('touchmove', onTouchMove);
-    window.addEventListener('touchend', onTouchEnd);
-  }, [drawerHeight, chartContainerRef]);
-
-  const handleSplitterDoubleClick = useCallback(() => {
-    setDrawerHeight((prev) => (prev > 360 ? DEFAULT_DRAWER_HEIGHT : 480));
-  }, []);
-
   return (
     <div className="scope-view-tab-container">
-      {/* Unified Sleek DSO Toolbar */}
+      {/* Row 1: Scope Title, Channels, Flat Result View Switcher & Status */}
       <div className="scope-tab-header dso-screen-osd">
-        <div className="scope-tab-title-group" style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flexShrink: 1 }}>
+        <div
+          className="scope-tab-title-group"
+          style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: '1 1 260px', overflow: 'hidden' }}
+        >
           <div className="scope-badge-icon" style={{ flexShrink: 0 }}>
             {selectedScope === 'all' ? '📊' : '📺'}
           </div>
@@ -683,7 +627,10 @@ export function ScopeViewTab({
           </div>
 
           {/* Active channel pills with color dots */}
-          <div className="dso-channels-wrap" style={{ display: 'flex', alignItems: 'center', gap: 4, overflowX: 'auto', scrollbarWidth: 'none', margin: '0 4px' }}>
+          <div
+            className="dso-channels-wrap"
+            style={{ display: 'flex', alignItems: 'center', gap: 4, overflowX: 'auto', scrollbarWidth: 'none', minWidth: 0, flexShrink: 1, margin: '0 4px' }}
+          >
             {filteredChannels.map((sig) => {
               const color = colorOf(sig);
               const isHovered = hoveredSignal === sig;
@@ -707,6 +654,7 @@ export function ScopeViewTab({
                     fontSize: 11,
                     fontFamily: 'var(--font-mono, monospace)',
                     whiteSpace: 'nowrap',
+                    flexShrink: 0,
                     color: isHovered ? color : 'var(--text)',
                     boxShadow: isHovered ? `0 0 6px ${color}60` : undefined,
                     opacity: isHidden ? 0.45 : 1,
@@ -742,6 +690,7 @@ export function ScopeViewTab({
                 color: 'var(--accent, #38bdf8)',
                 fontWeight: 600,
                 flexShrink: 0,
+                whiteSpace: 'nowrap',
               }}
               data-testid="scope-manage-channels-btn"
             >
@@ -750,172 +699,46 @@ export function ScopeViewTab({
           )}
         </div>
 
-        {/* Center: Layout Switcher + Auto-Group */}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-          {graphRegister ? (
-            <div className="segmented-control" style={{ display: 'flex' }} data-testid="scope-tab-layout-switcher">
-              <button
-                type="button"
-                className={`segmented-btn ${graphRegister.numGraphs === 1 ? 'active' : ''}`}
-                onClick={() => {
-                  onUpdateGraphRegister?.({ numGraphs: 1 });
-                  onDisplayLayoutChange?.('overlay');
-                }}
-                title="1 Graph: Overlay all traces on a single plot"
-              >
-                📈 1 Graph
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${graphRegister.numGraphs === 2 ? 'active' : ''}`}
-                onClick={() => {
-                  onUpdateGraphRegister?.({ numGraphs: 2 });
-                  onDisplayLayoutChange?.('2-graphs');
-                }}
-                title="2 Graphs: Split traces across 2 subplots"
-              >
-                📊 2 Graphs
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${graphRegister.numGraphs === 3 ? 'active' : ''}`}
-                onClick={() => {
-                  onUpdateGraphRegister?.({ numGraphs: 3 });
-                  onDisplayLayoutChange?.('3-graphs');
-                }}
-                title="3 Graphs: Split traces across 3 subplots"
-              >
-                📑 3 Graphs
-              </button>
-            </div>
-          ) : onDisplayLayoutChange && (
-            <div className="segmented-control" style={{ display: 'flex' }} data-testid="scope-tab-layout-switcher">
-              <button
-                type="button"
-                className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
-                onClick={() => onDisplayLayoutChange('overlay')}
-                title="1 Graph: Overlay all traces on a single plot"
-              >
-                📈 1 Graph
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
-                onClick={() => onDisplayLayoutChange('2-graphs')}
-                title="2 Graphs: Split traces across 2 subplots"
-              >
-                📊 2 Graphs
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
-                onClick={() => onDisplayLayoutChange('3-graphs')}
-                title="3 Graphs: Split traces across 3 subplots"
-              >
-                📑 3 Graphs
-              </button>
-              <button
-                type="button"
-                className={`segmented-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
-                onClick={() => onDisplayLayoutChange('stacked')}
-                title="Stacked Lanes: Each trace in its own individual lane"
-              >
-                🪜 Stacked
-              </button>
-            </div>
-          )}
-
-          {(effectiveDisplayLayout === '2-graphs' || effectiveDisplayLayout === '3-graphs') && (
-            <button
-              type="button"
-              className="sim-mini-btn"
-              onClick={handleAutoGroupSignals}
-              title="Auto-organize traces: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
-              style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '3px 8px', fontSize: '11px' }}
-            >
-              <span>⚡</span> Auto-Group
-            </button>
-          )}
-        </div>
-
-        {/* Right: Timebase, Fit, Cursors, Focus Mode, Status */}
+        {/* Right: Flat Result View Switcher & Acquisition Status */}
         <div className="scope-tab-actions" style={{ display: 'flex', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-          {/* Timebase Badge */}
-          <span
-            className="dso-osd-item"
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 4,
-              fontSize: '11px',
-              fontFamily: 'var(--font-mono, monospace)',
-              color: 'var(--text-muted)',
-              background: 'var(--surface)',
-              padding: '2px 7px',
-              borderRadius: 4,
-              border: '1px solid var(--border)',
-            }}
-            title={`Timebase: ${formatEngineeringValue(timePerDiv, 's')}/div (Span: ${formatEngineeringValue(win.end - win.start, 's')})`}
-          >
-            ⏱ <strong className="dso-osd-val" style={{ color: 'var(--text)' }}>{formatEngineeringValue(timePerDiv, 's')}/div</strong>
-          </span>
-
-          {/* Fit Button */}
-          <button
-            type="button"
-            className="sim-mini-btn"
-            onClick={resetZoom}
-            title="Reset zoom & pan to fit full waveform (⟲)"
-            style={{ padding: '2px 8px', fontSize: '11px' }}
-          >
-            ⟲ Fit
-          </button>
-
-          {/* Cursors Toggle */}
-          <button
-            type="button"
-            className={`sim-mini-btn ${cursorsEnabled ? 'active' : ''}`}
-            onClick={() => {
-              if (cursorsEnabled) {
-                ctrl.clearCursors();
-                if (graphRegister) onUpdateGraphRegister?.({ cursorsEnabled: false });
-              } else {
-                ctrl.setCursorPreset();
-                if (graphRegister) onUpdateGraphRegister?.({ cursorsEnabled: true });
-              }
-            }}
-            title={cursorsEnabled ? 'Turn cursors OFF' : 'Turn cursors ON (places markers A & B)'}
-            style={{
-              padding: '2px 8px',
-              fontSize: '11px',
-              fontWeight: cursorsEnabled ? 700 : 500,
-              background: cursorsEnabled ? 'rgba(56, 189, 248, 0.2)' : undefined,
-              borderColor: cursorsEnabled ? 'var(--accent, #38bdf8)' : undefined,
-              color: cursorsEnabled ? 'var(--accent, #38bdf8)' : undefined,
-            }}
-          >
-            📍 Cursors{cursorsEnabled ? ' (ON)' : ''}
-          </button>
-
-          {/* Focus Mode (Sidebar Collapse/Restore) */}
-          {onToggleSidebar && (
+          <div className="segmented-control scope-view-switcher" data-testid="scope-view-switcher">
             <button
               type="button"
-              className={`sim-mini-btn ${!isSidebarOpen ? 'active' : ''}`}
-              onClick={onToggleSidebar}
-              title={isSidebarOpen ? 'Full-Width Focus Mode (Hide Settings Sidebar)' : 'Restore Settings Sidebar'}
-              style={{
-                padding: '2px 8px',
-                fontSize: '11px',
-                fontWeight: 600,
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 4,
-              }}
+              data-testid="scope-view-tab-curves"
+              className={`segmented-btn ${drawerTab === null ? 'active' : ''}`}
+              onClick={() => setDrawerTab(null)}
+              title="Oscilloscope waveform traces"
             >
-              <span>{isSidebarOpen ? '⇥ Focus' : '⇤ Sidebar'}</span>
+              📈 Curves
             </button>
-          )}
+            <button
+              type="button"
+              data-testid="scope-view-tab-metrics"
+              className={`segmented-btn ${drawerTab === 'metrics' ? 'active' : ''}`}
+              onClick={() => setDrawerTab('metrics')}
+              title="Signal statistics table (Min, Max, Pk-Pk, RMS, Mean)"
+            >
+              📊 Metrics
+            </button>
+            <button
+              type="button"
+              data-testid="scope-view-tab-fft"
+              className={`segmented-btn ${drawerTab === 'fft' ? 'active' : ''}`}
+              onClick={() => setDrawerTab('fft')}
+              title="Harmonic FFT frequency spectrum"
+            >
+              〰 FFT
+            </button>
+            <button
+              type="button"
+              data-testid="scope-view-tab-losses"
+              className={`segmented-btn ${drawerTab === 'losses' ? 'active' : ''}`}
+              onClick={() => setDrawerTab('losses')}
+              title="Waveform power (p = v · i) and semiconductor losses"
+            >
+              ⚡ Losses
+            </button>
+          </div>
 
           {/* Acquisition Status Pill */}
           <div className={`dso-status-pill ${isRunning ? 'running' : status === 'FAILED' || errorMessage ? 'stop' : results ? 'auto' : 'stop'}`}>
@@ -925,8 +748,180 @@ export function ScopeViewTab({
         </div>
       </div>
 
-      {/* DSO Main Viewport (Screen Bezel + Optional Drawer) */}
-      <div className={`dso-viewport ${isDraggingDrawer ? 'dragging-drawer' : ''}`}>
+      {/* Row 2: Compact Chart Controls Bar (Layout, Timebase, Fit, Cursors, Focus) */}
+      {drawerTab === null && (
+        <div className="scope-controls-row" data-testid="scope-controls-row">
+          <div className="scope-controls-group">
+            {graphRegister ? (
+              <div className="segmented-control" style={{ display: 'flex' }} data-testid="scope-tab-layout-switcher">
+                <button
+                  type="button"
+                  className={`segmented-btn ${graphRegister.numGraphs === 1 ? 'active' : ''}`}
+                  onClick={() => {
+                    onUpdateGraphRegister?.({ numGraphs: 1 });
+                    onDisplayLayoutChange?.('overlay');
+                  }}
+                  title="1 Graph: Overlay all traces on a single plot"
+                >
+                  📈 1 Graph
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${graphRegister.numGraphs === 2 ? 'active' : ''}`}
+                  onClick={() => {
+                    onUpdateGraphRegister?.({ numGraphs: 2 });
+                    onDisplayLayoutChange?.('2-graphs');
+                  }}
+                  title="2 Graphs: Split traces across 2 subplots"
+                >
+                  📊 2 Graphs
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${graphRegister.numGraphs === 3 ? 'active' : ''}`}
+                  onClick={() => {
+                    onUpdateGraphRegister?.({ numGraphs: 3 });
+                    onDisplayLayoutChange?.('3-graphs');
+                  }}
+                  title="3 Graphs: Split traces across 3 subplots"
+                >
+                  📑 3 Graphs
+                </button>
+              </div>
+            ) : onDisplayLayoutChange && (
+              <div className="segmented-control" style={{ display: 'flex' }} data-testid="scope-tab-layout-switcher">
+                <button
+                  type="button"
+                  className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
+                  onClick={() => onDisplayLayoutChange('overlay')}
+                  title="1 Graph: Overlay all traces on a single plot"
+                >
+                  📈 1 Graph
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${displayLayout === '2-graphs' ? 'active' : ''}`}
+                  onClick={() => onDisplayLayoutChange('2-graphs')}
+                  title="2 Graphs: Split traces across 2 subplots"
+                >
+                  📊 2 Graphs
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${displayLayout === '3-graphs' ? 'active' : ''}`}
+                  onClick={() => onDisplayLayoutChange('3-graphs')}
+                  title="3 Graphs: Split traces across 3 subplots"
+                >
+                  📑 3 Graphs
+                </button>
+                <button
+                  type="button"
+                  className={`segmented-btn ${displayLayout === 'stacked' ? 'active' : ''}`}
+                  onClick={() => onDisplayLayoutChange('stacked')}
+                  title="Stacked Lanes: Each trace in its own individual lane"
+                >
+                  🪜 Stacked
+                </button>
+              </div>
+            )}
+
+            {(effectiveDisplayLayout === '2-graphs' || effectiveDisplayLayout === '3-graphs') && (
+              <button
+                type="button"
+                className="sim-mini-btn"
+                onClick={handleAutoGroupSignals}
+                title="Auto-organize traces: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
+                style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '2px 8px', fontSize: '11px' }}
+              >
+                <span>⚡</span> Auto-Group
+              </button>
+            )}
+          </div>
+
+          <div className="scope-controls-group">
+            {/* Timebase Badge */}
+            <span
+              className="dso-osd-item"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                fontSize: '11px',
+                fontFamily: 'var(--font-mono, monospace)',
+                color: 'var(--text-muted)',
+                background: 'var(--surface)',
+                padding: '2px 7px',
+                borderRadius: 4,
+                border: '1px solid var(--border)',
+                whiteSpace: 'nowrap',
+              }}
+              title={`Timebase: ${formatEngineeringValue(timePerDiv, 's')}/div (Span: ${formatEngineeringValue(win.end - win.start, 's')})`}
+            >
+              ⏱ <strong className="dso-osd-val" style={{ color: 'var(--text)' }}>{formatEngineeringValue(timePerDiv, 's')}/div</strong>
+            </span>
+
+            {/* Fit Button */}
+            <button
+              type="button"
+              className="sim-mini-btn"
+              onClick={resetZoom}
+              title="Reset zoom & pan to fit full waveform (⟲)"
+              style={{ padding: '2px 8px', fontSize: '11px' }}
+            >
+              ⟲ Fit
+            </button>
+
+            {/* Cursors Toggle */}
+            <button
+              type="button"
+              className={`sim-mini-btn ${cursorsEnabled ? 'active' : ''}`}
+              onClick={() => {
+                if (cursorsEnabled) {
+                  ctrl.clearCursors();
+                  if (graphRegister) onUpdateGraphRegister?.({ cursorsEnabled: false });
+                } else {
+                  ctrl.setCursorPreset();
+                  if (graphRegister) onUpdateGraphRegister?.({ cursorsEnabled: true });
+                }
+              }}
+              title={cursorsEnabled ? 'Turn cursors OFF' : 'Turn cursors ON (places markers A & B)'}
+              style={{
+                padding: '2px 8px',
+                fontSize: '11px',
+                fontWeight: cursorsEnabled ? 700 : 500,
+                background: cursorsEnabled ? 'rgba(56, 189, 248, 0.2)' : undefined,
+                borderColor: cursorsEnabled ? 'var(--accent, #38bdf8)' : undefined,
+                color: cursorsEnabled ? 'var(--accent, #38bdf8)' : undefined,
+              }}
+            >
+              📍 Cursors{cursorsEnabled ? ' (ON)' : ''}
+            </button>
+
+            {/* Focus Mode (Sidebar Collapse/Restore) */}
+            {onToggleSidebar && (
+              <button
+                type="button"
+                className={`sim-mini-btn ${!isSidebarOpen ? 'active' : ''}`}
+                onClick={onToggleSidebar}
+                title={isSidebarOpen ? 'Full-Width Focus Mode (Hide Settings Sidebar)' : 'Restore Settings Sidebar'}
+                style={{
+                  padding: '2px 8px',
+                  fontSize: '11px',
+                  fontWeight: 600,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 4,
+                }}
+              >
+                <span>{isSidebarOpen ? '⇥ Focus' : '⇤ Sidebar'}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* DSO Main Viewport */}
+      <div className="dso-viewport">
         {(status === 'FAILED' || Boolean(errorMessage)) && (
           <div
             className="sim-error-box scope-error-banner"
@@ -1106,7 +1101,7 @@ export function ScopeViewTab({
               </button>
             </div>
           </div>
-        ) : (
+        ) : drawerTab === null ? (
           <>
             {/* The Oscilloscope Screen Bezel */}
             <div className="dso-screen-bezel">
@@ -1231,160 +1226,81 @@ export function ScopeViewTab({
                     );
                   })}
                 </div>
-
-                <button
-                  type="button"
-                  className="dso-drawer-toggle-btn"
-                  onClick={() => setDrawerTab((prev) => (prev ? null : 'metrics'))}
-                >
-                  📊 Analysis Drawer {drawerTab ? '▼' : '▲'}
-                </button>
               </div>
             </div>
-
-            {/* Draggable Divider Splitter between Scope Graph & Analysis Drawer */}
-            {drawerTab && (
-              <div
-                className={`dso-drawer-splitter ${isDraggingDrawer ? 'dragging' : ''}`}
-                onMouseDown={handleSplitterMouseDown}
-                onTouchStart={handleSplitterTouchStart}
-                onDoubleClick={handleSplitterDoubleClick}
-                title="Drag to resize analysis drawer vs. scope graph (Double-click to toggle height)"
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label="Resize Analysis Drawer"
-              >
-                <div className="dso-splitter-handle">
-                  <span className="dso-splitter-grip" />
-                </div>
-              </div>
-            )}
-
-            {/* Collapsible Bottom Analysis Drawer */}
-            {drawerTab && (
-              <div
-                className="dso-bottom-drawer"
-                style={{ height: `${drawerHeight}px` }}
-              >
-                <div className="dso-drawer-tabs">
-                  <div className="dso-tab-group">
-                    <button
-                      type="button"
-                      className={`dso-tab-btn ${drawerTab === 'metrics' ? 'active' : ''}`}
-                      onClick={() => setDrawerTab('metrics')}
-                    >
-                      📊 Signal Statistics
-                    </button>
-                    <button
-                      type="button"
-                      className={`dso-tab-btn ${drawerTab === 'fft' ? 'active' : ''}`}
-                      onClick={() => setDrawerTab('fft')}
-                    >
-                      〰 FFT Spectrum
-                    </button>
-                    <button
-                      type="button"
-                      className={`dso-tab-btn ${drawerTab === 'losses' ? 'active' : ''}`}
-                      onClick={() => setDrawerTab('losses')}
-                      title="Waveform Power (p = v · i) and Semiconductor Loss Analysis"
-                    >
-                      ⚡ Power & Losses
-                    </button>
-                  </div>
-                  <div className="dso-drawer-actions">
-                    <button
-                      type="button"
-                      className="dso-drawer-size-btn"
-                      onClick={() => setDrawerHeight((prev) => (prev > 360 ? DEFAULT_DRAWER_HEIGHT : 480))}
-                      title={drawerHeight > 360 ? 'Compact drawer height' : 'Enlarge drawer height'}
-                    >
-                      {drawerHeight > 360 ? '⤡ Compact' : '⤢ Enlarge'}
-                    </button>
-                    <button
-                      type="button"
-                      className="dso-drawer-close-btn"
-                      onClick={() => setDrawerTab(null)}
-                      title="Minimize Analysis Drawer"
-                    >
-                      ✕ Minimize
-                    </button>
-                  </div>
-                </div>
-
-                <div className="dso-drawer-content">
-                  {drawerTab === 'metrics' && (
-                    <table className="scope-metrics-table">
-                      <thead>
-                        <tr>
-                          <th>Signal Trace</th>
-                          <th>Minimum</th>
-                          <th>Maximum</th>
-                          <th>Peak-to-Peak</th>
-                          <th>RMS</th>
-                          <th>Mean (Avg)</th>
-                          <th>Status</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {filteredChannels.map((name) => {
-                          const st = signalStats[name];
-                          if (!st) return null;
-                          const color = colorOf(name);
-                          const isHidden = isSignalHidden(name);
-                          const unit = inferSignalUnit(name);
-                          return (
-                            <tr
-                              key={name}
-                              onClick={() => handleToggleSignal(name)}
-                              className={isHidden ? 'row-hidden' : ''}
-                              title="Click row to toggle trace visibility"
-                            >
-                              <td style={{ color, fontWeight: 700 }}>
-                                <span className="dso-ch-led" style={{ backgroundColor: color, color, marginRight: 6 }} />
-                                {name}
-                              </td>
-                              <td>{formatEngineeringValue(st.min, unit)}</td>
-                              <td>{formatEngineeringValue(st.max, unit)}</td>
-                              <td>{formatEngineeringValue(st.pkpk, unit)}</td>
-                              <td>{formatEngineeringValue(st.rms, unit)}</td>
-                              <td>{formatEngineeringValue(st.mean, unit)}</td>
-                              <td>
-                                <span className={`channel-status-pill ${isHidden ? 'off' : 'on'}`}>
-                                  {isHidden ? 'Hidden' : 'Active'}
-                                </span>
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
-                  )}
-
-                  {drawerTab === 'fft' && (
-                    <FftPanel
-                      time={timeArray}
-                      signals={results}
-                      activeSignals={visibleSignals}
-                      viewStart={win.start}
-                      viewEnd={win.end}
-                    />
-                  )}
-
-                  {drawerTab === 'losses' && (
-                    <LossPanel
-                      time={timeArray}
-                      signals={results || undefined}
-                      activeSignals={visibleSignals}
-                      cursorA={cursorA}
-                      cursorB={cursorB}
-                      colorOf={colorOf}
-                      components={components}
-                    />
-                  )}
-                </div>
-              </div>
-            )}
           </>
+        ) : (
+          <div className="dso-flat-panel" data-testid={`scope-flat-${drawerTab}`}>
+            {drawerTab === 'metrics' && (
+              <table className="scope-metrics-table">
+                <thead>
+                  <tr>
+                    <th>Signal Trace</th>
+                    <th>Minimum</th>
+                    <th>Maximum</th>
+                    <th>Peak-to-Peak</th>
+                    <th>RMS</th>
+                    <th>Mean (Avg)</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredChannels.map((name) => {
+                    const st = signalStats[name];
+                    if (!st) return null;
+                    const color = colorOf(name);
+                    const isHidden = isSignalHidden(name);
+                    const unit = inferSignalUnit(name);
+                    return (
+                      <tr
+                        key={name}
+                        onClick={() => handleToggleSignal(name)}
+                        className={isHidden ? 'row-hidden' : ''}
+                        title="Click row to toggle trace visibility"
+                      >
+                        <td style={{ color, fontWeight: 700 }}>
+                          <span className="dso-ch-led" style={{ backgroundColor: color, color, marginRight: 6 }} />
+                          {name}
+                        </td>
+                        <td>{formatEngineeringValue(st.min, unit)}</td>
+                        <td>{formatEngineeringValue(st.max, unit)}</td>
+                        <td>{formatEngineeringValue(st.pkpk, unit)}</td>
+                        <td>{formatEngineeringValue(st.rms, unit)}</td>
+                        <td>{formatEngineeringValue(st.mean, unit)}</td>
+                        <td>
+                          <span className={`channel-status-pill ${isHidden ? 'off' : 'on'}`}>
+                            {isHidden ? 'Hidden' : 'Active'}
+                          </span>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+
+            {drawerTab === 'fft' && (
+              <FftPanel
+                time={timeArray}
+                signals={results}
+                activeSignals={visibleSignals}
+                viewStart={win.start}
+                viewEnd={win.end}
+              />
+            )}
+
+            {drawerTab === 'losses' && (
+              <LossPanel
+                time={timeArray}
+                signals={results || undefined}
+                activeSignals={visibleSignals}
+                cursorA={cursorA}
+                cursorB={cursorB}
+                colorOf={colorOf}
+                components={components}
+              />
+            )}
+          </div>
         )}
       </div>
 
@@ -1408,6 +1324,7 @@ export function ScopeViewTab({
           onAutoGroupByCategory={handleAutoGroupSignals}
           components={components}
           wires={wires}
+          results={results}
           onHighlightComponent={onHighlightComponent}
           onHighlightNet={onHighlightNet}
         />
@@ -1790,14 +1707,13 @@ function FullScreenOverlayChart({
     if (!svg) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const rect = svg.getBoundingClientRect();
-      const svgX = ((e.clientX - rect.left) / rect.width) * width;
+      const svgX = clientToSvgCoords(svg, e.clientX, e.clientY, width, height).x;
       const anchor = minT + ((svgX - padLeft) / plotW) * (maxT - minT);
       onZoomAt(Math.exp(e.deltaY / 500), anchor);
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [minT, maxT, onZoomAt]);
+  }, [minT, maxT, onZoomAt, width, height, plotW]);
 
   const mapX = (t: number) => padLeft + ((t - minT) / (maxT - minT || 1)) * plotW;
   const mapY = (v: number) => padTop + plotH - ((v - minY) / (maxY - minY || 1)) * plotH;
@@ -1910,8 +1826,7 @@ function FullScreenOverlayChart({
   }, [activeSignals, signals, time, maxT, padTop, height, padBottom, mapY, colorOf]);
 
   const handleMouseMove = (e: ReactMouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, height).x;
     if (svgX < padLeft || svgX > width - padRight) {
       onHoverIndex(null);
       return;
@@ -1927,10 +1842,9 @@ function FullScreenOverlayChart({
     onSetActiveCursor?.(type);
     const svg = svgRef.current;
     if (!svg) return;
-    const rect = svg.getBoundingClientRect();
 
     const onMove = (ev: PointerEvent) => {
-      const svgX = ((ev.clientX - rect.left) / rect.width) * width;
+      const svgX = clientToSvgCoords(svg, ev.clientX, ev.clientY, width, height).x;
       const clampedX = Math.max(padLeft, Math.min(width - padRight, svgX));
       const t = minT + ((clampedX - padLeft) / plotW) * (maxT - minT);
       const newIdx = sampleIndexAt(time, t);
@@ -1951,8 +1865,7 @@ function FullScreenOverlayChart({
       suppressClickRef.current = false;
       return;
     }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / (rect.width || 1)) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, height).x;
     if (svgX < padLeft || svgX > width - padRight) return;
     const t = minT + ((svgX - padLeft) / plotW) * (maxT - minT);
     const targetIdx = sampleIndexAt(time, t);
@@ -1974,8 +1887,7 @@ function FullScreenOverlayChart({
 
   const handleContextMenu = (e: ReactMouseEvent<SVGSVGElement>) => {
     e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / (rect.width || 1)) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, height).x;
     const inPlot = svgX >= padLeft && svgX <= width - padRight && time.length > 0;
     const targetIdx = inPlot
       ? sampleIndexAt(time, minT + ((svgX - padLeft) / plotW) * (maxT - minT))
@@ -1995,10 +1907,12 @@ function FullScreenOverlayChart({
     // Middle click or Alt + Left click -> Pan
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
       e.preventDefault();
-      const rect = e.currentTarget.getBoundingClientRect();
+      const svg = e.currentTarget;
+      const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+      const rect = svg.getBoundingClientRect();
       let lastX = e.clientX;
       const span = maxT - minT;
-      const svgPerScreen = width / (rect.width || 1);
+      const svgPerScreen = ctm && ctm.a !== 0 ? 1 / ctm.a : width / (rect.width || 1);
       suppressClickRef.current = true;
 
       const onMove = (ev: PointerEvent) => {
@@ -2021,25 +1935,25 @@ function FullScreenOverlayChart({
     if (e.button === 0) {
       const svg = svgRef.current;
       if (!svg) return;
-      const rect = svg.getBoundingClientRect();
-      const getSvgX = (clientX: number) => {
-        const sx = ((clientX - rect.left) / (rect.width || 1)) * width;
-        return Math.max(padLeft, Math.min(width - padRight, sx));
-      };
-      const getSvgY = (clientY: number) => {
-        const sy = ((clientY - rect.top) / (rect.height || 1)) * height;
-        return Math.max(padTop, Math.min(height - padBottom, sy));
+      const getSvgCoords = (clientX: number, clientY: number) => {
+        const pt = clientToSvgCoords(svg, clientX, clientY, width, height);
+        return {
+          x: Math.max(padLeft, Math.min(width - padRight, pt.x)),
+          y: Math.max(padTop, Math.min(height - padBottom, pt.y)),
+        };
       };
 
-      const startSvgX = getSvgX(e.clientX);
-      const startSvgY = getSvgY(e.clientY);
+      const startPt = getSvgCoords(e.clientX, e.clientY);
+      const startSvgX = startPt.x;
+      const startSvgY = startPt.y;
       let currentSvgX = startSvgX;
       let currentSvgY = startSvgY;
       suppressClickRef.current = false;
 
       const onMove = (ev: PointerEvent) => {
-        currentSvgX = getSvgX(ev.clientX);
-        currentSvgY = getSvgY(ev.clientY);
+        const pt = getSvgCoords(ev.clientX, ev.clientY);
+        currentSvgX = pt.x;
+        currentSvgY = pt.y;
         if (Math.abs(currentSvgX - startSvgX) > 5 || Math.abs(currentSvgY - startSvgY) > 5) {
           suppressClickRef.current = true;
           setDragBox({ startX: startSvgX, startY: startSvgY, currentX: currentSvgX, currentY: currentSvgY });
@@ -2550,10 +2464,10 @@ function FullScreenMultiGraphChart({
   const padRight = 24;
   const padTop = 22;
   const padBottom = 34;
-  const laneGap = 16;
+  const laneGap = 14;
   const count = numGraphs;
   const availableH = height - padTop - padBottom;
-  const laneH = Math.max(90, Math.floor((availableH - (count - 1) * laneGap) / count));
+  const laneH = Math.max(42, Math.floor((availableH - (count - 1) * laneGap) / count));
   const totalH = Math.max(height, padTop + padBottom + count * (laneH + laneGap) - laneGap);
   const plotW = Math.max(100, width - padLeft - padRight);
 
@@ -2571,18 +2485,16 @@ function FullScreenMultiGraphChart({
     if (!svg) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const rect = svg.getBoundingClientRect();
-      const svgX = ((e.clientX - rect.left) / rect.width) * width;
+      const svgX = clientToSvgCoords(svg, e.clientX, e.clientY, width, totalH).x;
       const anchor = t0 + ((svgX - padLeft) / plotW) * (t1 - t0);
       onZoomAt(Math.exp(e.deltaY / 500), anchor);
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [t0, t1, onZoomAt, width, plotW]);
+  }, [t0, t1, onZoomAt, width, totalH, plotW]);
 
   const handleMouseMove = (e: ReactMouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
     if (svgX < padLeft || svgX > width - padRight) {
       onHoverIndex(null);
       return;
@@ -2597,10 +2509,9 @@ function FullScreenMultiGraphChart({
     onSetActiveCursor?.(type);
     const svg = svgRef.current;
     if (!svg) return;
-    const rect = svg.getBoundingClientRect();
 
     const onMove = (ev: PointerEvent) => {
-      const svgX = ((ev.clientX - rect.left) / rect.width) * width;
+      const svgX = clientToSvgCoords(svg, ev.clientX, ev.clientY, width, totalH).x;
       const clampedX = Math.max(padLeft, Math.min(width - padRight, svgX));
       const t = t0 + ((clampedX - padLeft) / plotW) * (t1 - t0);
       const newIdx = sampleIndexAt(time, t);
@@ -2621,8 +2532,7 @@ function FullScreenMultiGraphChart({
       suppressClickRef.current = false;
       return;
     }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
     if (svgX < padLeft || svgX > width - padRight) return;
     const t = t0 + ((svgX - padLeft) / plotW) * (t1 - t0);
     const targetIdx = sampleIndexAt(time, t);
@@ -2648,6 +2558,10 @@ function FullScreenMultiGraphChart({
       const startX = e.clientX;
       let lastX = startX;
       suppressContextMenuRef.current = false;
+      const svg = e.currentTarget;
+      const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+      const rect = svg.getBoundingClientRect();
+      const svgPerScreen = ctm && ctm.a !== 0 ? 1 / ctm.a : width / (rect.width || 1);
 
       const onMove = (ev: PointerEvent) => {
         if (Math.abs(ev.clientX - startX) > 4) {
@@ -2655,7 +2569,7 @@ function FullScreenMultiGraphChart({
         }
         const deltaPx = ev.clientX - lastX;
         lastX = ev.clientX;
-        const deltaSeconds = -(deltaPx / plotW) * (t1 - t0);
+        const deltaSeconds = -(deltaPx * svgPerScreen / plotW) * (t1 - t0);
         onPanSeconds(deltaSeconds);
       };
 
@@ -2672,18 +2586,17 @@ function FullScreenMultiGraphChart({
     if (e.button === 0) {
       const svg = svgRef.current;
       if (!svg) return;
-      const rect = svg.getBoundingClientRect();
-      const getSvgX = (clientX: number) => {
-        const sx = ((clientX - rect.left) / (rect.width || 1)) * width;
+      const getSvgX = (clientX: number, clientY: number) => {
+        const sx = clientToSvgCoords(svg, clientX, clientY, width, totalH).x;
         return Math.max(padLeft, Math.min(width - padRight, sx));
       };
 
-      const startSvgX = getSvgX(e.clientX);
+      const startSvgX = getSvgX(e.clientX, e.clientY);
       let currentSvgX = startSvgX;
       suppressClickRef.current = false;
 
       const onMove = (ev: PointerEvent) => {
-        currentSvgX = getSvgX(ev.clientX);
+        currentSvgX = getSvgX(ev.clientX, ev.clientY);
         if (Math.abs(currentSvgX - startSvgX) > 5) {
           suppressClickRef.current = true;
           setDragBox({ startX: startSvgX, currentX: currentSvgX });
@@ -2824,8 +2737,7 @@ function FullScreenMultiGraphChart({
             return;
           }
           if (!onOpenContextMenu) return;
-          const rect = e.currentTarget.getBoundingClientRect();
-          const svgX = ((e.clientX - rect.left) / (rect.width || 1)) * width;
+          const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
           const inPlot = svgX >= padLeft && svgX <= width - padRight && time.length > 0;
           const targetIdx = inPlot
             ? sampleIndexAt(time, t0 + ((svgX - padLeft) / plotW) * (t1 - t0))
@@ -3295,18 +3207,16 @@ function FullScreenStackedChart({
     if (!svg) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      const rect = svg.getBoundingClientRect();
-      const svgX = ((e.clientX - rect.left) / rect.width) * width;
+      const svgX = clientToSvgCoords(svg, e.clientX, e.clientY, width, totalH).x;
       const anchor = t0 + ((svgX - padLeft) / plotW) * (t1 - t0);
       onZoomAt(Math.exp(e.deltaY / 500), anchor);
     };
     svg.addEventListener('wheel', onWheel, { passive: false });
     return () => svg.removeEventListener('wheel', onWheel);
-  }, [t0, t1, onZoomAt]);
+  }, [t0, t1, onZoomAt, width, totalH, plotW]);
 
   const handleMouseMove = (e: ReactMouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
     if (svgX < padLeft || svgX > width - padRight) {
       onHoverIndex(null);
       return;
@@ -3322,10 +3232,9 @@ function FullScreenStackedChart({
     onSetActiveCursor?.(type);
     const svg = svgRef.current;
     if (!svg) return;
-    const rect = svg.getBoundingClientRect();
 
     const onMove = (ev: PointerEvent) => {
-      const svgX = ((ev.clientX - rect.left) / rect.width) * width;
+      const svgX = clientToSvgCoords(svg, ev.clientX, ev.clientY, width, totalH).x;
       const clampedX = Math.max(padLeft, Math.min(width - padRight, svgX));
       const t = t0 + ((clampedX - padLeft) / plotW) * (t1 - t0);
       const newIdx = sampleIndexAt(time, t);
@@ -3346,8 +3255,7 @@ function FullScreenStackedChart({
       suppressClickRef.current = false;
       return;
     }
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / rect.width) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
     if (svgX < padLeft || svgX > width - padRight) return;
     const t = t0 + ((svgX - padLeft) / plotW) * (t1 - t0);
     const targetIdx = sampleIndexAt(time, t);
@@ -3370,8 +3278,7 @@ function FullScreenStackedChart({
 
   const handleContextMenu = (e: ReactMouseEvent<SVGSVGElement>) => {
     e.preventDefault();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const svgX = ((e.clientX - rect.left) / (rect.width || 1)) * width;
+    const svgX = clientToSvgCoords(e.currentTarget, e.clientX, e.clientY, width, totalH).x;
     const inPlot = svgX >= padLeft && svgX <= width - padRight && time.length > 0;
     const targetIdx = inPlot
       ? sampleIndexAt(time, t0 + ((svgX - padLeft) / plotW) * (t1 - t0))
@@ -3388,10 +3295,12 @@ function FullScreenStackedChart({
     // Middle click or Alt + Left click -> Pan
     if (e.button === 1 || (e.button === 0 && e.altKey)) {
       e.preventDefault();
-      const rect = e.currentTarget.getBoundingClientRect();
+      const svg = e.currentTarget;
+      const ctm = typeof svg.getScreenCTM === 'function' ? svg.getScreenCTM() : null;
+      const rect = svg.getBoundingClientRect();
       let lastX = e.clientX;
       const span = t1 - t0;
-      const svgPerScreen = width / (rect.width || 1);
+      const svgPerScreen = ctm && ctm.a !== 0 ? 1 / ctm.a : width / (rect.width || 1);
       suppressClickRef.current = true;
 
       const onMove = (ev: PointerEvent) => {
@@ -3414,18 +3323,17 @@ function FullScreenStackedChart({
     if (e.button === 0) {
       const svg = svgRef.current;
       if (!svg) return;
-      const rect = svg.getBoundingClientRect();
-      const getSvgX = (clientX: number) => {
-        const sx = ((clientX - rect.left) / (rect.width || 1)) * width;
+      const getSvgX = (clientX: number, clientY: number) => {
+        const sx = clientToSvgCoords(svg, clientX, clientY, width, totalH).x;
         return Math.max(padLeft, Math.min(width - padRight, sx));
       };
 
-      const startSvgX = getSvgX(e.clientX);
+      const startSvgX = getSvgX(e.clientX, e.clientY);
       let currentSvgX = startSvgX;
       suppressClickRef.current = false;
 
       const onMove = (ev: PointerEvent) => {
-        currentSvgX = getSvgX(ev.clientX);
+        currentSvgX = getSvgX(ev.clientX, ev.clientY);
         if (Math.abs(currentSvgX - startSvgX) > 5) {
           suppressClickRef.current = true;
           setDragBox({ startX: startSvgX, currentX: currentSvgX });

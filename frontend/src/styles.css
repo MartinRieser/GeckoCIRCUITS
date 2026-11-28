@@ -2737,15 +2737,36 @@ circle.junction-dot.net-highlighted {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   padding: 4px 14px;
   background: var(--panel);
   border-bottom: 1px solid var(--border);
-  gap: 12px;
-  height: 40px;
+  gap: 8px 12px;
+  min-height: 36px;
+  height: auto;
   flex-shrink: 0;
   font-family: inherit;
   color: var(--text);
   user-select: none;
+}
+
+.scope-controls-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 4px 12px;
+  background: var(--panel-header, var(--panel));
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.scope-controls-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 .scope-tab-title-group {
@@ -6669,3 +6690,141 @@ circle.junction-dot.net-highlighted {
 .quick-place-collapse { padding: 3px 6px; }
 .canvas-quick-place-btn .gk-icon { min-width: 20px; }
 .nav-btn .gk-icon { width: auto; }
+
+/* ============================================================
+   COMPACT TIMING CHIP & FLAT SCOPE PANEL
+   ============================================================ */
+
+.sim-timing-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+
+.sim-timing-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11.5px;
+  font-family: var(--font-mono, monospace);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.sim-timing-chip:hover:not(:disabled) {
+  background: var(--surface-hover);
+  border-color: var(--accent);
+}
+
+.sim-timing-chip.open {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.12);
+}
+
+.sim-timing-chip.warn {
+  border-color: rgba(245, 158, 11, 0.6);
+}
+
+.sim-timing-chip.error {
+  border-color: rgba(239, 68, 68, 0.65);
+}
+
+.sim-timing-chip:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.sim-timing-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #22c55e;
+  flex-shrink: 0;
+}
+
+.sim-timing-dot.warn {
+  background: #f59e0b;
+}
+
+.sim-timing-dot.error {
+  background: #ef4444;
+}
+
+.sim-timing-warn {
+  color: #fbbf24;
+  font-size: 11px;
+}
+
+:root[data-theme='light'] .sim-timing-warn {
+  color: #b45309;
+}
+
+.sim-timing-caret {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.sim-timing-popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 285px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-light, var(--border));
+  background: var(--panel);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.42);
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sim-timing-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.sim-timing-solver-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sim-timing-footer {
+  border-top: 1px solid var(--border);
+  padding-top: 7px;
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sim-timing-setup-link {
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.sim-timing-setup-link:hover {
+  text-decoration: underline;
+}
+
+.dso-flat-panel {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 14px;
+  background: var(--panel);
+}

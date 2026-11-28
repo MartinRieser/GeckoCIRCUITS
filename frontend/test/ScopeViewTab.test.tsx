@@ -56,8 +56,8 @@ describe('Oscilloscope GUI & Controls', () => {
     expect(container.querySelector('.dso-screen-osd')).not.toBeNull();
     expect(screen.getAllByText('AUTO').length).toBeGreaterThanOrEqual(1);
 
-    // Timebase readout in OSD
-    expect(container.querySelector('.dso-screen-osd')?.textContent).toContain('/div');
+    // Timebase readout in controls bar (Row 2)
+    expect(screen.getByTestId('scope-controls-row').textContent).toContain('/div');
 
     // Channel tags in OSD
     expect(container.querySelector('.dso-screen-osd')?.textContent).toContain('V_out');
@@ -73,7 +73,7 @@ describe('Oscilloscope GUI & Controls', () => {
     expect(container.querySelector('.dso-screen-cursor-hud')).toBeNull();
   });
 
-  it('toggles collapsible analysis drawer when clicking drawer toggle button without duplicate cursor tab', () => {
+  it('switches flat Scope views (Curves, Metrics, FFT, Losses) and hides chart controls on non-curve tabs', () => {
     const { container } = render(
       <ScopeViewTab
         selectedScope="SCOPE.1"
@@ -83,40 +83,94 @@ describe('Oscilloscope GUI & Controls', () => {
       />,
     );
 
-    // Click Analysis Drawer toggle button
-    const drawerBtn = container.querySelector('.dso-drawer-toggle-btn');
-    expect(drawerBtn).not.toBeNull();
-    fireEvent.click(drawerBtn!);
+    const switcher = screen.getByTestId('scope-view-switcher');
+    expect(switcher).toBeDefined();
 
-    // Drawer should open with tab buttons
-    expect(screen.getByText('📊 Signal Statistics')).toBeDefined();
-    expect(screen.getByText('〰 FFT Spectrum')).toBeDefined();
-    expect(screen.getByText('⚡ Power & Losses')).toBeDefined();
-    expect(screen.getByText('✕ Minimize')).toBeDefined();
+    // Initially on Curves: chart controls row and waveform SVG visible
+    expect(screen.getByTestId('scope-controls-row')).toBeDefined();
+    expect(container.querySelector('.full-waveform-svg')).not.toBeNull();
+    expect(screen.queryByTestId('scope-flat-metrics')).toBeNull();
 
-    // Resizable divider splitter and size toggle button are present
-    const splitter = container.querySelector('.dso-drawer-splitter');
-    expect(splitter).not.toBeNull();
-    const sizeBtn = screen.getByRole('button', { name: /Enlarge/i });
-    expect(sizeBtn).toBeDefined();
+    // Switch to Metrics
+    fireEvent.click(screen.getByTestId('scope-view-tab-metrics'));
+    expect(screen.getByTestId('scope-flat-metrics')).toBeDefined();
+    expect(screen.getByText('Signal Trace')).toBeDefined();
+    expect(screen.queryByTestId('scope-controls-row')).toBeNull();
+    expect(container.querySelector('.full-waveform-svg')).toBeNull();
 
-    // Toggle drawer size via button
-    fireEvent.click(sizeBtn);
-    expect(screen.getByRole('button', { name: /Compact/i })).toBeDefined();
+    // Switch to FFT
+    fireEvent.click(screen.getByTestId('scope-view-tab-fft'));
+    expect(screen.getByTestId('scope-flat-fft')).toBeDefined();
+    expect(screen.queryByTestId('scope-flat-metrics')).toBeNull();
 
-    // Double-clicking splitter toggles height back
-    fireEvent.doubleClick(splitter!);
-    expect(screen.getByRole('button', { name: /Enlarge/i })).toBeDefined();
+    // Switch to Losses
+    fireEvent.click(screen.getByTestId('scope-view-tab-losses'));
+    expect(screen.getByTestId('scope-flat-losses')).toBeDefined();
+    expect(screen.queryByTestId('scope-flat-fft')).toBeNull();
 
-    // No duplicate cursor breakdown tab in drawer
-    expect(screen.queryByText('📐 Cursor Breakdown')).toBeNull();
+    // Switch back to Curves
+    fireEvent.click(screen.getByTestId('scope-view-tab-curves'));
+    expect(screen.getByTestId('scope-controls-row')).toBeDefined();
+    expect(container.querySelector('.full-waveform-svg')).not.toBeNull();
+  });
 
-    // Click Minimize button
-    fireEvent.click(screen.getByText('✕ Minimize'));
+  it('aligns click cursor placement using getScreenCTM().inverse() when SVG is letterboxed/scaled', () => {
+    const { result } = renderHook(() =>
+      useScopeController({
+        results: dummyResults,
+        components: dummyComponents,
+        selectedScope: 'SCOPE.1',
+      }),
+    );
 
-    // Drawer should be collapsed
-    expect(screen.queryByText('✕ Minimize')).toBeNull();
-    expect(container.querySelector('.dso-drawer-splitter')).toBeNull();
+    const { container } = render(
+      <ScopeViewTab
+        selectedScope="SCOPE.1"
+        components={dummyComponents}
+        results={dummyResults}
+        displayLayout="overlay"
+        scope={result.current}
+      />,
+    );
+
+    const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement | null;
+    expect(svg).not.toBeNull();
+
+    // Simulate a 2x scale + 100px horizontal letterbox offset via getScreenCTM:
+    // screenX = 2 * svgX + 100 => inv(screenX) = (screenX - 100) / 2
+    const mockMatrix = {
+      a: 2,
+      b: 0,
+      c: 0,
+      d: 2,
+      e: 100,
+      f: 0,
+      inverse: () => ({ a: 0.5, b: 0, c: 0, d: 0.5, e: -50, f: 0 }),
+    };
+    (svg as unknown as { getScreenCTM: () => typeof mockMatrix }).getScreenCTM = () => mockMatrix;
+    vi.spyOn(svg!, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 2200,
+      height: 960,
+      right: 2200,
+      bottom: 960,
+      x: 0,
+      y: 0,
+      toJSON: () => {},
+    });
+
+    // Plot area in default 1000x480 viewBox: padLeft = 68, padRight = 24 -> plotW = 908.
+    // Midpoint svgX = 68 + 908 / 2 = 522 -> screenX = 2 * 522 + 100 = 1144.
+    // Raw bounding-rect mapping would give 1144/2200 * 1000 = 520, whereas CTM gives exact 522.
+    // More starkly, test near start: svgX = 68 + 0.2 * 908 = 249.6 -> screenX = 2 * 249.6 + 100 = 599.2
+    // Bounding rect would give (599.2/2200)*1000 = 272.36 (~22.5% -> idx 2), wait:
+    // Let's test svgX = 68 + 0.1 * 908 = 158.8 (sample idx 1, t = 1e-4) -> screenX = 2 * 158.8 + 100 = 417.6
+    // Bounding rect would give (417.6/2200)*1000 = 189.8 -> (189.8 - 68)/908 = 0.134 -> sample 1 or 2;
+    // Test svgX = 68 + 0.8 * 908 = 794.4 (sample idx 8, t = 8e-4) -> screenX = 2 * 794.4 + 100 = 1688.8
+    // CTM gives svgX = 794.4 -> t = 8e-4 -> exact index 8!
+    fireEvent.click(svg!, { clientX: 1688.8, clientY: 200 });
+    expect(result.current.cursorA).toBe(8);
   });
 
   it('renders oscilloscope controls in the right sidebar below simulation settings', () => {
