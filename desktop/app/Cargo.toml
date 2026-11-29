@@ -1,6 +1,6 @@
 [package]
 name = "gecko-desktop"
-version = "46.0.2026"
+version = "48.0.2026"
 edition = "2021"
 description = "GeckoCIRCUITS desktop shell"
 

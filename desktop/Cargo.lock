@@ -1275,7 +1275,7 @@ dependencies = [
 
 [[package]]
 name = "gecko-desktop"
-version = "46.0.2026"
+version = "48.0.2026"
 dependencies = [
  "gecko-engine",
  "serde",
@@ -1290,7 +1290,7 @@ dependencies = [
 
 [[package]]
 name = "gecko-engine"
-version = "46.0.2026"
+version = "48.0.2026"
 dependencies = [
  "base64 0.22.1",
  "serde",
