@@ -124,4 +124,27 @@ describe('Palette Component', () => {
     // Descriptions should guide the user about Probe (P) and Oscilloscope
     expect(screen.getAllByText(/feeding into control blocks/i).length).toBeGreaterThan(0);
   });
+
+  it('filters out unsupported (not yet simulated) components and omits empty categories', () => {
+    const mixedCatalog: CatalogEntry[] = [
+      { type: LkComponentType.RESISTOR, name: 'LK_R', family: 'LK' },
+      { type: LkComponentType.CAPACITOR, name: 'LK_C', family: 'LK' },
+      { type: 13, name: 'LK_LISN', family: 'LK' },
+      { type: 15, name: 'LK_MOTOR_PMSM', family: 'LK' },
+      { type: 22, name: 'LK_OPV1', family: 'LK' },
+      { type: 41, name: 'TH_PvCHIP', family: 'THERM' },
+    ];
+    render(<Palette catalog={mixedCatalog} onArm={vi.fn()} />);
+
+    expect(screen.getByText('Resistor')).not.toBeNull();
+    expect(screen.getByText('Capacitor')).not.toBeNull();
+    expect(screen.queryByText('LISN')).toBeNull();
+    expect(screen.queryByText('PMSM Motor')).toBeNull();
+    expect(screen.queryByText('Op-Amp')).toBeNull();
+    expect(screen.queryByText('Thermal Chip (Pv)')).toBeNull();
+    expect(screen.queryByText('planned')).toBeNull();
+
+    // Empty categories whose only items were unsupported should be omitted
+    expect(screen.queryByRole('option', { name: /Machines & Drives/i })).toBeNull();
+  });
 });

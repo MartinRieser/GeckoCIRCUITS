@@ -61,7 +61,7 @@ export function CommandPalette({
           matchScore: getMatchScore(meta.displayName, meta.name, meta.description, q),
         };
       })
-      .filter((item) => item.matchScore > 0)
+      .filter((item) => !item.meta.disabled && item.matchScore > 0)
       .sort((a, b) => b.matchScore - a.matchScore);
   }, [catalog, query]);
 
@@ -132,12 +132,9 @@ export function CommandPalette({
                   <div className="command-item-info">
                     <div className="command-item-name-row">
                       <span className="command-item-name">{meta.displayName}</span>
-                      {meta.disabled && <span className="card-soon-badge">planned</span>}
                       <span className="command-item-category">{meta.category}</span>
                     </div>
-                    <span className="command-item-desc">
-                      {meta.disabled ? `${meta.description} — not placeable yet` : meta.description}
-                    </span>
+                    <span className="command-item-desc">{meta.description}</span>
                   </div>
                   {meta.shortcut && (
                     <kbd className="command-item-shortcut">{meta.shortcut}</kbd>

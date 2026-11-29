@@ -684,6 +684,7 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     displayName: 'LISN',
     category: 'passives',
     description: 'Line Impedance Stabilization Network for conducted EMC measurements (not yet simulated by the web engine)',
+    disabled: true,
     defaultPrefix: 'LISN',
     parameters: [],
     terminals: {
@@ -823,6 +824,7 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     displayName: 'Op-Amp',
     category: 'machines',
     description: 'Macro-model operational amplifier with input/output impedance & limits (not yet simulated by the web engine)',
+    disabled: true,
     defaultPrefix: 'OP',
     parameters: [
       { index: 0, key: 'param0', label: 'Input Resistance (rIN)', description: 'Differential input resistance in Ohms', defaultValue: 90000, unit: 'Ω' },

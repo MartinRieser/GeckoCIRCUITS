@@ -175,5 +175,29 @@ describe('CommandPalette & getMatchScore', () => {
       fireEvent.click(backdrop);
       expect(onClose).toHaveBeenCalledTimes(2);
     });
+
+    it('excludes unsupported (not yet simulated) components from search results', () => {
+      const mixedCatalog: CatalogEntry[] = [
+        { type: LkComponentType.RESISTOR, name: 'LK_R', family: 'LK' },
+        { type: 13, name: 'LK_LISN', family: 'LK' },
+        { type: 15, name: 'LK_MOTOR_PMSM', family: 'LK' },
+        { type: 22, name: 'LK_OPV1', family: 'LK' },
+        { type: 41, name: 'TH_PvCHIP', family: 'THERM' },
+      ];
+      render(
+        <CommandPalette
+          isOpen={true}
+          onClose={vi.fn()}
+          catalog={mixedCatalog}
+          onSelect={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByText('Resistor')).not.toBeNull();
+      expect(screen.queryByText('LISN')).toBeNull();
+      expect(screen.queryByText('PMSM Motor')).toBeNull();
+      expect(screen.queryByText('Op-Amp')).toBeNull();
+      expect(screen.queryByText('Thermal Chip (Pv)')).toBeNull();
+    });
   });
 });
