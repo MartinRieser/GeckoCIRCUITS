@@ -1,8 +1,10 @@
 package gecko.rest.controller;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
+import tools.jackson.core.JacksonException;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.SerializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import org.springframework.http.HttpStatus;
@@ -26,7 +28,9 @@ import java.util.*;
 @Tag(name = "Examples", description = "Endpoints for managing circuit example files on disk")
 public class ExamplesController {
 
-    private final ObjectMapper objectMapper = new ObjectMapper().enable(SerializationFeature.INDENT_OUTPUT);
+    private final ObjectMapper objectMapper = JsonMapper.builder()
+            .enable(SerializationFeature.INDENT_OUTPUT)
+            .build();
 
     public record ExampleDto(
             String id,
@@ -114,7 +118,7 @@ public class ExamplesController {
         }
         try {
             return objectMapper.readValue(manifestFile, new TypeReference<List<Map<String, Object>>>() {});
-        } catch (IOException e) {
+        } catch (JacksonException e) {
             return new ArrayList<>();
         }
     }

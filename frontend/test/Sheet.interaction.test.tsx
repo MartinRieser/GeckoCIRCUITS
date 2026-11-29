@@ -1047,7 +1047,7 @@ describe('direct pin-to-pin wiring and wire editing', () => {
       // Shift + mouse wheel down (deltaY: 60)
       fireEvent.wheel(scrollContainer, { deltaY: 60, deltaX: 0, shiftKey: true, ctrlKey: false });
 
-      expect(viewport.style.transform).toContain('translate(-60px, 0px)');
+      expect(viewport.style.transform).toMatch(/translate\(-60px(?:,\s*0px)?\)/);
     });
 
     it('zooms canvas when Ctrl is held during wheel', () => {
@@ -1065,11 +1065,11 @@ describe('direct pin-to-pin wiring and wire editing', () => {
 
       const rightBtn = getByTestId('canvas-scrollbar-h-right');
       fireEvent.click(rightBtn);
-      expect(viewport.style.transform).toContain('translate(-80px, 0px)');
+      expect(viewport.style.transform).toMatch(/translate\(-80px(?:,\s*0px)?\)/);
 
       const leftBtn = getByTestId('canvas-scrollbar-h-left');
       fireEvent.click(leftBtn);
-      expect(viewport.style.transform).toContain('translate(0px, 0px)');
+      expect(viewport.style.transform).toMatch(/translate\(0px(?:,\s*0px)?\)/);
     });
 
     it('nudges canvas vertically when stepper buttons are clicked', () => {
@@ -1082,7 +1082,7 @@ describe('direct pin-to-pin wiring and wire editing', () => {
 
       const upBtn = getByTestId('canvas-scrollbar-v-up');
       fireEvent.click(upBtn);
-      expect(viewport.style.transform).toContain('translate(0px, 0px)');
+      expect(viewport.style.transform).toMatch(/translate\(0px(?:,\s*0px)?\)/);
     });
 
     it('drags the horizontal thumb to pan canvas when content exceeds viewport', () => {

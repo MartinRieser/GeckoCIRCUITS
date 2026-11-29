@@ -18,7 +18,7 @@ import {
 } from '../../icons';
 
 export interface ScopeContextMenuProps {
-  menuRef: RefObject<HTMLDivElement>;
+  menuRef: RefObject<HTMLDivElement | null>;
   x: number;
   y: number;
   sampleIdx: number | null;

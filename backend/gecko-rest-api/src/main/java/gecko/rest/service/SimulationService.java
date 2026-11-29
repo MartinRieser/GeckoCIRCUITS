@@ -479,8 +479,8 @@ public class SimulationService {
     // ========== Script Debugging ==========
 
     /** Serializes debug snapshots for the 'debug' SSE event payload. */
-    private static final com.fasterxml.jackson.databind.ObjectMapper DEBUG_SNAPSHOT_JSON =
-            new com.fasterxml.jackson.databind.ObjectMapper();
+    private static final tools.jackson.databind.ObjectMapper DEBUG_SNAPSHOT_JSON =
+            new tools.jackson.databind.json.JsonMapper();
 
     /**
      * Replaces the script breakpoints of a running simulation's debug session.

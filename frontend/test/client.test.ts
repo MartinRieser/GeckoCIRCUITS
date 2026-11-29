@@ -394,7 +394,12 @@ describe('api client with injected backend origin', () => {
       send: (msg: string) => sent.push(msg),
       close: vi.fn(),
     };
-    vi.stubGlobal('WebSocket', vi.fn(() => activeSocket));
+    vi.stubGlobal(
+      'WebSocket',
+      vi.fn(function () {
+        return activeSocket;
+      }),
+    );
     const onMsg = vi.fn();
     const onStatus = vi.fn();
     const dispose = client.subscribeCircuitChanges('c1', onMsg, onStatus);
