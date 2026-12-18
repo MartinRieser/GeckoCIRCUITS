@@ -78,6 +78,16 @@ describe('ScopePropertiesPanel Component', () => {
     cursorMeasurements: null,
     drawerTab: null,
     setDrawerTab: vi.fn(),
+    referenceResults: null,
+    referenceLabel: null,
+    pinReference: vi.fn(),
+    clearReference: vi.fn(),
+    mathChannels: [],
+    mathErrors: {},
+    addMathChannel: vi.fn(),
+    updateMathChannel: vi.fn(),
+    removeMathChannel: vi.fn(),
+    effectiveResults: null,
   });
 
   it('renders strictly scope settings and does NOT show simulation solver parameters or duplicate run buttons', () => {

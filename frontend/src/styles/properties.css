@@ -594,12 +594,12 @@
   fill: var(--surface);
 }
 
-:root[data-theme='light'] .waveform-tooltip {
+:root[data-ground='light'] .waveform-tooltip {
   background: rgba(255, 255, 255, 0.92);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
 }
 
-:root[data-theme='light'] .tooltip-time {
+:root[data-ground='light'] .tooltip-time {
   border-bottom: 1px solid var(--border);
 }
 
@@ -655,7 +655,7 @@
   margin-bottom: 12px;
 }
 
-:root[data-theme='light'] .coupling-section {
+:root[data-ground='light'] .coupling-section {
   background: #f1f5f9;
   border-color: rgba(2, 132, 199, 0.3);
 }
@@ -747,7 +747,7 @@
   margin-bottom: 12px;
 }
 
-:root[data-theme='light'] .scope-channels-section {
+:root[data-ground='light'] .scope-channels-section {
   background: #f1f5f9;
   border-color: var(--border-light);
 }

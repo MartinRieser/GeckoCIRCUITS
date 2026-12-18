@@ -5,45 +5,80 @@
  */
 import type { EditorComponent, EditorWire } from '../model/types';
 import { LkComponentType } from '../model/constants';
-import { isCircuitPowerComponent } from '../model/componentSchema';
-import { analyzeElectricalNets } from './netHighlight';
+import { getComponentMeta, isCircuitPowerComponent } from '../model/componentSchema';
+import { terminalPositions } from '../model/geometry';
+import { analyzeElectricalNets, type NetAnalysisResult } from './netHighlight';
 
+/** Post-simulation voltage summary for a labeled electrical net. */
 export interface NetReadout {
+  /** Net label name. */
   netLabel: string;
+  /** Time-mean voltage across the simulated run (V). */
   meanV: number;
+  /** RMS voltage across the simulated run (V). */
   rmsV: number;
+  /** Instantaneous voltage at the active scope cursor (or final sample) (V). */
   instantV: number;
 }
 
+/** Post-simulation electrical/thermal summary for a single schematic component. */
 export interface ComponentReadout {
+  /** Component identifier (e.g., `R_load`, `L.1`). */
   name: string;
+  /** RMS branch current (A), if available. */
   currentRmsA?: number;
-  voltageRmsV?: number;
+  /** Average dissipated or transferred power (W), if available. */
   powerAvgW?: number;
+  /** Instantaneous junction/node temperature at the active cursor (°C), if available. */
   tempC?: number;
+  /** True when `|powerAvgW|` exceeds an explicit component rating (`pRated`/`P_max`). */
   overstress?: boolean;
 }
 
+/** Single row in the circuit-wide Energy & Power Ledger. */
 export interface EnergyLedgerEntry {
+  /** Component name. */
   name: string;
+  /** Average power in Watts. */
   powerW: number;
-  kind: 'source' | 'load' | 'loss';
+  /** Classification in the power balance (`reactive` elements are excluded from losses). */
+  kind: 'source' | 'load' | 'loss' | 'reactive';
 }
 
+/** Aggregated power balance and efficiency summary for Energy View. */
 export interface EnergyLedger {
+  /** Total source power magnitude (W). */
   totalInputW: number;
+  /** Total load power magnitude (W). */
   totalOutputW: number;
+  /** Total resistive/switching loss power magnitude (W). */
   totalLossW: number;
+  /** End-to-end efficiency percentage (`totalOutputW / totalInputW * 100`), or null if undefined. */
   efficiencyPct: number | null;
+  /** Per-component breakdown entries. */
   entries: EnergyLedgerEntry[];
+  /** Maximum `|powerW|` across ledger entries, used to normalize wire band widths. */
   maxAbsPowerW: number;
 }
 
+/** Complete post-simulation schematic overlay dataset consumed by `Sheet` and `htmlReport`. */
 export interface SchematicOverlayData {
+  /** Per-net voltage summaries keyed by net label. */
   netReadouts: Map<string, NetReadout>;
+  /** Per-component electrical & thermal summaries keyed by component name. */
   componentReadouts: Map<string, ComponentReadout>;
+  /** Power-flow weight (W) mapped by wire index for Energy View bands. */
   wirePowerW: Map<number, number>;
+  /** Circuit-wide power balance ledger. */
   energyLedger: EnergyLedger;
+}
+
+/** Cursor-independent precomputed overlay data plus resolved series references for fast cursor updates. */
+export interface SchematicOverlayBase extends SchematicOverlayData {
+  /** Resolved voltage series per net label for O(1) cursor lookup. */
+  netSeries: Map<string, number[]>;
+  /** Resolved temperature series per component name for O(1) cursor lookup. */
+  tempSeries: Map<string, number[]>;
 }
 
 function summarizeSeries(
@@ -74,16 +109,21 @@ function summarizeSeries(
   };
 }
 
+function buildLowerKeyMap(results: Record<string, number[]>): Map<string, string> {
+  const lowerMap = new Map<string, string>();
+  for (const k of Object.keys(results)) {
+    lowerMap.set(k.toLowerCase(), k);
+  }
+  return lowerMap;
+}
+
 function findSeriesCI(
   results: Record<string, number[]>,
+  lowerMap: Map<string, string>,
   candidates: string[],
 ): number[] | undefined {
   for (const cand of candidates) {
     if (results[cand] && results[cand].length > 0) return results[cand];
-  }
-  const lowerMap = new Map<string, string>();
-  for (const k of Object.keys(results)) {
-    lowerMap.set(k.toLowerCase(), k);
   }
   for (const cand of candidates) {
     const match = lowerMap.get(cand.toLowerCase());
@@ -92,15 +132,31 @@ function findSeriesCI(
   return undefined;
 }
 
-export function computeSchematicOverlay(
+function sampleAtCursor(arr: number[] | undefined, fallback: number, cursorIndex?: number | null): number {
+  if (!arr || arr.length === 0) return fallback;
+  const idx =
+    cursorIndex !== undefined && cursorIndex !== null && cursorIndex >= 0 && cursorIndex < arr.length
+      ? cursorIndex
+      : arr.length - 1;
+  return Number.isFinite(arr[idx]) ? arr[idx] : fallback;
+}
+
+/**
+ * Computes the cursor-independent portion of the schematic overlay (net RMS/mean,
+ * component power/losses, wire power weights, and energy ledger). Pair with
+ * {@link applySchematicOverlayCursor} for O(1) cursor-scrubbing updates.
+ */
+export function computeSchematicOverlayBase(
   components: EditorComponent[],
   wires: EditorWire[],
   results: Record<string, number[]> | null,
-  cursorIndex?: number | null,
-): SchematicOverlayData {
+  existingNetAnalysis?: NetAnalysisResult,
+): SchematicOverlayBase {
   const netReadouts = new Map<string, NetReadout>();
   const componentReadouts = new Map<string, ComponentReadout>();
   const wirePowerW = new Map<number, number>();
+  const netSeries = new Map<string, number[]>();
+  const tempSeries = new Map<string, number[]>();
   const emptyLedger: EnergyLedger = {
     totalInputW: 0,
     totalOutputW: 0,
@@ -111,17 +167,27 @@ export function computeSchematicOverlay(
   };
 
   if (!results || Object.keys(results).length === 0) {
-    return { netReadouts, componentReadouts, wirePowerW, energyLedger: emptyLedger };
+    return { netReadouts, componentReadouts, wirePowerW, energyLedger: emptyLedger, netSeries, tempSeries };
   }
 
-  const netAnalysis = analyzeElectricalNets(wires, components);
+  const lowerMap = buildLowerKeyMap(results);
+  const netAnalysis = existingNetAnalysis ?? analyzeElectricalNets(wires, components);
+
   for (const net of netAnalysis.nets) {
     const label = net.label?.trim();
     if (!label) continue;
     const clean = label.replace(/[^a-zA-Z0-9_]/g, '');
-    const series = findSeriesCI(results, [`V(${label})`, `u_${label}`, `v_${label}`, `u_${clean}`, `v_${clean}`, label]);
-    const stats = summarizeSeries(series, cursorIndex);
-    if (stats) {
+    const series = findSeriesCI(results, lowerMap, [
+      `V(${label})`,
+      `u_${label}`,
+      `v_${label}`,
+      `u_${clean}`,
+      `v_${clean}`,
+      label,
+    ]);
+    const stats = summarizeSeries(series);
+    if (stats && series) {
+      netSeries.set(label, series);
       netReadouts.set(label, {
         netLabel: label,
         meanV: stats.mean,
@@ -139,15 +205,19 @@ export function computeSchematicOverlay(
 
   for (const comp of components) {
     const clean = comp.name.replace(/[^a-zA-Z0-9]/g, '');
-    const vSeries = findSeriesCI(results, [`V(${comp.name})`, `u_${comp.name}`, `v_${comp.name}`, `u_${clean}`]);
-    const iSeries = findSeriesCI(results, [`I(${comp.name})`, `i_${comp.name}`, `i${clean}`]);
-    const pSeries = findSeriesCI(results, [`P(${comp.name})`, `p_${comp.name}`]);
-    const tSeries = findSeriesCI(results, [`T(${comp.name})`, `Tj(${comp.name})`, `T_${comp.name}`]);
+    const vSeries = findSeriesCI(results, lowerMap, [`V(${comp.name})`, `u_${comp.name}`, `v_${comp.name}`, `u_${clean}`]);
+    const iSeries = findSeriesCI(results, lowerMap, [`I(${comp.name})`, `i_${comp.name}`, `i${clean}`]);
+    const pSeries = findSeriesCI(results, lowerMap, [`Ploss_${comp.name}`, `P(${comp.name})`, `p_${comp.name}`]);
+    const tSeries = findSeriesCI(results, lowerMap, [`Tj_${comp.name}`, `T(${comp.name})`, `Tj(${comp.name})`, `T_${comp.name}`]);
 
-    const vStats = summarizeSeries(vSeries, cursorIndex);
-    const iStats = summarizeSeries(iSeries, cursorIndex);
-    const pStats = summarizeSeries(pSeries, cursorIndex);
-    const tStats = summarizeSeries(tSeries, cursorIndex);
+    const vStats = summarizeSeries(vSeries);
+    const iStats = summarizeSeries(iSeries);
+    const pStats = summarizeSeries(pSeries);
+    const tStats = summarizeSeries(tSeries);
+
+    if (tSeries && tStats) {
+      tempSeries.set(comp.name, tSeries);
+    }
 
     let powerAvgW: number | undefined;
     if (vSeries && iSeries) {
@@ -165,14 +235,19 @@ export function computeSchematicOverlay(
     } else if (pStats) {
       powerAvgW = pStats.mean;
     } else if (comp.type === LkComponentType.RESISTOR) {
-      const rVal = Number(comp.parameters?.param0 ?? comp.parameters?.R ?? comp.parameters?.r ?? 0);
+      const schemaDefaultR = Number(
+        getComponentMeta(comp.type, comp.family, comp.name).parameters?.[0]?.defaultValue ?? 0,
+      );
+      const rVal = Number(
+        comp.parameters?.param0 ?? comp.parameters?.R ?? comp.parameters?.r ?? schemaDefaultR,
+      );
       if (Number.isFinite(rVal) && rVal > 0) {
         if (iStats) powerAvgW = iStats.rms * iStats.rms * rVal;
         else if (vStats) powerAvgW = (vStats.rms * vStats.rms) / rVal;
       }
     }
 
-    if (vStats || iStats || powerAvgW !== undefined || tStats) {
+    if (iStats || powerAvgW !== undefined || tStats) {
       const pRated = Number(comp.parameters?.pRated ?? comp.parameters?.P_max ?? NaN);
       const overstress =
         powerAvgW !== undefined && Number.isFinite(pRated) && pRated > 0 && Math.abs(powerAvgW) > pRated;
@@ -180,7 +255,6 @@ export function computeSchematicOverlay(
       componentReadouts.set(comp.name, {
         name: comp.name,
         currentRmsA: iStats?.rms,
-        voltageRmsV: vStats?.rms,
         powerAvgW,
         tempC: tStats?.instant,
         overstress,
@@ -194,17 +268,46 @@ export function computeSchematicOverlay(
       const isSource =
         comp.type === LkComponentType.VOLTAGE_SOURCE ||
         comp.type === LkComponentType.CURRENT_SOURCE;
+      const isReactive =
+        comp.type === LkComponentType.INDUCTOR ||
+        comp.type === LkComponentType.CAPACITOR ||
+        comp.type === LkComponentType.COUPLED_INDUCTOR;
       const lowerName = comp.name.toLowerCase();
       const isLoad =
         !isSource &&
+        !isReactive &&
         (lowerName.includes('load') || lowerName.includes('out') || lowerName.startsWith('r_l'));
 
-      const kind: EnergyLedgerEntry['kind'] = isSource ? 'source' : isLoad ? 'load' : 'loss';
+      const kind: EnergyLedgerEntry['kind'] = isSource
+        ? 'source'
+        : isReactive
+          ? 'reactive'
+          : isLoad
+            ? 'load'
+            : 'loss';
       entries.push({ name: comp.name, powerW: powerAvgW, kind });
       if (kind === 'source') totalInputW += absP;
       else if (kind === 'load') totalOutputW += absP;
-      else totalLossW += absP;
+      else if (kind === 'loss') totalLossW += absP;
     }
+  }
+
+  // Precompute terminal keys per power component so wire power weights only reflect
+  // components actually connected to that wire's electrical net.
+  const compTerminalKeys = new Map<string, string[]>();
+  for (const comp of components) {
+    if (!isCircuitPowerComponent(comp)) continue;
+    const cr = componentReadouts.get(comp.name);
+    if (!cr || cr.powerAvgW === undefined) continue;
+    const terms = terminalPositions(comp);
+    const keys: string[] = [];
+    for (const pt of [...terms.input, ...terms.output]) {
+      keys.push(`${pt.x},${pt.y}`);
+    }
+    if (keys.length === 0) {
+      keys.push(`${comp.position[0]},${comp.position[1]}`);
+    }
+    compTerminalKeys.set(comp.name, keys);
   }
 
   // Assign power weights to LK wires based on connected net components or net voltage
@@ -213,13 +316,11 @@ export function computeSchematicOverlay(
     const net = netAnalysis.wireIndexToNet.get(wire.index);
     if (!net) continue;
     let maxNetPower = 0;
-    for (const comp of components) {
-      if (!isCircuitPowerComponent(comp)) continue;
-      const cr = componentReadouts.get(comp.name);
+    for (const [compName, keys] of compTerminalKeys) {
+      const cr = componentReadouts.get(compName);
       if (!cr || cr.powerAvgW === undefined) continue;
-      // Check if any terminal cell touches this net
-      const px = `${comp.position[0]},${comp.position[1]}`;
-      if (net.pointKeys.has(px) || net.terminalKeys.size > 0) {
+      const touchesNet = keys.some((k) => net.pointKeys.has(k) || net.terminalKeys.has(k));
+      if (touchesNet) {
         maxNetPower = Math.max(maxNetPower, Math.abs(cr.powerAvgW));
       }
     }
@@ -234,10 +335,8 @@ export function computeSchematicOverlay(
     }
   }
 
-  const efficiencyPct =
-    totalInputW > 0 && totalOutputW > 0
-      ? Math.min(100, (totalOutputW / totalInputW) * 100)
-      : null;
+  const rawEff = totalInputW > 0 && totalOutputW > 0 ? (totalOutputW / totalInputW) * 100 : null;
+  const efficiencyPct = rawEff !== null && Number.isFinite(rawEff) ? rawEff : null;
 
   return {
     netReadouts,
@@ -251,5 +350,51 @@ export function computeSchematicOverlay(
       entries,
       maxAbsPowerW,
     },
+    netSeries,
+    tempSeries,
   };
+}
+
+/** Updates only cursor-dependent instantaneous values (`instantV`, `tempC`) from precomputed base stats. */
+export function applySchematicOverlayCursor(
+  base: SchematicOverlayBase,
+  cursorIndex?: number | null,
+): SchematicOverlayData {
+  if (cursorIndex === undefined || cursorIndex === null) {
+    return base;
+  }
+  const netReadouts = new Map<string, NetReadout>();
+  for (const [label, nr] of base.netReadouts) {
+    const arr = base.netSeries.get(label);
+    netReadouts.set(label, {
+      ...nr,
+      instantV: sampleAtCursor(arr, nr.meanV, cursorIndex),
+    });
+  }
+  const componentReadouts = new Map<string, ComponentReadout>();
+  for (const [name, cr] of base.componentReadouts) {
+    const arr = base.tempSeries.get(name);
+    componentReadouts.set(name, {
+      ...cr,
+      tempC: arr ? sampleAtCursor(arr, cr.tempC ?? 0, cursorIndex) : cr.tempC,
+    });
+  }
+  return {
+    netReadouts,
+    componentReadouts,
+    wirePowerW: base.wirePowerW,
+    energyLedger: base.energyLedger,
+  };
+}
+
+/** Computes complete post-simulation schematic readout and energy ledger data in one call. */
+export function computeSchematicOverlay(
+  components: EditorComponent[],
+  wires: EditorWire[],
+  results: Record<string, number[]> | null,
+  cursorIndex?: number | null,
+  existingNetAnalysis?: NetAnalysisResult,
+): SchematicOverlayData {
+  const base = computeSchematicOverlayBase(components, wires, results, existingNetAnalysis);
+  return applySchematicOverlayCursor(base, cursorIndex);
 }

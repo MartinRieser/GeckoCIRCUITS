@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-import { useCallback, useEffect, useRef, useState } from 'react';
 import { describe, expect, it, vi, afterEach, beforeEach } from 'vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { SimToolbarStrip } from '../src/simulation/SimToolbarStrip';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { App } from '../src/App';
 
 const fetchMock = vi.fn();
@@ -24,16 +22,65 @@ function jsonResponse(body: unknown, status = 200): Response {
   } as unknown as Response;
 }
 
+const mockSnapshot = {
+  circuitId: 'c1',
+  modelVersion: 1,
+  filename: 'buck.ipes',
+  dpix: 16,
+  worksheetSize: '600x600',
+  components: [
+    {
+      type: 1,
+      name: 'R.1',
+      family: 'LK',
+      position: [10, 10],
+      orientation: 502,
+      parameters: { param0: 200 },
+      inputLabels: [],
+      outputLabels: [],
+    },
+  ],
+  connections: [],
+  graphRegisters: [],
+};
+
 beforeEach(() => {
   localStorage.clear();
-  fetchMock.mockImplementation((url: string) => {
+  fetchMock.mockReset();
+  fetchMock.mockImplementation((url: string, init?: RequestInit) => {
     if (url.endsWith('/gecko/api/health')) {
       return Promise.resolve(jsonResponse({ status: 'UP', version: '3.1.0' }));
     }
     if (url.endsWith('/circuits/catalog')) {
       return Promise.resolve(jsonResponse({ types: [] }));
     }
-    return Promise.resolve(jsonResponse({}, 404));
+    if (url.endsWith('/circuits/parse')) {
+      return Promise.resolve(jsonResponse({ circuitId: 'c1', status: 'loaded' }, 201));
+    }
+    if (url.includes('/circuits/import') || url.endsWith('/circuits')) {
+      return Promise.resolve(jsonResponse({ circuitId: 'c1' }, 201));
+    }
+    if (url.endsWith('/circuits/c1/model')) {
+      return Promise.resolve(jsonResponse(mockSnapshot));
+    }
+    if (url.includes('/circuits/c1/components/R.1')) {
+      return Promise.resolve(
+        jsonResponse({
+          modelVersion: 2,
+          payload: { ...mockSnapshot.components[0], parameters: { param0: 500 } },
+        }),
+      );
+    }
+    if (url.endsWith('/simulations') && init?.method === 'POST') {
+      return Promise.resolve(jsonResponse({ simulationId: 's1', status: 'COMPLETED' }, 200));
+    }
+    if (url.endsWith('/simulations/s1/results')) {
+      return Promise.resolve(jsonResponse({ time: [0, 1e-3] }, 200));
+    }
+    if (url.endsWith('/simulations/s1')) {
+      return Promise.resolve(jsonResponse({ simulationId: 's1', status: 'COMPLETED' }, 200));
+    }
+    return Promise.resolve(jsonResponse({}, 200));
   });
 });
 
@@ -42,113 +89,65 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-function LiveTweakDebounceHarness({
-  onRun,
-  onSetParam,
-}: {
-  onRun: () => void;
-  onSetParam: (name: string, key: string, val: number) => void;
-}) {
-  const [enabled, setEnabled] = useState(false);
-  const [activeTab, setActiveTab] = useState<'schematic' | 'scope'>('schematic');
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  const handleParam = useCallback(
-    (val: number) => {
-      onSetParam('R.1', 'param0', val);
-      if (!enabled) return;
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => {
-        timerRef.current = null;
-        onRun();
-      }, 250);
-    },
-    [enabled, onRun, onSetParam],
-  );
-
-  return (
-    <div>
-      <SimToolbarStrip
-        circuitId="c1"
-        isRunning={false}
-        status={null}
-        progress={0}
-        components={[]}
-        onSettingsChange={vi.fn()}
-        onQuickRun={onRun}
-        onPause={vi.fn()}
-        onResume={vi.fn()}
-        onCancel={vi.fn()}
-        onOpenConfigModal={vi.fn()}
-        liveTweakEnabled={enabled}
-        onToggleLiveTweak={() => setEnabled((p) => !p)}
-      />
-      <button type="button" data-testid="tweak-btn-10" onClick={() => handleParam(10)}>
-        Set 10
-      </button>
-      <button type="button" data-testid="tweak-btn-20" onClick={() => handleParam(20)}>
-        Set 20
-      </button>
-      <span data-testid="active-tab-readout">{activeTab}</span>
-      <button type="button" onClick={() => setActiveTab('scope')}>
-        To Scope
-      </button>
-    </div>
-  );
+async function flushMicrotasks() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
 }
 
-describe('Live Tweak Auto-Resimulation Mode', () => {
-  it('renders Live toggle button with aria-pressed state and coalesces parameter edits with 250ms debounce', () => {
-    vi.useFakeTimers();
-    const onRun = vi.fn();
-    const onSetParam = vi.fn();
+describe('Live Tweak Auto-Resimulation Mode (App integration)', () => {
+  it('persists toggle in localStorage, debounces real App parameter edits, and cancels when toggled off', async () => {
+    render(<App />);
 
-    render(<LiveTweakDebounceHarness onRun={onRun} onSetParam={onSetParam} />);
-
-    const toggle = screen.getByTestId('live-tweak-toggle');
+    const toggle = screen.getByTestId('live-tweak-toggle') as HTMLButtonElement;
+    await waitFor(() => {
+      expect(toggle.disabled).toBe(false);
+      expect(document.querySelector('g.component[data-name="R.1"]')).not.toBeNull();
+    });
     expect(toggle.getAttribute('aria-pressed')).toBe('false');
 
-    // Editing while Live Tweak is OFF does not trigger simulation
-    fireEvent.click(screen.getByTestId('tweak-btn-10'));
-    act(() => {
-      vi.advanceTimersByTime(300);
-    });
-    expect(onSetParam).toHaveBeenCalledTimes(1);
-    expect(onRun).not.toHaveBeenCalled();
-
-    // Enable Live Tweak
+    // Enable Live Tweak -> persists to localStorage
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    expect(localStorage.getItem('gecko-live-tweak')).toBe('true');
 
-    // Rapid edits within 250ms coalesce into one run
-    fireEvent.click(screen.getByTestId('tweak-btn-10'));
-    act(() => {
-      vi.advanceTimersByTime(100);
-    });
-    fireEvent.click(screen.getByTestId('tweak-btn-20'));
-    act(() => {
-      vi.advanceTimersByTime(249);
-    });
-    expect(onRun).not.toHaveBeenCalled();
+    // Select R.1 so PropertiesPanel displays param0
+    const compGroup = document.querySelector('g.component[data-name="R.1"]')!;
+    fireEvent.mouseDown(compGroup, { button: 0 });
+    const input = screen.getByDisplayValue('200') as HTMLInputElement;
+    input.focus();
 
-    act(() => {
-      vi.advanceTimersByTime(1);
-    });
-    expect(onRun).toHaveBeenCalledTimes(1);
-    expect(screen.getByTestId('active-tab-readout').textContent).toBe('schematic');
-  });
+    vi.useFakeTimers();
 
-  it('persists live-tweak toggle preference in localStorage within App shell', () => {
-    render(<App />);
-    const toggle = screen.getByTestId('live-tweak-toggle');
-    expect(toggle.getAttribute('aria-pressed')).toBe('false');
-    // Force click even before circuitId loads to verify disabled attribute behavior safely:
-    expect((toggle as HTMLButtonElement).disabled).toBe(true);
+    // Tweak param0 via ArrowUp (200 -> 500)
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+
+    const countSimPosts = () =>
+      fetchMock.mock.calls.filter(
+        ([u, init]) =>
+          String(u).endsWith('/simulations') && (init as RequestInit | undefined)?.method === 'POST',
+      ).length;
+
+    expect(countSimPosts()).toBe(0);
+
+    await act(async () => {
+      vi.advanceTimersByTime(260);
+    });
+    await flushMicrotasks();
+
+    expect(countSimPosts()).toBe(1);
+
+    // Toggling Live Tweak OFF within 250ms cancels any pending re-run
+    fireEvent.keyDown(input, { key: 'ArrowUp' });
+    fireEvent.click(toggle);
+    expect(localStorage.getItem('gecko-live-tweak')).toBe('false');
+
+    await act(async () => {
+      vi.advanceTimersByTime(300);
+    });
+    await flushMicrotasks();
+    expect(countSimPosts()).toBe(1);
   });
 });

@@ -10,6 +10,9 @@ import type { CategoryId } from '../model/componentSchema';
 import { ControlComponentType } from '../model/constants';
 import { SymbolPreview } from '../canvas/symbols';
 
+/**
+ * Props for the {@link Palette} component sidebar.
+ */
 export interface PaletteProps {
   /** List of available catalog entries from engine or standard component library. */
   catalog: CatalogEntry[];
@@ -30,11 +33,16 @@ const GROUP_SHORT_LABELS: Record<string, string> = {
   transformers: 'Transformers & Coupled',
   machines: 'Motors & Op-Amps',
   sensors: 'Sensors & Probes',
+  terminals: 'Terminals',
   control: 'Control & Signal',
   logic: 'Logic Gates',
   thermal: 'Thermal Domain',
 };
 
+/**
+ * Searchable, categorized component palette with collapsible category sections,
+ * recent parts strip, and drag/click arming.
+ */
 export function Palette({ catalog, onArm, onCollapse }: PaletteProps) {
   const [filter, setFilter] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('all');
@@ -271,7 +279,7 @@ export function Palette({ catalog, onArm, onCollapse }: PaletteProps) {
                     onClick={() => handleArmEntry(entry)}
                     title={`Arm ${entry.displayName}`}
                   >
-                    {entry.shortcut || entry.displayName.slice(0, 8)}
+                    {entry.displayName}
                   </button>
                 ))}
               </div>

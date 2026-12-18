@@ -460,3 +460,10 @@ export const IconChevronRight = (p: IconProps) => (
     <path d="M6.2 4.5L9.8 8l-3.6 3.5" />
   </Svg>
 );
+
+/** Checkmark icon for active menu options. */
+export const IconCheck = (p: IconProps) => (
+  <Svg {...p}>
+    <path d="M3.2 8.4l3.1 3.1 6.5-6.8" />
+  </Svg>
+);

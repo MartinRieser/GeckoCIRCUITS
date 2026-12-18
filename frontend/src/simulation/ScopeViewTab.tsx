@@ -263,6 +263,27 @@ export function ScopeViewTab({
   });
   const [allSignalsOpen, setAllSignalsOpen] = useState(false);
   const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
+  const [editingMathId, setEditingMathId] = useState<string | null>(null);
+
+  const nextMathName = useCallback(
+    (existing: { name: string }[]) => {
+      const taken = new Set([
+        ...existing.map((c) => c.name.trim().toLowerCase()),
+        ...signalNames.map((s) => s.toLowerCase()),
+      ]);
+      let idx = 1;
+      while (taken.has(`math_${idx}`)) idx++;
+      return `math_${idx}`;
+    },
+    [signalNames],
+  );
+
+  const formatMathRef = useCallback((sig: string) => {
+    if (/^[VI]\([^)]+\)$/i.test(sig) || /^[a-zA-Z_$][a-zA-Z0-9_.|$]*$/.test(sig)) {
+      return sig;
+    }
+    return `[${sig}]`;
+  }, []);
 
   const activeScopeBlock = useMemo(() => {
     if (selectedScope === 'all') return null;
@@ -433,13 +454,18 @@ export function ScopeViewTab({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null);
   const [hoveredSignal, setHoveredSignal] = useState<string | null>(null);
   const [chartContainerRef, chartDimensions] = useContainerDimensions<HTMLDivElement>();
+  const hadHoverSignalRef = useRef(false);
 
   useEffect(() => {
     if (!hoveredSignal) {
-      onHighlightComponent?.(null);
-      onHighlightNet?.(null);
+      if (hadHoverSignalRef.current) {
+        hadHoverSignalRef.current = false;
+        onHighlightComponent?.(null);
+        onHighlightNet?.(null);
+      }
       return;
     }
+    hadHoverSignalRef.current = true;
     const vCompMatch = /^V\(([^|)]+)\)$/.exec(hoveredSignal);
     const iCompMatch = /^I\(([^)]+)\)$/.exec(hoveredSignal);
     if (iCompMatch) {
@@ -460,6 +486,15 @@ export function ScopeViewTab({
       onHighlightNet?.(hoveredSignal);
     }
   }, [hoveredSignal, components, onHighlightComponent, onHighlightNet]);
+
+  useEffect(() => {
+    return () => {
+      if (hadHoverSignalRef.current) {
+        onHighlightComponent?.(null);
+        onHighlightNet?.(null);
+      }
+    };
+  }, [onHighlightComponent, onHighlightNet]);
 
   const win = effectiveWindow(view, dataT0, dataT1);
 
@@ -588,11 +623,11 @@ export function ScopeViewTab({
   );
 
   const handleExportCsv = useCallback(() => {
-    if (!results || timeArray.length === 0) return;
+    if (!effectiveResults || timeArray.length === 0) return;
     const cols = visibleSignals.length > 0 ? visibleSignals : signalNames;
     const rows: string[] = [['t', ...cols].join(',')];
     for (let i = 0; i < timeArray.length; i++) {
-      rows.push([String(timeArray[i]), ...cols.map((c) => String(results[c]?.[i] ?? ''))].join(','));
+      rows.push([String(timeArray[i]), ...cols.map((c) => String(effectiveResults[c]?.[i] ?? ''))].join(','));
     }
     const blob = new Blob([rows.join('\n')], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -600,8 +635,8 @@ export function ScopeViewTab({
     anchor.href = url;
     anchor.download = `${(filename || 'gecko-scope').replace(/\s+/g, '_')}.csv`;
     anchor.click();
-    URL.revokeObjectURL(url);
-  }, [results, timeArray, visibleSignals, signalNames, filename]);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }, [effectiveResults, timeArray, visibleSignals, signalNames, filename]);
 
   const handleOpenChartContextMenu = useCallback(
     (x: number, y: number, sampleIdx: number | null) => {
@@ -891,6 +926,11 @@ export function ScopeViewTab({
             </button>
 
             {/* Keep as Reference Toggle */}
+            {referenceResults && (
+              <span className="scope-ref-pill" data-testid="scope-ref-pill" title={`Pinned reference run: ${referenceLabel || 'Pinned'}`}>
+                Ref: {referenceLabel || 'Pinned'}
+              </span>
+            )}
             {effectiveResults && (
               <button
                 type="button"
@@ -1014,9 +1054,24 @@ export function ScopeViewTab({
               onChange={(e) => setMathExprDraft(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && mathNameDraft.trim() && mathExprDraft.trim()) {
-                  addMathChannel?.(mathNameDraft, mathExprDraft);
+                  if (editingMathId) {
+                    updateMathChannel?.(editingMathId, {
+                      name: mathNameDraft.trim(),
+                      expr: mathExprDraft.trim(),
+                    });
+                    setEditingMathId(null);
+                    setMathExprDraft('');
+                    setMathNameDraft(nextMathName(mathChannels));
+                  } else {
+                    const nextChs = [...mathChannels, { name: mathNameDraft.trim() }];
+                    addMathChannel?.(mathNameDraft, mathExprDraft);
+                    setMathExprDraft('');
+                    setMathNameDraft(nextMathName(nextChs));
+                  }
+                } else if (e.key === 'Escape' && editingMathId) {
+                  setEditingMathId(null);
                   setMathExprDraft('');
-                  setMathNameDraft(`math_${mathChannels.length + 2}`);
+                  setMathNameDraft(nextMathName(mathChannels));
                 }
               }}
             />
@@ -1027,19 +1082,45 @@ export function ScopeViewTab({
               disabled={!mathNameDraft.trim() || !mathExprDraft.trim()}
               onClick={() => {
                 if (!mathNameDraft.trim() || !mathExprDraft.trim()) return;
-                addMathChannel?.(mathNameDraft, mathExprDraft);
-                setMathExprDraft('');
-                setMathNameDraft(`math_${mathChannels.length + 2}`);
+                if (editingMathId) {
+                  updateMathChannel?.(editingMathId, {
+                    name: mathNameDraft.trim(),
+                    expr: mathExprDraft.trim(),
+                  });
+                  setEditingMathId(null);
+                  setMathExprDraft('');
+                  setMathNameDraft(nextMathName(mathChannels));
+                } else {
+                  const nextChs = [...mathChannels, { name: mathNameDraft.trim() }];
+                  addMathChannel?.(mathNameDraft, mathExprDraft);
+                  setMathExprDraft('');
+                  setMathNameDraft(nextMathName(nextChs));
+                }
               }}
             >
-              Add Trace
+              {editingMathId ? 'Save Trace' : 'Add Trace'}
             </button>
+            {editingMathId && (
+              <button
+                type="button"
+                className="sim-mini-btn"
+                onClick={() => {
+                  setEditingMathId(null);
+                  setMathExprDraft('');
+                  setMathNameDraft(nextMathName(mathChannels));
+                }}
+              >
+                Cancel
+              </button>
+            )}
             {signalNames.length >= 2 && (
               <div className="scope-math-presets">
                 <button
                   type="button"
                   className="scope-math-preset-btn"
-                  onClick={() => setMathExprDraft(`${signalNames[0]} * ${signalNames[1]}`)}
+                  onClick={() =>
+                    setMathExprDraft(`${formatMathRef(signalNames[0])} * ${formatMathRef(signalNames[1])}`)
+                  }
                   title="Multiply first two signals"
                 >
                   A*B
@@ -1047,7 +1128,9 @@ export function ScopeViewTab({
                 <button
                   type="button"
                   className="scope-math-preset-btn"
-                  onClick={() => setMathExprDraft(`${signalNames[0]} - ${signalNames[1]}`)}
+                  onClick={() =>
+                    setMathExprDraft(`${formatMathRef(signalNames[0])} - ${formatMathRef(signalNames[1])}`)
+                  }
                   title="Difference of first two signals"
                 >
                   A-B
@@ -1055,7 +1138,7 @@ export function ScopeViewTab({
                 <button
                   type="button"
                   className="scope-math-preset-btn"
-                  onClick={() => setMathExprDraft(`deriv(${signalNames[0]})`)}
+                  onClick={() => setMathExprDraft(`deriv(${formatMathRef(signalNames[0])})`)}
                   title="Time derivative of first signal"
                 >
                   d/dt
@@ -1084,8 +1167,27 @@ export function ScopeViewTab({
                     {err && <span className="scope-math-chip-err">! {err}</span>}
                     <button
                       type="button"
+                      className="scope-math-chip-edit"
+                      onClick={() => {
+                        setEditingMathId(ch.id);
+                        setMathNameDraft(ch.name);
+                        setMathExprDraft(ch.expr);
+                      }}
+                      aria-label={`Edit math channel ${ch.name}`}
+                      title="Edit math expression"
+                    >
+                      ✎
+                    </button>
+                    <button
+                      type="button"
                       className="scope-math-chip-del"
-                      onClick={() => removeMathChannel?.(ch.id)}
+                      onClick={() => {
+                        if (editingMathId === ch.id) {
+                          setEditingMathId(null);
+                          setMathExprDraft('');
+                        }
+                        removeMathChannel?.(ch.id);
+                      }}
                       aria-label={`Remove math channel ${ch.name}`}
                     >
                       ×
@@ -1199,63 +1301,99 @@ export function ScopeViewTab({
             </div>
           )
         ) : (Boolean(graphRegister) || selectedScope !== 'all') && filteredChannels.length === 0 ? (
-          <div className="scope-empty-state" data-testid="scope-no-channels-state">
-            <div className="empty-icon"><IconScope size={32} /></div>
-            <h3>No channels assigned to {graphRegister?.name || selectedScope}</h3>
-            <p>Select labeled electrical or control signals in the right panel (or click Assign Signals below) to plot waveforms.</p>
-            <div className="scope-empty-btn-row">
-              <button
-                type="button"
-                className="sim-mini-btn active scope-empty-action-btn"
-                onClick={() => setIsChannelManagerOpen(true)}
-              >
-                <IconPlus size={12} /> Assign Signals
-              </button>
-              <button
-                type="button"
-                className="sim-mini-btn scope-empty-action-btn"
-                onClick={handleAutoAddProbes}
-              >
-                <IconAutoGroup size={12} /> Auto-Add Probes
-              </button>
+          <div className="dso-bezel-main-row" style={{ flex: 1 }}>
+            <div className="scope-empty-state" data-testid="scope-no-channels-state" style={{ flex: 1 }}>
+              <div className="empty-icon"><IconScope size={32} /></div>
+              <h3>No channels assigned to {graphRegister?.name || selectedScope}</h3>
+              <p>Select labeled electrical or control signals in the right panel (or click Assign Signals below) to plot waveforms.</p>
+              <div className="scope-empty-btn-row">
+                <button
+                  type="button"
+                  className="sim-mini-btn active scope-empty-action-btn"
+                  onClick={() => setIsChannelManagerOpen(true)}
+                >
+                  <IconPlus size={12} /> Assign Signals
+                </button>
+                <button
+                  type="button"
+                  className="sim-mini-btn scope-empty-action-btn"
+                  onClick={handleAutoAddProbes}
+                >
+                  <IconAutoGroup size={12} /> Auto-Add Probes
+                </button>
+              </div>
+              {suggestedProbes.length > 0 && (
+                <div className="scope-suggested-probes" data-testid="scope-suggested-probes">
+                  <div className="scope-suggested-title">Suggested key signals:</div>
+                  <div className="scope-suggested-chips">
+                    {suggestedProbes.map((sig) => (
+                      <span key={sig} className="scope-suggested-chip">
+                        {sig}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="scope-suggested-actions">
+                    <button
+                      type="button"
+                      className="sim-mini-btn active"
+                      data-testid="scope-add-suggested-btn"
+                      onClick={() => {
+                        if (graphRegister) {
+                          const nextSignals = Array.from(
+                            new Set([...graphRegister.signals, ...suggestedProbes]),
+                          );
+                          onUpdateGraphRegister?.({ signals: nextSignals });
+                        } else if (activeScopeBlock && onSetLabel) {
+                          const existing = [...(activeScopeBlock.inputLabels || [])];
+                          let nextIdx = existing.length;
+                          for (const sig of suggestedProbes) {
+                            if (!existing.includes(sig)) {
+                              onSetLabel(activeScopeBlock.name, 'x', nextIdx, sig);
+                              existing.push(sig);
+                              nextIdx++;
+                            }
+                          }
+                        }
+                      }}
+                    >
+                      Add Suggested
+                    </button>
+                    <button
+                      type="button"
+                      className="sim-mini-btn"
+                      data-testid="scope-dismiss-suggested-btn"
+                      onClick={() => setSuggestionsDismissed(true)}
+                    >
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
-            {suggestedProbes.length > 0 && (
-              <div className="scope-suggested-probes" data-testid="scope-suggested-probes">
-                <div className="scope-suggested-title">Suggested key signals:</div>
-                <div className="scope-suggested-chips">
-                  {suggestedProbes.map((sig) => (
-                    <span key={sig} className="scope-suggested-chip">
-                      {sig}
-                    </span>
-                  ))}
-                </div>
-                <div className="scope-suggested-actions">
-                  <button
-                    type="button"
-                    className="sim-mini-btn active"
-                    data-testid="scope-add-suggested-btn"
-                    onClick={() => {
-                      if (graphRegister) {
-                        const nextSignals = Array.from(
-                          new Set([...graphRegister.signals, ...suggestedProbes]),
-                        );
-                        onUpdateGraphRegister?.({ signals: nextSignals });
-                      } else {
-                        suggestedProbes.forEach((sig) => handleAddChannel(sig));
-                      }
-                    }}
-                  >
-                    Add Suggested
-                  </button>
-                  <button
-                    type="button"
-                    className="sim-mini-btn"
-                    data-testid="scope-dismiss-suggested-btn"
-                    onClick={() => setSuggestionsDismissed(true)}
-                  >
-                    Dismiss
-                  </button>
-                </div>
+            {allSignalsOpen && (
+              <div className="dso-signal-rail-slot">
+                <SignalListPanel
+                  signalNames={signalNames}
+                  activeChannels={filteredChannels}
+                  results={effectiveResults}
+                  timeArray={timeArray}
+                  hoverIndex={hoverIndex}
+                  cursorIndex={cursorA}
+                  colorOf={colorOf}
+                  digits={digits}
+                  onToggleChannel={(sig) => {
+                    const mathMatch = mathChannels.find((ch) => ch.name.trim() === sig);
+                    if (mathMatch) {
+                      updateMathChannel?.(mathMatch.id, { enabled: !mathMatch.enabled });
+                    } else if (filteredChannels.includes(sig)) {
+                      handleRemoveChannel(sig);
+                    } else {
+                      handleAddChannel(sig);
+                    }
+                  }}
+                  onHoverSignal={setHoveredSignal}
+                  onClose={() => setAllSignalsOpen(false)}
+                />
               </div>
             )}
           </div>
@@ -1294,6 +1432,7 @@ export function ScopeViewTab({
                     referenceTime={referenceResults?.time ?? null}
                     digits={digits}
                     rendererMode={rendererMode}
+                    onDropSignal={handleAddChannel}
                   />
                 ) : effectiveDisplayLayout === '2-graphs' || effectiveDisplayLayout === '3-graphs' ? (
                   <FullScreenMultiGraphChart
@@ -1304,13 +1443,15 @@ export function ScopeViewTab({
                     signals={effectiveResults!}
                     activeSignals={visibleSignals}
                     signalGraphs={effectiveSignalGraphs}
-                    onMoveSignalToGraph={handleMoveSignalToGraph}
                     onDropSignalToGraph={(sig, targetG) => {
                       if (graphRegister && !graphRegister.signals.includes(sig)) {
                         onUpdateGraphRegister?.({
                           signals: [...graphRegister.signals, sig],
                           signalGraphs: { ...graphRegister.signalGraphs, [sig]: targetG as 1 | 2 | 3 },
                         });
+                      } else if (!graphRegister && !assignedChannels.includes(sig)) {
+                        handleAddChannel(sig, targetG);
+                        handleMoveSignalToGraph(sig, targetG);
                       } else {
                         handleMoveSignalToGraph(sig, targetG);
                       }
@@ -1374,6 +1515,7 @@ export function ScopeViewTab({
                     referenceTime={referenceResults?.time ?? null}
                     digits={digits}
                     rendererMode={rendererMode}
+                    onDropSignal={handleAddChannel}
                   />
                 )}
               </div>
@@ -1390,7 +1532,10 @@ export function ScopeViewTab({
                     colorOf={colorOf}
                     digits={digits}
                     onToggleChannel={(sig) => {
-                      if (filteredChannels.includes(sig)) {
+                      const mathMatch = mathChannels.find((ch) => ch.name.trim() === sig);
+                      if (mathMatch) {
+                        updateMathChannel?.(mathMatch.id, { enabled: !mathMatch.enabled });
+                      } else if (filteredChannels.includes(sig)) {
                         handleRemoveChannel(sig);
                       } else {
                         handleAddChannel(sig);
@@ -1553,7 +1698,7 @@ export function ScopeViewTab({
           onAutoGroupByCategory={handleAutoGroupSignals}
           components={components}
           wires={wires}
-          results={results}
+          results={effectiveResults}
           onHighlightComponent={onHighlightComponent}
           onHighlightNet={onHighlightNet}
         />

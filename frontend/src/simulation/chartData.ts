@@ -162,8 +162,48 @@ export interface PixelColumnSample {
 }
 
 /**
+ * Computes the overlapping `[i0, i1]` sample index window for a reference time vector
+ * against `[viewStart, viewEnd]`, returning `null` if the reference run does not overlap.
+ */
+export function computeReferenceWindow(
+  refTime: number[],
+  viewStart: number,
+  viewEnd: number,
+): { i0: number; i1: number } | null {
+  const n = refTime.length;
+  if (n === 0 || !Number.isFinite(viewStart) || !Number.isFinite(viewEnd) || viewEnd <= viewStart) {
+    return null;
+  }
+  if (refTime[n - 1] < viewStart || refTime[0] > viewEnd) {
+    return null;
+  }
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (refTime[mid] < viewStart) lo = mid + 1;
+    else hi = mid;
+  }
+  const i0 = Math.max(0, lo - 1);
+
+  lo = i0;
+  hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (refTime[mid] > viewEnd) hi = mid - 1;
+    else lo = mid;
+  }
+  const i1 = Math.min(n - 1, lo + 1);
+  return i1 >= i0 ? { i0, i1 } : null;
+}
+
+/**
  * Single-pass O(N) min/max pixel-column decimation for high-speed Canvas2D
- * waveform rendering across [viewStart, viewEnd].
+ * waveform rendering across `[viewStart, viewEnd]`.
+ *
+ * Returns `[]` when `[time[0], time[n - 1]]` does not overlap `[viewStart, viewEnd]`,
+ * and linearly interpolates boundary crossings at `viewStart` / `viewEnd` instead of
+ * clamping out-of-range sample values to edge columns.
  */
 export function computePixelColumns(
   time: number[],
@@ -176,8 +216,9 @@ export function computePixelColumns(
   const w = Math.max(1, Math.floor(plotWidth));
   const span = viewEnd - viewStart;
   if (n === 0 || !Number.isFinite(span) || span <= 0) return [];
+  if (time[n - 1] < viewStart || time[0] > viewEnd) return [];
 
-  // Binary search start index >= viewStart (minus 1 for left continuity)
+  // First sample >= viewStart
   let lo = 0;
   let hi = n - 1;
   while (lo < hi) {
@@ -185,24 +226,21 @@ export function computePixelColumns(
     if (time[mid] < viewStart) lo = mid + 1;
     else hi = mid;
   }
-  const i0 = Math.max(0, lo - 1);
+  const firstIn = lo;
 
-  // Binary search end index <= viewEnd (plus 1 for right continuity)
-  lo = i0;
+  // Last sample <= viewEnd
+  lo = 0;
   hi = n - 1;
   while (lo < hi) {
     const mid = (lo + hi + 1) >> 1;
     if (time[mid] > viewEnd) hi = mid - 1;
     else lo = mid;
   }
-  const i1 = Math.min(n - 1, lo + 1);
+  const lastIn = lo;
 
   const buckets: (PixelColumnSample | undefined)[] = new Array(w);
-  for (let i = i0; i <= i1; i++) {
-    const t = time[i];
-    const v = values[i];
-    if (!Number.isFinite(t) || !Number.isFinite(v)) continue;
-    const col = Math.max(0, Math.min(w - 1, Math.floor(((t - viewStart) / span) * w)));
+  const addToBucket = (col: number, v: number) => {
+    if (!Number.isFinite(v)) return;
     const existing = buckets[col];
     if (!existing) {
       buckets[col] = { x: col, minV: v, maxV: v, firstV: v, lastV: v };
@@ -210,6 +248,38 @@ export function computePixelColumns(
       if (v < existing.minV) existing.minV = v;
       if (v > existing.maxV) existing.maxV = v;
       existing.lastV = v;
+    }
+  };
+
+  // Left boundary interpolation if a sample precedes viewStart
+  if (firstIn > 0 && time[firstIn - 1] < viewStart && time[firstIn] >= viewStart) {
+    const tA = time[firstIn - 1];
+    const tB = time[firstIn];
+    const vA = values[firstIn - 1];
+    const vB = values[firstIn];
+    if (Number.isFinite(tA) && Number.isFinite(tB) && Number.isFinite(vA) && Number.isFinite(vB) && tB > tA) {
+      const frac = (viewStart - tA) / (tB - tA);
+      addToBucket(0, vA + frac * (vB - vA));
+    }
+  }
+
+  for (let i = firstIn; i <= lastIn; i++) {
+    const t = time[i];
+    const v = values[i];
+    if (!Number.isFinite(t) || !Number.isFinite(v)) continue;
+    const col = Math.max(0, Math.min(w - 1, Math.floor(((t - viewStart) / span) * w)));
+    addToBucket(col, v);
+  }
+
+  // Right boundary interpolation if a sample follows viewEnd
+  if (lastIn + 1 < n && time[lastIn] <= viewEnd && time[lastIn + 1] > viewEnd) {
+    const tA = time[lastIn];
+    const tB = time[lastIn + 1];
+    const vA = values[lastIn];
+    const vB = values[lastIn + 1];
+    if (Number.isFinite(tA) && Number.isFinite(tB) && Number.isFinite(vA) && Number.isFinite(vB) && tB > tA) {
+      const frac = (viewEnd - tA) / (tB - tA);
+      addToBucket(w - 1, vA + frac * (vB - vA));
     }
   }
 

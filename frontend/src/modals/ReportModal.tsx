@@ -2,26 +2,41 @@
  * Export Engineering Report modal allowing section selection and one-click
  * standalone printable HTML5 report download.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { EditorComponent, EditorWire, SimulationStatus } from '../model/types';
 import type { DiagnosticItem } from '../model/validation';
+import { mapSimulationResults } from '../simulation/chartData';
 import { generateEngineeringReportHtml } from '../tools/htmlReport';
 
+/** Props for the {@link ReportModal} HTML5 engineering report export dialog. */
 export interface ReportModalProps {
+  /** Whether the modal is visible. */
   isOpen: boolean;
+  /** Closes the modal. */
   onClose: () => void;
+  /** Active circuit name/filename. */
   circuitName: string;
+  /** Formatted simulation duration string. */
   tEndStr: string;
+  /** Formatted simulation step size string. */
   dtStr: string;
+  /** Active solver identifier. */
   solver: string;
+  /** Current simulation status. */
   status?: SimulationStatus | null;
+  /** Schematic components. */
   components: EditorComponent[];
+  /** Schematic wires. */
   wires: EditorWire[];
+  /** Simulation results, or null. */
   results: Record<string, number[]> | null;
+  /** DRC / solver diagnostics list. */
   diagnostics: DiagnosticItem[];
+  /** Callback capturing the current schematic SVG snapshot on export. */
   getSchematicSvg?: () => string | null;
 }
 
+/** Modal dialog for selecting sections and downloading a standalone HTML5 report. */
 export function ReportModal({
   isOpen,
   onClose,
@@ -42,9 +57,21 @@ export function ReportModal({
   const [includeEnergy, setIncludeEnergy] = useState(true);
   const [includeDiagnostics, setIncludeDiagnostics] = useState(true);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   if (!isOpen) return null;
 
-  const signalCount = results ? Math.max(0, Object.keys(results).filter((k) => k !== 'time').length) : 0;
+  const signalCount = mapSimulationResults(results).signalNames.length;
 
   const handleExport = () => {
     const html = generateEngineeringReportHtml({
@@ -64,7 +91,11 @@ export function ReportModal({
       includeEnergy,
       includeDiagnostics,
     });
-    const base = (circuitName || 'circuit').replace(/\.(ipes|txt)$/i, '');
+    const base =
+      (circuitName || 'circuit')
+        .replace(/\.(ipes|txt)$/i, '')
+        .replace(/[<>:"/\\|?*]+/g, '_')
+        .trim() || 'circuit';
     const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -73,7 +104,7 @@ export function ReportModal({
     document.body.appendChild(a);
     a.click();
     document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
     onClose();
   };
 
@@ -81,9 +112,6 @@ export function ReportModal({
     <div
       className="modal-backdrop"
       onClick={onClose}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
-      }}
       role="presentation"
     >
       <div
@@ -105,7 +133,7 @@ export function ReportModal({
           </button>
         </div>
 
-        <div className="modal-body report-body">
+        <div className="modal-body">
           <p className="modal-field-hint">
             Circuit: <strong>{circuitName || 'Untitled'}</strong> · {components.length} components ·{' '}
             {signalCount} waveform signals · {diagnostics.length} diagnostics

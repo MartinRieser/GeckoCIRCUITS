@@ -2,7 +2,7 @@
  * Tabbed Power Electronics Design Calculators modal (Buck, Boost, LLC, LC Filter,
  * Heatsink/Tj, Voltage Divider) with E24 recommendations and Apply-to-Component.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { EditorComponent } from '../model/types';
 import { LkComponentType } from '../model/constants';
 import { formatEngineeringValue } from '../model/componentSchema';
@@ -17,22 +17,39 @@ import {
 
 type CalcTab = 'buck' | 'boost' | 'llc' | 'lc-filter' | 'heatsink' | 'divider';
 
+/** Props for the {@link CalculatorsModal} power-electronics design calculator dialog. */
 export interface CalculatorsModalProps {
+  /** Whether the modal is visible. */
   isOpen: boolean;
+  /** Closes the modal. */
   onClose: () => void;
+  /** Currently selected schematic component for direct parameter application. */
   selectedComponent?: EditorComponent | null;
+  /** Applies a calculated parameter value to `compName`. */
   onApplyValue?: (compName: string, paramKey: string, value: number) => void;
+}
+
+interface ApplyOption {
+  id: string;
+  key: string;
+  value: number;
+  label: string;
+  buttonText: string;
 }
 
 const TABS: { id: CalcTab; label: string }[] = [
   { id: 'buck', label: 'Buck Stage' },
   { id: 'boost', label: 'Boost Stage' },
-  { id: 'llc', label: 'LLC Tank' },
+  { id: 'llc', label: 'Half-Bridge LLC' },
   { id: 'lc-filter', label: 'LC / EMI Filter' },
   { id: 'heatsink', label: 'Heatsink / Tj' },
   { id: 'divider', label: 'Voltage Divider' },
 ];
 
+/**
+ * Interactive tabbed Power Electronics Design Calculators modal with E24 snapping,
+ * draft-preserving numeric fields, copy-to-clipboard summary, and Apply-to-Component.
+ */
 export function CalculatorsModal({
   isOpen,
   onClose,
@@ -40,6 +57,8 @@ export function CalculatorsModal({
   onApplyValue,
 }: CalculatorsModalProps) {
   const [tab, setTab] = useState<CalcTab>('buck');
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [copied, setCopied] = useState(false);
 
   const [buck, setBuck] = useState({
     vin: 48,
@@ -75,6 +94,18 @@ export function CalculatorsModal({
   });
   const [div, setDiv] = useState({ vin: 12, voutTarget: 3.3, rTotalTarget: 10e3 });
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isOpen, onClose]);
+
   const buckRes = useMemo(() => calcBuckStage(buck), [buck]);
   const boostRes = useMemo(() => calcBoostStage(boost), [boost]);
   const llcRes = useMemo(() => calcLlcTank(llc), [llc]);
@@ -95,65 +126,110 @@ export function CalculatorsModal({
               ? heatRes.warnings
               : divRes.warnings;
 
-  const applyTarget = useMemo(() => {
-    if (!selectedComponent || selectedComponent.family !== 'LK') return null;
+  const applyOptions = useMemo<ApplyOption[]>(() => {
+    if (!selectedComponent) return [];
+    const out: ApplyOption[] = [];
+    const pushIfValid = (id: string, key: string, rawVal: number, unit: string, roleLabel?: string) => {
+      if (!Number.isFinite(rawVal) || rawVal <= 0) return;
+      const val = Number(rawVal.toPrecision(4));
+      const formatted = formatEngineeringValue(val, unit);
+      out.push({
+        id,
+        key,
+        value: val,
+        label: formatted,
+        buttonText: roleLabel
+          ? `Apply ${roleLabel} (${formatted}) to ${selectedComponent.name}`
+          : `Apply ${formatted} to ${selectedComponent.name}`,
+      });
+    };
+
+    if (selectedComponent.family === 'THERM') {
+      if (tab === 'heatsink' && heatRes.rThetaSaMax > 0) {
+        pushIfValid('rth-sa', 'param0', heatRes.rThetaSaMax, 'K/W', 'Rθsa');
+      }
+      return out;
+    }
+    if (selectedComponent.family !== 'LK') return [];
+
     if (selectedComponent.type === LkComponentType.INDUCTOR) {
-      const val =
-        tab === 'buck'
-          ? buckRes.inductanceH
-          : tab === 'boost'
-            ? boostRes.inductanceH
-            : tab === 'llc'
-              ? llcRes.lrH
-              : tab === 'lc-filter'
-                ? lcRes.inductanceH
-                : null;
-      return val !== null ? { key: 'param0', value: Number(val.toPrecision(4)), label: formatEngineeringValue(val, 'H') } : null;
+      if (tab === 'buck') pushIfValid('buck-l', 'param0', buckRes.inductanceH, 'H', 'L');
+      else if (tab === 'boost') pushIfValid('boost-l', 'param0', boostRes.inductanceH, 'H', 'L');
+      else if (tab === 'llc') {
+        pushIfValid('llc-lr', 'param0', llcRes.lrH, 'H', 'Lr');
+        pushIfValid('llc-lm', 'param0', llcRes.lmH, 'H', 'Lm');
+      } else if (tab === 'lc-filter') {
+        pushIfValid('lc-l', 'param0', lcRes.inductanceH, 'H', 'L');
+      }
+    } else if (selectedComponent.type === LkComponentType.CAPACITOR) {
+      if (tab === 'buck') pushIfValid('buck-c', 'param0', buckRes.capacitanceF, 'F', 'C');
+      else if (tab === 'boost') pushIfValid('boost-c', 'param0', boostRes.capacitanceF, 'F', 'C');
+      else if (tab === 'llc') pushIfValid('llc-cr', 'param0', llcRes.crF, 'F', 'Cr');
+      else if (tab === 'lc-filter') pushIfValid('lc-c', 'param0', lcRes.capacitanceF, 'F', 'C');
+    } else if (selectedComponent.type === LkComponentType.RESISTOR) {
+      if (tab === 'divider') {
+        pushIfValid('div-rtop', 'param0', divRes.e24TopOhm, 'Ω', 'Rtop');
+        pushIfValid('div-rbot', 'param0', divRes.e24BottomOhm, 'Ω', 'Rbot');
+      } else if (tab === 'lc-filter') {
+        pushIfValid('lc-z', 'param0', lc.zLoad, 'Ω', 'Zload');
+      }
     }
-    if (selectedComponent.type === LkComponentType.CAPACITOR) {
-      const val =
-        tab === 'buck'
-          ? buckRes.capacitanceF
-          : tab === 'boost'
-            ? boostRes.capacitanceF
-            : tab === 'llc'
-              ? llcRes.crF
-              : tab === 'lc-filter'
-                ? lcRes.capacitanceF
-                : null;
-      return val !== null ? { key: 'param0', value: Number(val.toPrecision(4)), label: formatEngineeringValue(val, 'F') } : null;
+    return out;
+  }, [selectedComponent, tab, buckRes, boostRes, llcRes, lcRes, heatRes, divRes, lc.zLoad]);
+
+  const summaryText = useMemo(() => {
+    switch (tab) {
+      case 'buck':
+        return `Buck: D=${(buckRes.duty * 100).toFixed(1)}%, L=${formatEngineeringValue(buckRes.inductanceH, 'H')} (E24 ${formatEngineeringValue(buckRes.e24InductanceH, 'H')}), C=${formatEngineeringValue(buckRes.capacitanceF, 'F')} (E24 ${formatEngineeringValue(buckRes.e24CapacitanceF, 'F')}), IL_pk=${buckRes.ilPeakA.toFixed(2)}A, IL_rms=${buckRes.ilRmsA.toFixed(2)}A`;
+      case 'boost':
+        return `Boost: D=${(boostRes.duty * 100).toFixed(1)}%, L=${formatEngineeringValue(boostRes.inductanceH, 'H')} (E24 ${formatEngineeringValue(boostRes.e24InductanceH, 'H')}), C=${formatEngineeringValue(boostRes.capacitanceF, 'F')} (E24 ${formatEngineeringValue(boostRes.e24CapacitanceF, 'F')}), Iin=${boostRes.iinAvgA.toFixed(2)}A, IL_pk=${boostRes.ilPeakA.toFixed(2)}A, IL_rms=${boostRes.ilRmsA.toFixed(2)}A`;
+      case 'llc':
+        return `Half-Bridge LLC: n=${llcRes.turnsRatioN.toFixed(2)}:1, Rac=${llcRes.rAcOhm.toFixed(1)}Ω, Z0=${llcRes.z0Ohm.toFixed(1)}Ω, Lr=${formatEngineeringValue(llcRes.lrH, 'H')} (E24 ${formatEngineeringValue(llcRes.e24LrH, 'H')}), Cr=${formatEngineeringValue(llcRes.crF, 'F')} (E24 ${formatEngineeringValue(llcRes.e24CrF, 'F')}), Lm=${formatEngineeringValue(llcRes.lmH, 'H')} (E24 ${formatEngineeringValue(llcRes.e24LmH, 'H')}), fmin=${formatEngineeringValue(llcRes.fMinHz, 'Hz')}`;
+      case 'lc-filter':
+        return `Butterworth LC Filter: L=${formatEngineeringValue(lcRes.inductanceH, 'H')} (E24 ${formatEngineeringValue(lcRes.e24InductanceH, 'H')}), C=${formatEngineeringValue(lcRes.capacitanceF, 'F')} (E24 ${formatEngineeringValue(lcRes.e24CapacitanceF, 'F')}), Atten@10fc=-${lcRes.attenuationAt10xDb.toFixed(1)}dB`;
+      case 'heatsink':
+        return `Heatsink: Rθsa,max=${heatRes.rThetaSaMax.toFixed(2)}K/W, Tc,max=${heatRes.tCaseMaxC.toFixed(1)}°C, Tj(0K/W)=${heatRes.tJunctionAtZeroSaC.toFixed(1)}°C, Margin=${heatRes.marginC.toFixed(1)}°C`;
+      case 'divider':
+        return `Divider: Rtop=${formatEngineeringValue(divRes.e24TopOhm, 'Ω')}, Rbot=${formatEngineeringValue(divRes.e24BottomOhm, 'Ω')}, Vout=${divRes.actualVout.toFixed(3)}V (${divRes.errorPct >= 0 ? '+' : ''}${divRes.errorPct.toFixed(2)}%), Ploss=${formatEngineeringValue(divRes.powerDissW, 'W')}`;
     }
-    if (selectedComponent.type === LkComponentType.RESISTOR) {
-      const val = tab === 'divider' ? divRes.e24TopOhm : tab === 'lc-filter' ? lc.zLoad : null;
-      return val !== null ? { key: 'param0', value: Number(val.toPrecision(4)), label: formatEngineeringValue(val, 'Ω') } : null;
-    }
-    return null;
-  }, [selectedComponent, tab, buckRes, boostRes, llcRes, lcRes, divRes, lc.zLoad]);
+  }, [tab, buckRes, boostRes, llcRes, lcRes, heatRes, divRes]);
 
   if (!isOpen) return null;
 
-  const numField = (label: string, val: number, onChange: (n: number) => void, step = 'any') => (
-    <label className="calc-field" key={label}>
-      <span>{label}</span>
-      <input
-        type="number"
-        step={step}
-        value={Number.isFinite(val) ? val : 0}
-        onChange={(e) => {
-          const parsed = parseFloat(e.target.value);
-          if (Number.isFinite(parsed)) onChange(parsed);
-        }}
-      />
-    </label>
-  );
+  const numField = (label: string, val: number, onChange: (n: number) => void, step = 'any') => {
+    const fieldKey = `${tab}:${label}`;
+    const shown = fieldKey in drafts ? drafts[fieldKey] : (Number.isFinite(val) ? String(val) : '0');
+    return (
+      <label className="calc-field" key={fieldKey}>
+        <span>{label}</span>
+        <input
+          type="number"
+          step={step}
+          value={shown}
+          onChange={(e) => {
+            const raw = e.target.value;
+            setDrafts((prev) => ({ ...prev, [fieldKey]: raw }));
+            const parsed = parseFloat(raw);
+            if (Number.isFinite(parsed)) {
+              onChange(parsed);
+            }
+          }}
+          onBlur={() => {
+            setDrafts((prev) => {
+              const next = { ...prev };
+              delete next[fieldKey];
+              return next;
+            });
+          }}
+        />
+      </label>
+    );
+  };
 
   return (
     <div
       className="modal-backdrop"
       onClick={onClose}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') onClose();
-      }}
       role="presentation"
     >
       <div
@@ -261,28 +337,31 @@ export function CalculatorsModal({
                 <div><strong>Duty D:</strong> {(boostRes.duty * 100).toFixed(1)}%</div>
                 <div><strong>Inductance L:</strong> {formatEngineeringValue(boostRes.inductanceH, 'H')} (E24: {formatEngineeringValue(boostRes.e24InductanceH, 'H')})</div>
                 <div><strong>Capacitance C:</strong> {formatEngineeringValue(boostRes.capacitanceF, 'F')} (E24: {formatEngineeringValue(boostRes.e24CapacitanceF, 'F')})</div>
-                <div><strong>Iin Avg / IL Peak:</strong> {boostRes.iinAvgA.toFixed(2)} A / {boostRes.ilPeakA.toFixed(2)} A</div>
+                <div><strong>Iin / Peak / RMS:</strong> {boostRes.iinAvgA.toFixed(2)} A / {boostRes.ilPeakA.toFixed(2)} A / {boostRes.ilRmsA.toFixed(2)} A</div>
               </>
             )}
             {tab === 'llc' && (
               <>
-                <div><strong>Turns Ratio n:</strong> {llcRes.turnsRatioN.toFixed(2)} : 1</div>
+                <div><strong>Turns Ratio (HB) n:</strong> {llcRes.turnsRatioN.toFixed(2)} : 1</div>
                 <div><strong>Rac / Z0:</strong> {llcRes.rAcOhm.toFixed(1)} Ω / {llcRes.z0Ohm.toFixed(1)} Ω</div>
-                <div><strong>Lr / Cr / Lm:</strong> {formatEngineeringValue(llcRes.lrH, 'H')} / {formatEngineeringValue(llcRes.crF, 'F')} / {formatEngineeringValue(llcRes.lmH, 'H')}</div>
+                <div><strong>Lr:</strong> {formatEngineeringValue(llcRes.lrH, 'H')} (E24: {formatEngineeringValue(llcRes.e24LrH, 'H')})</div>
+                <div><strong>Cr:</strong> {formatEngineeringValue(llcRes.crF, 'F')} (E24: {formatEngineeringValue(llcRes.e24CrF, 'F')})</div>
+                <div><strong>Lm:</strong> {formatEngineeringValue(llcRes.lmH, 'H')} (E24: {formatEngineeringValue(llcRes.e24LmH, 'H')})</div>
                 <div><strong>f_min (series+Lm):</strong> {formatEngineeringValue(llcRes.fMinHz, 'Hz')}</div>
               </>
             )}
             {tab === 'lc-filter' && (
               <>
-                <div><strong>Inductance L:</strong> {formatEngineeringValue(lcRes.inductanceH, 'H')} (E24: {formatEngineeringValue(lcRes.e24InductanceH, 'H')})</div>
-                <div><strong>Capacitance C:</strong> {formatEngineeringValue(lcRes.capacitanceF, 'F')} (E24: {formatEngineeringValue(lcRes.e24CapacitanceF, 'F')})</div>
-                <div><strong>Roll-off @ 10·fc:</strong> −{lcRes.attenuationAt10xDb} dB</div>
+                <div><strong>Inductance L (Butterworth):</strong> {formatEngineeringValue(lcRes.inductanceH, 'H')} (E24: {formatEngineeringValue(lcRes.e24InductanceH, 'H')})</div>
+                <div><strong>Capacitance C (Butterworth):</strong> {formatEngineeringValue(lcRes.capacitanceF, 'F')} (E24: {formatEngineeringValue(lcRes.e24CapacitanceF, 'F')})</div>
+                <div><strong>Roll-off @ 10·fc:</strong> −{lcRes.attenuationAt10xDb.toFixed(2)} dB</div>
               </>
             )}
             {tab === 'heatsink' && (
               <>
                 <div><strong>Max Heatsink Rθsa:</strong> {heatRes.rThetaSaMax.toFixed(2)} K/W</div>
                 <div><strong>Max Case Temp Tc:</strong> {heatRes.tCaseMaxC.toFixed(1)} °C</div>
+                <div><strong>Tj (0 K/W sink):</strong> {heatRes.tJunctionAtZeroSaC.toFixed(1)} °C</div>
                 <div><strong>Temp Margin (0 K/W):</strong> {heatRes.marginC.toFixed(1)} °C</div>
               </>
             )}
@@ -306,19 +385,34 @@ export function CalculatorsModal({
         </div>
 
         <div className="modal-footer">
-          {applyTarget && onApplyValue && selectedComponent && (
-            <button
-              type="button"
-              className="modal-btn primary"
-              data-testid="calc-apply-btn"
-              onClick={() => {
-                onApplyValue(selectedComponent.name, applyTarget.key, applyTarget.value);
-                onClose();
-              }}
-            >
-              Apply {applyTarget.label} to {selectedComponent.name}
-            </button>
-          )}
+          <button
+            type="button"
+            className="modal-btn secondary"
+            data-testid="calc-copy-btn"
+            onClick={() => {
+              void navigator.clipboard?.writeText?.(summaryText);
+              setCopied(true);
+              setTimeout(() => setCopied(false), 1500);
+            }}
+          >
+            {copied ? 'Copied' : 'Copy Summary'}
+          </button>
+          {onApplyValue &&
+            selectedComponent &&
+            applyOptions.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className="modal-btn primary"
+                data-testid={applyOptions.length === 1 ? 'calc-apply-btn' : `calc-apply-${opt.id}`}
+                onClick={() => {
+                  onApplyValue(selectedComponent.name, opt.key, opt.value);
+                  onClose();
+                }}
+              >
+                {opt.buttonText}
+              </button>
+            ))}
           <button type="button" className="modal-btn secondary" onClick={onClose}>
             Close
           </button>

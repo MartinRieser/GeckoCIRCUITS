@@ -4,7 +4,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { computeAxisTicks, formatSignificant, type ReadoutDigits } from '../axisFormat';
-import { buildEnvelopeSvgPath } from '../chartData';
+import { buildEnvelopeSvgPath, computeReferenceWindow } from '../chartData';
 import {
   CanvasTraceLayer,
   isCanvasTraceActive,
@@ -46,6 +46,7 @@ export interface StackedChartProps {
   referenceTime?: number[] | null;
   digits?: ReadoutDigits;
   rendererMode?: TraceRendererMode;
+  onDropSignal?: (signal: string) => void;
 }
 
 /** Plots each active signal in its own vertically stacked lane with independent auto-scaling. */
@@ -76,6 +77,7 @@ export function FullScreenStackedChart({
   referenceTime,
   digits = 'auto',
   rendererMode = 'auto',
+  onDropSignal,
 }: StackedChartProps) {
   const canvasActive = isCanvasTraceActive(rendererMode);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -192,8 +194,7 @@ export function FullScreenStackedChart({
     const iWin0 = sampleIndexAt(time, t0);
     const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
     const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
-    const iRef0 = refT.length > 0 ? sampleIndexAt(refT, t0) : 0;
-    const iRef1 = refT.length > 0 ? Math.min(sampleIndexAt(refT, t1), refT.length - 1) : -1;
+    const refWin = referenceSignals ? computeReferenceWindow(refT, t0, t1) : null;
     const maxBuckets = Math.max(400, Math.round(plotW));
 
     for (let k = 0; k < activeSignals.length; k++) {
@@ -206,15 +207,15 @@ export function FullScreenStackedChart({
       let y1 = -Infinity;
       for (let i = iWin0; i <= iWin1; i++) {
         const v = arr[i];
-        if (v !== undefined) {
+        if (v !== undefined && Number.isFinite(v)) {
           if (v < y0) y0 = v;
           if (v > y1) y1 = v;
         }
       }
-      if (refArr) {
-        for (let i = iRef0; i <= iRef1; i++) {
+      if (refArr && refWin) {
+        for (let i = refWin.i0; i <= refWin.i1 && i < refArr.length; i++) {
           const v = refArr[i];
-          if (v !== undefined) {
+          if (v !== undefined && Number.isFinite(v)) {
             if (v < y0) y0 = v;
             if (v > y1) y1 = v;
           }
@@ -233,17 +234,19 @@ export function FullScreenStackedChart({
       const maxY = y1 + yPad;
       mm[name] = { min: minY, max: maxY };
 
-      const mapLaneY = (v: number) =>
-        laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
+      if (!canvasActive) {
+        const mapLaneY = (v: number) =>
+          laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
 
-      paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
-      if (refArr && refArr.length > 0 && iRef1 >= iRef0) {
-        refPaths[name] = buildEnvelopeSvgPath(refT, refArr, iRef0, iRef1, mapX, mapLaneY, maxBuckets);
+        paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
+        if (refArr && refArr.length > 0 && refWin) {
+          refPaths[name] = buildEnvelopeSvgPath(refT, refArr, refWin.i0, refWin.i1, mapX, mapLaneY, maxBuckets);
+        }
       }
     }
 
     return { signalMinMax: mm, lanePaths: paths, refLanePaths: refPaths };
-  }, [time, signals, referenceSignals, referenceTime, activeSignals, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
+  }, [canvasActive, time, signals, referenceSignals, referenceTime, activeSignals, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
 
   const staticStackedLayer = useMemo(
     () => (
@@ -294,10 +297,10 @@ export function FullScreenStackedChart({
               {yAxis.baseLabel && (
                 <text
                   x={padLeft - 8}
-                  y={laneY + laneH / 2 + 4}
+                  y={laneY - 3}
                   textAnchor="end"
                   fill="var(--accent)"
-                  fontSize={9}
+                  fontSize={8.5}
                   fontWeight={700}
                   fontFamily="monospace"
                 >
@@ -467,8 +470,35 @@ export function FullScreenStackedChart({
     return list;
   }, [canvasActive, referenceSignals, referenceTime, activeSignals, padTop, laneH, laneGap, signalMinMax, colorOf, signals, time]);
 
+  const plotRects = useMemo(
+    () =>
+      activeSignals.map((_, i) => ({
+        x: padLeft,
+        y: padTop + i * (laneH + laneGap),
+        w: plotW,
+        h: laneH,
+      })),
+    [activeSignals, padLeft, padTop, laneH, laneGap, plotW],
+  );
+
   return (
-    <div className="full-waveform-wrap">
+    <div
+      className="full-waveform-wrap"
+      onDragOver={(e) => {
+        if (onDropSignal && e.dataTransfer.types.includes('text/gecko-signal')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        if (!onDropSignal) return;
+        const sig = e.dataTransfer.getData('text/gecko-signal');
+        if (sig) {
+          e.preventDefault();
+          onDropSignal(sig);
+        }
+      }}
+    >
       <CanvasTraceLayer
         width={width}
         height={totalH}
@@ -480,12 +510,14 @@ export function FullScreenStackedChart({
         viewStart={t0}
         viewEnd={t1}
         traces={canvasTraces}
+        plotRects={plotRects}
+        theme={theme}
         rendererMode={rendererMode}
       />
       <svg
         ref={svgRef}
         viewBox={`0 0 ${width} ${totalH}`}
-        className="full-waveform-svg"
+        className={`full-waveform-svg${canvasActive ? ' canvas-traces-active' : ''}`}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => onHoverIndex(null)}
         onClick={handleClick}

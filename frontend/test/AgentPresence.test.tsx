@@ -62,29 +62,42 @@ function SheetHighlightHarness({ aiHighlightedComponents }: { aiHighlightedCompo
 }
 
 describe('AI / External Agent Presence & Activity Log', () => {
-  it('records external WebSocket mutations, caps ring buffer, and auto-idles', () => {
+  it('records external WebSocket mutations, extracts camelCase targets, caps 50-entry buffer, and clears highlights on targetless undo', () => {
     vi.useFakeTimers();
     const { result } = renderHook(() => useAgentActivity());
 
     act(() => {
-      result.current.recordExternalChange({
-        circuitId: 'c1',
-        modelVersion: 2,
-        operation: 'patch_component',
-        payload: { name: 'L.1' },
-      });
+      for (let i = 1; i <= 55; i++) {
+        result.current.recordExternalChange({
+          circuitId: 'c1',
+          modelVersion: i,
+          operation: i === 55 ? 'setNodeLabel' : 'patchComponent',
+          payload: i === 55 ? { component: 'V.1' } : { name: `L.${i}` },
+        });
+      }
     });
 
     expect(result.current.isActive).toBe(true);
-    expect(result.current.highlightedComponents).toEqual(['L.1']);
-    expect(result.current.entries[0].summary).toContain('L.1');
+    expect(result.current.entries.length).toBe(50);
+    expect(result.current.entries[0].summary).toContain('V.1');
+    expect(result.current.highlightedComponents).toEqual(['V.1']);
+
+    // Targetless edit clears stale highlights
+    act(() => {
+      result.current.recordExternalChange({
+        circuitId: 'c1',
+        modelVersion: 56,
+        operation: 'undo',
+        payload: {},
+      });
+    });
+    expect(result.current.highlightedComponents).toEqual([]);
 
     act(() => {
       vi.advanceTimersByTime(10500);
     });
     expect(result.current.isActive).toBe(false);
-    expect(result.current.highlightedComponents).toEqual([]);
-    expect(result.current.entries.length).toBe(1);
+    expect(result.current.entries.length).toBe(50);
 
     act(() => {
       result.current.clearLog();
@@ -92,32 +105,26 @@ describe('AI / External Agent Presence & Activity Log', () => {
     expect(result.current.entries).toEqual([]);
   });
 
-  it('renders AgentPresenceBar banner, expands Activity Log, and locates target component', () => {
+  it('renders AgentPresenceBar banner, expands Activity Log, locates component, and provides reopen pill after dismiss', () => {
     const onDismiss = vi.fn();
     const onClearLog = vi.fn();
     const onLocate = vi.fn();
+    const entries = [
+      {
+        id: '1',
+        timestamp: '12:00:00',
+        operation: 'setParameter',
+        summary: 'setParameter: R.1',
+        targets: ['R.1'],
+        modelVersion: 4,
+      },
+    ];
 
-    render(
+    const { rerender } = render(
       <AgentPresenceBar
         isActive
-        latestEntry={{
-          id: '1',
-          timestamp: '12:00:00',
-          operation: 'set_parameter',
-          summary: 'set_parameter: R.1',
-          targets: ['R.1'],
-          modelVersion: 4,
-        }}
-        entries={[
-          {
-            id: '1',
-            timestamp: '12:00:00',
-            operation: 'set_parameter',
-            summary: 'set_parameter: R.1',
-            targets: ['R.1'],
-            modelVersion: 4,
-          },
-        ]}
+        latestEntry={entries[0]}
+        entries={entries}
         onDismiss={onDismiss}
         onClearLog={onClearLog}
         onLocateComponent={onLocate}
@@ -133,6 +140,20 @@ describe('AI / External Agent Presence & Activity Log', () => {
 
     fireEvent.click(screen.getByTestId('agent-presence-dismiss'));
     expect(onDismiss).toHaveBeenCalled();
+
+    // After auto-idle/dismiss while entries exist, reopen pill remains accessible
+    rerender(
+      <AgentPresenceBar
+        isActive={false}
+        latestEntry={entries[0]}
+        entries={entries}
+        onDismiss={onDismiss}
+        onClearLog={onClearLog}
+        onLocateComponent={onLocate}
+      />,
+    );
+    fireEvent.click(screen.getByTestId('agent-activity-reopen'));
+    expect(screen.getByTestId('agent-activity-popover')).toBeTruthy();
   });
 
   it('renders purple pulse box around AI-modified components on the schematic', () => {

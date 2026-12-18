@@ -3,17 +3,25 @@
  * Renders a compact bird's-eye view of components, wires, and the current
  * viewport rectangle; supports click and drag to pan the schematic sheet.
  */
-import { useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 import type { EditorComponent, EditorWire } from '../model/types';
 import { isTextboxComponent } from '../model/componentSchema';
 
+/** Props for the interactive {@link Minimap} overview widget. */
 export interface MinimapProps {
+  /** Components currently placed on the schematic sheet. */
   components: EditorComponent[];
+  /** Wires currently placed on the schematic sheet. */
   wires: EditorWire[];
+  /** Pixels per grid cell in the schematic coordinate system. */
   dpix: number;
+  /** Current canvas pan offset in screen pixels. */
   pan: { x: number; y: number };
+  /** Current canvas zoom multiplier. */
   zoom: number;
+  /** Visible sheet viewport dimensions in screen pixels. */
   viewportSize: { width: number; height: number };
+  /** Updates the canvas pan offset when clicking or dragging inside the minimap. */
   onPanChange: (nextPan: { x: number; y: number }) => void;
 }
 
@@ -21,6 +29,21 @@ const MAP_W = 160;
 const MAP_H = 108;
 const PAD = 8;
 
+interface MinimapBounds {
+  minX: number;
+  minY: number;
+  scale: number;
+  offX: number;
+  offY: number;
+  viewLeft: number;
+  viewTop: number;
+  viewRight: number;
+  viewBottom: number;
+}
+
+/**
+ * Interactive bird's-eye overview of the schematic canvas with click-and-drag panning.
+ */
 export function Minimap({
   components,
   wires,
@@ -31,8 +54,16 @@ export function Minimap({
   onPanChange,
 }: MinimapProps) {
   const svgRef = useRef<SVGSVGElement>(null);
+  const dragCleanupRef = useRef<(() => void) | null>(null);
 
-  const bounds = useMemo(() => {
+  useEffect(() => {
+    return () => {
+      dragCleanupRef.current?.();
+      dragCleanupRef.current = null;
+    };
+  }, []);
+
+  const bounds = useMemo<MinimapBounds>(() => {
     let minX = Infinity;
     let minY = Infinity;
     let maxX = -Infinity;
@@ -85,14 +116,14 @@ export function Minimap({
   const toMapX = (wx: number) => bounds.offX + (wx - bounds.minX) * bounds.scale;
   const toMapY = (wy: number) => bounds.offY + (wy - bounds.minY) * bounds.scale;
 
-  const panToClientPos = (clientX: number, clientY: number) => {
+  const panToClientPos = (clientX: number, clientY: number, snap: MinimapBounds) => {
     const svg = svgRef.current;
     if (!svg) return;
     const rect = svg.getBoundingClientRect();
     const mx = ((clientX - rect.left) / Math.max(1, rect.width)) * MAP_W;
     const my = ((clientY - rect.top) / Math.max(1, rect.height)) * MAP_H;
-    const worldX = bounds.minX + (mx - bounds.offX) / bounds.scale;
-    const worldY = bounds.minY + (my - bounds.offY) / bounds.scale;
+    const worldX = snap.minX + (mx - snap.offX) / snap.scale;
+    const worldY = snap.minY + (my - snap.offY) / snap.scale;
     onPanChange({
       x: Math.round(viewportSize.width / 2 - worldX * zoom),
       y: Math.round(viewportSize.height / 2 - worldY * zoom),
@@ -103,15 +134,22 @@ export function Minimap({
     if (e.button !== 0) return;
     e.stopPropagation();
     e.preventDefault();
-    panToClientPos(e.clientX, e.clientY);
+    dragCleanupRef.current?.();
+    // Freeze the coordinate projection at mousedown so edge panning does not shift scale mid-drag
+    const dragBounds = bounds;
+    panToClientPos(e.clientX, e.clientY, dragBounds);
 
-    const onMove = (ev: MouseEvent) => panToClientPos(ev.clientX, ev.clientY);
-    const onUp = () => {
+    const onMove = (ev: MouseEvent) => panToClientPos(ev.clientX, ev.clientY, dragBounds);
+    const cleanup = () => {
       window.removeEventListener('mousemove', onMove);
-      window.removeEventListener('mouseup', onUp);
+      window.removeEventListener('mouseup', cleanup);
+      if (dragCleanupRef.current === cleanup) {
+        dragCleanupRef.current = null;
+      }
     };
+    dragCleanupRef.current = cleanup;
     window.addEventListener('mousemove', onMove);
-    window.addEventListener('mouseup', onUp);
+    window.addEventListener('mouseup', cleanup);
   };
 
   const vx = toMapX(bounds.viewLeft);
@@ -123,11 +161,20 @@ export function Minimap({
     <div
       className="canvas-minimap"
       data-testid="canvas-minimap"
+      role="region"
+      aria-label="Schematic minimap"
       onMouseDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       title="Schematic Minimap — click or drag to pan"
     >
-      <svg ref={svgRef} width={MAP_W} height={MAP_H} viewBox={`0 0 ${MAP_W} ${MAP_H}`} onMouseDown={handleMouseDown}>
+      <svg
+        ref={svgRef}
+        width={MAP_W}
+        height={MAP_H}
+        viewBox={`0 0 ${MAP_W} ${MAP_H}`}
+        aria-label="Schematic overview canvas"
+        onMouseDown={handleMouseDown}
+      >
         <rect width={MAP_W} height={MAP_H} className="minimap-bg" rx={3} />
         {wires.map((w) => {
           const pts = (w.points || [])
@@ -142,17 +189,34 @@ export function Minimap({
             />
           );
         })}
-        {components.map((c) => (
-          <rect
-            key={c.name}
-            x={toMapX(c.position[0] * dpix) - 3}
-            y={toMapY(c.position[1] * dpix) - 3}
-            width={6}
-            height={6}
-            rx={1}
-            className="minimap-comp"
-          />
-        ))}
+        {components.map((c) => {
+          if (isTextboxComponent(c)) {
+            const boxW = Math.max(6, (Number(c.parameters?.width) || 26) * dpix * bounds.scale);
+            const boxH = Math.max(4, (Number(c.parameters?.height) || 14) * dpix * bounds.scale);
+            return (
+              <rect
+                key={c.name}
+                x={toMapX(c.position[0] * dpix)}
+                y={toMapY(c.position[1] * dpix)}
+                width={boxW}
+                height={boxH}
+                rx={1}
+                className="minimap-comp"
+              />
+            );
+          }
+          return (
+            <rect
+              key={c.name}
+              x={toMapX(c.position[0] * dpix) - 3}
+              y={toMapY(c.position[1] * dpix) - 3}
+              width={6}
+              height={6}
+              rx={1}
+              className="minimap-comp"
+            />
+          );
+        })}
         <rect
           x={vx}
           y={vy}

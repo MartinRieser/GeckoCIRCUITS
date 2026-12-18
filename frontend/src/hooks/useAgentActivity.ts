@@ -5,12 +5,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ChangeMessage } from '../model/types';
 
+/** A single recorded external / MCP mutation event for the AI Presence log. */
 export interface AgentActivityEntry {
+  /** Unique client-side identifier for list rendering. */
   id: string;
+  /** Localized wall-clock timestamp when the WebSocket change arrived. */
   timestamp: string;
+  /** Backend operation identifier (e.g., `patchComponent`, `setNodeLabel`). */
   operation: string;
+  /** Human-readable summary shown in the presence banner and log. */
   summary: string;
+  /** Component names affected by this mutation, used for Locate and pulse highlights. */
   targets: string[];
+  /** Backend model version emitted with the change message. */
   modelVersion: number;
 }
 
@@ -22,6 +29,9 @@ function extractTargets(payload: unknown): string[] {
   const obj = payload as Record<string, unknown>;
   const targets: string[] = [];
   if (typeof obj.name === 'string' && obj.name.trim()) targets.push(obj.name.trim());
+  if (typeof obj.component === 'string' && obj.component.trim()) {
+    targets.push(obj.component.trim());
+  }
   if (typeof obj.componentName === 'string' && obj.componentName.trim()) {
     targets.push(obj.componentName.trim());
   }
@@ -43,6 +53,10 @@ function summarizeOperation(operation: string, targets: string[]): string {
   return `Circuit updated (${op})`;
 }
 
+/**
+ * React hook managing the external/MCP edit ring buffer, active presence
+ * banner visibility, auto-idle timeout, and temporary canvas pulse highlights.
+ */
 export function useAgentActivity() {
   const [entries, setEntries] = useState<AgentActivityEntry[]>([]);
   const [isActive, setIsActive] = useState(false);
@@ -63,9 +77,7 @@ export function useAgentActivity() {
 
     setEntries((prev) => [entry, ...prev].slice(0, MAX_LOG_ENTRIES));
     setIsActive(true);
-    if (targets.length > 0) {
-      setHighlightedComponents(targets);
-    }
+    setHighlightedComponents(targets);
 
     if (timerRef.current) clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => {
@@ -75,13 +87,22 @@ export function useAgentActivity() {
   }, []);
 
   const dismissPresence = useCallback(() => {
-    if (timerRef.current) clearTimeout(timerRef.current);
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     setIsActive(false);
     setHighlightedComponents([]);
   }, []);
 
   const clearLog = useCallback(() => {
+    if (timerRef.current) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
     setEntries([]);
+    setIsActive(false);
+    setHighlightedComponents([]);
   }, []);
 
   useEffect(() => {

@@ -4,7 +4,7 @@
 import { useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { computeAxisTicks, formatSignificant, type ReadoutDigits } from '../axisFormat';
-import { buildEnvelopeSvgPath } from '../chartData';
+import { buildEnvelopeSvgPath, computeReferenceWindow } from '../chartData';
 import {
   CanvasTraceLayer,
   isCanvasTraceActive,
@@ -29,7 +29,6 @@ export interface MultiGraphChartProps {
   signals: Record<string, number[]>;
   activeSignals: string[];
   signalGraphs: Record<string, number>;
-  onMoveSignalToGraph?: (signal: string, targetGraph: number) => void;
   colorOf: (name: string) => string;
   theme: 'dark' | 'light';
   hoverIndex: number | null;
@@ -202,8 +201,7 @@ export function FullScreenMultiGraphChart({
     const iWin0 = sampleIndexAt(time, t0);
     const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
     const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
-    const iRef0 = refT.length > 0 ? sampleIndexAt(refT, t0) : 0;
-    const iRef1 = refT.length > 0 ? Math.min(sampleIndexAt(refT, t1), refT.length - 1) : -1;
+    const refWin = referenceSignals ? computeReferenceWindow(refT, t0, t1) : null;
     const maxBuckets = Math.max(400, Math.round(plotW));
 
     const data: {
@@ -230,16 +228,16 @@ export function FullScreenMultiGraphChart({
         const arr = signals[name] || [];
         for (let i = iWin0; i <= iWin1; i++) {
           const v = arr[i];
-          if (v !== undefined) {
+          if (v !== undefined && Number.isFinite(v)) {
             if (v < y0) y0 = v;
             if (v > y1) y1 = v;
           }
         }
         const refArr = referenceSignals?.[name];
-        if (refArr) {
-          for (let i = iRef0; i <= iRef1; i++) {
+        if (refArr && refWin) {
+          for (let i = refWin.i0; i <= refWin.i1 && i < refArr.length; i++) {
             const v = refArr[i];
-            if (v !== undefined) {
+            if (v !== undefined && Number.isFinite(v)) {
               if (v < y0) y0 = v;
               if (v > y1) y1 = v;
             }
@@ -264,12 +262,14 @@ export function FullScreenMultiGraphChart({
 
       const paths: Record<string, string> = {};
       const refPaths: Record<string, string> = {};
-      for (const name of gSignals) {
-        const arr = signals[name] || [];
-        paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
-        const refArr = referenceSignals?.[name];
-        if (refArr && refArr.length > 0 && iRef1 >= iRef0) {
-          refPaths[name] = buildEnvelopeSvgPath(refT, refArr, iRef0, iRef1, mapX, mapLaneY, maxBuckets);
+      if (!canvasActive) {
+        for (const name of gSignals) {
+          const arr = signals[name] || [];
+          paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
+          const refArr = referenceSignals?.[name];
+          if (refArr && refArr.length > 0 && refWin) {
+            refPaths[name] = buildEnvelopeSvgPath(refT, refArr, refWin.i0, refWin.i1, mapX, mapLaneY, maxBuckets);
+          }
         }
       }
 
@@ -302,7 +302,7 @@ export function FullScreenMultiGraphChart({
     }
 
     return { graphData: data, timeTicks: ticks };
-  }, [time, signals, referenceSignals, referenceTime, activeSignals, signalGraphs, layoutMode, numGraphs, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
+  }, [canvasActive, time, signals, referenceSignals, referenceTime, activeSignals, signalGraphs, layoutMode, numGraphs, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
 
   const staticMultiLayer = useMemo(
     () => (
@@ -373,6 +373,19 @@ export function FullScreenMultiGraphChart({
                 />
               )}
 
+              {yAxis.baseLabel && (
+                <text
+                  x={padLeft - 8}
+                  y={gd.laneY - 3}
+                  textAnchor="end"
+                  fill="var(--accent)"
+                  fontSize={8.5}
+                  fontWeight={700}
+                  fontFamily="monospace"
+                >
+                  {yAxis.baseLabel}
+                </text>
+              )}
               <text
                 x={padLeft - 8}
                 y={gd.laneY + 12}
@@ -387,12 +400,11 @@ export function FullScreenMultiGraphChart({
                 x={padLeft - 8}
                 y={gd.laneY + laneH / 2 + 4}
                 textAnchor="end"
-                fill={yAxis.baseLabel ? 'var(--accent)' : textColor}
-                fontWeight={yAxis.baseLabel ? 700 : 400}
+                fill={textColor}
                 fontSize={9.5}
                 fontFamily="monospace"
               >
-                {yAxis.baseLabel ?? midTickLabel}
+                {midTickLabel}
               </text>
               <text
                 x={padLeft - 8}
@@ -592,12 +604,14 @@ export function FullScreenMultiGraphChart({
         viewStart={t0}
         viewEnd={t1}
         traces={canvasTraces}
+        plotRects={graphData.map((gd) => ({ x: padLeft, y: gd.laneY, w: plotW, h: laneH }))}
+        theme={theme}
         rendererMode={rendererMode}
       />
       <svg
         ref={svgRef}
         viewBox={`0 0 ${width} ${totalH}`}
-        className="full-waveform-svg"
+        className={`full-waveform-svg${canvasActive ? ' canvas-traces-active' : ''}`}
         onMouseMove={handleMouseMove}
         onMouseLeave={() => onHoverIndex(null)}
         onClick={handleClick}

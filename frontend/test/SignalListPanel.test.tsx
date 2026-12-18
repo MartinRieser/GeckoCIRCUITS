@@ -10,7 +10,7 @@ afterEach(cleanup);
 
 const comps: EditorComponent[] = [
   {
-    type: 1,
+    type: 2,
     name: 'L1',
     family: 'LK',
     position: [10, 10],
@@ -121,8 +121,32 @@ describe('SignalListPanel & Smart Probe Suggestions', () => {
     );
 
     expect(screen.getByTestId('scope-suggested-probes')).toBeTruthy();
+    // All Signals rail is also available when scope has zero assigned channels
+    fireEvent.click(screen.getByTestId('scope-all-signals-btn'));
+    expect(screen.getByTestId('scope-signal-rail')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('scope-all-signals-btn'));
+
     fireEvent.click(screen.getByTestId('scope-add-suggested-btn'));
-    expect(onUpdateGraphRegister).toHaveBeenCalled();
+    expect(onUpdateGraphRegister).toHaveBeenCalledWith({
+      signals: expect.arrayContaining(['V(v_out)', 'I(L1)']),
+    });
+
+    // Ensure non-electrical control blocks are never suggested as electrical current probes
+    const nonElecComps: EditorComponent[] = [
+      ...comps,
+      {
+        type: 1,
+        name: 'LOAD_CTRL',
+        family: 'CONTROL',
+        position: [30, 30],
+        orientation: 0,
+        parameters: {},
+        inputLabels: ['in'],
+        outputLabels: ['out'],
+      },
+    ];
+    const suggestions = suggestKeySignals(nonElecComps, wires, null);
+    expect(suggestions).not.toContain('I(LOAD_CTRL)');
 
     rerender(
       <ScopeViewTab

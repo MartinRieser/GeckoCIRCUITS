@@ -1,20 +1,39 @@
 /**
  * Safe recursive-descent parser and evaluator for oscilloscope waveform math expressions.
- * Supports arithmetic (+, -, *, /, ^, unary -), parentheses, SI-prefixed numbers,
- * signal references (V(out), I(L.1), bare signal names, [bracketed_name]), and
- * waveform functions (abs, sqrt, sin, cos, min, max, deriv, integ, avg, rms).
+ *
+ * Grammar & Precedence (lowest to highest):
+ *   expr    := addSub
+ *   addSub  := mulDiv (('+' | '-') mulDiv)*
+ *   mulDiv  := unary (('*' | '/') unary)*
+ *   unary   := ('+' | '-') unary | power
+ *   power   := primary ('^' unary)?       // right-associative; -2^2 === -(2^2) === -4
+ *   primary := number | signal | func '(' args ')' | '(' expr ')'
+ *
+ * Built-ins & Semantics:
+ * - Signal lookup is case-insensitive over own properties of `signals`; `time`/`t` resolve to `time`, `pi` resolves to `Math.PI`.
+ * - Function-style probes `V(...)` and `I(...)` are tokenized as signal references; all other `ident(...)` calls invoke waveform functions (unknown names throw).
+ * - Domain clamping: division by zero yields `0`; `sqrt(x <= 0)` yields `0`; non-finite intermediate values are sanitized to `0`.
+ * - `avg` and `rms` use trapezoidal time-weighted integration when `time` spans > 0, falling back to unweighted sample averages otherwise.
  */
 
+/** Persisted user-defined waveform math trace definition. */
 export interface MathChannelDef {
+  /** Unique channel identifier. */
   id: string;
+  /** Output trace name displayed in the scope legend and measurements. */
   name: string;
+  /** Mathematical expression string (e.g. `V(out) * I(L.1)`). */
   expr: string;
+  /** Whether the math trace is actively evaluated and plotted. */
   enabled: boolean;
 }
 
+/** Result of evaluating a waveform math expression over a simulation run. */
 export type MathEvalResult =
   | { ok: true; values: number[] }
   | { ok: false; error: string };
+
+const MAX_AST_DEPTH = 64;
 
 const SI_MULTIPLIERS: Record<string, number> = {
   f: 1e-15,
@@ -124,7 +143,7 @@ function tokenize(input: string): Token[] {
           mult = 1e6;
           i += 3;
         }
-      } else if (i < len && SI_MULTIPLIERS[input[i]] !== undefined) {
+      } else if (i < len && Object.prototype.hasOwnProperty.call(SI_MULTIPLIERS, input[i])) {
         const nextCh = input[i + 1];
         if (!nextCh || !/[a-zA-Z0-9_]/.test(nextCh)) {
           mult = SI_MULTIPLIERS[input[i]];
@@ -135,17 +154,17 @@ function tokenize(input: string): Token[] {
       continue;
     }
 
-    // Identifier or function-like signal reference (e.g. V(out), I(L.1), V(a|b))
+    // Identifier or V(...)/I(...) probe signal reference
     if (/[a-zA-Z_$]/.test(ch)) {
       const start = i;
       while (i < len && /[a-zA-Z0-9_.|$]/.test(input[i])) i++;
       const ident = input.slice(start, i);
 
-      // Look ahead for '('
+      // Look ahead for '(' — only V(...) and I(...) are probe syntax; other idents are function calls
       let j = i;
       while (j < len && /\s/.test(input[j])) j++;
-      if (j < len && input[j] === '(' && !MATH_FUNCTIONS.has(ident.toLowerCase())) {
-        // Treat as function-style signal name such as V(out), I(L.1), V(a|b)
+      const upper = ident.toUpperCase();
+      if (j < len && input[j] === '(' && (upper === 'V' || upper === 'I')) {
         let depth = 0;
         let k = j;
         while (k < len) {
@@ -159,7 +178,8 @@ function tokenize(input: string): Token[] {
         if (k >= len) {
           throw new Error(`Unclosed "(" in signal "${ident}("`);
         }
-        const sigName = `${ident}${input.slice(j, k + 1)}`.replace(/\s+/g, '');
+        const inner = input.slice(j + 1, k).trim();
+        const sigName = `${ident}(${inner})`;
         tokens.push({ kind: 'signal', name: sigName });
         i = k + 1;
         continue;
@@ -175,24 +195,47 @@ function tokenize(input: string): Token[] {
   return tokens;
 }
 
+interface OwnSignalMaps {
+  exact: Map<string, number[]>;
+  lower: Map<string, number[]>;
+}
+
+function buildOwnSignalMaps(signals: Record<string, number[]>): OwnSignalMaps {
+  const exact = new Map<string, number[]>();
+  const lower = new Map<string, number[]>();
+  for (const key of Object.keys(signals)) {
+    if (!Object.prototype.hasOwnProperty.call(signals, key)) continue;
+    const arr = signals[key];
+    if (!Array.isArray(arr)) continue;
+    exact.set(key, arr);
+    const lKey = key.toLowerCase();
+    if (!lower.has(lKey)) {
+      lower.set(lKey, arr);
+    }
+  }
+  return { exact, lower };
+}
+
 function lookupSignal(
   name: string,
-  signals: Record<string, number[]>,
+  maps: OwnSignalMaps,
   time: number[],
 ): number[] | null {
-  if (signals[name]) return signals[name];
+  const exactHit = maps.exact.get(name);
+  if (exactHit) return exactHit;
   const lower = name.toLowerCase();
   if (lower === 'time' || lower === 't') return time;
-  for (const key of Object.keys(signals)) {
-    if (key.toLowerCase() === lower) return signals[key];
-  }
-  return null;
+  return maps.lower.get(lower) ?? null;
 }
 
 function sanitize(v: number): number {
   return Number.isFinite(v) ? v : 0;
 }
 
+/**
+ * Safely parses and evaluates a mathematical expression over simulation waveforms.
+ * Never uses `eval` or `Function`.
+ */
 export function evaluateMathExpression(
   expr: string,
   time: number[],
@@ -203,10 +246,15 @@ export function evaluateMathExpression(
     return { ok: false, error: 'Expression cannot be empty' };
   }
 
+  const signalMaps = buildOwnSignalMaps(signals);
   let sampleCount = time.length;
   if (sampleCount === 0) {
-    const firstSeries = Object.values(signals).find((arr) => arr.length > 0);
-    sampleCount = firstSeries?.length ?? 0;
+    for (const arr of signalMaps.exact.values()) {
+      if (arr.length > 0) {
+        sampleCount = arr.length;
+        break;
+      }
+    }
   }
   if (sampleCount === 0) {
     return { ok: false, error: 'No simulation samples available' };
@@ -224,12 +272,30 @@ export function evaluateMathExpression(
   }
 
   let pos = 0;
+  let depth = 0;
+  const enter = () => {
+    depth++;
+    if (depth > MAX_AST_DEPTH) {
+      throw new Error(`Expression exceeds maximum nesting depth (${MAX_AST_DEPTH})`);
+    }
+  };
+  const leave = () => {
+    depth--;
+  };
+
   const peek = (): Token | undefined => tokens[pos];
   const consume = (): Token => tokens[pos++];
 
   const makeConst = (val: number): number[] => new Array<number>(sampleCount).fill(sanitize(val));
 
-  const parseExpr = (): number[] => parseAddSub();
+  const parseExpr = (): number[] => {
+    enter();
+    try {
+      return parseAddSub();
+    } finally {
+      leave();
+    }
+  };
 
   const parseAddSub = (): number[] => {
     let left = parseMulDiv();
@@ -253,12 +319,12 @@ export function evaluateMathExpression(
   };
 
   const parseMulDiv = (): number[] => {
-    let left = parsePower();
+    let left = parseUnary();
     while (true) {
       const tok = peek();
       if (tok?.kind === 'op' && (tok.op === '*' || tok.op === '/')) {
         consume();
-        const right = parsePower();
+        const right = parseUnary();
         const out = new Array<number>(sampleCount);
         if (tok.op === '*') {
           for (let i = 0; i < sampleCount; i++) out[i] = sanitize(left[i] * right[i]);
@@ -276,41 +342,55 @@ export function evaluateMathExpression(
     return left;
   };
 
-  const parsePower = (): number[] => {
-    const base = parseUnary();
-    const tok = peek();
-    if (tok?.kind === 'op' && tok.op === '^') {
-      consume();
-      const exp = parsePower();
-      const out = new Array<number>(sampleCount);
-      for (let i = 0; i < sampleCount; i++) {
-        out[i] = sanitize(Math.pow(base[i], exp[i]));
+  const parseUnary = (): number[] => {
+    enter();
+    try {
+      const tok = peek();
+      if (tok?.kind === 'op' && tok.op === '+') {
+        consume();
+        return parseUnary();
       }
-      return out;
+      if (tok?.kind === 'op' && tok.op === '-') {
+        consume();
+        const operand = parseUnary();
+        const out = new Array<number>(sampleCount);
+        for (let i = 0; i < sampleCount; i++) out[i] = sanitize(-operand[i]);
+        return out;
+      }
+      return parsePower();
+    } finally {
+      leave();
     }
-    return base;
   };
 
-  const parseUnary = (): number[] => {
-    const tok = peek();
-    if (tok?.kind === 'op' && tok.op === '+') {
-      consume();
-      return parseUnary();
+  const parsePower = (): number[] => {
+    enter();
+    try {
+      const base = parsePrimary();
+      const tok = peek();
+      if (tok?.kind === 'op' && tok.op === '^') {
+        consume();
+        const exp = parseUnary();
+        const out = new Array<number>(sampleCount);
+        for (let i = 0; i < sampleCount; i++) {
+          out[i] = sanitize(Math.pow(base[i], exp[i]));
+        }
+        return out;
+      }
+      return base;
+    } finally {
+      leave();
     }
-    if (tok?.kind === 'op' && tok.op === '-') {
-      consume();
-      const operand = parseUnary();
-      const out = new Array<number>(sampleCount);
-      for (let i = 0; i < sampleCount; i++) out[i] = sanitize(-operand[i]);
-      return out;
-    }
-    return parsePrimary();
   };
 
   const applyFunction = (fnName: string, args: number[][]): number[] => {
     const fn = fnName.toLowerCase();
-    if (args.length === 0) {
-      throw new Error(`Function "${fnName}" requires at least 1 argument`);
+    const isBinaryOptional = fn === 'min' || fn === 'max';
+    if (!isBinaryOptional && args.length !== 1) {
+      throw new Error(`Function "${fnName}" expects 1 argument, got ${args.length}`);
+    }
+    if (isBinaryOptional && (args.length < 1 || args.length > 2)) {
+      throw new Error(`Function "${fnName}" expects 1 or 2 arguments, got ${args.length}`);
     }
     const a = args[0];
     const out = new Array<number>(sampleCount);
@@ -328,7 +408,7 @@ export function evaluateMathExpression(
         for (let i = 0; i < sampleCount; i++) out[i] = Math.cos(a[i]);
         return out;
       case 'min': {
-        if (args.length >= 2) {
+        if (args.length === 2) {
           const b = args[1];
           for (let i = 0; i < sampleCount; i++) out[i] = Math.min(a[i], b[i]);
           return out;
@@ -338,7 +418,7 @@ export function evaluateMathExpression(
         return makeConst(Number.isFinite(m) ? m : 0);
       }
       case 'max': {
-        if (args.length >= 2) {
+        if (args.length === 2) {
           const b = args[1];
           for (let i = 0; i < sampleCount; i++) out[i] = Math.max(a[i], b[i]);
           return out;
@@ -348,11 +428,35 @@ export function evaluateMathExpression(
         return makeConst(Number.isFinite(m) ? m : 0);
       }
       case 'avg': {
+        let weightedSum = 0;
+        let totalDt = 0;
+        for (let i = 1; i < sampleCount; i++) {
+          const dt = (time[i] ?? i) - (time[i - 1] ?? i - 1);
+          if (dt > 0) {
+            weightedSum += 0.5 * (a[i] + a[i - 1]) * dt;
+            totalDt += dt;
+          }
+        }
+        if (totalDt > 0) {
+          return makeConst(weightedSum / totalDt);
+        }
         let sum = 0;
         for (let i = 0; i < sampleCount; i++) sum += a[i];
         return makeConst(sum / sampleCount);
       }
       case 'rms': {
+        let weightedSqSum = 0;
+        let totalDt = 0;
+        for (let i = 1; i < sampleCount; i++) {
+          const dt = (time[i] ?? i) - (time[i - 1] ?? i - 1);
+          if (dt > 0) {
+            weightedSqSum += 0.5 * (a[i] * a[i] + a[i - 1] * a[i - 1]) * dt;
+            totalDt += dt;
+          }
+        }
+        if (totalDt > 0) {
+          return makeConst(Math.sqrt(Math.max(0, weightedSqSum / totalDt)));
+        }
         let sumSq = 0;
         for (let i = 0; i < sampleCount; i++) sumSq += a[i] * a[i];
         return makeConst(Math.sqrt(sumSq / sampleCount));
@@ -397,7 +501,7 @@ export function evaluateMathExpression(
 
     if (tok.kind === 'signal') {
       consume();
-      const series = lookupSignal(tok.name, signals, time);
+      const series = lookupSignal(tok.name, signalMaps, time);
       if (!series) {
         throw new Error(`Unknown signal "${tok.name}"`);
       }
@@ -433,7 +537,7 @@ export function evaluateMathExpression(
       if (tok.name.toLowerCase() === 'pi') {
         return makeConst(Math.PI);
       }
-      const series = lookupSignal(tok.name, signals, time);
+      const series = lookupSignal(tok.name, signalMaps, time);
       if (!series) {
         throw new Error(`Unknown signal "${tok.name}"`);
       }

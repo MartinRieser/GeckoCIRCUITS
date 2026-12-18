@@ -60,6 +60,50 @@ describe('evaluateMathExpression', () => {
     expect(evaluateMathExpression('', time, signals).ok).toBe(false);
     expect(evaluateMathExpression('V(missing) + 1', time, signals).ok).toBe(false);
     expect(evaluateMathExpression('(1 + 2', time, signals).ok).toBe(false);
+
+    const protoErr = evaluateMathExpression('toString + 1', time, signals);
+    expect(protoErr.ok).toBe(false);
+    if (!protoErr.ok) expect(protoErr.error).toMatch(/Unknown signal/i);
+
+    const ctorErr = evaluateMathExpression('constructor', time, signals);
+    expect(ctorErr.ok).toBe(false);
+    if (!ctorErr.ok) expect(ctorErr.error).toMatch(/Unknown signal/i);
+
+    const fnErr = evaluateMathExpression('log(V(out))', time, signals);
+    expect(fnErr.ok).toBe(false);
+    if (!fnErr.ok) expect(fnErr.error).toMatch(/Unknown function/i);
+
+    const arityErr = evaluateMathExpression('abs(1, 2)', time, signals);
+    expect(arityErr.ok).toBe(false);
+
+    const deepExpr = `${'('.repeat(80)}1${')'.repeat(80)}`;
+    expect(evaluateMathExpression(deepExpr, time, signals).ok).toBe(false);
+  });
+
+  it('respects power/unary precedence and computes time-weighted avg/rms on non-uniform time steps', () => {
+    const negPow = evaluateMathExpression('-2^2', time, signals);
+    expect(negPow.ok).toBe(true);
+    if (negPow.ok) expect(negPow.values[0]).toBe(-4);
+
+    const rightAssoc = evaluateMathExpression('2^3^2', time, signals);
+    expect(rightAssoc.ok).toBe(true);
+    if (rightAssoc.ok) expect(rightAssoc.values[0]).toBe(512);
+
+    // Non-uniform steps: [0, 0.1] holds small values, [0.1, 1.1] dominates time-weighted average
+    const nonUniformTime = [0, 0.1, 1.1];
+    const nonUniformSig = { V_step: [0, 0, 10] };
+    const avgRes = evaluateMathExpression('avg(V_step)', nonUniformTime, nonUniformSig);
+    expect(avgRes.ok).toBe(true);
+    if (avgRes.ok) {
+      // Trapezoidal integral: 0.5*(0+0)*0.1 + 0.5*(0+10)*1.0 = 5.0 over dt = 1.1 => ~4.545
+      expect(avgRes.values[0]).toBeCloseTo(5.0 / 1.1, 4);
+    }
+    const rmsRes = evaluateMathExpression('rms(V_step)', nonUniformTime, nonUniformSig);
+    expect(rmsRes.ok).toBe(true);
+    if (rmsRes.ok) {
+      // Trapezoidal integral of v^2: 0.5*(0+100)*1.0 = 50 over dt = 1.1 => sqrt(50/1.1) ~ 6.742
+      expect(rmsRes.values[0]).toBeCloseTo(Math.sqrt(50 / 1.1), 4);
+    }
   });
 
   it('handles division by zero safely without NaN', () => {

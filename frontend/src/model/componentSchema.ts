@@ -3001,6 +3001,27 @@ export function isCircuitPowerComponent(
   return true;
 }
 
+/**
+ * Returns true if the component supports impedance-based Open/Short bypass
+ * (Resistors, Ideal Switches, or LK components exposing explicit R/r/rON).
+ */
+export function supportsComponentBypass(
+  component: {
+    type?: number;
+    family?: string;
+    name?: string;
+    parameters?: Record<string, unknown>;
+  } | null | undefined,
+): boolean {
+  if (!component || !isCircuitPowerComponent(component)) return false;
+  if (component.type === LkComponentType.RESISTOR || component.type === LkComponentType.IDEAL_SWITCH) {
+    return true;
+  }
+  const params = component.parameters;
+  if (!params) return false;
+  return params.R !== undefined || params.r !== undefined || params.rON !== undefined;
+}
+
 export interface AvailableSignalMetadata {
   name: string;
   domain: 'electrical' | 'control' | 'thermal' | 'other';

@@ -77,12 +77,34 @@ describe('Scope Pin Reference & Waveform Math', () => {
     fireEvent.click(screen.getByTestId('scope-math-toggle-btn'));
     expect(screen.getByTestId('scope-math-bar')).toBeTruthy();
 
+    // Verify reference badge pill renders while pinned, wait - check before or via math test
     fireEvent.change(screen.getByLabelText('Math channel name'), { target: { value: 'P_out' } });
     fireEvent.change(screen.getByLabelText('Math expression'), { target: { value: 'V_out * I_L' } });
     fireEvent.click(screen.getByTestId('scope-math-add-btn'));
 
     expect(container.querySelector('.dso-screen-osd')?.textContent).toContain('P_out');
     expect(container.querySelector('.dso-quick-measure-bar')?.textContent).toContain('P_out');
+
+    // Inline edit existing math channel
+    fireEvent.click(screen.getByLabelText('Edit math channel P_out'));
+    fireEvent.change(screen.getByLabelText('Math expression'), { target: { value: 'V_out + I_L' } });
+    fireEvent.click(screen.getByTestId('scope-math-add-btn'));
+    expect(container.textContent).toContain('= V_out + I_L');
+
+    // Reject reserved name 'time' and signal collision 'V_out'
+    fireEvent.change(screen.getByLabelText('Math channel name'), { target: { value: 'time' } });
+    fireEvent.change(screen.getByLabelText('Math expression'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('scope-math-add-btn'));
+    expect(container.textContent).toContain('Cannot name a math channel "time"');
+
+    fireEvent.change(screen.getByLabelText('Math channel name'), { target: { value: 'V_out' } });
+    fireEvent.change(screen.getByLabelText('Math expression'), { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('scope-math-add-btn'));
+    expect(container.textContent).toContain('collides with an existing signal');
+
+    // Pin reference trace again and assert reference badge pill renders
+    fireEvent.click(screen.getByTestId('scope-pin-ref-btn'));
+    expect(screen.getByTestId('scope-ref-pill').textContent).toContain('Ref:');
 
     // Remove math channel
     fireEvent.click(screen.getByLabelText('Remove math channel P_out'));

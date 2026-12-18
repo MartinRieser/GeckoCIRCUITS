@@ -18,6 +18,7 @@ import {
   isCircuitPowerComponent,
   isGateDriver,
   isVoltmeterComponent,
+  supportsComponentBypass,
 } from '../model/componentSchema';
 import type { EditorComponent } from '../model/types';
 
@@ -476,7 +477,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               <span className="context-menu-shortcut">Ctrl+D</span>
             </button>
           )}
-          {onSetBypass && isPowerComp && (
+          {onSetBypass && component && supportsComponentBypass(component) && (
             <>
               <button
                 type="button"

@@ -100,22 +100,28 @@ export function useGraphRegisters(params: {
   versionRef: MutableRefObject<number>;
   dispatch: Dispatch<EditorAction>;
   setGraphRegsDirty: (dirty: boolean) => void;
+  withLocalMutation?: <T>(fn: () => Promise<T>) => Promise<T>;
 }) {
-  const { stateRef, versionRef, dispatch, setGraphRegsDirty } = params;
+  const { stateRef, versionRef, dispatch, setGraphRegsDirty, withLocalMutation } = params;
+  const runMutation = useCallback(
+    <T,>(fn: () => Promise<T>): Promise<T> => (withLocalMutation ? withLocalMutation(fn) : fn()),
+    [withLocalMutation],
+  );
 
   const persistRegisters = useCallback(
     async (nextRegs: GraphRegister[]) => {
-      if (!stateRef.current.circuitId) return;
+      const circuitId = stateRef.current.circuitId;
+      if (!circuitId) return;
       try {
-        const msg = await api.setGraphRegisters(stateRef.current.circuitId, nextRegs);
+        const msg = await runMutation(() => api.setGraphRegisters(circuitId, nextRegs));
         if (msg?.modelVersion !== undefined) {
-          versionRef.current = msg.modelVersion;
+          versionRef.current = Math.max(versionRef.current, msg.modelVersion);
         }
       } catch (e) {
         console.warn('Failed to persist graph registers to backend:', e);
       }
     },
-    [stateRef, versionRef],
+    [stateRef, versionRef, runMutation],
   );
 
   const setGraphRegisters = useCallback(
@@ -188,8 +194,12 @@ export function useGraphRegisters(params: {
         };
         dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: [newReg] });
         if (stateRef.current.circuitId) {
+          const cid = stateRef.current.circuitId;
           try {
-            await api.setGraphRegisters(stateRef.current.circuitId, [newReg]);
+            const msg = await runMutation(() => api.setGraphRegisters(cid, [newReg]));
+            if (msg?.modelVersion !== undefined) {
+              versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+            }
           } catch {
             // ignore
           }

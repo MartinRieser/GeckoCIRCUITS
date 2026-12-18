@@ -2,7 +2,11 @@
 import { useReducer } from 'react';
 import { describe, expect, it, vi, afterEach } from 'vitest';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { computeSchematicOverlay } from '../src/canvas/schematicOverlay';
+import {
+  applySchematicOverlayCursor,
+  computeSchematicOverlay,
+  computeSchematicOverlayBase,
+} from '../src/canvas/schematicOverlay';
 import { Sheet, type SheetActions } from '../src/canvas/Sheet';
 import { editorReducer, initialState } from '../src/model/store';
 import type { EditorSnapshot } from '../src/model/types';
@@ -91,5 +95,88 @@ describe('Post-Simulation Schematic Readout Overlay & Energy View', () => {
     fireEvent.click(screen.getByTestId('canvas-toggle-energy-btn'));
     expect(screen.getByTestId('energy-ledger-card').textContent).toContain('Energy & Power Ledger');
     expect(container.querySelectorAll('.energy-flow-band').length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('isolates wirePowerW to connected nets, matches Ploss_/Tj_, excludes reactive L/C from losses, and supports O(1) cursor updates', () => {
+    const multiSnap: EditorSnapshot = {
+      circuitId: 'c2',
+      modelVersion: 0,
+      filename: 'multi.ipes',
+      dpix: 16,
+      worksheetSize: '600x600',
+      components: [
+        ...snapshot.components,
+        {
+          type: 2, // INDUCTOR
+          name: 'L.1',
+          family: 'LK',
+          position: [25, 10],
+          orientation: 500,
+          parameters: { param0: 100e-6 },
+          inputLabels: [],
+          outputLabels: [],
+        },
+        {
+          type: 10, // IGBT
+          name: 'S.1',
+          family: 'LK',
+          position: [35, 10],
+          orientation: 500,
+          parameters: {},
+          inputLabels: [],
+          outputLabels: [],
+        },
+      ],
+      connections: [
+        {
+          index: 0,
+          type: 'LK',
+          label: 'v_out',
+          // Connects V_in/R_load area (y=8..10)
+          points: [
+            [5, 8],
+            [15, 8],
+          ],
+        },
+        {
+          index: 1,
+          type: 'LK',
+          label: 'aux',
+          // Separate disconnected net far from V_in/R_load/L.1/S.1
+          points: [
+            [50, 50],
+            [55, 50],
+          ],
+        },
+      ],
+    };
+    const multiResults: Record<string, number[]> = {
+      time: [0, 1e-3, 2e-3],
+      'V(v_out)': [10, 12, 14],
+      'V(V_in)': [20, 20, 20],
+      'I(V_in)': [1, 1, 1],
+      'I(R_load)': [1, 1, 1],
+      'V(L.1)': [5, 5, 5],
+      'I(L.1)': [2, 2, 2],
+      Ploss_S: [2, 2, 2],
+      'Ploss_S.1': [3, 3, 3],
+      'Tj_S.1': [55, 65, 75],
+    };
+
+    const base = computeSchematicOverlayBase(multiSnap.components, multiSnap.connections ?? [], multiResults);
+    // Disconnected wire #1 must NOT inherit V_in's 20W power!
+    expect(base.wirePowerW.get(1)).toBeUndefined();
+    // S.1 uses Ploss_S.1 and Tj_S.1; L.1 is classified as 'reactive' and excluded from totalLossW
+    expect(base.componentReadouts.get('S.1')?.powerAvgW).toBeCloseTo(3, 6);
+    expect(base.energyLedger.entries.find((e) => e.name === 'L.1')?.kind).toBe('reactive');
+    expect(base.energyLedger.totalLossW).toBeCloseTo(3, 6);
+
+    const atZero = applySchematicOverlayCursor(base, 0);
+    expect(atZero.netReadouts.get('v_out')?.instantV).toBeCloseTo(10, 6);
+    expect(atZero.componentReadouts.get('S.1')?.tempC).toBeCloseTo(55, 6);
+
+    const atOne = applySchematicOverlayCursor(base, 1);
+    expect(atOne.netReadouts.get('v_out')?.instantV).toBeCloseTo(12, 6);
+    expect(atOne.componentReadouts.get('S.1')?.tempC).toBeCloseTo(65, 6);
   });
 });

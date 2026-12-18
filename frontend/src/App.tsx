@@ -7,6 +7,7 @@
  */
 import { lazy, Suspense, useEffect, useRef, useState, useCallback, useMemo } from 'react';
 import type { EditorComponent } from './model/types';
+import { LkComponentType } from './model/constants';
 import { useEditor } from './hooks/useEditor';
 import { Sheet, type SheetFocusTarget } from './canvas/Sheet';
 import { Palette } from './palette/Palette';
@@ -65,12 +66,13 @@ import { SaveAsModal } from './modals/SaveAsModal';
 import { SaveAsExampleModal } from './modals/SaveAsExampleModal';
 import { CalculatorsModal } from './modals/CalculatorsModal';
 import { ReportModal } from './modals/ReportModal';
+import { captureSchematicSvgSnapshot } from './tools/htmlReport';
 import { addExample } from './model/examplesService';
 import { FileMenu } from './nav/FileMenu';
+import { ViewMenu } from './nav/ViewMenu';
 import { AgentPresenceBar } from './canvas/AgentPresenceBar';
+import { supportsComponentBypass } from './model/componentSchema';
 import {
-  THEME_OPTIONS,
-  UI_ZOOM_STEPS,
   clampUiZoom,
   isLightTheme,
   nextTheme,
@@ -231,17 +233,86 @@ export function App() {
     }
   });
   const liveTweakTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingParamPromisesRef = useRef<Promise<void>[]>([]);
+  const pendingLiveRerunRef = useRef(false);
+
+  const handleQuickRun = useCallback(() => {
+    if (!state.circuitId) return;
+    if (simState.status === 'RUNNING' || simState.status === 'PENDING') return;
+    const { tEnd, dt, solver } = resolveActiveSimSettings(simState.defaults, simState.simSettings);
+    actions.runSimulation({
+      simulationTime: tEnd,
+      timeStep: dt,
+      solverType: solver,
+      backend: 'headless',
+    });
+  }, [state.circuitId, simState.status, simState.defaults, simState.simSettings, actions]);
+
+  const simStatusRef = useRef(simState.status);
+  simStatusRef.current = simState.status;
+  const handleQuickRunRef = useRef(handleQuickRun);
+  handleQuickRunRef.current = handleQuickRun;
+
+  useEffect(() => {
+    if (!liveTweakEnabled || !state.circuitId) {
+      if (liveTweakTimerRef.current) {
+        clearTimeout(liveTweakTimerRef.current);
+        liveTweakTimerRef.current = null;
+      }
+      pendingLiveRerunRef.current = false;
+    }
+  }, [liveTweakEnabled, state.circuitId]);
+
+  useEffect(() => {
+    if (
+      pendingLiveRerunRef.current &&
+      liveTweakEnabled &&
+      state.circuitId &&
+      simState.status !== 'RUNNING' &&
+      simState.status !== 'PENDING'
+    ) {
+      pendingLiveRerunRef.current = false;
+      handleQuickRunRef.current();
+    }
+  }, [simState.status, liveTweakEnabled, state.circuitId]);
+
+  useEffect(() => {
+    setBypassedComponents({});
+  }, [state.circuitId]);
+
+  const handleParameterChange = useCallback(
+    (name: string, key: string, value: number | string | boolean) => {
+      const p = Promise.resolve(actions.setParameter(name, key, value)).then(() => undefined);
+      pendingParamPromisesRef.current.push(p);
+      void p.finally(() => {
+        pendingParamPromisesRef.current = pendingParamPromisesRef.current.filter((item) => item !== p);
+      });
+      if (!liveTweakEnabled || !state.circuitId) return;
+      if (liveTweakTimerRef.current) clearTimeout(liveTweakTimerRef.current);
+      liveTweakTimerRef.current = setTimeout(() => {
+        liveTweakTimerRef.current = null;
+        void Promise.allSettled([...pendingParamPromisesRef.current]).then(() => {
+          if (simStatusRef.current === 'RUNNING' || simStatusRef.current === 'PENDING') {
+            pendingLiveRerunRef.current = true;
+          } else {
+            handleQuickRunRef.current();
+          }
+        });
+      }, 250);
+    },
+    [actions, liveTweakEnabled, state.circuitId],
+  );
 
   const handleSetBypass = useCallback(
     (compName: string, mode: 'open' | 'short' | null) => {
       const comp = state.components.find((c) => c.name === compName);
-      if (!comp) return;
+      if (!comp || !supportsComponentBypass(comp)) return;
       const existing = bypassedComponents[compName];
 
       if (mode === null) {
         if (existing) {
           for (const [k, v] of Object.entries(existing.savedParams)) {
-            actions.setParameter(compName, k, v);
+            handleParameterChange(compName, k, v);
           }
         }
         setBypassedComponents((prev) => {
@@ -257,24 +328,24 @@ export function App() {
         ? { ...existing.savedParams }
         : {};
       const params = comp.parameters || {};
-      const impedanceKey =
-        params.R !== undefined
-          ? 'R'
-          : params.r !== undefined
-            ? 'r'
-            : params.rON !== undefined
-              ? 'rON'
-              : comp.type === 1 && params.param0 !== undefined
-                ? 'param0'
-                : comp.type === 7 && params.param1 !== undefined
-                  ? 'param1'
-                  : null;
+      const targetKeys: Array<{ key: string; defaultVal: number | string }> = [];
 
-      if (impedanceKey) {
-        if (savedParams[impedanceKey] === undefined) {
-          savedParams[impedanceKey] = (params[impedanceKey] as number | string) ?? 1;
+      if (params.R !== undefined) targetKeys.push({ key: 'R', defaultVal: 1 });
+      else if (params.r !== undefined) targetKeys.push({ key: 'r', defaultVal: 1 });
+      else if (params.rON !== undefined) targetKeys.push({ key: 'rON', defaultVal: 1e-2 });
+      else if (comp.type === LkComponentType.RESISTOR) {
+        targetKeys.push({ key: 'param0', defaultVal: 1000 });
+      } else if (comp.type === LkComponentType.IDEAL_SWITCH) {
+        targetKeys.push({ key: 'param1', defaultVal: 10e-3 });
+        targetKeys.push({ key: 'param2', defaultVal: 1e7 });
+      }
+
+      const nextImpedance = mode === 'open' ? 1e12 : 1e-6;
+      for (const { key, defaultVal } of targetKeys) {
+        if (savedParams[key] === undefined) {
+          savedParams[key] = (params[key] as number | string) ?? defaultVal;
         }
-        actions.setParameter(compName, impedanceKey, mode === 'open' ? 1e12 : 1e-6);
+        handleParameterChange(compName, key, nextImpedance);
       }
 
       setBypassedComponents((prev) => ({
@@ -283,7 +354,7 @@ export function App() {
       }));
       dispatch({ type: 'STATUS', status: `${compName} bypassed (${mode.toUpperCase()})` });
     },
-    [state.components, bypassedComponents, actions, dispatch],
+    [state.components, bypassedComponents, handleParameterChange, dispatch],
   );
 
   useEffect(() => {
@@ -326,8 +397,6 @@ export function App() {
       return true;
     }
   });
-  const [viewMenuOpen, setViewMenuOpen] = useState(false);
-  const viewMenuRef = useRef<HTMLDivElement>(null);
   const chartTheme: 'dark' | 'light' = isLightTheme(theme) ? 'light' : 'dark';
 
   // Desktop shell: circuits opened via double-click / "Open with" / second launch
@@ -380,11 +449,13 @@ export function App() {
     (splitView ? state.graphRegisters?.[0]?.name : undefined) ??
     selectedScope;
 
+  const effectiveScopeRegister = splitScopeGraphRegister;
+
   const currentDisplayLayout: ScopeDisplayLayout =
-    activeGraphRegister
-      ? activeGraphRegister.numGraphs === 1
+    effectiveScopeRegister
+      ? effectiveScopeRegister.numGraphs === 1
         ? 'overlay'
-        : activeGraphRegister.numGraphs === 2
+        : effectiveScopeRegister.numGraphs === 2
           ? '2-graphs'
           : '3-graphs'
       : (activeScopeComponent?.parameters?.[SCOPE_SETTING_KEYS.scopeLayout] as ScopeDisplayLayout) ||
@@ -394,15 +465,25 @@ export function App() {
     (layout: ScopeDisplayLayout) => {
       setDisplayLayout(layout);
       localStorage.setItem('gecko-display-layout', layout);
-      if (activeGraphRegister) {
+      if (effectiveScopeRegister) {
         const numGraphs = layout === 'overlay' ? 1 : layout === '2-graphs' ? 2 : 3;
-        actions.updateGraphRegister(activeGraphRegister.id, { numGraphs });
+        actions.updateGraphRegister(effectiveScopeRegister.id, { numGraphs });
       }
       if (activeScopeComponent) {
         actions.setParameter(activeScopeComponent.name, SCOPE_SETTING_KEYS.scopeLayout, layout);
       }
     },
-    [activeGraphRegister, activeScopeComponent, actions],
+    [effectiveScopeRegister, activeScopeComponent, actions],
+  );
+
+  const activeInspectorComponent = useMemo(
+    () =>
+      state.components.find(
+        (c) =>
+          c.name === state.panelFor ||
+          (state.selection.length === 1 && c.name === state.selection[0]),
+      ) ?? null,
+    [state.components, state.panelFor, state.selection],
   );
 
   useEffect(() => {
@@ -478,6 +559,7 @@ export function App() {
     selectedScope: activeSelectedScope,
     graphRegister: splitScopeGraphRegister,
     theme: chartTheme,
+    circuitId: state.circuitId,
     onSetParameter: actions.setParameter,
     onUpdateGraphRegister: handleUpdateActiveGraphRegister,
   });
@@ -490,6 +572,9 @@ export function App() {
     }
   }, [splitView]);
 
+  const splitRatioRef = useRef(splitRatio);
+  splitRatioRef.current = splitRatio;
+
   const handleStartSplitResize = useCallback((e: React.MouseEvent) => {
     e.preventDefault();
     setIsResizingSplit(true);
@@ -497,20 +582,20 @@ export function App() {
 
   useEffect(() => {
     if (!isResizingSplit) return;
-    let latestRatio = splitRatio;
     const onMove = (e: MouseEvent) => {
       const el = sheetViewportRef.current;
       if (!el) return;
       const rect = el.getBoundingClientRect();
       if (rect.height <= 120) return;
       const raw = (e.clientY - rect.top) / rect.height;
-      latestRatio = Math.max(0.25, Math.min(0.8, raw));
-      setSplitRatio(latestRatio);
+      const next = Math.max(0.25, Math.min(0.8, raw));
+      splitRatioRef.current = next;
+      setSplitRatio(next);
     };
     const onUp = () => {
       setIsResizingSplit(false);
       try {
-        localStorage.setItem('gecko-split-ratio', String(latestRatio));
+        localStorage.setItem('gecko-split-ratio', String(splitRatioRef.current));
       } catch {
         /* storage unavailable */
       }
@@ -521,7 +606,7 @@ export function App() {
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
     };
-  }, [isResizingSplit, splitRatio]);
+  }, [isResizingSplit]);
   const [rightSidebarWidth, setRightSidebarWidth] = useState<number>(() => {
     const saved = localStorage.getItem('gecko-right-sidebar-width');
     return saved ? Math.max(260, Math.min(800, Number(saved))) : 320;
@@ -733,20 +818,6 @@ export function App() {
     [actions, dispatch],
   );
 
-  // F5 / ▶ Run: execute immediately with the effective settings. Ignored while
-  // a run is active so the shortcut can never double-start a simulation.
-  const handleQuickRun = useCallback(() => {
-    if (!state.circuitId) return;
-    if (simState.status === 'RUNNING' || simState.status === 'PENDING') return;
-    const { tEnd, dt, solver } = resolveActiveSimSettings(simState.defaults, simState.simSettings);
-    actions.runSimulation({
-      simulationTime: tEnd,
-      timeStep: dt,
-      solverType: solver,
-      backend: 'headless',
-    });
-  }, [state.circuitId, simState.status, simState.defaults, simState.simSettings, actions]);
-
   useEffect(() => {
     try {
       localStorage.setItem('gecko-live-tweak', String(liveTweakEnabled));
@@ -761,19 +832,6 @@ export function App() {
     };
   }, []);
 
-  const handleParameterChange = useCallback(
-    (name: string, key: string, value: number | string | boolean) => {
-      void actions.setParameter(name, key, value);
-      if (!liveTweakEnabled || !state.circuitId) return;
-      if (liveTweakTimerRef.current) clearTimeout(liveTweakTimerRef.current);
-      liveTweakTimerRef.current = setTimeout(() => {
-        liveTweakTimerRef.current = null;
-        handleQuickRun();
-      }, 250);
-    },
-    [actions, liveTweakEnabled, state.circuitId, handleQuickRun],
-  );
-
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
     document.documentElement.setAttribute('data-ground', isLightTheme(theme) ? 'light' : 'dark');
@@ -786,6 +844,7 @@ export function App() {
 
   useEffect(() => {
     document.documentElement.style.fontSize = `${(13 * uiZoom) / 100}px`;
+    document.documentElement.style.setProperty('--ui-scale', String(uiZoom / 100));
     try {
       localStorage.setItem('gecko-ui-zoom', String(uiZoom));
     } catch {
@@ -800,24 +859,6 @@ export function App() {
       /* storage unavailable */
     }
   }, [showMinimap]);
-
-  useEffect(() => {
-    if (!viewMenuOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) {
-        setViewMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setViewMenuOpen(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [viewMenuOpen]);
 
   // New / Open / Examples replace whatever is in the editor.
   const confirmDiscardCircuit = useCallback(async (): Promise<boolean> => {
@@ -974,10 +1015,13 @@ export function App() {
           break;
         case 'bypass-selection':
           if (state.selection.length === 1) {
-            e.preventDefault();
             const compName = state.selection[0];
-            const isAlready = Boolean(bypassedComponents[compName]);
-            handleSetBypass(compName, isAlready ? null : 'open');
+            const comp = state.components.find((c) => c.name === compName);
+            if (comp && supportsComponentBypass(comp)) {
+              e.preventDefault();
+              const isAlready = Boolean(bypassedComponents[compName]);
+              handleSetBypass(compName, isAlready ? null : 'open');
+            }
           }
           break;
         case 'rotate-selection':
@@ -1107,7 +1151,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actions, calculatorsOpen, commandPaletteOpen, dispatch, handleNewCircuit, handleOpenCircuit, handleQuickRun, handleSaveAs, reportModalOpen, shortcutsHelpOpen, simConfigOpen, saveAsOpen, examplesModalOpen, saveAsExampleOpen, state.focusedTerminal, state.ghost, state.mode, state.selection, state.selectedWire, state.wireDraft]);
+  }, [actions, bypassedComponents, calculatorsOpen, commandPaletteOpen, dispatch, handleNewCircuit, handleOpenCircuit, handleQuickRun, handleSaveAs, handleSetBypass, reportModalOpen, shortcutsHelpOpen, simConfigOpen, saveAsOpen, examplesModalOpen, saveAsExampleOpen, state.components, state.focusedTerminal, state.ghost, state.mode, state.selection, state.selectedWire, state.wireDraft]);
 
   const handleSelectExample = async (exampleId: string, customContent?: string, customName?: string) => {
     let content = customContent;
@@ -1215,132 +1259,21 @@ export function App() {
             canSave={!!state.circuitId}
             busy={state.busy}
           />
-          <div className="view-menu-wrap" ref={viewMenuRef}>
-            <button
-              type="button"
-              className={`file-menu-btn${viewMenuOpen ? ' active' : ''}`}
-              data-testid="view-menu-btn"
-              onClick={() => setViewMenuOpen((p) => !p)}
-              aria-expanded={viewMenuOpen}
-            >
-              <span>View</span>
-              <span className="file-menu-caret">▾</span>
-            </button>
-            {viewMenuOpen && (
-              <div className="file-menu-dropdown view-menu-dropdown" data-testid="view-menu-dropdown">
-                <div className="view-menu-section-title">Theme (Ctrl+Shift+L)</div>
-                <div className="view-menu-theme-row">
-                  {THEME_OPTIONS.map((t) => (
-                    <button
-                      key={t.id}
-                      type="button"
-                      data-testid={`view-theme-${t.id}`}
-                      className={`view-theme-chip${theme === t.id ? ' active' : ''}`}
-                      onClick={() => setTheme(t.id)}
-                    >
-                      {t.label}
-                    </button>
-                  ))}
-                </div>
-                <div className="file-menu-divider" />
-                <div className="view-menu-section-title">Interface Size</div>
-                <div className="view-menu-zoom-row">
-                  <button
-                    type="button"
-                    className="view-zoom-btn"
-                    data-testid="view-zoom-dec"
-                    disabled={uiZoom <= UI_ZOOM_STEPS[0]}
-                    onClick={() => {
-                      const idx = UI_ZOOM_STEPS.indexOf(uiZoom);
-                      if (idx > 0) setUiZoom(UI_ZOOM_STEPS[idx - 1]);
-                    }}
-                  >
-                    −
-                  </button>
-                  <span className="view-zoom-readout" data-testid="view-zoom-readout">
-                    {uiZoom}%
-                  </span>
-                  <button
-                    type="button"
-                    className="view-zoom-btn"
-                    data-testid="view-zoom-inc"
-                    disabled={uiZoom >= UI_ZOOM_STEPS[UI_ZOOM_STEPS.length - 1]}
-                    onClick={() => {
-                      const idx = UI_ZOOM_STEPS.indexOf(uiZoom);
-                      if (idx >= 0 && idx < UI_ZOOM_STEPS.length - 1) setUiZoom(UI_ZOOM_STEPS[idx + 1]);
-                    }}
-                  >
-                    +
-                  </button>
-                  <button
-                    type="button"
-                    className="view-zoom-btn"
-                    onClick={() => setUiZoom(100)}
-                  >
-                    Reset
-                  </button>
-                </div>
-                <div className="file-menu-divider" />
-                <button
-                  type="button"
-                  className="file-menu-item"
-                  onClick={() => {
-                    setSplitView((p) => !p);
-                    setViewMenuOpen(false);
-                  }}
-                >
-                  <span className="file-menu-label">{splitView ? '✓ ' : ''}Split View</span>
-                  <span className="file-menu-shortcut">Alt+S</span>
-                </button>
-                <button
-                  type="button"
-                  className="file-menu-item"
-                  data-testid="view-toggle-minimap"
-                  onClick={() => {
-                    setShowMinimap((p) => !p);
-                    setViewMenuOpen(false);
-                  }}
-                >
-                  <span className="file-menu-label">{showMinimap ? '✓ ' : ''}Canvas Minimap</span>
-                </button>
-                <button
-                  type="button"
-                  className="file-menu-item"
-                  onClick={() => {
-                    setShowReadoutOverlay((p) => !p);
-                    setViewMenuOpen(false);
-                  }}
-                >
-                  <span className="file-menu-label">{showReadoutOverlay ? '✓ ' : ''}Readout Overlay</span>
-                  <span className="file-menu-shortcut">Alt+V</span>
-                </button>
-                <button
-                  type="button"
-                  className="file-menu-item"
-                  onClick={() => {
-                    setShowEnergyView((p) => !p);
-                    setViewMenuOpen(false);
-                  }}
-                >
-                  <span className="file-menu-label">{showEnergyView ? '✓ ' : ''}Energy View</span>
-                  <span className="file-menu-shortcut">Alt+E</span>
-                </button>
-                <div className="file-menu-divider" />
-                <button
-                  type="button"
-                  className="file-menu-item"
-                  data-testid="view-open-calculators"
-                  onClick={() => {
-                    setCalculatorsOpen(true);
-                    setViewMenuOpen(false);
-                  }}
-                >
-                  <span className="file-menu-label">Design Calculators...</span>
-                  <span className="file-menu-shortcut">Ctrl+Shift+C</span>
-                </button>
-              </div>
-            )}
-          </div>
+          <ViewMenu
+            theme={theme}
+            onSelectTheme={setTheme}
+            uiZoom={uiZoom}
+            onChangeUiZoom={setUiZoom}
+            splitView={splitView}
+            onToggleSplitView={() => setSplitView((p) => !p)}
+            showMinimap={showMinimap}
+            onToggleMinimap={() => setShowMinimap((p) => !p)}
+            showReadoutOverlay={showReadoutOverlay}
+            onToggleReadoutOverlay={() => setShowReadoutOverlay((p) => !p)}
+            showEnergyView={showEnergyView}
+            onToggleEnergyView={() => setShowEnergyView((p) => !p)}
+            onOpenCalculators={() => setCalculatorsOpen(true)}
+          />
           <input
             ref={fileInputRef}
             type="file"
@@ -1761,8 +1694,13 @@ export function App() {
           className={`workspace-split-btn ${splitView ? 'active' : ''}`}
           data-testid="split-view-toggle"
           aria-pressed={splitView}
+          disabled={activeTabId.startsWith(SCRIPT_TAB_PREFIX)}
           onClick={() => setSplitView((prev) => !prev)}
-          title="Toggle Split View: Schematic + Oscilloscope (Alt+S)"
+          title={
+            activeTabId.startsWith(SCRIPT_TAB_PREFIX)
+              ? 'Split View unavailable on Script Editor tabs'
+              : 'Toggle Split View: Schematic + Oscilloscope (Alt+S)'
+          }
         >
           <IconGrid2 size={12} />
           <span>Split View</span>
@@ -1946,7 +1884,7 @@ export function App() {
         {/* Center: Canvas Schematic Sheet / Simulation Workspace */}
         <main
           ref={sheetViewportRef}
-          className={`sheet-viewport${splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX) ? ' split-active' : ''}${isResizingSplit ? ' split-resizing' : ''}`}
+          className={`sheet-viewport${isResizingSplit ? ' split-resizing' : ''}`}
         >
           <AgentPresenceBar
             isActive={agentActivity.isActive}
@@ -2072,8 +2010,32 @@ export function App() {
             <div
               className={`split-resizer${isResizingSplit ? ' resizing' : ''}`}
               data-testid="split-resizer"
+              role="separator"
+              aria-orientation="horizontal"
+              aria-label="Resize schematic and scope split"
+              aria-valuemin={25}
+              aria-valuemax={80}
+              aria-valuenow={Math.round(splitRatio * 100)}
+              tabIndex={0}
               onMouseDown={handleStartSplitResize}
-              title="Drag to resize Schematic / Scope split"
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  const delta = e.key === 'ArrowUp' ? -0.05 : 0.05;
+                  const next = Math.max(
+                    0.25,
+                    Math.min(0.8, Math.round((splitRatioRef.current + delta) * 100) / 100),
+                  );
+                  splitRatioRef.current = next;
+                  setSplitRatio(next);
+                  try {
+                    localStorage.setItem('gecko-split-ratio', String(next));
+                  } catch {
+                    /* storage unavailable */
+                  }
+                }
+              }}
+              title="Drag or use Up/Down arrows to resize Schematic / Scope split"
             />
           )}
 
@@ -2118,12 +2080,8 @@ export function App() {
                 }
               }}
               onRunSimulation={handleQuickRun}
-              onHighlightComponent={(name) => {
-                setHoveredHighlightComp(name);
-              }}
-              onHighlightNet={(netLabel) => {
-                setHoveredHighlightNet(netLabel);
-              }}
+              onHighlightComponent={setHoveredHighlightComp}
+              onHighlightNet={setHoveredHighlightNet}
             />
           </div>
 
@@ -2200,13 +2158,7 @@ export function App() {
                     }}
                   >
                     <PropertiesPanel
-                      component={
-                        state.components.find(
-                          (c) =>
-                            c.name === state.panelFor ||
-                            (state.selection.length === 1 && c.name === state.selection[0]),
-                        ) || null
-                      }
+                      component={activeInspectorComponent}
                       allComponents={state.components}
                       wires={state.wires}
                       graphRegisters={state.graphRegisters}
@@ -2238,14 +2190,9 @@ export function App() {
                       focusNameSeq={focusPropNameSeq}
                       theme={chartTheme}
                       bypassMode={
-                        (() => {
-                          const activeComp = state.components.find(
-                            (c) =>
-                              c.name === state.panelFor ||
-                              (state.selection.length === 1 && c.name === state.selection[0]),
-                          );
-                          return activeComp ? (bypassedComponents[activeComp.name]?.mode ?? null) : null;
-                        })()
+                        activeInspectorComponent
+                          ? (bypassedComponents[activeInspectorComponent.name]?.mode ?? null)
+                          : null
                       }
                       onSetBypass={handleSetBypass}
                     />
@@ -2455,13 +2402,7 @@ export function App() {
       <CalculatorsModal
         isOpen={calculatorsOpen}
         onClose={() => setCalculatorsOpen(false)}
-        selectedComponent={
-          state.components.find(
-            (c) =>
-              c.name === state.panelFor ||
-              (state.selection.length === 1 && c.name === state.selection[0]),
-          ) ?? null
-        }
+        selectedComponent={activeInspectorComponent}
         onApplyValue={handleParameterChange}
       />
 
@@ -2477,7 +2418,9 @@ export function App() {
         wires={state.wires}
         results={simState.results}
         diagnostics={diagnostics}
-        getSchematicSvg={() => sheetViewportRef.current?.querySelector('svg.sheet')?.outerHTML ?? null}
+        getSchematicSvg={() =>
+          captureSchematicSvgSnapshot(sheetViewportRef.current?.querySelector('svg.sheet'))
+        }
       />
     </div>
   );

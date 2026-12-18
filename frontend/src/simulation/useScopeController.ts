@@ -52,6 +52,8 @@ export interface UseScopeControllerProps {
   graphRegister?: GraphRegister | null;
   /** UI theme for waveform coloring ('dark' or 'light'). */
   theme?: 'dark' | 'light';
+  /** Optional circuit identifier; changing circuits resets math channels and pinned references. */
+  circuitId?: string | null;
   /** Optional callback to persist scope parameters to circuit components. */
   onSetParameter?: (name: string, key: string, value: number | string | boolean) => void;
   /** Optional callback to persist changes to the active workspace GraphRegister. */
@@ -106,16 +108,16 @@ export interface ScopeController {
   setDrawerTab: React.Dispatch<React.SetStateAction<'metrics' | 'fft' | 'losses' | null>>;
 
   // Reference ghost overlay & waveform math
-  referenceResults?: Record<string, number[]> | null;
-  referenceLabel?: string | null;
-  pinReference?: (label?: string) => void;
-  clearReference?: () => void;
-  mathChannels?: MathChannelDef[];
-  mathErrors?: Record<string, string>;
-  addMathChannel?: (name: string, expr: string) => void;
-  updateMathChannel?: (id: string, patch: Partial<MathChannelDef>) => void;
-  removeMathChannel?: (id: string) => void;
-  effectiveResults?: Record<string, number[]> | null;
+  referenceResults: Record<string, number[]> | null;
+  referenceLabel: string | null;
+  pinReference: (label?: string) => void;
+  clearReference: () => void;
+  mathChannels: MathChannelDef[];
+  mathErrors: Record<string, string>;
+  addMathChannel: (name: string, expr: string) => void;
+  updateMathChannel: (id: string, patch: Partial<MathChannelDef>) => void;
+  removeMathChannel: (id: string) => void;
+  effectiveResults: Record<string, number[]> | null;
 }
 
 export function useScopeController({
@@ -124,6 +126,7 @@ export function useScopeController({
   selectedScope = 'all',
   graphRegister = null,
   theme = 'dark',
+  circuitId,
   onSetParameter,
   onUpdateGraphRegister,
 }: UseScopeControllerProps): ScopeController {
@@ -136,6 +139,16 @@ export function useScopeController({
   const [referenceResults, setReferenceResults] = useState<Record<string, number[]> | null>(null);
   const [referenceLabel, setReferenceLabel] = useState<string | null>(null);
   const [mathChannels, setMathChannels] = useState<MathChannelDef[]>([]);
+
+  const prevCircuitIdRef = useRef<string | null | undefined>(circuitId);
+  useEffect(() => {
+    if (prevCircuitIdRef.current !== circuitId) {
+      prevCircuitIdRef.current = circuitId;
+      setMathChannels([]);
+      setReferenceResults(null);
+      setReferenceLabel(null);
+    }
+  }, [circuitId]);
 
   // Time-axis view window; null = fit whole simulation
   const [view, setView] = useState<ViewWindow | null>(null);
@@ -158,12 +171,22 @@ export function useScopeController({
     }
     const time = results['time'] || [];
     const merged: Record<string, number[]> = { ...results };
+    const baseLowerKeys = new Set(Object.keys(results).map((k) => k.toLowerCase()));
     const errs: Record<string, string> = {};
     for (const ch of mathChannels) {
-      if (!ch.enabled || !ch.name.trim()) continue;
+      const cleanName = ch.name.trim();
+      if (!ch.enabled || !cleanName) continue;
+      if (cleanName.toLowerCase() === 'time') {
+        errs[ch.id] = 'Cannot name a math channel "time"';
+        continue;
+      }
+      if (baseLowerKeys.has(cleanName.toLowerCase())) {
+        errs[ch.id] = `Name "${cleanName}" collides with an existing signal`;
+        continue;
+      }
       const res = evaluateMathExpression(ch.expr, time, merged);
       if (res.ok) {
-        merged[ch.name.trim()] = res.values;
+        merged[cleanName] = res.values;
       } else {
         errs[ch.id] = res.error;
       }
@@ -460,7 +483,12 @@ export function useScopeController({
     const dt = tA !== null && tB !== null ? Math.abs(tB - tA) : null;
     const freq = dt && dt > 0 ? 1 / dt : null;
 
-    const channels: CursorMeasurementChannel[] = scopeChannelNames.map((name) => {
+    const activeMathNames = mathChannels
+      .filter((ch) => ch.enabled && ch.name.trim() && !mathErrors[ch.id] && effectiveResults?.[ch.name.trim()])
+      .map((ch) => ch.name.trim());
+    const channelList = Array.from(new Set([...scopeChannelNames, ...activeMathNames]));
+
+    const channels: CursorMeasurementChannel[] = channelList.map((name) => {
       const color = colorOf(name);
       const valA = cursorA !== null && effectiveResults?.[name]?.[cursorA] !== undefined ? effectiveResults[name][cursorA] : null;
       const valB = cursorB !== null && effectiveResults?.[name]?.[cursorB] !== undefined ? effectiveResults[name][cursorB] : null;
@@ -481,7 +509,7 @@ export function useScopeController({
       freq,
       channels,
     };
-  }, [cursorsEnabled, cursorA, cursorB, timeArray, scopeChannelNames, colorOf, effectiveResults]);
+  }, [cursorsEnabled, cursorA, cursorB, timeArray, scopeChannelNames, mathChannels, mathErrors, colorOf, effectiveResults]);
 
   return {
     view,

@@ -5,6 +5,7 @@
  */
 import { formatEngineeringValue } from '../model/componentSchema';
 
+/** Supported readout precision settings (`'auto'` or 3–9 significant digits). */
 export type ReadoutDigits = 'auto' | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 const SI_PREFIXES: { exp: number; prefix: string }[] = [
@@ -20,6 +21,7 @@ const SI_PREFIXES: { exp: number; prefix: string }[] = [
   { exp: -15, prefix: 'f' },
 ];
 
+/** Parses a persisted readout precision string (`'auto'` or integer 3..9). */
 export function parseReadoutDigits(raw: string | null | undefined): ReadoutDigits {
   if (!raw || raw === 'auto') return 'auto';
   const n = Number(raw);
@@ -29,6 +31,11 @@ export function parseReadoutDigits(raw: string | null | undefined): ReadoutDigit
   return 'auto';
 }
 
+/**
+ * Formats a number using SI prefixes and `digits` significant figures.
+ * Handles SI decade rollover (e.g. `999.99` -> `1 kV` at 3 digits) and falls
+ * back to plain scientific notation outside `[1e-15, 1e12]` without mixing SI prefixes.
+ */
 export function formatSignificant(
   value: number,
   unit = '',
@@ -38,31 +45,57 @@ export function formatSignificant(
   if (digits === 'auto') {
     return formatEngineeringValue(value, unit);
   }
-  if (value === 0) {
+  const clean = value === 0 ? 0 : value; // normalize -0
+  if (clean === 0) {
     return unit ? `0 ${unit}` : '0';
   }
-  const abs = Math.abs(value);
-  const exp3 = Math.floor(Math.log10(abs) / 3) * 3;
-  const clampedExp = Math.max(-15, Math.min(12, exp3));
-  const entry = SI_PREFIXES.find((p) => p.exp === clampedExp) ?? SI_PREFIXES[4];
-  const scaled = value / Math.pow(10, entry.exp);
-  // Format with requested significant digits without scientific notation inside scaled decade
-  const numStr = Number(scaled.toPrecision(digits)).toString();
+  const abs = Math.abs(clean);
+  if (abs < 1e-15 || abs >= 1e15) {
+    const expStr = Number(clean.toPrecision(digits)).toExponential(Math.max(0, digits - 1));
+    return unit ? `${expStr} ${unit}` : expStr;
+  }
+
+  let exp3 = Math.floor(Math.log10(abs) / 3) * 3;
+  exp3 = Math.max(-15, Math.min(12, exp3));
+  let scaled = clean / Math.pow(10, exp3);
+  let rounded = Number(scaled.toPrecision(digits));
+
+  // Handle SI boundary rollover when rounding bumps e.g. 999.99 -> 1000
+  if (Math.abs(rounded) >= 1000 && exp3 < 12) {
+    exp3 += 3;
+    scaled = clean / Math.pow(10, exp3);
+    rounded = Number(scaled.toPrecision(digits));
+  }
+
+  const entry = SI_PREFIXES.find((p) => p.exp === exp3) ?? SI_PREFIXES[4];
+  const numStr = rounded.toString();
   const suffix = `${entry.prefix}${unit}`;
   return suffix ? `${numStr} ${suffix}` : numStr;
 }
 
+/** Single axis tick position and formatted label. */
 export interface AxisTick {
+  /** Numeric axis coordinate value. */
   val: number;
+  /** Formatted tick label (either absolute or `+delta` / `-delta` / `0` relative to `baseValue`). */
   label: string;
 }
 
+/** Axis tick collection, optionally decomposed into a `baseLabel` + offset ticks. */
 export interface AxisTicksResult {
+  /** Formatted DC base value when `maxAbs / span > 20`, or null for standard ticks. */
   baseLabel: string | null;
+  /** Numeric DC base offset corresponding to `baseLabel`. */
   baseValue: number;
+  /** Ordered tick array from `min` to `max`. */
   ticks: AxisTick[];
 }
 
+/**
+ * Computes evenly spaced axis ticks over `[min, max]`.
+ * Switches to `base + offset` mode whenever `maxAbs / span > 20` so small
+ * ripples on large DC buses remain distinguishable, scaling `baseDigits` dynamically.
+ */
 export function computeAxisTicks(
   min: number,
   max: number,
@@ -82,7 +115,9 @@ export function computeAxisTicks(
     if (baseValue === 0 || Math.abs(mid - baseValue) > span * 2) {
       baseValue = mid;
     }
-    const baseDigits: ReadoutDigits = digits === 'auto' ? 6 : digits;
+    const neededDigits = Math.min(9, Math.max(6, Math.ceil(Math.log10(maxAbs / span)) + 2));
+    const baseDigits: ReadoutDigits =
+      digits === 'auto' ? (neededDigits as ReadoutDigits) : (Math.max(digits, neededDigits) as ReadoutDigits);
     const baseLabel = formatSignificant(baseValue, unit, baseDigits);
 
     for (let i = 0; i <= count; i++) {

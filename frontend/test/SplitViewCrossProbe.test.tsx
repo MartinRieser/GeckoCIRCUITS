@@ -121,8 +121,11 @@ beforeEach(() => {
 afterEach(cleanup);
 
 describe('Split View & Alt+Click Cross-Probing', () => {
-  it('resolves Alt+S to toggle-split-view shortcut', () => {
+  it('resolves Alt+S (including macOS Option+S special key with e.code) to toggle-split-view', () => {
     expect(resolveShortcut({ key: 's', altKey: true }, 'idle', false)).toBe('toggle-split-view');
+    expect(resolveShortcut({ key: 'ß', code: 'KeyS', altKey: true }, 'idle', false)).toBe(
+      'toggle-split-view',
+    );
   });
 
   it('toggles Split View via button and Alt+S and keeps both Schematic and Scope visible', () => {
@@ -145,9 +148,15 @@ describe('Split View & Alt+Click Cross-Probing', () => {
     fireEvent.keyDown(window, { key: 's', altKey: true });
     expect(toggleBtn.getAttribute('aria-pressed')).toBe('false');
     expect(screen.queryByTestId('split-resizer')).toBeNull();
+
+    // Keyboard resize persists split ratio
+    fireEvent.click(toggleBtn);
+    const resizer = screen.getByTestId('split-resizer');
+    fireEvent.keyDown(resizer, { key: 'ArrowDown' });
+    expect(localStorage.getItem('gecko-split-ratio')).toBe('0.6');
   });
 
-  it('Alt+Click on a wire and component cross-probes or removes signals from scope', () => {
+  it('Alt+Click on a wire and component cross-probes and toggles removal when already probed', () => {
     const actions = makeActions();
     const { container } = render(<SheetHarness actions={actions} />);
 
@@ -158,6 +167,32 @@ describe('Split View & Alt+Click Cross-Probing', () => {
     const compGroup = container.querySelector('g.component[data-name="R.1"]')!;
     fireEvent.mouseDown(compGroup, { button: 0, altKey: true });
     expect(actions.addSignalToScope).toHaveBeenCalledWith('I(R.1)', 2);
+
+    // Already-probed signal ('V(v_in)' is in snapshot.graphRegisters[0].signals) is removed on Alt+Click
+    const probedSnapshot: EditorSnapshot = {
+      ...snapshot,
+      connections: [
+        {
+          index: 0,
+          type: 'LK',
+          label: 'v_in',
+          points: [
+            [6, 10],
+            [9, 10],
+          ],
+        },
+      ],
+    };
+    cleanup();
+    function ProbedHarness() {
+      const [state, dispatch] = useReducer(editorReducer, initialState, (init) =>
+        editorReducer(init, { type: 'SNAPSHOT', snapshot: probedSnapshot }),
+      );
+      return <Sheet state={state} dispatch={dispatch} actions={actions} />;
+    }
+    const { container: c2 } = render(<ProbedHarness />);
+    fireEvent.mouseDown(c2.querySelector('polyline.wire-hit')!, { button: 0, altKey: true });
+    expect(actions.removeSignalFromScope).toHaveBeenCalledWith('V(v_in)');
   });
 
   it('highlights component and net when hovered from scope', () => {

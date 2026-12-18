@@ -85,4 +85,66 @@ describe('One-Click HTML Engineering Report Generator', () => {
     expect(html).not.toContain('Power &amp; Energy Ledger');
     expect(html).not.toContain('Diagnostics &amp; Design Rule Checks');
   });
+
+  it('sanitizes SVG XSS vectors and handles empty energy, flat DC waveforms, and >12 signal truncation', () => {
+    const xssSvg = [
+      '<svg width="10" height="10" onload="alert(1)">',
+      '<foreignObject><div>bad</div></foreignObject>',
+      '<a href="javascript:alert(2)"><rect width="4" height="4"/></a>',
+      '<rect width="5" height="5" onclick="alert(3)"/>',
+      '</svg><img src="x" onerror="alert(4)"/>',
+    ].join('');
+
+    const manySignals: Record<string, number[]> = {
+      time: [0, 1e-3, 2e-3],
+      V_flat_dc: [12, 12, 12],
+    };
+    for (let i = 1; i <= 14; i++) {
+      manySignals[`V_sig_${i}`] = [i, i + 1, i + 2];
+    }
+
+    const html = generateEngineeringReportHtml({
+      circuitName: 'Security & Edge Cases',
+      tEndStr: '10ms',
+      dtStr: '1us',
+      solver: 'trapezoidal',
+      components: comps,
+      wires,
+      results: manySignals,
+      schematicSvg: xssSvg,
+      includeSchematic: true,
+      includeBom: true,
+      includeWaveforms: true,
+      includeEnergy: true,
+      includeDiagnostics: true,
+    });
+
+    expect(html).not.toContain('onload');
+    expect(html).not.toContain('onclick');
+    expect(html).not.toContain('onerror');
+    expect(html).not.toContain('foreignObject');
+    expect(html).not.toContain('javascript:');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('Showing 12 of 15 recorded signals.');
+    // Flat DC mini-waveform centered vertically at y = 32.0
+    expect(html).toContain('32.0');
+
+    const emptyEnergyHtml = generateEngineeringReportHtml({
+      circuitName: 'No Sim',
+      tEndStr: '10ms',
+      dtStr: '1us',
+      solver: 'trapezoidal',
+      components: comps,
+      wires,
+      results: null,
+      includeSchematic: false,
+      includeBom: false,
+      includeWaveforms: false,
+      includeEnergy: true,
+      includeDiagnostics: false,
+    });
+    expect(emptyEnergyHtml).toContain(
+      'No simulation results available. Run a simulation to compute power and efficiency metrics.',
+    );
+  });
 });

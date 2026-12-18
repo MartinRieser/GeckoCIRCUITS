@@ -8,6 +8,7 @@ import { LkComponentType, ControlComponentType } from '../src/model/constants';
 describe('Palette Component', () => {
   afterEach(() => {
     cleanup();
+    localStorage.clear();
   });
 
   const sampleCatalog: CatalogEntry[] = [

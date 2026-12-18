@@ -76,4 +76,55 @@ describe('axisFormat & significant digits', () => {
     expect(localStorage.getItem('gecko-readout-digits')).toBe('7');
     expect(container.querySelector('.dso-quick-measure-bar')?.textContent).toContain('400');
   });
+
+  it('handles non-finite values, SI rollover, extreme magnitudes, and tiny ripple precision', () => {
+    expect(formatSignificant(Number.NaN, 'V', 4)).toBe('—');
+    expect(formatSignificant(Number.POSITIVE_INFINITY, 'V', 4)).toBe('—');
+    expect(formatSignificant(-0, 'V', 4)).toBe('0 V');
+
+    // SI rollover at boundary
+    expect(formatSignificant(999.99, 'V', 3)).toBe('1 kV');
+    expect(formatSignificant(0.9999, 'V', 3)).toBe('1 V');
+
+    // Extreme magnitudes outside SI prefix range stay plain scientific without mixed SI prefixes
+    const tiny = formatSignificant(1e-22, 'A', 3);
+    expect(tiny).toMatch(/e-?22\s*A$/);
+    const huge = formatSignificant(1e25, 'W', 3);
+    expect(huge).toMatch(/e\+?25\s*W$/);
+
+    // Tiny ripple on 400 V DC preserves distinguishing offset digits in baseLabel and ticks
+    const tickInfo = computeAxisTicks(400.1234560, 400.1234562, 5, 'V', 5);
+    expect(tickInfo.baseLabel).toBeDefined();
+    expect(tickInfo.baseLabel).toContain('400.123456');
+
+    const rippleResults = {
+      time: [0, 1e-3, 2e-3],
+      'V(bus)': [400.1234560, 400.1234561, 400.1234562],
+    };
+    const { container } = render(
+      <ScopeViewTab
+        selectedScope="SCOPE.1"
+        components={[
+          {
+            type: 0,
+            name: 'SCOPE.1',
+            family: 'CONTROL',
+            position: [0, 0],
+            orientation: 0,
+            parameters: { signalNames: 'V(bus)' },
+            inputLabels: ['in'],
+            outputLabels: [],
+          },
+        ]}
+        results={rippleResults}
+        displayLayout="overlay"
+      />,
+    );
+    const sel = screen.getByTestId('scope-digits-select') as HTMLSelectElement;
+    fireEvent.change(sel, { target: { value: '3' } });
+    const text3 = container.querySelector('.dso-quick-measure-bar')?.textContent ?? '';
+    fireEvent.change(sel, { target: { value: '6' } });
+    const text6 = container.querySelector('.dso-quick-measure-bar')?.textContent ?? '';
+    expect(text6).not.toBe(text3);
+  });
 });

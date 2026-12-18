@@ -7,17 +7,29 @@ import { useMemo, useState } from 'react';
 import { formatSignificant, type ReadoutDigits } from './axisFormat';
 import { inferSignalUnit } from './charts/useChartInteractions';
 
+/** Props for the searchable {@link SignalListPanel} side rail. */
 export interface SignalListPanelProps {
+  /** All recorded (and active math) signal names available to plot. */
   signalNames: string[];
+  /** Signal names currently plotted on the active scope/register. */
   activeChannels: string[];
+  /** Simulation results mapping (including evaluated math channels). */
   results: Record<string, number[]> | null;
+  /** Simulation time vector. */
   timeArray: number[];
+  /** Sample index under the hover crosshair, if any. */
   hoverIndex: number | null;
+  /** Sample index of Cursor A, if any. */
   cursorIndex: number | null;
+  /** Resolves trace color for a signal name. */
   colorOf: (name: string) => string;
+  /** Numeric readout precision setting. */
   digits?: ReadoutDigits;
+  /** Toggles plotting of a signal on the active scope. */
   onToggleChannel: (signalName: string) => void;
+  /** Optional hover callback for cross-probing highlight sync. */
   onHoverSignal?: (signalName: string | null) => void;
+  /** Optional close button callback. */
   onClose?: () => void;
 }
 
@@ -25,11 +37,15 @@ type DomainFilter = 'all' | 'V' | 'I' | 'Ctrl';
 
 function classifySignalDomain(name: string): 'V' | 'I' | 'Ctrl' {
   const lower = name.toLowerCase();
-  if (lower.startsWith('i(') || lower.startsWith('i_')) return 'I';
-  if (lower.startsWith('v(') || lower.startsWith('u_') || lower.startsWith('v_')) return 'V';
+  if (/^(i\(|i_|il\b|iout\b|iin\b|i_?[0-9])/.test(lower)) return 'I';
+  if (/^(v\(|u_|v_|vout\b|vin\b|vbus\b|vc\b|v_?[0-9])/.test(lower)) return 'V';
   return 'Ctrl';
 }
 
+/**
+ * Searchable "All Signals" side rail with domain filters (`All`/`V`/`I`/`Ctrl`),
+ * live sample readouts, click-to-toggle plotting, and HTML5 drag-to-graph.
+ */
 export function SignalListPanel({
   signalNames,
   activeChannels,

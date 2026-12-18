@@ -33,9 +33,9 @@ const voltageSource: EditorComponent = {
 };
 
 describe('PropertiesPanel Direct Manipulation Enhancements', () => {
-  it('supports arrow-key nudging, wheel stepping when focused, reset to default, and live slider', () => {
+  it('supports arrow-key nudging, native wheel stepping, reset to default, and stable slider bounds', () => {
     const onSetParameter = vi.fn();
-    render(
+    const { rerender } = render(
       <PropertiesPanel
         component={resistor}
         onRename={vi.fn()}
@@ -49,22 +49,52 @@ describe('PropertiesPanel Direct Manipulation Enhancements', () => {
     fireEvent.keyDown(input, { key: 'ArrowUp' });
     expect(onSetParameter).toHaveBeenCalledWith('R.1', 'param0', 500);
 
+    onSetParameter.mockClear();
     fireEvent.wheel(input, { deltaY: -100 });
-    expect(onSetParameter).toHaveBeenCalledWith('R.1', 'param0', 500);
+    expect(onSetParameter).toHaveBeenCalledWith('R.1', 'param0', 1000);
+
+    onSetParameter.mockClear();
+    fireEvent.keyDown(input, { key: 'ArrowUp', shiftKey: true });
+    expect(onSetParameter).toHaveBeenCalledWith('R.1', 'param0', 10000);
 
     // Reset button appears because param0=200 differs from default (1000)
     const resetBtn = screen.getByTestId('prop-reset-param0');
     fireEvent.click(resetBtn);
     expect(onSetParameter).toHaveBeenCalledWith('R.1', 'param0', 1000);
 
-    // Slider toggle reveals range slider
+    // Slider toggle reveals range slider whose min/max stays anchored during drag
     fireEvent.click(screen.getByTestId('prop-slider-toggle-param0'));
-    expect(screen.getByTestId('prop-slider-param0')).toBeTruthy();
+    const sliderWrap = screen.getByTestId('prop-slider-param0');
+    const slider = sliderWrap.querySelector('input[type="range"]') as HTMLInputElement;
+    const initialMax = slider.max;
+    fireEvent.change(slider, { target: { value: '450' } });
+    expect(onSetParameter).toHaveBeenCalledWith('R.1', 'param0', 450);
+
+    rerender(
+      <PropertiesPanel
+        component={{ ...resistor, parameters: { param0: 450 } }}
+        onRename={vi.fn()}
+        onSetParameter={onSetParameter}
+        onSetLabel={vi.fn()}
+      />,
+    );
+    expect(slider.max).toBe(initialMax);
+
+    // Switching to another component with param0 resets sliderOpen
+    rerender(
+      <PropertiesPanel
+        component={{ ...resistor, name: 'R.2', parameters: { param0: 100 } }}
+        onRename={vi.fn()}
+        onSetParameter={onSetParameter}
+        onSetLabel={vi.fn()}
+      />,
+    );
+    expect(screen.queryByTestId('prop-slider-param0')).toBeNull();
   });
 
-  it('renders Simulation State bypass toggle and triggers onSetBypass', () => {
+  it('renders Simulation State bypass toggle for resistors and hides it for unsupported components', () => {
     const onSetBypass = vi.fn();
-    render(
+    const { rerender } = render(
       <PropertiesPanel
         component={resistor}
         onRename={vi.fn()}
@@ -81,6 +111,19 @@ describe('PropertiesPanel Direct Manipulation Enhancements', () => {
 
     fireEvent.click(screen.getByTestId('prop-bypass-short'));
     expect(onSetBypass).toHaveBeenCalledWith('R.1', 'short');
+
+    // Capacitor does not support impedance bypass
+    rerender(
+      <PropertiesPanel
+        component={{ ...resistor, type: LkComponentType.CAPACITOR, name: 'C.1' }}
+        onRename={vi.fn()}
+        onSetParameter={vi.fn()}
+        onSetLabel={vi.fn()}
+        bypassMode={null}
+        onSetBypass={onSetBypass}
+      />,
+    );
+    expect(screen.queryByTestId('prop-bypass-bar')).toBeNull();
   });
 
   it('groups multi-parameter components into collapsible subgroups', () => {

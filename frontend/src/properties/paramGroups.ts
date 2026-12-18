@@ -4,9 +4,13 @@
  */
 import type { ParameterDef } from '../model/componentSchema';
 
+/** Logical parameter section produced by {@link groupComponentParameters}. */
 export interface ParameterGroup {
+  /** Stable bucket identifier (`all`, `electrical`, `switching`, `thermal`, `control`, or `general`). */
   id: string;
+  /** Human-readable section heading shown in the Properties Panel. */
   label: string;
+  /** Parameter definitions belonging to this section, in schema order. */
   parameters: ParameterDef[];
 }
 
@@ -20,7 +24,8 @@ const GROUP_ORDER: { id: string; label: string }[] = [
 
 function classifyParameter(def: ParameterDef): string {
   const key = def.key.toLowerCase();
-  const label = def.label.toLowerCase();
+  // Strip Greek symbols like β before ASCII word-boundary matching so βR doesn't match \br\b
+  const label = def.label.toLowerCase().replace(/β/g, 'beta');
   const text = `${key} ${label}`;
 
   if (/\b(rth|cth|temp|temperature|tj|ta|loss|losses|heatsink|junction|ambient)\b/.test(text)) {
@@ -29,7 +34,10 @@ function classifyParameter(def: ParameterDef): string {
   if (/\b(freq|frequency|duty|phase|delay|rise|fall|period|width|ton|toff|dead|ts|t_s|omega|shift)\b/.test(text)) {
     return 'switching';
   }
-  if (/\b(k[pid]?|gain|limit|limits|thresh|threshold|hyst|hysteresis|offset|min|max|clamp)\b/.test(text)) {
+  if (/\b(voffset|ioffset|dc offset)\b/.test(text)) {
+    return 'electrical';
+  }
+  if (/\b(k[pid]?|ti|tn|speed|gain|limit|limits|thresh|threshold|hyst|hysteresis|min|max|clamp)\b/.test(text)) {
     return 'control';
   }
   if (/\b(r|l|c|ron|roff|uf|vf|turns|ratio|esr|esl|resistance|inductance|capacitance|voltage|current|amplitude|source)\b/.test(text)) {
@@ -38,6 +46,10 @@ function classifyParameter(def: ParameterDef): string {
   return 'general';
 }
 
+/**
+ * Groups parameter definitions into collapsible semantic sections when a
+ * component exposes more than 3 parameters, or returns a single flat group otherwise.
+ */
 export function groupComponentParameters(defs: ParameterDef[]): ParameterGroup[] {
   if (defs.length <= 3) {
     return defs.length > 0 ? [{ id: 'all', label: 'Parameters', parameters: defs }] : [];

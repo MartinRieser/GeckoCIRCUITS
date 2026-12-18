@@ -3,7 +3,7 @@
  * semantic engineering parameters with SI prefix notation (10k, 4.7u, 100n, 1M),
  * unit badges, terminal net label manager, and quick actions (Rotate, Delete, Duplicate).
  */
-import { useEffect, useState, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useState, useMemo, useRef } from 'react';
 import type { EditorComponent, EditorWire, SimulationStatus } from '../model/types';
 import type { ScriptDebugSnapshot, ScriptDebugState } from '../api/client';
 import {
@@ -35,6 +35,7 @@ import {
   resolveParameterDef,
   isTextboxComponent,
   isCircuitPowerComponent,
+  supportsComponentBypass,
   type ParameterDef,
 } from '../model/componentSchema';
 import type { GraphRegister } from '../model/types';
@@ -44,7 +45,7 @@ import { terminalPositions } from '../model/geometry';
 import { SymbolPreview } from '../canvas/symbols';
 import { computeCurrentDirectionHint } from '../canvas/sheetGuides';
 import { SENTINEL_UNSET, SCRIPT_TERMINAL_LIMIT } from '../model/constants';
-import { stepEngineeringValue } from './valueStep';
+import { stepEngineeringValue, type StepMode } from './valueStep';
 import { groupComponentParameters } from './paramGroups';
 
 // Same palette the scope view uses for its traces, so a channel's badge
@@ -466,10 +467,10 @@ export function PropertiesPanel({
         </div>
 
         {/* Bypass Toggle (In Circuit / Open / Short) */}
-        {onSetBypass && isCircuitPower && (
+        {onSetBypass && supportsComponentBypass(component) && (
           <div className="prop-group" data-testid="prop-bypass-bar">
             <span className="prop-label">Simulation State (Ctrl+Shift+D)</span>
-            <div className="prop-bypass-seg">
+            <div className="prop-bypass-seg" role="group" aria-label="Component simulation bypass">
               {([
                 { id: null, label: 'In Circuit' },
                 { id: 'open', label: 'Open' },
@@ -479,6 +480,7 @@ export function PropertiesPanel({
                   key={opt.label}
                   type="button"
                   data-testid={`prop-bypass-${opt.id ?? 'active'}`}
+                  aria-pressed={bypassMode === opt.id}
                   className={`prop-bypass-btn${bypassMode === opt.id ? ' active' : ''}${opt.id && bypassMode === opt.id ? ' bypassed' : ''}`}
                   onClick={() => onSetBypass(component.name, opt.id)}
                 >
@@ -993,7 +995,7 @@ export function PropertiesPanel({
                         (component.parameters[resolved.key] as number) ?? resolved.defaultValue;
                       return (
                         <SemanticParameterField
-                          key={resolved.key}
+                          key={`${component.name}:${resolved.key}`}
                           componentName={component.name}
                           def={resolved}
                           value={currentVal}
@@ -1034,7 +1036,7 @@ export function PropertiesPanel({
                                 (component.parameters[resolved.key] as number) ?? resolved.defaultValue;
                               return (
                                 <SemanticParameterField
-                                  key={resolved.key}
+                                  key={`${component.name}:${resolved.key}`}
                                   componentName={component.name}
                                   def={resolved}
                                   value={currentVal}
@@ -1355,8 +1357,10 @@ function SemanticParameterField({
     }
   });
   const inputRef = useRef<HTMLInputElement>(null);
+  const stepAnchorRef = useRef<number>(value);
 
   useEffect(() => {
+    stepAnchorRef.current = value;
     if (!isEditing) {
       setText(formatEngineeringValue(value));
     }
@@ -1368,29 +1372,64 @@ function SemanticParameterField({
     Number.isFinite(value) &&
     Math.abs(value - defaultNum) > 1e-12 * Math.max(1, Math.abs(defaultNum));
 
-  const applySteppedValue = (
-    dir: 1 | -1,
-    mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean },
-  ) => {
-    const mode = mods.altKey
-      ? 'e24'
-      : mods.shiftKey
-        ? 'coarse'
-        : mods.ctrlKey || mods.metaKey
-          ? 'fine'
-          : '125';
-    const next = stepEngineeringValue(value, dir, mode, def.min, def.max);
-    setError(null);
-    onCommit(next);
-    setText(isEditing ? String(next) : formatEngineeringValue(next));
-  };
+  const applySteppedValue = useCallback(
+    (
+      dir: 1 | -1,
+      mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean },
+    ) => {
+      const mode: StepMode = mods.altKey
+        ? 'e24'
+        : mods.shiftKey
+          ? 'coarse'
+          : mods.ctrlKey || mods.metaKey
+            ? 'fine'
+            : '125';
+      const parsedText = parseEngineeringValue(text);
+      const base =
+        isEditing && parsedText !== null && Number.isFinite(parsedText)
+          ? parsedText
+          : Number.isFinite(stepAnchorRef.current)
+            ? stepAnchorRef.current
+            : value;
+      const next = stepEngineeringValue(base, dir, mode, def.min, def.max);
+      stepAnchorRef.current = next;
+      setError(null);
+      onCommit(next);
+      setText(isEditing ? String(next) : formatEngineeringValue(next));
+    },
+    [def.max, def.min, isEditing, onCommit, text, value],
+  );
+
+  const applySteppedRef = useRef(applySteppedValue);
+  applySteppedRef.current = applySteppedValue;
+
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    const onNativeWheel = (e: WheelEvent) => {
+      if (document.activeElement !== el) return;
+      e.preventDefault();
+      applySteppedRef.current(e.deltaY < 0 ? 1 : -1, e);
+    };
+    el.addEventListener('wheel', onNativeWheel, { passive: false });
+    return () => {
+      el.removeEventListener('wheel', onNativeWheel);
+    };
+  }, []);
+
+  const [sliderAnchorValue, setSliderAnchorValue] = useState<number>(value);
 
   const sliderBounds = useMemo(() => {
-    const base = Number.isFinite(value) && value !== 0 ? Math.abs(value) : Number.isFinite(defaultNum) && defaultNum !== 0 ? Math.abs(defaultNum) : 1;
+    const base =
+      Number.isFinite(sliderAnchorValue) && sliderAnchorValue !== 0
+        ? Math.abs(sliderAnchorValue)
+        : Number.isFinite(defaultNum) && defaultNum !== 0
+          ? Math.abs(defaultNum)
+          : 1;
     const min = def.min !== undefined ? def.min : sliderLog ? Math.max(1e-12, base * 0.1) : 0;
     const max = def.max !== undefined ? def.max : Math.max(min + 1e-9, base * 5);
     return { min, max };
-  }, [value, defaultNum, def.min, def.max, sliderLog]);
+  }, [sliderAnchorValue, defaultNum, def.min, def.max, sliderLog]);
 
   const handleCommit = () => {
     setIsEditing(false);
@@ -1428,6 +1467,7 @@ function SemanticParameterField({
               type="button"
               className="prop-reset-btn"
               data-testid={`prop-reset-${def.key}`}
+              aria-label={`Reset ${def.label} to default`}
               onClick={() => {
                 setError(null);
                 onCommit(defaultNum);
@@ -1442,7 +1482,15 @@ function SemanticParameterField({
               type="button"
               className={`prop-slider-toggle-btn${sliderOpen ? ' active' : ''}`}
               data-testid={`prop-slider-toggle-${def.key}`}
-              onClick={() => setSliderOpen((p) => !p)}
+              aria-expanded={sliderOpen}
+              aria-label={`Toggle live tuning slider for ${def.label}`}
+              onClick={() => {
+                setSliderOpen((p) => {
+                  const next = !p;
+                  if (next) setSliderAnchorValue(value);
+                  return next;
+                });
+              }}
               title="Toggle live tuning slider"
             >
               ⇕
@@ -1493,11 +1541,6 @@ function SemanticParameterField({
               }}
               onChange={(e) => setText(e.target.value)}
               onBlur={handleCommit}
-              onWheel={(e) => {
-                if (document.activeElement !== inputRef.current) return;
-                e.preventDefault();
-                applySteppedValue(e.deltaY < 0 ? 1 : -1, e);
-              }}
               onKeyDown={(e) => {
                 if (e.key === 'ArrowUp') {
                   e.preventDefault();
@@ -1538,10 +1581,15 @@ function SemanticParameterField({
             <div className="prop-live-slider-row" data-testid={`prop-slider-${def.key}`}>
               <input
                 type="range"
+                aria-label={def.label}
                 className="prop-live-slider"
                 min={sliderLog ? Math.log10(Math.max(1e-12, sliderBounds.min)) : sliderBounds.min}
-                max={sliderLog ? Math.log10(Math.max(1e-11, sliderBounds.max)) : sliderBounds.max}
-                step={sliderLog ? 0.01 : (sliderBounds.max - sliderBounds.min) / 100}
+                max={
+                  sliderLog
+                    ? Math.log10(Math.max(Math.max(1e-12, sliderBounds.min) * 1.1, sliderBounds.max))
+                    : sliderBounds.max
+                }
+                step={sliderLog ? 0.01 : Math.max(1e-12, (sliderBounds.max - sliderBounds.min) / 100)}
                 value={
                   sliderLog
                     ? Math.log10(Math.max(1e-12, Math.min(sliderBounds.max, Math.max(sliderBounds.min, value || sliderBounds.min))))
@@ -1549,7 +1597,9 @@ function SemanticParameterField({
                 }
                 onChange={(e) => {
                   const raw = Number(e.target.value);
-                  const next = sliderLog ? Number(Math.pow(10, raw).toPrecision(4)) : Number(raw.toPrecision(4));
+                  let next = sliderLog ? Number(Math.pow(10, raw).toPrecision(4)) : Number(raw.toPrecision(4));
+                  if (def.min !== undefined && next < def.min) next = def.min;
+                  if (def.max !== undefined && next > def.max) next = def.max;
                   onCommit(next);
                 }}
               />

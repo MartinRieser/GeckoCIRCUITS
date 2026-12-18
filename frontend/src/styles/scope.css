@@ -131,7 +131,7 @@
   position: relative;
 }
 
-:root[data-theme='light'] .dso-screen-bezel {
+:root[data-ground='light'] .dso-screen-bezel {
   background: #ffffff;
   border-color: var(--border);
   box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08);
@@ -154,7 +154,7 @@
   flex-shrink: 0;
 }
 
-:root[data-theme='light'] .dso-screen-osd {
+:root[data-ground='light'] .dso-screen-osd {
   background: var(--panel-header);
   border-bottom-color: var(--border);
   color: var(--text-muted);
@@ -219,7 +219,7 @@
   user-select: none;
 }
 
-:root[data-theme='light'] .dso-osd-channel-tag {
+:root[data-ground='light'] .dso-osd-channel-tag {
   background: var(--surface);
   border-color: var(--border);
 }
@@ -230,8 +230,8 @@
   transform: translateY(-1px);
 }
 
-:root[data-theme='light'] .dso-osd-channel-tag:hover,
-:root[data-theme='light'] .dso-osd-channel-tag.highlighted {
+:root[data-ground='light'] .dso-osd-channel-tag:hover,
+:root[data-ground='light'] .dso-osd-channel-tag.highlighted {
   background: var(--surface-hover);
 }
 
@@ -261,13 +261,26 @@
   height: 100%;
   min-height: 0;
   display: flex;
+  background: #060911;
+  border-radius: 8px;
+}
+
+:root[data-ground='light'] .full-waveform-wrap {
+  background: var(--panel);
 }
 
 .full-waveform-svg {
+  position: relative;
+  z-index: 2;
   width: 100%;
   height: 100%;
   display: block;
   cursor: crosshair;
+}
+
+.full-waveform-svg.canvas-traces-active rect.waveform-bg,
+.full-waveform-svg.canvas-traces-active rect.waveform-plot-area {
+  fill: transparent !important;
 }
 
 .full-waveform-svg rect.waveform-bg {
@@ -278,11 +291,11 @@
   fill: #080d1a;
 }
 
-:root[data-theme='light'] .full-waveform-svg rect.waveform-bg {
+:root[data-ground='light'] .full-waveform-svg rect.waveform-bg {
   fill: var(--panel);
 }
 
-:root[data-theme='light'] .full-waveform-svg rect.waveform-plot-area {
+:root[data-ground='light'] .full-waveform-svg rect.waveform-plot-area {
   fill: var(--chart-plot-bg);
 }
 
@@ -303,7 +316,7 @@
   scrollbar-width: none;
 }
 
-:root[data-theme='light'] .dso-quick-measure-bar {
+:root[data-ground='light'] .dso-quick-measure-bar {
   background: var(--panel-header);
   border-top-color: var(--border);
 }
@@ -330,7 +343,7 @@
   white-space: nowrap;
 }
 
-:root[data-theme='light'] .dso-measure-tile {
+:root[data-ground='light'] .dso-measure-tile {
   background: var(--surface);
   border-color: var(--border);
   color: var(--text);
@@ -346,11 +359,11 @@
   font-weight: 700;
 }
 
-:root[data-theme='light'] .dso-measure-tile strong {
+:root[data-ground='light'] .dso-measure-tile strong {
   color: var(--text-muted);
 }
 
-:root[data-theme='light'] .dso-measure-tile-val {
+:root[data-ground='light'] .dso-measure-tile-val {
   color: var(--text);
 }
 
@@ -612,7 +625,7 @@
   transition: all 0.15s ease;
 }
 
-:root[data-theme='light'] .loss-range-pill {
+:root[data-ground='light'] .loss-range-pill {
   background: var(--surface);
 }
 
@@ -621,7 +634,7 @@
   color: var(--text, #f8fafc);
 }
 
-:root[data-theme='light'] .loss-range-pill:hover:not(:disabled) {
+:root[data-ground='light'] .loss-range-pill:hover:not(:disabled) {
   background: var(--surface-hover);
 }
 
@@ -645,7 +658,7 @@
   font-size: 10px;
 }
 
-:root[data-theme='light'] .loss-range-badge {
+:root[data-ground='light'] .loss-range-badge {
   background: var(--surface);
 }
 
@@ -665,7 +678,7 @@
   gap: 2px;
 }
 
-:root[data-theme='light'] .loss-stat-card {
+:root[data-ground='light'] .loss-stat-card {
   background: #ffffff;
 }
 
@@ -693,7 +706,7 @@
   color: #38bdf8;
 }
 
-:root[data-theme='light'] .loss-stat-val.primary {
+:root[data-ground='light'] .loss-stat-val.primary {
   color: var(--accent);
 }
 
@@ -701,7 +714,7 @@
   color: #34d399;
 }
 
-:root[data-theme='light'] .loss-stat-val.highlight {
+:root[data-ground='light'] .loss-stat-val.highlight {
   color: var(--success);
 }
 
@@ -727,7 +740,7 @@
   gap: 6px;
 }
 
-:root[data-theme='light'] .loss-power-chart-wrap {
+:root[data-ground='light'] .loss-power-chart-wrap {
   background: #ffffff;
 }
 
@@ -929,7 +942,7 @@
   font-size: 12px;
 }
 
-:root[data-theme='light'] .loss-explainer-details {
+:root[data-ground='light'] .loss-explainer-details {
   background: var(--surface);
 }
 
@@ -983,7 +996,7 @@
   stroke-width: 1.2px;
 }
 
-:root[data-theme='light'] .hover-pill {
+:root[data-ground='light'] .hover-pill {
   fill: var(--pill-bg);
   stroke: var(--accent);
 }
@@ -1158,7 +1171,7 @@
   margin-top: 6px;
 }
 
-:root[data-theme='light'] .sim-cursor-controls-box {
+:root[data-ground='light'] .sim-cursor-controls-box {
   background: var(--surface);
 }
 
@@ -1456,19 +1469,19 @@
   color: #f87171;
 }
 
-[data-theme='light'] .sim-toolbar-steps-pill.ok {
+[data-ground='light'] .sim-toolbar-steps-pill.ok {
   color: #15803d;
   background: rgba(34, 197, 94, 0.12);
 }
 
-[data-theme='light'] .sim-toolbar-steps-pill.warn,
-[data-theme='light'] .sim-toolbar-steps-pill.warning {
+[data-ground='light'] .sim-toolbar-steps-pill.warn,
+[data-ground='light'] .sim-toolbar-steps-pill.warning {
   color: #b45309;
   background: rgba(245, 158, 11, 0.14);
 }
 
-[data-theme='light'] .sim-toolbar-steps-pill.error,
-[data-theme='light'] .sim-toolbar-steps-pill.danger {
+[data-ground='light'] .sim-toolbar-steps-pill.error,
+[data-ground='light'] .sim-toolbar-steps-pill.danger {
   color: #b91c1c;
   background: rgba(239, 68, 68, 0.12);
 }
@@ -1542,7 +1555,7 @@
   font-weight: 700;
 }
 
-:root[data-theme='light'] .dso-osd-channel-tag.highlighted {
+:root[data-ground='light'] .dso-osd-channel-tag.highlighted {
   background: rgba(226, 232, 240, 0.95);
 }
 
@@ -2053,4 +2066,30 @@
 .scope-suggested-actions {
   display: flex;
   gap: 8px;
+}
+
+.scope-ref-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px dashed var(--accent);
+  background: var(--accent-glow);
+  color: var(--accent);
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.scope-math-chip-edit {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 11px;
+  padding: 0 2px;
+}
+
+.scope-math-chip-edit:hover {
+  color: var(--accent);
 }

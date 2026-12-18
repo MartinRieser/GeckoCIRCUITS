@@ -37,7 +37,10 @@ import {
   type ActiveProbeItem,
 } from './sheetGuides';
 import { analyzeElectricalNets } from './netHighlight';
-import { computeSchematicOverlay } from './schematicOverlay';
+import {
+  computeSchematicOverlayBase,
+  applySchematicOverlayCursor,
+} from './schematicOverlay';
 import { Minimap } from './Minimap';
 import { formatEngineeringValue } from '../model/componentSchema';
 import type { Point, EditorComponent, EditorWire } from '../model/types';
@@ -300,17 +303,29 @@ interface SheetProps {
   dispatch: Dispatch<Action>;
   actions: SheetActions;
   focusTarget?: SheetFocusTarget | null;
+  /** Component name highlighted via Scope cross-probing hover. */
   highlightedComponent?: string | null;
+  /** Net label highlighted via Scope cross-probing hover. */
   highlightedNet?: string | null;
+  /** Latest simulation results for post-sim schematic readouts and Energy View. */
   simResults?: Record<string, number[]> | null;
+  /** Active scope cursor sample index for instantaneous overlay readouts. */
   cursorIndex?: number | null;
+  /** Controlled toggle for post-simulation readout overlay pills. */
   showReadoutOverlay?: boolean;
+  /** Controlled toggle for Energy & Power-Flow view. */
   showEnergyView?: boolean;
+  /** Callback invoked when the user toggles the Readouts toolbar button. */
   onToggleReadoutOverlay?: () => void;
+  /** Callback invoked when the user toggles the Energy toolbar button. */
   onToggleEnergyView?: () => void;
+  /** Map of component names currently bypassed (`open` or `short`). */
   bypassedComponents?: Record<string, { mode: 'open' | 'short' }>;
+  /** Callback to toggle Open/Short/Restore bypass on a component. */
   onSetBypass?: (name: string, mode: 'open' | 'short' | null) => void;
+  /** Whether the interactive schematic minimap is shown. */
   showMinimap?: boolean;
+  /** Component names recently touched by an external/MCP edit (pulse highlight). */
   aiHighlightedComponents?: string[];
 }
 
@@ -524,12 +539,17 @@ export function Sheet({
     [state.wires, state.components],
   );
 
-  const overlayData = useMemo(
+  const overlayBase = useMemo(
     () =>
       (showReadoutOverlay || showEnergyView) && simResults
-        ? computeSchematicOverlay(state.components, state.wires, simResults, cursorIndex)
+        ? computeSchematicOverlayBase(state.components, state.wires, simResults, netAnalysis)
         : null,
-    [showReadoutOverlay, showEnergyView, simResults, state.components, state.wires, cursorIndex],
+    [showReadoutOverlay, showEnergyView, simResults, state.components, state.wires, netAnalysis],
+  );
+
+  const overlayData = useMemo(
+    () => (overlayBase ? applySchematicOverlayCursor(overlayBase, cursorIndex) : null),
+    [overlayBase, cursorIndex],
   );
 
   // Currently active electrical net to highlight across schematic
@@ -2203,6 +2223,7 @@ export function Sheet({
         <button
           type="button"
           data-testid="canvas-toggle-readouts-btn"
+          aria-pressed={showReadoutOverlay}
           className={`canvas-ctrl-btn ${showReadoutOverlay ? 'active' : ''}`}
           onClick={toggleReadoutOverlay}
           title="Toggle Post-Simulation Readout Overlay (Alt+V)"
@@ -2215,6 +2236,7 @@ export function Sheet({
         <button
           type="button"
           data-testid="canvas-toggle-energy-btn"
+          aria-pressed={showEnergyView}
           className={`canvas-ctrl-btn ${showEnergyView ? 'active' : ''}`}
           onClick={toggleEnergyView}
           title="Toggle Energy & Power-Flow View (Alt+E)"
@@ -2343,7 +2365,7 @@ export function Sheet({
               patternUnits="userSpaceOnUse"
               patternTransform="rotate(45)"
             >
-              <line x1={0} y1={0} x2={0} y2={8} stroke="#f59e0b" strokeWidth={2} opacity={0.55} />
+              <line x1={0} y1={0} x2={0} y2={8} stroke="var(--warning)" strokeWidth={2} opacity={0.55} />
             </pattern>
             <marker
               id="coupling-arrow"
@@ -2407,7 +2429,7 @@ export function Sheet({
                 const power = overlayData.wirePowerW.get(wire.index);
                 if (!power || power <= 0) return null;
                 const maxP = Math.max(1e-3, overlayData.energyLedger.maxAbsPowerW || power);
-                const bandWidth = 5 + Math.min(10, (power / maxP) * 9);
+                const bandWidth = 5 + (power / maxP) * 9;
                 const orthoPts = orthogonalizePolyline(wire.points);
                 const pointsStr = orthoPts.map((p) => `${p[0] * dpix},${p[1] * dpix}`).join(' ');
                 return (
@@ -3024,7 +3046,7 @@ export function Sheet({
                               width={halfW * 2 - 4}
                               height={bottom - top - 4}
                               fill="url(#bypass-hatch)"
-                              stroke="#f59e0b"
+                              stroke="var(--warning)"
                               strokeWidth={1.2}
                               strokeDasharray="3 2"
                               rx={3}
@@ -3035,15 +3057,15 @@ export function Sheet({
                               width={40}
                               height={14}
                               rx={3}
-                              fill="#0f172a"
-                              stroke="#f59e0b"
+                              fill="var(--bg)"
+                              stroke="var(--warning)"
                               strokeWidth={1}
                             />
                             <text
                               x={0}
                               y={3}
                               textAnchor="middle"
-                              fill="#f59e0b"
+                              fill="var(--warning)"
                               fontSize={8.5}
                               fontWeight="700"
                               fontFamily="monospace"
@@ -3556,7 +3578,7 @@ export function Sheet({
                   const color = channelColorByIndex(
                     line.colorIndex,
                     typeof document !== 'undefined' &&
-                      document.documentElement.getAttribute('data-theme') === 'light'
+                      document.documentElement.getAttribute('data-ground') === 'light'
                       ? 'light'
                       : 'dark',
                   );
@@ -3812,7 +3834,10 @@ export function Sheet({
             >
               {Array.from(overlayData.netReadouts.values()).map((nr) => {
                 const pts = netWirePoints.get(nr.netLabel);
-                const anchor = pts?.[Math.floor(pts.length / 2)] ?? netTerminalPoints.get(nr.netLabel);
+                const anchor =
+                  pts && pts.length === 2
+                    ? { x: (pts[0].x + pts[1].x) / 2, y: (pts[0].y + pts[1].y) / 2 }
+                    : pts?.[Math.floor(pts.length / 2)] ?? netTerminalPoints.get(nr.netLabel);
                 if (!anchor) return null;
                 const text = `${nr.netLabel}: ${formatEngineeringValue(nr.instantV, 'V')}`;
                 const w = Math.max(54, text.length * 5.6 + 12);
@@ -4444,6 +4469,13 @@ export function Sheet({
           viewportSize={viewportSize}
           onPanChange={setPan}
         />
+      )}
+
+      {/* Empty-state hint when Readouts or Energy View is enabled before simulating */}
+      {(showReadoutOverlay || showEnergyView) && !simResults && (
+        <div className="overlay-empty-hint" data-testid="overlay-empty-hint">
+          Run simulation (F5) to view {showReadoutOverlay && showEnergyView ? 'readouts & energy flow' : showEnergyView ? 'energy flow' : 'readouts'}
+        </div>
       )}
 
       {/* Floating Energy Ledger Card (Energy View Alt+E) */}

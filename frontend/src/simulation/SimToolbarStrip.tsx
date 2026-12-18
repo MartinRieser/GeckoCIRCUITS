@@ -305,21 +305,6 @@ export function SimToolbarStrip({
             <span className="kbd-shortcut run-kbd">F5</span>
           </button>
 
-          {onToggleLiveTweak && (
-            <button
-              type="button"
-              data-testid="live-tweak-toggle"
-              aria-pressed={Boolean(liveTweakEnabled)}
-              className={`nav-btn live-tweak-btn${liveTweakEnabled ? ' active' : ''}`}
-              onClick={onToggleLiveTweak}
-              disabled={!circuitId}
-              title="Live Tweak: automatically re-simulate 250 ms after parameter edits"
-            >
-              <span className="live-tweak-dot" aria-hidden="true" />
-              <span>Live</span>
-            </button>
-          )}
-
           {/* Compact Timing Chip + Popover */}
           <div className="sim-timing-wrap" ref={timingWrapRef}>
             <button
@@ -495,6 +480,20 @@ export function SimToolbarStrip({
             )}
           </div>
         </>
+      )}
+      {onToggleLiveTweak && (
+        <button
+          type="button"
+          data-testid="live-tweak-toggle"
+          aria-pressed={Boolean(liveTweakEnabled)}
+          className={`nav-btn live-tweak-btn${liveTweakEnabled ? ' active' : ''}`}
+          onClick={onToggleLiveTweak}
+          disabled={!circuitId}
+          title="Live Tweak: automatically re-simulate 250 ms after parameter edits"
+        >
+          <span className="live-tweak-dot" aria-hidden="true" />
+          <span>Live</span>
+        </button>
       )}
     </div>
   );

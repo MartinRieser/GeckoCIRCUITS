@@ -71,14 +71,15 @@ describe('Themes, UI Zoom, Minimap & Grouped Palette', () => {
     fireEvent.click(screen.getByTestId('view-zoom-inc'));
     expect(screen.getByTestId('view-zoom-readout').textContent).toBe('110%');
     expect(localStorage.getItem('gecko-ui-zoom')).toBe('110');
+    expect(document.documentElement.style.getPropertyValue('--ui-scale')).toBe('1.1');
 
-    // Ctrl+Shift+L cycles slate -> gray
+    // Ctrl+Shift+L cycles slate -> gray (light ground)
     fireEvent.keyDown(window, { key: 'L', ctrlKey: true, shiftKey: true });
     expect(document.documentElement.getAttribute('data-theme')).toBe('gray');
     expect(document.documentElement.getAttribute('data-ground')).toBe('light');
   });
 
-  it('renders interactive Minimap on populated Sheet and pans on click', () => {
+  it('renders interactive Minimap on populated Sheet and pans viewport on click', () => {
     const snapshot: EditorSnapshot = {
       circuitId: 'c1',
       modelVersion: 0,
@@ -111,12 +112,16 @@ describe('Themes, UI Zoom, Minimap & Grouped Palette', () => {
       return <Sheet state={state} dispatch={dispatch} actions={actions} />;
     }
 
-    render(<Harness />);
+    const { container } = render(<Harness />);
+    const viewport = container.querySelector('.canvas-viewport') as HTMLElement;
+    const beforeTransform = viewport.style.transform;
+
     const minimap = screen.getByTestId('canvas-minimap');
     const svg = minimap.querySelector('svg')!;
     fireEvent.mouseDown(svg, { button: 0, clientX: 40, clientY: 30 });
     fireEvent.mouseUp(window);
     expect(minimap.querySelector('.minimap-viewport-rect')).toBeTruthy();
+    expect(viewport.style.transform).not.toBe(beforeTransform);
   });
 
   it('groups Palette entries by category and records Recent parts when armed', () => {

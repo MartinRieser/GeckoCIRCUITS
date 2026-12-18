@@ -396,10 +396,22 @@ export const KEYBINDINGS: KeyBinding[] = [
 
 export interface KeyboardEventLike {
   key: string;
+  code?: string;
   ctrlKey?: boolean;
   metaKey?: boolean;
   shiftKey?: boolean;
   altKey?: boolean;
+}
+
+/** Resolves physical key letter fallback when macOS Option+letter emits dead/special characters. */
+function effectiveEventKey(e: KeyboardEventLike): string {
+  if (e.altKey && e.code) {
+    const m = /^Key([A-Z])$/.exec(e.code);
+    if (m && !/^[a-z]$/i.test(e.key)) {
+      return m[1].toLowerCase();
+    }
+  }
+  return e.key;
 }
 
 /**
@@ -413,7 +425,7 @@ export function resolveShortcut(
   const isCtrlOrMeta = !!(e.ctrlKey || e.metaKey);
   const isShift = !!e.shiftKey;
   const isAlt = !!e.altKey;
-  const key = e.key;
+  const key = effectiveEventKey(e);
 
   // First pass: try mode-specific bindings that match current mode
   for (const binding of KEYBINDINGS) {
