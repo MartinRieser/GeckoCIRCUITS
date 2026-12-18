@@ -366,4 +366,100 @@ describe('useEditor hook', () => {
     });
     expect(result.current.state.status).toContain("Attached native library 'ctrl.dll'");
   });
+
+  it('suppresses matching local mutation WebSocket echoes while flushing concurrent external MCP edits', async () => {
+    const api = await import('../src/api/client');
+    let wsOnMessage: ((msg: { circuitId: string; modelVersion: number; operation: string; payload: unknown }) => void) | null = null;
+    vi.mocked(api.subscribeCircuitChanges).mockImplementation((_cid, onMessage) => {
+      wsOnMessage = onMessage;
+      return () => {};
+    });
+
+    const { result } = await renderEditor();
+    const circuitId = result.current.state.circuitId!;
+    const refreshCallsBefore = vi.mocked(api.getEditorModel).mock.calls.length;
+
+    let resolvePatch!: (v: unknown) => void;
+    vi.mocked(api.patchComponent).mockImplementationOnce(
+      () =>
+        new Promise((res) => {
+          resolvePatch = res;
+        }) as never,
+    );
+
+    // Start local mutation that will resolve to modelVersion 7
+    let patchPromise!: Promise<void>;
+    act(() => {
+      patchPromise = result.current.actions.setParameter('R.1', 'param0', 42);
+    });
+
+    // Simulate a concurrent external MCP edit (v6) AND our own echo (v7) arriving while local REST is in flight
+    act(() => {
+      wsOnMessage?.({
+        circuitId,
+        modelVersion: 6,
+        operation: 'patchComponent',
+        payload: { name: 'L.1' },
+      });
+      wsOnMessage?.({
+        circuitId,
+        modelVersion: 7,
+        operation: 'patchComponent',
+        payload: { name: 'R.1' },
+      });
+    });
+
+    // Neither should have triggered an external activity entry before local mutation settles
+    expect(result.current.agentActivity.entries).toHaveLength(0);
+
+    await act(async () => {
+      resolvePatch({
+        circuitId,
+        modelVersion: 7,
+        operation: 'patchComponent',
+        payload: {
+          type: 1,
+          name: 'R.1',
+          uid: 1,
+          position: [10, 10],
+          orientation: 502,
+          parameters: { param0: 42 },
+        },
+      });
+      await patchPromise;
+    });
+
+    // Only the external v6 edit should be recorded and trigger a refresh; our own v7 echo is suppressed
+    expect(result.current.agentActivity.entries).toHaveLength(1);
+    expect(result.current.agentActivity.entries[0].modelVersion).toBe(6);
+    expect(result.current.agentActivity.entries[0].summary).toContain('L.1');
+    expect(vi.mocked(api.getEditorModel).mock.calls.length).toBe(refreshCallsBefore + 1);
+
+    // Subsequent late echo for another local mutation (v8) after settling is also suppressed
+    vi.mocked(api.patchComponent).mockResolvedValueOnce({
+      circuitId,
+      modelVersion: 8,
+      operation: 'patchComponent',
+      payload: {
+        type: 1,
+        name: 'R.1',
+        uid: 1,
+        position: [10, 10],
+        orientation: 502,
+        parameters: { param0: 99 },
+      },
+    } as never);
+    const refreshCallsAfterExternal = vi.mocked(api.getEditorModel).mock.calls.length;
+    await act(async () => {
+      await result.current.actions.setParameter('R.1', 'param0', 99);
+      wsOnMessage?.({
+        circuitId,
+        modelVersion: 8,
+        operation: 'patchComponent',
+        payload: { name: 'R.1' },
+      });
+    });
+    expect(result.current.agentActivity.entries).toHaveLength(1);
+    expect(vi.mocked(api.getEditorModel).mock.calls.length).toBe(refreshCallsAfterExternal);
+  });
 });

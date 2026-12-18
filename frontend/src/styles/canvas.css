@@ -2137,4 +2137,19 @@ circle.junction-dot.net-highlighted {
 .canvas-quick-place-btn .gk-icon { min-width: 20px; }
 .nav-btn .gk-icon { width: auto; }
 
+.energy-transient-badge {
+  display: inline-block;
+  margin-left: 4px;
+  padding: 1px 5px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: #f59e0b;
+  background: rgba(245, 158, 11, 0.16);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  vertical-align: middle;
+}
+
 

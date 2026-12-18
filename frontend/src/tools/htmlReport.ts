@@ -406,7 +406,7 @@ export function generateEngineeringReportHtml(opts: EngineeringReportOptions): s
           <div class="kpi"><div class="kpi-lbl">Total Input Power</div><div class="kpi-val">${escapeHtml(formatSignificant(ledger.totalInputW, 'W', 4))}</div></div>
           <div class="kpi"><div class="kpi-lbl">Total Output Power</div><div class="kpi-val">${escapeHtml(formatSignificant(ledger.totalOutputW, 'W', 4))}</div></div>
           <div class="kpi"><div class="kpi-lbl">Estimated Loss</div><div class="kpi-val">${escapeHtml(formatSignificant(ledger.totalLossW, 'W', 4))}</div></div>
-          <div class="kpi"><div class="kpi-lbl">Efficiency</div><div class="kpi-val">${ledger.efficiencyPct !== null ? `${ledger.efficiencyPct.toFixed(2)}%` : 'N/A'}</div></div>
+          <div class="kpi"><div class="kpi-lbl">Efficiency</div><div class="kpi-val">${ledger.efficiencyPct !== null ? `${ledger.efficiencyPct.toFixed(2)}%${ledger.isTransientEfficiency ? ' <span class="trunc-note">(transient)</span>' : ''}` : 'N/A'}</div></div>
         </div>
         ${ledger.entries.length > 0 ? `<table><thead><tr><th>Element</th><th>Role</th><th>Avg Power</th></tr></thead><tbody>${energyRows}</tbody></table>${energyTruncNote}` : ''}`
         }

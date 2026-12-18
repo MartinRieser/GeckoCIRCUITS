@@ -179,4 +179,45 @@ describe('Post-Simulation Schematic Readout Overlay & Energy View', () => {
     expect(atOne.netReadouts.get('v_out')?.instantV).toBeCloseTo(12, 6);
     expect(atOne.componentReadouts.get('S.1')?.tempC).toBeCloseTo(65, 6);
   });
+
+  it('flags apparent efficiency > 100% as transient on overlay data and renders badge in Energy View', () => {
+    const normalOverlay = computeSchematicOverlay(snapshot.components, snapshot.connections ?? [], simResults);
+    expect(normalOverlay.energyLedger.isTransientEfficiency).toBe(false);
+
+    const transientResults: Record<string, number[]> = {
+      time: [0, 1e-3, 2e-3],
+      'V(v_out)': [10, 10, 10],
+      'V(V_in)': [10, 10, 10],
+      'I(V_in)': [1, 1, 1], // 10 W input
+      'V(R_load)': [10, 10, 10],
+      'I(R_load)': [1.5, 1.5, 1.5], // 15 W output -> 150% transient
+    };
+    const transientOverlay = computeSchematicOverlay(
+      snapshot.components,
+      snapshot.connections ?? [],
+      transientResults,
+    );
+    expect(transientOverlay.energyLedger.efficiencyPct).toBeCloseTo(150, 1);
+    expect(transientOverlay.energyLedger.isTransientEfficiency).toBe(true);
+
+    const actions: SheetActions = {
+      placeGhost: vi.fn(),
+      finishWire: vi.fn(),
+      commitMove: vi.fn(),
+      labelWire: vi.fn(),
+      addSignalToScope: vi.fn(),
+      removeSignalFromScope: vi.fn(),
+      setSelectMode: vi.fn(),
+    };
+    function Harness() {
+      const [state, dispatch] = useReducer(editorReducer, initialState, (init) =>
+        editorReducer(init, { type: 'SNAPSHOT', snapshot }),
+      );
+      return <Sheet state={state} dispatch={dispatch} actions={actions} simResults={transientResults} />;
+    }
+
+    render(<Harness />);
+    fireEvent.click(screen.getByTestId('canvas-toggle-energy-btn'));
+    expect(screen.getByTestId('energy-transient-badge').textContent).toBe('transient');
+  });
 });

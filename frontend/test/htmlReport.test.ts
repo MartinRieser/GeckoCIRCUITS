@@ -147,4 +147,74 @@ describe('One-Click HTML Engineering Report Generator', () => {
       'No simulation results available. Run a simulation to compute power and efficiency metrics.',
     );
   });
+
+  it('annotates apparent efficiency > 100% as transient and omits annotation for normal efficiency', () => {
+    const energyComps: EditorComponent[] = [
+      {
+        type: 4,
+        name: 'V_in',
+        family: 'LK',
+        position: [4, 10],
+        orientation: 500,
+        parameters: {},
+        inputLabels: [],
+        outputLabels: [],
+      },
+      {
+        type: 1,
+        name: 'R_load',
+        family: 'LK',
+        position: [12, 10],
+        orientation: 500,
+        parameters: {},
+        inputLabels: [],
+        outputLabels: [],
+      },
+    ];
+
+    const transientHtml = generateEngineeringReportHtml({
+      circuitName: 'Transient.ipes',
+      tEndStr: '2m',
+      dtStr: '1m',
+      solver: 'trapezoidal',
+      components: energyComps,
+      wires: [],
+      results: {
+        time: [0, 1e-3, 2e-3],
+        'V(V_in)': [10, 10, 10],
+        'I(V_in)': [1, 1, 1],
+        'V(R_load)': [10, 10, 10],
+        'I(R_load)': [1.5, 1.5, 1.5],
+      },
+      includeSchematic: false,
+      includeBom: false,
+      includeWaveforms: false,
+      includeEnergy: true,
+      includeDiagnostics: false,
+    });
+    expect(transientHtml).toContain('150.00% <span class="trunc-note">(transient)</span>');
+
+    const normalHtml = generateEngineeringReportHtml({
+      circuitName: 'Steady.ipes',
+      tEndStr: '2m',
+      dtStr: '1m',
+      solver: 'trapezoidal',
+      components: energyComps,
+      wires: [],
+      results: {
+        time: [0, 1e-3, 2e-3],
+        'V(V_in)': [10, 10, 10],
+        'I(V_in)': [1, 1, 1],
+        'V(R_load)': [10, 10, 10],
+        'I(R_load)': [0.9, 0.9, 0.9],
+      },
+      includeSchematic: false,
+      includeBom: false,
+      includeWaveforms: false,
+      includeEnergy: true,
+      includeDiagnostics: false,
+    });
+    expect(normalHtml).toContain('90.00%');
+    expect(normalHtml).not.toContain('(transient)');
+  });
 });

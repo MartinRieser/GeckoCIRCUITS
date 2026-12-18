@@ -4510,9 +4510,22 @@ export function Sheet({
               <strong>{formatEngineeringValue(overlayData.energyLedger.totalLossW, 'W')}</strong>
             </div>
             {overlayData.energyLedger.efficiencyPct !== null && (
-              <div>
+              <div
+                title={
+                  overlayData.energyLedger.isTransientEfficiency
+                    ? 'Apparent efficiency > 100%: stored inductor/capacitor energy is discharging into the load (not yet in steady state).'
+                    : undefined
+                }
+              >
                 <span>η</span>
-                <strong>{overlayData.energyLedger.efficiencyPct.toFixed(1)}%</strong>
+                <strong>
+                  {overlayData.energyLedger.efficiencyPct.toFixed(1)}%
+                  {overlayData.energyLedger.isTransientEfficiency && (
+                    <span className="energy-transient-badge" data-testid="energy-transient-badge">
+                      transient
+                    </span>
+                  )}
+                </strong>
               </div>
             )}
           </div>

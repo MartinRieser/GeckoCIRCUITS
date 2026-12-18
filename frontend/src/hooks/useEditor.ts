@@ -8,6 +8,7 @@ import * as api from '../api/client';
 import { initialState, editorReducer } from '../model/store';
 import type {
   CatalogEntry,
+  ChangeMessage,
   ComponentPayload,
   ComponentPatch,
   WirePayload,
@@ -56,17 +57,63 @@ export function useEditor() {
   const [graphRegsDirty, setGraphRegsDirty] = useState(false);
   const versionRef = useRef(0);
   const pendingLocalMutationsRef = useRef(0);
+  const localMutationVersionsRef = useRef<Set<number>>(new Set());
+  const bufferedWsChangesRef = useRef<ChangeMessage[]>([]);
+  const activeCircuitIdRef = useRef<string | null>(null);
+  const refreshRef = useRef<(circuitId: string) => Promise<unknown>>(() => Promise.resolve(null));
+  const recordExternalChangeRef = useRef<(msg: ChangeMessage) => void>(() => {});
   const unsubscribeRef = useRef<(() => void) | null>(null);
   const agentActivity = useAgentActivity();
+
+  const recordLocalVersion = useCallback((version: number | undefined) => {
+    if (typeof version !== 'number' || !Number.isFinite(version)) return;
+    localMutationVersionsRef.current.add(version);
+    versionRef.current = Math.max(versionRef.current, version);
+    if (localMutationVersionsRef.current.size > 64) {
+      const cutoff = versionRef.current - 32;
+      for (const v of localMutationVersionsRef.current) {
+        if (v < cutoff) localMutationVersionsRef.current.delete(v);
+      }
+    }
+  }, []);
 
   const withLocalMutation = useCallback(async <T,>(fn: () => Promise<T>): Promise<T> => {
     pendingLocalMutationsRef.current += 1;
     try {
-      return await fn();
+      const res = await fn();
+      if (
+        res &&
+        typeof res === 'object' &&
+        'modelVersion' in res &&
+        typeof (res as { modelVersion?: unknown }).modelVersion === 'number'
+      ) {
+        recordLocalVersion((res as { modelVersion: number }).modelVersion);
+      }
+      return res;
     } finally {
       pendingLocalMutationsRef.current = Math.max(0, pendingLocalMutationsRef.current - 1);
+      if (pendingLocalMutationsRef.current === 0 && bufferedWsChangesRef.current.length > 0) {
+        const cid = activeCircuitIdRef.current;
+        const queued = bufferedWsChangesRef.current;
+        bufferedWsChangesRef.current = [];
+        const externalMsgs: ChangeMessage[] = [];
+        for (const msg of queued) {
+          if (cid && msg.circuitId && msg.circuitId !== cid) continue;
+          if (localMutationVersionsRef.current.has(msg.modelVersion)) {
+            localMutationVersionsRef.current.delete(msg.modelVersion);
+            continue;
+          }
+          externalMsgs.push(msg);
+        }
+        if (externalMsgs.length > 0 && cid) {
+          for (const ext of externalMsgs) {
+            recordExternalChangeRef.current(ext);
+          }
+          void refreshRef.current(cid);
+        }
+      }
     }
-  }, []);
+  }, [recordLocalVersion]);
 
   // latest state for callbacks that need current values without re-creating
   const stateRef = useRef(state);
@@ -160,18 +207,27 @@ export function useEditor() {
   }, []);
 
   const { recordExternalChange, clearLog } = agentActivity;
+  refreshRef.current = refresh;
+  recordExternalChangeRef.current = recordExternalChange;
 
   const attachSubscription = useCallback(
     (circuitId: string) => {
       unsubscribeRef.current?.();
+      activeCircuitIdRef.current = circuitId;
+      bufferedWsChangesRef.current = [];
+      localMutationVersionsRef.current.clear();
       unsubscribeRef.current = api.subscribeCircuitChanges(
         circuitId,
         (msg) => {
-          if (msg.modelVersion <= versionRef.current) return;
-          if (pendingLocalMutationsRef.current > 0) {
-            versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+          if (localMutationVersionsRef.current.has(msg.modelVersion)) {
+            localMutationVersionsRef.current.delete(msg.modelVersion);
             return;
           }
+          if (pendingLocalMutationsRef.current > 0) {
+            bufferedWsChangesRef.current.push(msg);
+            return;
+          }
+          if (msg.modelVersion <= versionRef.current) return;
           recordExternalChange(msg);
           refresh(circuitId);
         },
@@ -185,6 +241,8 @@ export function useEditor() {
     async (file: File) => {
       resetSimulationState();
       clearLog();
+      bufferedWsChangesRef.current = [];
+      localMutationVersionsRef.current.clear();
       clearActiveFileHandle();
       if (stateRef.current.circuitId) {
         api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
@@ -212,6 +270,8 @@ export function useEditor() {
     async (content: string, filename = 'circuit.ipes') => {
       resetSimulationState();
       clearLog();
+      bufferedWsChangesRef.current = [];
+      localMutationVersionsRef.current.clear();
       clearActiveFileHandle();
       if (stateRef.current.circuitId) {
         api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
@@ -242,6 +302,8 @@ export function useEditor() {
     async (base64: string, filename = 'circuit.ipes', path: string | null = null) => {
       resetSimulationState();
       clearLog();
+      bufferedWsChangesRef.current = [];
+      localMutationVersionsRef.current.clear();
       if (stateRef.current.circuitId) {
         api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
       }
@@ -267,6 +329,8 @@ export function useEditor() {
     async (entry: RecentFileEntry) => {
       resetSimulationState();
       clearLog();
+      bufferedWsChangesRef.current = [];
+      localMutationVersionsRef.current.clear();
       if (stateRef.current.circuitId) {
         api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
       }
@@ -750,15 +814,19 @@ export function useEditor() {
             api.patchComponent(circuitId, move.name, { x: move.x, y: move.y }),
           ),
         );
-        const last = messages[messages.length - 1];
-        if (last) versionRef.current = Math.max(versionRef.current, last.modelVersion);
+        for (const m of messages) {
+          recordLocalVersion(m.modelVersion);
+        }
         // persist any orthogonally adjusted wires before refreshing
         if (wirePatches && wirePatches.length > 0) {
-          await Promise.all(
+          const wireMessages = await Promise.all(
             wirePatches.map((wp) =>
               api.patchConnection(circuitId, wp.index, { points: wp.points }),
             ),
           );
+          for (const wm of wireMessages) {
+            recordLocalVersion(wm.modelVersion);
+          }
         }
         await refresh(circuitId);
         dispatch({
@@ -770,7 +838,7 @@ export function useEditor() {
         refresh(circuitId);
       });
     },
-    [refresh, reportError, withLocalMutation],
+    [recordLocalVersion, refresh, reportError, withLocalMutation],
   );
 
   const rotateComponent = useCallback(
@@ -877,18 +945,21 @@ export function useEditor() {
 
       withLocalMutation(async () => {
         const msg = await api.patchComponent(circuitId, name, { orientation: nextOrient });
-        versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+        recordLocalVersion(msg.modelVersion);
         if (wirePatches.length > 0) {
-          await Promise.all(
+          const wireMessages = await Promise.all(
             wirePatches.map((wp) =>
               api.patchConnection(circuitId, wp.index, { points: wp.points }),
             ),
           );
+          for (const wm of wireMessages) {
+            recordLocalVersion(wm.modelVersion);
+          }
         }
         await refresh(circuitId);
       }).catch(reportError);
     },
-    [refresh, reportError, withLocalMutation],
+    [recordLocalVersion, refresh, reportError, withLocalMutation],
   );
 
   const deleteComponent = useCallback(
@@ -1041,17 +1112,22 @@ export function useEditor() {
           const { nextRegs, changed } = cleanGraphRegistersForDeletedComponents(regs, current.selection);
           if (changed) {
             dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: nextRegs });
-            api.setGraphRegisters(circuitId, nextRegs).catch(() => {});
+            try {
+              const regMsg = await api.setGraphRegisters(circuitId, nextRegs);
+              recordLocalVersion(regMsg?.modelVersion);
+            } catch {
+              // ignore graph register cleanup failure during delete
+            }
           }
         }
         for (const name of current.selection) {
           const msg = await api.deleteComponent(circuitId, name);
-          versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+          recordLocalVersion(msg.modelVersion);
           dispatch({ type: 'COMPONENT_DELETED', name, version: msg.modelVersion });
         }
         for (const index of wireIndicesToDelete) {
           const msg = await api.deleteConnection(circuitId, index);
-          versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+          recordLocalVersion(msg.modelVersion);
           dispatch({ type: 'WIRE_DELETED', index, version: msg.modelVersion });
         }
       });
@@ -1060,7 +1136,7 @@ export function useEditor() {
     } finally {
       void refresh(circuitId);
     }
-  }, [refresh, reportError, withLocalMutation]);
+  }, [recordLocalVersion, refresh, reportError, withLocalMutation]);
 
   const duplicateSelection = useCallback(async () => {
     const current = stateRef.current;
@@ -1081,13 +1157,13 @@ export function useEditor() {
             orientation: comp.orientation,
           });
           const payload = msg.payload as ComponentPayload;
-          versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+          recordLocalVersion(msg.modelVersion);
           const newComp = toEditorComponent(payload, comp.family);
           if (comp.parameters && Object.keys(comp.parameters).length > 0) {
             const patchMsg = await api.patchComponent(circuitId, payload.name, {
               parameters: comp.parameters as Record<string, number>,
             });
-            versionRef.current = Math.max(versionRef.current, patchMsg.modelVersion);
+            recordLocalVersion(patchMsg.modelVersion);
             newComp.parameters = { ...comp.parameters };
           }
           dispatch({
@@ -1109,7 +1185,7 @@ export function useEditor() {
       }
       dispatch({ type: 'PANEL_FOR', name: clones[0] });
     }
-  }, [reportError, withLocalMutation]);
+  }, [recordLocalVersion, reportError, withLocalMutation]);
 
   const nudgeTimerRef = useRef<number | null>(null);
   const pendingNudgesRef = useRef<Record<string, { x: number; y: number }>>({});

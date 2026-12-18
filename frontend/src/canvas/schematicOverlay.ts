@@ -55,6 +55,8 @@ export interface EnergyLedger {
   totalLossW: number;
   /** End-to-end efficiency percentage (`totalOutputW / totalInputW * 100`), or null if undefined. */
   efficiencyPct: number | null;
+  /** True when apparent efficiency exceeds 100% (non-steady-state reactive energy discharge). */
+  isTransientEfficiency: boolean;
   /** Per-component breakdown entries. */
   entries: EnergyLedgerEntry[];
   /** Maximum `|powerW|` across ledger entries, used to normalize wire band widths. */
@@ -162,6 +164,7 @@ export function computeSchematicOverlayBase(
     totalOutputW: 0,
     totalLossW: 0,
     efficiencyPct: null,
+    isTransientEfficiency: false,
     entries: [],
     maxAbsPowerW: 0,
   };
@@ -337,6 +340,7 @@ export function computeSchematicOverlayBase(
 
   const rawEff = totalInputW > 0 && totalOutputW > 0 ? (totalOutputW / totalInputW) * 100 : null;
   const efficiencyPct = rawEff !== null && Number.isFinite(rawEff) ? rawEff : null;
+  const isTransientEfficiency = efficiencyPct !== null && efficiencyPct > 100;
 
   return {
     netReadouts,
@@ -347,6 +351,7 @@ export function computeSchematicOverlayBase(
       totalOutputW,
       totalLossW,
       efficiencyPct,
+      isTransientEfficiency,
       entries,
       maxAbsPowerW,
     },
