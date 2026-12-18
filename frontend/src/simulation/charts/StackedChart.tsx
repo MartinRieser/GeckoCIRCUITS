@@ -3,8 +3,14 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
-import { formatEngineeringValue } from '../../model/componentSchema';
+import { computeAxisTicks, formatSignificant, type ReadoutDigits } from '../axisFormat';
 import { buildEnvelopeSvgPath } from '../chartData';
+import {
+  CanvasTraceLayer,
+  isCanvasTraceActive,
+  type CanvasTraceSpec,
+  type TraceRendererMode,
+} from './CanvasTraceLayer';
 import {
   clientToSvgCoords,
   sampleIndexAt,
@@ -36,6 +42,10 @@ export interface StackedChartProps {
   onResetZoom: () => void;
   onPanSeconds: (delta: number) => void;
   onOpenContextMenu?: (x: number, y: number, sampleIdx: number | null) => void;
+  referenceSignals?: Record<string, number[]> | null;
+  referenceTime?: number[] | null;
+  digits?: ReadoutDigits;
+  rendererMode?: TraceRendererMode;
 }
 
 /** Plots each active signal in its own vertically stacked lane with independent auto-scaling. */
@@ -62,7 +72,12 @@ export function FullScreenStackedChart({
   onResetZoom,
   onPanSeconds,
   onOpenContextMenu,
+  referenceSignals,
+  referenceTime,
+  digits = 'auto',
+  rendererMode = 'auto',
 }: StackedChartProps) {
+  const canvasActive = isCanvasTraceActive(rendererMode);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragBox, setDragBox] = useState<{ startX: number; currentX: number } | null>(null);
   const padLeft = 68;
@@ -169,17 +184,22 @@ export function FullScreenStackedChart({
     }
   };
 
-  const { signalMinMax, lanePaths } = useMemo(() => {
+  const { signalMinMax, lanePaths, refLanePaths } = useMemo(() => {
     const mm: Record<string, { min: number; max: number }> = {};
     const paths: Record<string, string> = {};
+    const refPaths: Record<string, string> = {};
 
     const iWin0 = sampleIndexAt(time, t0);
     const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
+    const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
+    const iRef0 = refT.length > 0 ? sampleIndexAt(refT, t0) : 0;
+    const iRef1 = refT.length > 0 ? Math.min(sampleIndexAt(refT, t1), refT.length - 1) : -1;
     const maxBuckets = Math.max(400, Math.round(plotW));
 
     for (let k = 0; k < activeSignals.length; k++) {
       const name = activeSignals[k];
       const arr = signals[name] || [];
+      const refArr = referenceSignals?.[name];
       const laneY = padTop + k * (laneH + laneGap);
 
       let y0 = Infinity;
@@ -189,6 +209,15 @@ export function FullScreenStackedChart({
         if (v !== undefined) {
           if (v < y0) y0 = v;
           if (v > y1) y1 = v;
+        }
+      }
+      if (refArr) {
+        for (let i = iRef0; i <= iRef1; i++) {
+          const v = refArr[i];
+          if (v !== undefined) {
+            if (v < y0) y0 = v;
+            if (v > y1) y1 = v;
+          }
         }
       }
       if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
@@ -208,10 +237,13 @@ export function FullScreenStackedChart({
         laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
 
       paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
+      if (refArr && refArr.length > 0 && iRef1 >= iRef0) {
+        refPaths[name] = buildEnvelopeSvgPath(refT, refArr, iRef0, iRef1, mapX, mapLaneY, maxBuckets);
+      }
     }
 
-    return { signalMinMax: mm, lanePaths: paths };
-  }, [time, signals, activeSignals, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
+    return { signalMinMax: mm, lanePaths: paths, refLanePaths: refPaths };
+  }, [time, signals, referenceSignals, referenceTime, activeSignals, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
 
   const staticStackedLayer = useMemo(
     () => (
@@ -229,6 +261,9 @@ export function FullScreenStackedChart({
           const color = colorOf(name);
           const path = lanePaths[name];
           const mm = signalMinMax[name] || { min: 0, max: 1 };
+          const yAxis = computeAxisTicks(mm.min, mm.max, 2, '', digits);
+          const minTickLabel = yAxis.ticks[0]?.label ?? formatSignificant(mm.min, '', digits);
+          const maxTickLabel = yAxis.ticks[yAxis.ticks.length - 1]?.label ?? formatSignificant(mm.max, '', digits);
           const zeroY =
             mm.min <= 0 && mm.max >= 0
               ? laneY + laneH - ((0 - mm.min) / (mm.max - mm.min || 1)) * laneH
@@ -256,6 +291,19 @@ export function FullScreenStackedChart({
                 />
               )}
 
+              {yAxis.baseLabel && (
+                <text
+                  x={padLeft - 8}
+                  y={laneY + laneH / 2 + 4}
+                  textAnchor="end"
+                  fill="var(--accent)"
+                  fontSize={9}
+                  fontWeight={700}
+                  fontFamily="monospace"
+                >
+                  {yAxis.baseLabel}
+                </text>
+              )}
               <text
                 x={padLeft - 8}
                 y={laneY + 12}
@@ -264,7 +312,7 @@ export function FullScreenStackedChart({
                 fontSize={10}
                 fontFamily="monospace"
               >
-                {formatEngineeringValue(mm.max, '')}
+                {maxTickLabel}
               </text>
               <text
                 x={padLeft - 8}
@@ -274,7 +322,7 @@ export function FullScreenStackedChart({
                 fontSize={10}
                 fontFamily="monospace"
               >
-                {formatEngineeringValue(mm.min, '')}
+                {minTickLabel}
               </text>
 
               <rect
@@ -295,17 +343,30 @@ export function FullScreenStackedChart({
                 {name}
               </text>
 
-              <g clipPath="url(#stacked-plot-clip)">
-                {path && (
-                  <path
-                    d={path}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={2.0}
-                    strokeLinejoin="round"
-                  />
-                )}
-              </g>
+              {!canvasActive && (
+                <g clipPath="url(#stacked-plot-clip)">
+                  {refLanePaths[name] && (
+                    <path
+                      d={refLanePaths[name]}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth={1.6}
+                      strokeDasharray="5 4"
+                      opacity={0.45}
+                      className="waveform-ref-trace"
+                    />
+                  )}
+                  {path && (
+                    <path
+                      d={path}
+                      fill="none"
+                      stroke={color}
+                      strokeWidth={2.0}
+                      strokeLinejoin="round"
+                    />
+                  )}
+                </g>
+              )}
             </g>
           );
         })}
@@ -318,7 +379,7 @@ export function FullScreenStackedChart({
           fontSize={11}
           fontFamily="monospace"
         >
-          {formatEngineeringValue(t0, 's')}
+          {formatSignificant(t0, 's', digits)}
         </text>
         <text
           x={padLeft + plotW / 2}
@@ -328,7 +389,7 @@ export function FullScreenStackedChart({
           fontSize={11}
           fontFamily="monospace"
         >
-          {formatEngineeringValue((t0 + t1) / 2, 's')}
+          {formatSignificant((t0 + t1) / 2, 's', digits)}
         </text>
         <text
           x={width - padRight}
@@ -338,7 +399,7 @@ export function FullScreenStackedChart({
           fontSize={11}
           fontFamily="monospace"
         >
-          {formatEngineeringValue(t1, 's')}
+          {formatSignificant(t1, 's', digits)}
         </text>
       </>
     ),
@@ -355,17 +416,72 @@ export function FullScreenStackedChart({
       activeSignals,
       colorOf,
       lanePaths,
+      refLanePaths,
       signalMinMax,
       zeroColor,
       textColor,
       theme,
+      digits,
+      canvasActive,
       t0,
       t1,
     ],
   );
 
+  const canvasTraces = useMemo<CanvasTraceSpec[]>(() => {
+    if (!canvasActive) return [];
+    const list: CanvasTraceSpec[] = [];
+    const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
+    activeSignals.forEach((name, k) => {
+      const laneY = padTop + k * (laneH + laneGap);
+      const mm = signalMinMax[name] || { min: 0, max: 1 };
+      const color = colorOf(name);
+      const refArr = referenceSignals?.[name];
+      if (refArr && refArr.length > 0) {
+        list.push({
+          name: `ref-${name}`,
+          values: refArr,
+          time: refT,
+          minY: mm.min,
+          maxY: mm.max,
+          laneTop: laneY,
+          laneHeight: laneH,
+          color,
+          strokeWidth: 1.6,
+          opacity: 0.45,
+          dashed: true,
+        });
+      }
+      list.push({
+        name,
+        values: signals[name] || [],
+        time,
+        minY: mm.min,
+        maxY: mm.max,
+        laneTop: laneY,
+        laneHeight: laneH,
+        color,
+        strokeWidth: 2,
+      });
+    });
+    return list;
+  }, [canvasActive, referenceSignals, referenceTime, activeSignals, padTop, laneH, laneGap, signalMinMax, colorOf, signals, time]);
+
   return (
     <div className="full-waveform-wrap">
+      <CanvasTraceLayer
+        width={width}
+        height={totalH}
+        padLeft={padLeft}
+        padTop={padTop}
+        plotW={plotW}
+        plotH={plotH}
+        time={time}
+        viewStart={t0}
+        viewEnd={t1}
+        traces={canvasTraces}
+        rendererMode={rendererMode}
+      />
       <svg
         ref={svgRef}
         viewBox={`0 0 ${width} ${totalH}`}
@@ -540,7 +656,7 @@ export function FullScreenStackedChart({
               fontFamily="monospace"
               className="hover-text"
             >
-              {formatEngineeringValue(time[hoverIndex], 's')}
+              {formatSignificant(time[hoverIndex], 's', digits)}
             </text>
           </g>
         )}
@@ -553,6 +669,7 @@ export function FullScreenStackedChart({
           activeSignals={activeSignals}
           signals={signals}
           colorOf={colorOf}
+          digits={digits}
         />
       )}
     </div>

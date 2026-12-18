@@ -46,6 +46,7 @@ import {
   useGraphRegisters,
 } from './useGraphRegisters';
 import { useSimulationRunner } from './useSimulationRunner';
+import { useAgentActivity } from './useAgentActivity';
 
 export function useEditor() {
   const [state, dispatch] = useReducer(editorReducer, initialState);
@@ -55,6 +56,7 @@ export function useEditor() {
   const [graphRegsDirty, setGraphRegsDirty] = useState(false);
   const versionRef = useRef(0);
   const unsubscribeRef = useRef<(() => void) | null>(null);
+  const agentActivity = useAgentActivity();
 
   // latest state for callbacks that need current values without re-creating
   const stateRef = useRef(state);
@@ -144,6 +146,8 @@ export function useEditor() {
     dispatch({ type: 'STATUS', status: `Error: ${(e as Error).message}` });
   }, []);
 
+  const { recordExternalChange } = agentActivity;
+
   const attachSubscription = useCallback(
     (circuitId: string) => {
       unsubscribeRef.current?.();
@@ -151,13 +155,14 @@ export function useEditor() {
         circuitId,
         (msg) => {
           if (msg.modelVersion > versionRef.current) {
+            recordExternalChange(msg);
             refresh(circuitId);
           }
         },
         setWsConnected,
       );
     },
-    [refresh],
+    [refresh, recordExternalChange],
   );
 
   const open = useCallback(
@@ -1419,6 +1424,7 @@ export function useEditor() {
     catalog,
     wsConnected,
     isDirty,
+    agentActivity,
     simState,
     actions: {
       open,

@@ -41,6 +41,8 @@ export interface FileMenuProps {
   onSaveAs: () => void;
   /** Callback to open Save as Example modal for saving into Examples library. */
   onSaveAsExample?: () => void;
+  /** Callback to open Engineering Report export modal (.html). */
+  onExportReport?: () => void;
   /** Name of the active example currently open in the workspace, if any. */
   activeExampleName?: string;
   /** Callback to load a previously opened circuit from the recent files list. */
@@ -58,6 +60,7 @@ export function FileMenu({
   onSave,
   onSaveAs,
   onSaveAsExample,
+  onExportReport,
   activeExampleName,
   onOpenRecent,
   canSave,
@@ -322,6 +325,26 @@ export function FileMenu({
                 {activeExampleName ? `Save Example "${activeExampleName}"...` : 'Save as Example...'}
               </span>
             </button>
+          )}
+
+          {onExportReport && (
+            <>
+              <div className="file-menu-divider" />
+              <button
+                type="button"
+                className="file-menu-item"
+                role="menuitem"
+                data-testid="file-export-report-btn"
+                disabled={!canSave}
+                onClick={() => {
+                  closeMenu();
+                  onExportReport();
+                }}
+              >
+                <span className="file-menu-icon"><IconExport size={14} /></span>
+                <span className="file-menu-label">Export Engineering Report (.html)...</span>
+              </button>
+            </>
           )}
         </div>
       )}

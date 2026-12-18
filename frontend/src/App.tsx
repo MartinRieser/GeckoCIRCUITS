@@ -48,6 +48,7 @@ import {
   IconCurves,
   IconEdit,
   IconGrid1,
+  IconGrid2,
   IconLocate,
   IconPlay,
   IconPlus,
@@ -62,8 +63,21 @@ import {
 import { DiagnosticsBadge, DiagnosticsDrawer } from './simulation/DiagnosticsDrawer';
 import { SaveAsModal } from './modals/SaveAsModal';
 import { SaveAsExampleModal } from './modals/SaveAsExampleModal';
+import { CalculatorsModal } from './modals/CalculatorsModal';
+import { ReportModal } from './modals/ReportModal';
 import { addExample } from './model/examplesService';
 import { FileMenu } from './nav/FileMenu';
+import { AgentPresenceBar } from './canvas/AgentPresenceBar';
+import {
+  THEME_OPTIONS,
+  UI_ZOOM_STEPS,
+  clampUiZoom,
+  isLightTheme,
+  nextTheme,
+  normalizeTheme,
+  type ThemeId,
+  type UiZoomLevel,
+} from './model/theme';
 
 const LazyExamplesModal = lazy(() =>
   import('./modals/ExamplesModal').then((m) => ({ default: m.ExamplesModal })),
@@ -91,7 +105,7 @@ import {
 } from './model/workspaceTabs';
 
 export function App() {
-  const { state, dispatch, catalog, wsConnected, simState, isDirty, actions } = useEditor();
+  const { state, dispatch, catalog, wsConnected, simState, isDirty, agentActivity, actions } = useEditor();
 
   // Synchronize browser and desktop window title with current circuit file
   useEffect(() => {
@@ -170,13 +184,151 @@ export function App() {
   }, [tabContextMenu]);
   const [focusTarget, setFocusTarget] = useState<SheetFocusTarget | null>(null);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
+  const [calculatorsOpen, setCalculatorsOpen] = useState(false);
+  const [reportModalOpen, setReportModalOpen] = useState(false);
   const [selectedScope, setSelectedScope] = useState<string>('all');
+  const [splitView, setSplitView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gecko-split-view') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [splitRatio, setSplitRatio] = useState<number>(() => {
+    try {
+      const raw = parseFloat(localStorage.getItem('gecko-split-ratio') || '0.55');
+      return Number.isFinite(raw) ? Math.max(0.25, Math.min(0.8, raw)) : 0.55;
+    } catch {
+      return 0.55;
+    }
+  });
+  const [isResizingSplit, setIsResizingSplit] = useState(false);
+  const sheetViewportRef = useRef<HTMLElement>(null);
+  const [hoveredHighlightComp, setHoveredHighlightComp] = useState<string | null>(null);
+  const [hoveredHighlightNet, setHoveredHighlightNet] = useState<string | null>(null);
+  const [showReadoutOverlay, setShowReadoutOverlay] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gecko-show-readouts') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [showEnergyView, setShowEnergyView] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gecko-show-energy') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [bypassedComponents, setBypassedComponents] = useState<
+    Record<string, { mode: 'open' | 'short'; savedParams: Record<string, number | string> }>
+  >({});
+  const [liveTweakEnabled, setLiveTweakEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gecko-live-tweak') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const liveTweakTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const handleSetBypass = useCallback(
+    (compName: string, mode: 'open' | 'short' | null) => {
+      const comp = state.components.find((c) => c.name === compName);
+      if (!comp) return;
+      const existing = bypassedComponents[compName];
+
+      if (mode === null) {
+        if (existing) {
+          for (const [k, v] of Object.entries(existing.savedParams)) {
+            actions.setParameter(compName, k, v);
+          }
+        }
+        setBypassedComponents((prev) => {
+          const next = { ...prev };
+          delete next[compName];
+          return next;
+        });
+        dispatch({ type: 'STATUS', status: `Restored ${compName} to circuit` });
+        return;
+      }
+
+      const savedParams: Record<string, number | string> = existing
+        ? { ...existing.savedParams }
+        : {};
+      const params = comp.parameters || {};
+      const impedanceKey =
+        params.R !== undefined
+          ? 'R'
+          : params.r !== undefined
+            ? 'r'
+            : params.rON !== undefined
+              ? 'rON'
+              : comp.type === 1 && params.param0 !== undefined
+                ? 'param0'
+                : comp.type === 7 && params.param1 !== undefined
+                  ? 'param1'
+                  : null;
+
+      if (impedanceKey) {
+        if (savedParams[impedanceKey] === undefined) {
+          savedParams[impedanceKey] = (params[impedanceKey] as number | string) ?? 1;
+        }
+        actions.setParameter(compName, impedanceKey, mode === 'open' ? 1e12 : 1e-6);
+      }
+
+      setBypassedComponents((prev) => ({
+        ...prev,
+        [compName]: { mode, savedParams },
+      }));
+      dispatch({ type: 'STATUS', status: `${compName} bypassed (${mode.toUpperCase()})` });
+    },
+    [state.components, bypassedComponents, actions, dispatch],
+  );
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('gecko-show-readouts', String(showReadoutOverlay));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [showReadoutOverlay]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('gecko-show-energy', String(showEnergyView));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [showEnergyView]);
   const [displayLayout, setDisplayLayout] = useState<ScopeDisplayLayout>(() => {
     return (localStorage.getItem('gecko-display-layout') as ScopeDisplayLayout) || 'stacked';
   });
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => {
-    return (localStorage.getItem('gecko-theme') as 'dark' | 'light') || 'dark';
+  const [theme, setTheme] = useState<ThemeId>(() => {
+    try {
+      return normalizeTheme(localStorage.getItem('gecko-theme'));
+    } catch {
+      return 'dark';
+    }
   });
+  const [uiZoom, setUiZoom] = useState<UiZoomLevel>(() => {
+    try {
+      const raw = Number(localStorage.getItem('gecko-ui-zoom') || '100');
+      return Number.isFinite(raw) ? clampUiZoom(raw) : 100;
+    } catch {
+      return 100;
+    }
+  });
+  const [showMinimap, setShowMinimap] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gecko-show-minimap') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+  const [viewMenuOpen, setViewMenuOpen] = useState(false);
+  const viewMenuRef = useRef<HTMLDivElement>(null);
+  const chartTheme: 'dark' | 'light' = isLightTheme(theme) ? 'light' : 'dark';
 
   // Desktop shell: circuits opened via double-click / "Open with" / second launch
   useEffect(() => {
@@ -218,9 +370,15 @@ export function App() {
     return null;
   }, [activeRegId, activeTabId, state.graphRegisters]);
 
+  const splitScopeGraphRegister =
+    activeGraphRegister ?? (splitView ? state.graphRegisters?.[0] ?? null : null);
+
   // Derived value for "which scope is inspected": active register name, or legacy scope
   const activeSelectedScope =
-    activeGraphRegister?.name ?? tabTargetName(activeTabId, SCOPE_TAB_PREFIX) ?? selectedScope;
+    activeGraphRegister?.name ??
+    tabTargetName(activeTabId, SCOPE_TAB_PREFIX) ??
+    (splitView ? state.graphRegisters?.[0]?.name : undefined) ??
+    selectedScope;
 
   const currentDisplayLayout: ScopeDisplayLayout =
     activeGraphRegister
@@ -306,22 +464,64 @@ export function App() {
 
   const handleUpdateActiveGraphRegister = useCallback(
     (patch: Partial<typeof activeGraphRegister extends infer T ? NonNullable<T> : never>) => {
-      if (activeGraphRegister) {
-        void actions.updateGraphRegister(activeGraphRegister.id, patch);
+      const target = activeGraphRegister ?? (splitView ? state.graphRegisters?.[0] ?? null : null);
+      if (target) {
+        void actions.updateGraphRegister(target.id, patch);
       }
     },
-    [activeGraphRegister, actions],
+    [activeGraphRegister, splitView, state.graphRegisters, actions],
   );
 
   const scope = useScopeController({
     results: simState.results,
     components: state.components,
     selectedScope: activeSelectedScope,
-    graphRegister: activeGraphRegister,
-    theme,
+    graphRegister: splitScopeGraphRegister,
+    theme: chartTheme,
     onSetParameter: actions.setParameter,
     onUpdateGraphRegister: handleUpdateActiveGraphRegister,
   });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('gecko-split-view', String(splitView));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [splitView]);
+
+  const handleStartSplitResize = useCallback((e: React.MouseEvent) => {
+    e.preventDefault();
+    setIsResizingSplit(true);
+  }, []);
+
+  useEffect(() => {
+    if (!isResizingSplit) return;
+    let latestRatio = splitRatio;
+    const onMove = (e: MouseEvent) => {
+      const el = sheetViewportRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      if (rect.height <= 120) return;
+      const raw = (e.clientY - rect.top) / rect.height;
+      latestRatio = Math.max(0.25, Math.min(0.8, raw));
+      setSplitRatio(latestRatio);
+    };
+    const onUp = () => {
+      setIsResizingSplit(false);
+      try {
+        localStorage.setItem('gecko-split-ratio', String(latestRatio));
+      } catch {
+        /* storage unavailable */
+      }
+    };
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    return () => {
+      window.removeEventListener('mousemove', onMove);
+      window.removeEventListener('mouseup', onUp);
+    };
+  }, [isResizingSplit, splitRatio]);
   const [rightSidebarWidth, setRightSidebarWidth] = useState<number>(() => {
     const saved = localStorage.getItem('gecko-right-sidebar-width');
     return saved ? Math.max(260, Math.min(800, Number(saved))) : 320;
@@ -548,9 +748,76 @@ export function App() {
   }, [state.circuitId, simState.status, simState.defaults, simState.simSettings, actions]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem('gecko-live-tweak', String(liveTweakEnabled));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [liveTweakEnabled]);
+
+  useEffect(() => {
+    return () => {
+      if (liveTweakTimerRef.current) clearTimeout(liveTweakTimerRef.current);
+    };
+  }, []);
+
+  const handleParameterChange = useCallback(
+    (name: string, key: string, value: number | string | boolean) => {
+      void actions.setParameter(name, key, value);
+      if (!liveTweakEnabled || !state.circuitId) return;
+      if (liveTweakTimerRef.current) clearTimeout(liveTweakTimerRef.current);
+      liveTweakTimerRef.current = setTimeout(() => {
+        liveTweakTimerRef.current = null;
+        handleQuickRun();
+      }, 250);
+    },
+    [actions, liveTweakEnabled, state.circuitId, handleQuickRun],
+  );
+
+  useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem('gecko-theme', theme);
+    document.documentElement.setAttribute('data-ground', isLightTheme(theme) ? 'light' : 'dark');
+    try {
+      localStorage.setItem('gecko-theme', theme);
+    } catch {
+      /* storage unavailable */
+    }
   }, [theme]);
+
+  useEffect(() => {
+    document.documentElement.style.fontSize = `${(13 * uiZoom) / 100}px`;
+    try {
+      localStorage.setItem('gecko-ui-zoom', String(uiZoom));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [uiZoom]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('gecko-show-minimap', String(showMinimap));
+    } catch {
+      /* storage unavailable */
+    }
+  }, [showMinimap]);
+
+  useEffect(() => {
+    if (!viewMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (viewMenuRef.current && !viewMenuRef.current.contains(e.target as Node)) {
+        setViewMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setViewMenuOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [viewMenuOpen]);
 
   // New / Open / Examples replace whatever is in the editor.
   const confirmDiscardCircuit = useCallback(async (): Promise<boolean> => {
@@ -600,7 +867,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Modals manage their own keybindings; suspend global schematic shortcuts
-      if (simConfigOpen || saveAsOpen || examplesModalOpen || saveAsExampleOpen) {
+      if (simConfigOpen || saveAsOpen || examplesModalOpen || saveAsExampleOpen || calculatorsOpen || reportModalOpen) {
         return;
       }
       if (shortcutsHelpOpen) {
@@ -647,6 +914,26 @@ export function App() {
           e.preventDefault();
           setLeftSidebarOpen((prev) => !prev);
           break;
+        case 'toggle-split-view':
+          e.preventDefault();
+          setSplitView((prev) => !prev);
+          break;
+        case 'toggle-energy-view':
+          e.preventDefault();
+          setShowEnergyView((prev) => !prev);
+          break;
+        case 'toggle-readout-overlay':
+          e.preventDefault();
+          setShowReadoutOverlay((prev) => !prev);
+          break;
+        case 'cycle-theme':
+          e.preventDefault();
+          setTheme((prev) => nextTheme(prev));
+          break;
+        case 'open-calculators':
+          e.preventDefault();
+          setCalculatorsOpen((prev) => !prev);
+          break;
         case 'save':
           e.preventDefault();
           void actions.save();
@@ -684,6 +971,14 @@ export function App() {
         case 'duplicate':
           e.preventDefault();
           actions.duplicateSelection();
+          break;
+        case 'bypass-selection':
+          if (state.selection.length === 1) {
+            e.preventDefault();
+            const compName = state.selection[0];
+            const isAlready = Boolean(bypassedComponents[compName]);
+            handleSetBypass(compName, isAlready ? null : 'open');
+          }
           break;
         case 'rotate-selection':
           if (state.selection.length === 1) {
@@ -812,7 +1107,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actions, commandPaletteOpen, dispatch, handleNewCircuit, handleOpenCircuit, handleQuickRun, handleSaveAs, shortcutsHelpOpen, simConfigOpen, saveAsOpen, examplesModalOpen, saveAsExampleOpen, state.focusedTerminal, state.ghost, state.mode, state.selection, state.selectedWire, state.wireDraft]);
+  }, [actions, calculatorsOpen, commandPaletteOpen, dispatch, handleNewCircuit, handleOpenCircuit, handleQuickRun, handleSaveAs, reportModalOpen, shortcutsHelpOpen, simConfigOpen, saveAsOpen, examplesModalOpen, saveAsExampleOpen, state.focusedTerminal, state.ghost, state.mode, state.selection, state.selectedWire, state.wireDraft]);
 
   const handleSelectExample = async (exampleId: string, customContent?: string, customName?: string) => {
     let content = customContent;
@@ -908,6 +1203,7 @@ export function App() {
             onSave={actions.save}
             onSaveAs={handleSaveAs}
             onSaveAsExample={() => setSaveAsExampleOpen(true)}
+            onExportReport={() => setReportModalOpen(true)}
             activeExampleName={activeExample?.name}
             onOpenRecent={async (entry) => {
               if (await confirmDiscardCircuit()) {
@@ -919,6 +1215,132 @@ export function App() {
             canSave={!!state.circuitId}
             busy={state.busy}
           />
+          <div className="view-menu-wrap" ref={viewMenuRef}>
+            <button
+              type="button"
+              className={`file-menu-btn${viewMenuOpen ? ' active' : ''}`}
+              data-testid="view-menu-btn"
+              onClick={() => setViewMenuOpen((p) => !p)}
+              aria-expanded={viewMenuOpen}
+            >
+              <span>View</span>
+              <span className="file-menu-caret">▾</span>
+            </button>
+            {viewMenuOpen && (
+              <div className="file-menu-dropdown view-menu-dropdown" data-testid="view-menu-dropdown">
+                <div className="view-menu-section-title">Theme (Ctrl+Shift+L)</div>
+                <div className="view-menu-theme-row">
+                  {THEME_OPTIONS.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      data-testid={`view-theme-${t.id}`}
+                      className={`view-theme-chip${theme === t.id ? ' active' : ''}`}
+                      onClick={() => setTheme(t.id)}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="file-menu-divider" />
+                <div className="view-menu-section-title">Interface Size</div>
+                <div className="view-menu-zoom-row">
+                  <button
+                    type="button"
+                    className="view-zoom-btn"
+                    data-testid="view-zoom-dec"
+                    disabled={uiZoom <= UI_ZOOM_STEPS[0]}
+                    onClick={() => {
+                      const idx = UI_ZOOM_STEPS.indexOf(uiZoom);
+                      if (idx > 0) setUiZoom(UI_ZOOM_STEPS[idx - 1]);
+                    }}
+                  >
+                    −
+                  </button>
+                  <span className="view-zoom-readout" data-testid="view-zoom-readout">
+                    {uiZoom}%
+                  </span>
+                  <button
+                    type="button"
+                    className="view-zoom-btn"
+                    data-testid="view-zoom-inc"
+                    disabled={uiZoom >= UI_ZOOM_STEPS[UI_ZOOM_STEPS.length - 1]}
+                    onClick={() => {
+                      const idx = UI_ZOOM_STEPS.indexOf(uiZoom);
+                      if (idx >= 0 && idx < UI_ZOOM_STEPS.length - 1) setUiZoom(UI_ZOOM_STEPS[idx + 1]);
+                    }}
+                  >
+                    +
+                  </button>
+                  <button
+                    type="button"
+                    className="view-zoom-btn"
+                    onClick={() => setUiZoom(100)}
+                  >
+                    Reset
+                  </button>
+                </div>
+                <div className="file-menu-divider" />
+                <button
+                  type="button"
+                  className="file-menu-item"
+                  onClick={() => {
+                    setSplitView((p) => !p);
+                    setViewMenuOpen(false);
+                  }}
+                >
+                  <span className="file-menu-label">{splitView ? '✓ ' : ''}Split View</span>
+                  <span className="file-menu-shortcut">Alt+S</span>
+                </button>
+                <button
+                  type="button"
+                  className="file-menu-item"
+                  data-testid="view-toggle-minimap"
+                  onClick={() => {
+                    setShowMinimap((p) => !p);
+                    setViewMenuOpen(false);
+                  }}
+                >
+                  <span className="file-menu-label">{showMinimap ? '✓ ' : ''}Canvas Minimap</span>
+                </button>
+                <button
+                  type="button"
+                  className="file-menu-item"
+                  onClick={() => {
+                    setShowReadoutOverlay((p) => !p);
+                    setViewMenuOpen(false);
+                  }}
+                >
+                  <span className="file-menu-label">{showReadoutOverlay ? '✓ ' : ''}Readout Overlay</span>
+                  <span className="file-menu-shortcut">Alt+V</span>
+                </button>
+                <button
+                  type="button"
+                  className="file-menu-item"
+                  onClick={() => {
+                    setShowEnergyView((p) => !p);
+                    setViewMenuOpen(false);
+                  }}
+                >
+                  <span className="file-menu-label">{showEnergyView ? '✓ ' : ''}Energy View</span>
+                  <span className="file-menu-shortcut">Alt+E</span>
+                </button>
+                <div className="file-menu-divider" />
+                <button
+                  type="button"
+                  className="file-menu-item"
+                  data-testid="view-open-calculators"
+                  onClick={() => {
+                    setCalculatorsOpen(true);
+                    setViewMenuOpen(false);
+                  }}
+                >
+                  <span className="file-menu-label">Design Calculators...</span>
+                  <span className="file-menu-shortcut">Ctrl+Shift+C</span>
+                </button>
+              </div>
+            )}
+          </div>
           <input
             ref={fileInputRef}
             type="file"
@@ -1047,6 +1469,8 @@ export function App() {
             onCancel={actions.cancelSimulation}
             onOpenConfigModal={() => setSimConfigOpen(true)}
             onStatusMessage={(status) => dispatch({ type: 'STATUS', status })}
+            liveTweakEnabled={liveTweakEnabled}
+            onToggleLiveTweak={() => setLiveTweakEnabled((p) => !p)}
           />
 
           <span className="nav-separator" />
@@ -1100,11 +1524,11 @@ export function App() {
           <button
             type="button"
             className="nav-btn theme-toggle"
-            onClick={() => setTheme((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-            title={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} theme`}
-            aria-label={`Switch to ${theme === 'dark' ? 'Light' : 'Dark'} theme`}
+            onClick={() => setTheme((prev) => (isLightTheme(prev) ? 'dark' : 'light'))}
+            title={`Switch to ${isLightTheme(theme) ? 'Dark' : 'Light'} theme`}
+            aria-label={`Switch to ${isLightTheme(theme) ? 'Dark' : 'Light'} theme`}
           >
-            {theme === 'dark' ? <IconThemeLight size={15} /> : <IconThemeDark size={15} />}
+            {isLightTheme(theme) ? <IconThemeDark size={15} /> : <IconThemeLight size={15} />}
           </button>
 
           <div className="connection-badge" title={wsConnected ? 'WebSocket live' : 'Offline / Polling'}>
@@ -1329,6 +1753,20 @@ export function App() {
             <span>Simulation</span>
           </button>
         )}
+
+        <div className="workspace-tabs-spacer" />
+
+        <button
+          type="button"
+          className={`workspace-split-btn ${splitView ? 'active' : ''}`}
+          data-testid="split-view-toggle"
+          aria-pressed={splitView}
+          onClick={() => setSplitView((prev) => !prev)}
+          title="Toggle Split View: Schematic + Oscilloscope (Alt+S)"
+        >
+          <IconGrid2 size={12} />
+          <span>Split View</span>
+        </button>
       </div>
 
       {/* Workspace tab right-click context menu */}
@@ -1506,16 +1944,41 @@ export function App() {
         )}
 
         {/* Center: Canvas Schematic Sheet / Simulation Workspace */}
-        <main className="sheet-viewport">
+        <main
+          ref={sheetViewportRef}
+          className={`sheet-viewport${splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX) ? ' split-active' : ''}${isResizingSplit ? ' split-resizing' : ''}`}
+        >
+          <AgentPresenceBar
+            isActive={agentActivity.isActive}
+            latestEntry={agentActivity.latestEntry}
+            entries={agentActivity.entries}
+            onDismiss={agentActivity.dismissPresence}
+            onClearLog={agentActivity.clearLog}
+            onLocateComponent={(compName) => {
+              const comp = state.components.find((c) => c.name === compName);
+              if (comp) {
+                setActiveTabId('schematic');
+                dispatch({ type: 'SELECT', name: comp.name, additive: false });
+                focusCanvasAt(comp.position[0], comp.position[1]);
+              }
+            }}
+          />
           {/* Schematic Workspace Pane */}
           <div
             className="workspace-tab-pane"
             style={{
-              display: activeTabId === 'schematic' ? 'flex' : 'none',
+              display:
+                !activeTabId.startsWith(SCRIPT_TAB_PREFIX) &&
+                (activeTabId === 'schematic' || splitView)
+                  ? 'flex'
+                  : 'none',
               flexDirection: 'column',
               width: '100%',
-              height: '100%',
-              flex: 1,
+              height:
+                splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX)
+                  ? `${splitRatio * 100}%`
+                  : '100%',
+              flex: splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX) ? 'none' : 1,
               minHeight: 0,
             }}
           >
@@ -1523,6 +1986,18 @@ export function App() {
               state={state}
               dispatch={dispatch}
               focusTarget={focusTarget}
+              highlightedComponent={hoveredHighlightComp}
+              highlightedNet={hoveredHighlightNet}
+              simResults={simState.results}
+              cursorIndex={scope.cursorA}
+              showReadoutOverlay={showReadoutOverlay}
+              showEnergyView={showEnergyView}
+              onToggleReadoutOverlay={() => setShowReadoutOverlay((p) => !p)}
+              onToggleEnergyView={() => setShowEnergyView((p) => !p)}
+              bypassedComponents={bypassedComponents}
+              onSetBypass={handleSetBypass}
+              showMinimap={showMinimap}
+              aiHighlightedComponents={agentActivity.highlightedComponents}
               actions={{
                 placeGhost: actions.placeGhost,
                 finishWire: actions.finishWire,
@@ -1593,14 +2068,27 @@ export function App() {
             </div>
           </div>
 
+          {splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX) && (
+            <div
+              className={`split-resizer${isResizingSplit ? ' resizing' : ''}`}
+              data-testid="split-resizer"
+              onMouseDown={handleStartSplitResize}
+              title="Drag to resize Schematic / Scope split"
+            />
+          )}
+
           {/* Simulation & Scope Workspace Pane */}
           <div
             className="workspace-tab-pane"
             style={{
-              display: (isOsciTab(activeTabId) || activeTabId === 'simulation') ? 'flex' : 'none',
+              display:
+                !activeTabId.startsWith(SCRIPT_TAB_PREFIX) &&
+                (splitView || isOsciTab(activeTabId) || activeTabId === 'simulation')
+                  ? 'flex'
+                  : 'none',
               flexDirection: 'column',
               width: '100%',
-              height: '100%',
+              height: splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX) ? undefined : '100%',
               flex: 1,
               minHeight: 0,
             }}
@@ -1612,7 +2100,7 @@ export function App() {
               results={simState.results}
               displayLayout={currentDisplayLayout}
               onDisplayLayoutChange={handleDisplayLayoutChange}
-              theme={theme}
+              theme={chartTheme}
               status={simState.status}
               errorMessage={simState.errorMessage}
               warnings={simState.warnings}
@@ -1623,25 +2111,18 @@ export function App() {
               onRemoveLabel={actions.removeLabel}
               isSidebarOpen={rightSidebarOpen}
               onToggleSidebar={() => setRightSidebarOpen((prev) => !prev)}
-              graphRegister={activeGraphRegister}
+              graphRegister={splitScopeGraphRegister}
               onUpdateGraphRegister={(patch) => {
-                if (activeGraphRegister) {
-                  actions.updateGraphRegister(activeGraphRegister.id, patch);
+                if (splitScopeGraphRegister) {
+                  actions.updateGraphRegister(splitScopeGraphRegister.id, patch);
                 }
               }}
               onRunSimulation={handleQuickRun}
               onHighlightComponent={(name) => {
-                if (name) {
-                  dispatch({ type: 'SELECT', name, additive: false });
-                }
+                setHoveredHighlightComp(name);
               }}
               onHighlightNet={(netLabel) => {
-                if (netLabel) {
-                  const matchingWire = state.wires.find((w) => w.label?.trim() === netLabel);
-                  if (matchingWire) {
-                    dispatch({ type: 'SELECT_WIRE', index: matchingWire.index });
-                  }
-                }
+                setHoveredHighlightNet(netLabel);
               }}
             />
           </div>
@@ -1675,7 +2156,7 @@ export function App() {
                   }}
                   onSetParameter={actions.setParameter}
                   onSetLabel={actions.setLabel}
-                  theme={theme}
+                  theme={chartTheme}
                 />
               </Suspense>
             )}
@@ -1742,7 +2223,7 @@ export function App() {
                         onDebugStep: actions.debugStep,
                       }}
                       onRename={actions.rename}
-                      onSetParameter={actions.setParameter}
+                      onSetParameter={handleParameterChange}
                       onSetLabel={actions.setLabel}
                       onRemoveLabel={actions.removeLabel}
                       onSelectComponent={(targetName) => {
@@ -1755,7 +2236,18 @@ export function App() {
                       onCollapse={() => setRightSidebarOpen(false)}
                       onAttachNativeLibrary={actions.attachNativeLibrary}
                       focusNameSeq={focusPropNameSeq}
-                      theme={theme}
+                      theme={chartTheme}
+                      bypassMode={
+                        (() => {
+                          const activeComp = state.components.find(
+                            (c) =>
+                              c.name === state.panelFor ||
+                              (state.selection.length === 1 && c.name === state.selection[0]),
+                          );
+                          return activeComp ? (bypassedComponents[activeComp.name]?.mode ?? null) : null;
+                        })()
+                      }
+                      onSetBypass={handleSetBypass}
                     />
                   </div>
 
@@ -1897,6 +2389,7 @@ export function App() {
                         <span className="shortcut-desc">{b.description}</span>
                         <kbd className="shortcut-kbd">
                           {b.modifiers?.ctrlOrMeta ? 'Ctrl+' : ''}
+                          {b.modifiers?.alt ? 'Alt+' : ''}
                           {b.modifiers?.shift ? 'Shift+' : ''}
                           {b.key}
                         </kbd>
@@ -1957,6 +2450,34 @@ export function App() {
           setConfirmState(null);
           r?.(false);
         }}
+      />
+
+      <CalculatorsModal
+        isOpen={calculatorsOpen}
+        onClose={() => setCalculatorsOpen(false)}
+        selectedComponent={
+          state.components.find(
+            (c) =>
+              c.name === state.panelFor ||
+              (state.selection.length === 1 && c.name === state.selection[0]),
+          ) ?? null
+        }
+        onApplyValue={handleParameterChange}
+      />
+
+      <ReportModal
+        isOpen={reportModalOpen}
+        onClose={() => setReportModalOpen(false)}
+        circuitName={state.filename || 'Untitled Circuit'}
+        tEndStr={effectiveSim.tEndStr}
+        dtStr={effectiveSim.dtStr}
+        solver={effectiveSim.solver}
+        status={simState.status}
+        components={state.components}
+        wires={state.wires}
+        results={simState.results}
+        diagnostics={diagnostics}
+        getSchematicSvg={() => sheetViewportRef.current?.querySelector('svg.sheet')?.outerHTML ?? null}
       />
     </div>
   );

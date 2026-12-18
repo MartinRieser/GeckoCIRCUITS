@@ -37,6 +37,9 @@ import {
   type ActiveProbeItem,
 } from './sheetGuides';
 import { analyzeElectricalNets } from './netHighlight';
+import { computeSchematicOverlay } from './schematicOverlay';
+import { Minimap } from './Minimap';
+import { formatEngineeringValue } from '../model/componentSchema';
 import type { Point, EditorComponent, EditorWire } from '../model/types';
 import { ContextMenu } from './ContextMenu';
 import {
@@ -297,9 +300,38 @@ interface SheetProps {
   dispatch: Dispatch<Action>;
   actions: SheetActions;
   focusTarget?: SheetFocusTarget | null;
+  highlightedComponent?: string | null;
+  highlightedNet?: string | null;
+  simResults?: Record<string, number[]> | null;
+  cursorIndex?: number | null;
+  showReadoutOverlay?: boolean;
+  showEnergyView?: boolean;
+  onToggleReadoutOverlay?: () => void;
+  onToggleEnergyView?: () => void;
+  bypassedComponents?: Record<string, { mode: 'open' | 'short' }>;
+  onSetBypass?: (name: string, mode: 'open' | 'short' | null) => void;
+  showMinimap?: boolean;
+  aiHighlightedComponents?: string[];
 }
 
-export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
+export function Sheet({
+  state,
+  dispatch,
+  actions,
+  focusTarget,
+  highlightedComponent,
+  highlightedNet,
+  simResults = null,
+  cursorIndex = null,
+  showReadoutOverlay: showReadoutOverlayProp,
+  showEnergyView: showEnergyViewProp,
+  onToggleReadoutOverlay,
+  onToggleEnergyView,
+  bypassedComponents,
+  onSetBypass,
+  showMinimap = true,
+  aiHighlightedComponents = [],
+}: SheetProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
 
@@ -343,6 +375,12 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
   const [panStart, setPanStart] = useState({ x: 0, y: 0 });
   const [isSpacePressed, setIsSpacePressed] = useState(false);
   const [showGrid, setShowGrid] = useState(true);
+  const [internalReadoutOverlay, setInternalReadoutOverlay] = useState(false);
+  const [internalEnergyView, setInternalEnergyView] = useState(false);
+  const showReadoutOverlay = showReadoutOverlayProp ?? internalReadoutOverlay;
+  const showEnergyView = showEnergyViewProp ?? internalEnergyView;
+  const toggleReadoutOverlay = onToggleReadoutOverlay ?? (() => setInternalReadoutOverlay((p) => !p));
+  const toggleEnergyView = onToggleEnergyView ?? (() => setInternalEnergyView((p) => !p));
 
   // Probe markers visibility on schematic (persisted in localStorage)
   const [showProbes, setShowProbes] = useState<boolean>(() => {
@@ -486,6 +524,14 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
     [state.wires, state.components],
   );
 
+  const overlayData = useMemo(
+    () =>
+      (showReadoutOverlay || showEnergyView) && simResults
+        ? computeSchematicOverlay(state.components, state.wires, simResults, cursorIndex)
+        : null,
+    [showReadoutOverlay, showEnergyView, simResults, state.components, state.wires, cursorIndex],
+  );
+
   // Currently active electrical net to highlight across schematic
   const activeNet = useMemo(() => {
     if (hoveredWireIndex !== null) {
@@ -500,8 +546,16 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
     if (state.focusedTerminal !== null) {
       return netAnalysis.terminalKeyToNet.get(`${state.focusedTerminal.x},${state.focusedTerminal.y}`) || null;
     }
+    if (highlightedNet) {
+      const target = highlightedNet.trim().toLowerCase();
+      for (const net of netAnalysis.nets) {
+        if (net.label && net.label.trim().toLowerCase() === target) {
+          return net;
+        }
+      }
+    }
     return null;
-  }, [hoveredWireIndex, state.selectedWire, hoveredTerminal, state.focusedTerminal, netAnalysis]);
+  }, [hoveredWireIndex, state.selectedWire, hoveredTerminal, state.focusedTerminal, highlightedNet, netAnalysis]);
 
   // Net label visibility mode: 'smart' (virtual always show; wired on hover/selection), 'all' (always show all), or 'hover' (only on hover/selection)
   const [labelDisplayMode, setLabelDisplayMode] = useState<'smart' | 'all' | 'hover'>(() => {
@@ -629,6 +683,55 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
       return comp.name;
     },
     [netAnalysis],
+  );
+
+  const handleCrossProbeWire = useCallback(
+    (wireIndex: number) => {
+      const wire = state.wires.find((w) => w.index === wireIndex);
+      const isControlWire = wire?.type === 'CONTROL';
+      const net = netAnalysis.wireIndexToNet.get(wireIndex);
+      let netLabel = net?.label;
+      if (!netLabel) {
+        const autoLabel = findNextAvailableNetLabel(state.wires, state.components);
+        actions.labelWire?.(wireIndex, autoLabel);
+        netLabel = autoLabel;
+      }
+      const sigName = isControlWire ? netLabel : `V(${netLabel})`;
+      const targetGraph = isControlWire ? 3 : 1;
+      if (activeScopeSignals.includes(sigName) && actions.removeSignalFromScope) {
+        void actions.removeSignalFromScope(sigName);
+        dispatch({ type: 'STATUS', status: `Removed ${sigName} from scope` });
+      } else {
+        void actions.addSignalToScope?.(sigName, targetGraph);
+        ensureProbesVisible();
+        dispatch({ type: 'STATUS', status: `Cross-probed ${sigName}` });
+      }
+    },
+    [state.wires, state.components, netAnalysis, actions, activeScopeSignals, ensureProbesVisible, dispatch],
+  );
+
+  const handleCrossProbeComponent = useCallback(
+    (comp: EditorComponent) => {
+      let sigName: string | null = null;
+      let targetGraph = 2;
+      if (isCircuitPowerComponent(comp)) {
+        sigName = `I(${comp.name})`;
+        targetGraph = 2;
+      } else if (comp.family === 'CONTROL') {
+        sigName = resolveControlComponentSignal(comp);
+        targetGraph = 3;
+      }
+      if (!sigName) return;
+      if (activeScopeSignals.includes(sigName) && actions.removeSignalFromScope) {
+        void actions.removeSignalFromScope(sigName);
+        dispatch({ type: 'STATUS', status: `Removed ${sigName} from scope` });
+      } else {
+        void actions.addSignalToScope?.(sigName, targetGraph);
+        ensureProbesVisible();
+        dispatch({ type: 'STATUS', status: `Cross-probed ${sigName}` });
+      }
+    },
+    [resolveControlComponentSignal, activeScopeSignals, actions, ensureProbesVisible, dispatch],
   );
 
   const handleProbeComponentClick = useCallback(
@@ -2095,6 +2198,30 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
             {labelDisplayMode === 'smart' ? 'Smart' : labelDisplayMode === 'all' ? 'All' : 'Hover'}
           </span>
         </button>
+
+        {/* Post-Simulation Readouts Overlay Toggle */}
+        <button
+          type="button"
+          data-testid="canvas-toggle-readouts-btn"
+          className={`canvas-ctrl-btn ${showReadoutOverlay ? 'active' : ''}`}
+          onClick={toggleReadoutOverlay}
+          title="Toggle Post-Simulation Readout Overlay (Alt+V)"
+        >
+          <span className="canvas-ctrl-label">Readouts</span>
+          <kbd className="canvas-ctrl-kbd">Alt+V</kbd>
+        </button>
+
+        {/* Energy & Power-Flow View Toggle */}
+        <button
+          type="button"
+          data-testid="canvas-toggle-energy-btn"
+          className={`canvas-ctrl-btn ${showEnergyView ? 'active' : ''}`}
+          onClick={toggleEnergyView}
+          title="Toggle Energy & Power-Flow View (Alt+E)"
+        >
+          <span className="canvas-ctrl-label">Energy</span>
+          <kbd className="canvas-ctrl-kbd">Alt+E</kbd>
+        </button>
         {cursorCoord && (
           <>
             <div className="canvas-ctrl-sep" />
@@ -2209,6 +2336,15 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
             >
               <circle cx={1} cy={1} r={1} />
             </pattern>
+            <pattern
+              id="bypass-hatch"
+              width={8}
+              height={8}
+              patternUnits="userSpaceOnUse"
+              patternTransform="rotate(45)"
+            >
+              <line x1={0} y1={0} x2={0} y2={8} stroke="#f59e0b" strokeWidth={2} opacity={0.55} />
+            </pattern>
             <marker
               id="coupling-arrow"
               viewBox="0 0 10 10"
@@ -2264,6 +2400,28 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
 
           {/* Wires */}
           <g className="wires">
+            {/* Energy View power-flow band underlay */}
+            {showEnergyView &&
+              overlayData &&
+              state.wires.map((wire) => {
+                const power = overlayData.wirePowerW.get(wire.index);
+                if (!power || power <= 0) return null;
+                const maxP = Math.max(1e-3, overlayData.energyLedger.maxAbsPowerW || power);
+                const bandWidth = 5 + Math.min(10, (power / maxP) * 9);
+                const orthoPts = orthogonalizePolyline(wire.points);
+                const pointsStr = orthoPts.map((p) => `${p[0] * dpix},${p[1] * dpix}`).join(' ');
+                return (
+                  <polyline
+                    key={`energy-band-${wire.index}`}
+                    points={pointsStr}
+                    fill="none"
+                    className="energy-flow-band"
+                    strokeWidth={bandWidth}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                );
+              })}
             {/* Casing pass: a sheet-colored underlay under every wire, so two
                 wires that do overlap read as a stroke/casing/stroke sandwich
                 instead of one line. Painted before all visible strokes. */}
@@ -2299,6 +2457,10 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
                     onMouseDown={(e) => {
                       if (e.button === 0) {
                         e.stopPropagation();
+                        if (e.altKey && state.mode === 'idle') {
+                          handleCrossProbeWire(wire.index);
+                          return;
+                        }
                         if (state.mode === 'probing') {
                           handleProbeWireClick(wire.index, e);
                           return;
@@ -2581,11 +2743,16 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
                   key={component.name}
                   transform={`translate(${posX * dpix}, ${posY * dpix})`}
                   data-name={component.name}
-                  className={`component family-${component.family || 'LK'}${selected ? ' selected' : ''}`}
+                  className={`component family-${component.family || 'LK'}${selected ? ' selected' : ''}${highlightedComponent === component.name ? ' scope-highlighted' : ''}${bypassedComponents?.[component.name] ? ' component-bypassed' : ''}`}
                   onMouseEnter={() => setHoveredComponentName(component.name)}
                   onMouseLeave={() => setHoveredComponentName((curr) => (curr === component.name ? null : curr))}
                   onMouseDown={(e) => {
                     if (e.button !== 0) return;
+                    if (e.altKey && state.mode === 'idle') {
+                      e.stopPropagation();
+                      handleCrossProbeComponent(component);
+                      return;
+                    }
                     if (state.mode === 'probing') {
                       e.stopPropagation();
                       handleProbeComponentClick(component, e);
@@ -2820,19 +2987,71 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
                         />
 
                         {/* Selection box halo */}
-                        {selected && (
+                        {(selected || highlightedComponent === component.name) && (
                           <rect
                             x={-halfW}
                             y={top}
                             width={halfW * 2}
                             height={bottom - top}
-                            className="selection-box"
+                            className={`selection-box${highlightedComponent === component.name && !selected ? ' scope-highlight-box' : ''}`}
                             rx={4}
+                            pointerEvents="none"
+                          />
+                        )}
+                        {aiHighlightedComponents.includes(component.name) && (
+                          <rect
+                            x={-halfW - 4}
+                            y={top - 4}
+                            width={halfW * 2 + 8}
+                            height={bottom - top + 8}
+                            className="ai-edit-pulse-box"
+                            rx={6}
                             pointerEvents="none"
                           />
                         )}
 
                         <ComponentSymbol component={component} dpix={dpix} />
+
+                        {bypassedComponents?.[component.name] && (
+                          <g
+                            className="component-bypass-overlay"
+                            data-testid={`bypass-badge-${component.name}`}
+                            pointerEvents="none"
+                          >
+                            <rect
+                              x={-halfW + 2}
+                              y={top + 2}
+                              width={halfW * 2 - 4}
+                              height={bottom - top - 4}
+                              fill="url(#bypass-hatch)"
+                              stroke="#f59e0b"
+                              strokeWidth={1.2}
+                              strokeDasharray="3 2"
+                              rx={3}
+                            />
+                            <rect
+                              x={-20}
+                              y={-7}
+                              width={40}
+                              height={14}
+                              rx={3}
+                              fill="#0f172a"
+                              stroke="#f59e0b"
+                              strokeWidth={1}
+                            />
+                            <text
+                              x={0}
+                              y={3}
+                              textAnchor="middle"
+                              fill="#f59e0b"
+                              fontSize={8.5}
+                              fontWeight="700"
+                              fontFamily="monospace"
+                            >
+                              {bypassedComponents[component.name].mode.toUpperCase()}
+                            </text>
+                          </g>
+                        )}
 
                         {/* Interactive Terminals with direct wire drafting */}
                         {[...terminals.input, ...terminals.output].map((t, i) => {
@@ -3584,6 +3803,70 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
             />
           )}
 
+          {/* Post-Simulation Readout Overlay Layer */}
+          {showReadoutOverlay && overlayData && (
+            <g
+              className="schematic-readout-overlay"
+              data-testid="schematic-readout-overlay"
+              pointerEvents="none"
+            >
+              {Array.from(overlayData.netReadouts.values()).map((nr) => {
+                const pts = netWirePoints.get(nr.netLabel);
+                const anchor = pts?.[Math.floor(pts.length / 2)] ?? netTerminalPoints.get(nr.netLabel);
+                if (!anchor) return null;
+                const text = `${nr.netLabel}: ${formatEngineeringValue(nr.instantV, 'V')}`;
+                const w = Math.max(54, text.length * 5.6 + 12);
+                return (
+                  <g
+                    key={`nr-${nr.netLabel}`}
+                    transform={`translate(${anchor.x * dpix}, ${anchor.y * dpix - 14})`}
+                  >
+                    <rect
+                      x={-w / 2}
+                      y={-9}
+                      width={w}
+                      height={16}
+                      rx={4}
+                      className="readout-pill-bg"
+                    />
+                    <text x={0} y={2.5} textAnchor="middle" className="readout-pill-text">
+                      {text}
+                    </text>
+                  </g>
+                );
+              })}
+              {state.components.map((comp) => {
+                const cr = overlayData.componentReadouts.get(comp.name);
+                if (!cr) return null;
+                const parts: string[] = [];
+                if (cr.currentRmsA !== undefined) parts.push(formatEngineeringValue(cr.currentRmsA, 'A'));
+                if (cr.powerAvgW !== undefined) parts.push(formatEngineeringValue(cr.powerAvgW, 'W'));
+                if (cr.tempC !== undefined) parts.push(`${cr.tempC.toFixed(1)} °C`);
+                if (parts.length === 0) return null;
+                const text = parts.join(' · ');
+                const w = Math.max(50, text.length * 5.6 + 12);
+                return (
+                  <g
+                    key={`cr-${comp.name}`}
+                    transform={`translate(${comp.position[0] * dpix}, ${comp.position[1] * dpix + 26})`}
+                  >
+                    <rect
+                      x={-w / 2}
+                      y={-9}
+                      width={w}
+                      height={16}
+                      rx={4}
+                      className={`readout-pill-bg comp${cr.overstress ? ' overstress' : ''}`}
+                    />
+                    <text x={0} y={2.5} textAnchor="middle" className="readout-pill-text">
+                      {text}
+                    </text>
+                  </g>
+                );
+              })}
+            </g>
+          )}
+
           {/* Active Probe Markers Layer on Schematic */}
           {showProbes && (
             <g className="active-probes-layer">
@@ -4044,6 +4327,12 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
           onResetZoom={handleZoomReset}
           onToggleGrid={() => setShowGrid((prev) => !prev)}
           onCycleNetLabels={cycleLabelDisplayMode}
+          bypassMode={
+            contextMenu.target.type === 'component' && contextMenu.target.name
+              ? (bypassedComponents?.[contextMenu.target.name]?.mode ?? null)
+              : null
+          }
+          onSetBypass={onSetBypass}
         />
       )}
 
@@ -4143,6 +4432,70 @@ export function Sheet({ state, dispatch, actions, focusTarget }: SheetProps) {
 
       {/* Bottom-right Corner junction */}
       <div className="canvas-scrollbar-corner" data-testid="canvas-scrollbar-corner" />
+
+      {/* Bird's-eye Overview Minimap */}
+      {showMinimap && (state.components.length > 0 || state.wires.length > 0) && (
+        <Minimap
+          components={state.components}
+          wires={state.wires}
+          dpix={dpix}
+          pan={pan}
+          zoom={zoom}
+          viewportSize={viewportSize}
+          onPanChange={setPan}
+        />
+      )}
+
+      {/* Floating Energy Ledger Card (Energy View Alt+E) */}
+      {showEnergyView && overlayData && (
+        <div
+          className="energy-ledger-card"
+          data-testid="energy-ledger-card"
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <div className="energy-ledger-header">
+            <span>Energy &amp; Power Ledger</span>
+            <button
+              type="button"
+              className="energy-ledger-close"
+              onClick={toggleEnergyView}
+              aria-label="Close Energy View"
+            >
+              ×
+            </button>
+          </div>
+          <div className="energy-ledger-summary">
+            <div>
+              <span>Input</span>
+              <strong>{formatEngineeringValue(overlayData.energyLedger.totalInputW, 'W')}</strong>
+            </div>
+            <div>
+              <span>Output</span>
+              <strong>{formatEngineeringValue(overlayData.energyLedger.totalOutputW, 'W')}</strong>
+            </div>
+            <div>
+              <span>Losses</span>
+              <strong>{formatEngineeringValue(overlayData.energyLedger.totalLossW, 'W')}</strong>
+            </div>
+            {overlayData.energyLedger.efficiencyPct !== null && (
+              <div>
+                <span>η</span>
+                <strong>{overlayData.energyLedger.efficiencyPct.toFixed(1)}%</strong>
+              </div>
+            )}
+          </div>
+          {overlayData.energyLedger.entries.length > 0 && (
+            <div className="energy-ledger-list">
+              {overlayData.energyLedger.entries.slice(0, 8).map((entry) => (
+                <div key={entry.name} className={`energy-ledger-row ${entry.kind}`}>
+                  <span>{entry.name}</span>
+                  <span>{formatEngineeringValue(entry.powerW, 'W')}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }

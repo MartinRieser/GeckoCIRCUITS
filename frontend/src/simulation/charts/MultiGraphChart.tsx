@@ -3,8 +3,14 @@
  */
 import { useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
-import { formatEngineeringValue } from '../../model/componentSchema';
+import { computeAxisTicks, formatSignificant, type ReadoutDigits } from '../axisFormat';
 import { buildEnvelopeSvgPath } from '../chartData';
+import {
+  CanvasTraceLayer,
+  isCanvasTraceActive,
+  type CanvasTraceSpec,
+  type TraceRendererMode,
+} from './CanvasTraceLayer';
 import { resolveSignalGraph } from '../scopes';
 import {
   clientToSvgCoords,
@@ -44,6 +50,11 @@ export interface MultiGraphChartProps {
   onHoverSignal?: (s: string | null) => void;
   onToggleSignal?: (s: string) => void;
   onOpenContextMenu?: (x: number, y: number, sampleIdx: number | null) => void;
+  referenceSignals?: Record<string, number[]> | null;
+  referenceTime?: number[] | null;
+  digits?: ReadoutDigits;
+  rendererMode?: TraceRendererMode;
+  onDropSignalToGraph?: (signal: string, targetGraph: number) => void;
 }
 
 /** Splits traces across 2 or 3 independent Y-axis subplots sharing a synchronized X-axis. */
@@ -73,7 +84,13 @@ export function FullScreenMultiGraphChart({
   onPanSeconds,
   hoveredSignal,
   onOpenContextMenu,
+  referenceSignals,
+  referenceTime,
+  digits = 'auto',
+  rendererMode = 'auto',
+  onDropSignalToGraph,
 }: MultiGraphChartProps) {
+  const canvasActive = isCanvasTraceActive(rendererMode);
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragBox, setDragBox] = useState<{ startX: number; currentX: number } | null>(null);
 
@@ -184,6 +201,9 @@ export function FullScreenMultiGraphChart({
   const { graphData, timeTicks } = useMemo(() => {
     const iWin0 = sampleIndexAt(time, t0);
     const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
+    const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
+    const iRef0 = refT.length > 0 ? sampleIndexAt(refT, t0) : 0;
+    const iRef1 = refT.length > 0 ? Math.min(sampleIndexAt(refT, t1), refT.length - 1) : -1;
     const maxBuckets = Math.max(400, Math.round(plotW));
 
     const data: {
@@ -192,6 +212,7 @@ export function FullScreenMultiGraphChart({
       minY: number;
       maxY: number;
       paths: Record<string, string>;
+      refPaths: Record<string, string>;
       primaryUnit: string;
       laneY: number;
       mapLaneY: (v: number) => number;
@@ -214,6 +235,16 @@ export function FullScreenMultiGraphChart({
             if (v > y1) y1 = v;
           }
         }
+        const refArr = referenceSignals?.[name];
+        if (refArr) {
+          for (let i = iRef0; i <= iRef1; i++) {
+            const v = refArr[i];
+            if (v !== undefined) {
+              if (v < y0) y0 = v;
+              if (v > y1) y1 = v;
+            }
+          }
+        }
       }
 
       if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
@@ -232,9 +263,14 @@ export function FullScreenMultiGraphChart({
       const mapLaneY = (v: number) => laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
 
       const paths: Record<string, string> = {};
+      const refPaths: Record<string, string> = {};
       for (const name of gSignals) {
         const arr = signals[name] || [];
         paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
+        const refArr = referenceSignals?.[name];
+        if (refArr && refArr.length > 0 && iRef1 >= iRef0) {
+          refPaths[name] = buildEnvelopeSvgPath(refT, refArr, iRef0, iRef1, mapX, mapLaneY, maxBuckets);
+        }
       }
 
       let primaryUnit = '';
@@ -252,6 +288,7 @@ export function FullScreenMultiGraphChart({
         minY,
         maxY,
         paths,
+        refPaths,
         primaryUnit,
         laneY,
         mapLaneY,
@@ -265,7 +302,7 @@ export function FullScreenMultiGraphChart({
     }
 
     return { graphData: data, timeTicks: ticks };
-  }, [time, signals, activeSignals, signalGraphs, layoutMode, numGraphs, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
+  }, [time, signals, referenceSignals, referenceTime, activeSignals, signalGraphs, layoutMode, numGraphs, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
 
   const staticMultiLayer = useMemo(
     () => (
@@ -282,6 +319,10 @@ export function FullScreenMultiGraphChart({
 
         {graphData.map((gd) => {
           const zeroY = gd.minY <= 0 && gd.maxY >= 0 ? gd.mapLaneY(0) : null;
+          const yAxis = computeAxisTicks(gd.minY, gd.maxY, 2, gd.primaryUnit, digits);
+          const minTickLabel = yAxis.ticks[0]?.label ?? formatSignificant(gd.minY, gd.primaryUnit, digits);
+          const midTickLabel = yAxis.ticks[1]?.label ?? formatSignificant((gd.minY + gd.maxY) / 2, gd.primaryUnit, digits);
+          const maxTickLabel = yAxis.ticks[yAxis.ticks.length - 1]?.label ?? formatSignificant(gd.maxY, gd.primaryUnit, digits);
 
           return (
             <g key={`graph-${gd.graphIdx}`} className="multi-graph-subplot">
@@ -340,17 +381,18 @@ export function FullScreenMultiGraphChart({
                 fontSize={10}
                 fontFamily="monospace"
               >
-                {formatEngineeringValue(gd.maxY)} {gd.primaryUnit}
+                {maxTickLabel}
               </text>
               <text
                 x={padLeft - 8}
                 y={gd.laneY + laneH / 2 + 4}
                 textAnchor="end"
-                fill={textColor}
+                fill={yAxis.baseLabel ? 'var(--accent)' : textColor}
+                fontWeight={yAxis.baseLabel ? 700 : 400}
                 fontSize={9.5}
                 fontFamily="monospace"
               >
-                {formatEngineeringValue((gd.minY + gd.maxY) / 2)}
+                {yAxis.baseLabel ?? midTickLabel}
               </text>
               <text
                 x={padLeft - 8}
@@ -360,27 +402,42 @@ export function FullScreenMultiGraphChart({
                 fontSize={10}
                 fontFamily="monospace"
               >
-                {formatEngineeringValue(gd.minY)} {gd.primaryUnit}
+                {minTickLabel}
               </text>
 
-              {gd.signals.map((name) => {
-                const color = colorOf(name);
-                const isHovered = hoveredSignal === name;
-                return (
-                  <path
-                    key={name}
-                    d={gd.paths[name] || ''}
-                    fill="none"
-                    stroke={color}
-                    strokeWidth={isHovered ? 2.6 : 1.8}
-                    clipPath={`url(#multi-graph-clip-${gd.graphIdx})`}
-                    style={{
-                      transition: 'stroke-width 0.15s ease',
-                      filter: isHovered ? `drop-shadow(0 0 4px ${color})` : undefined,
-                    }}
-                  />
-                );
-              })}
+              {!canvasActive &&
+                gd.signals.map((name) => {
+                  const color = colorOf(name);
+                  const isHovered = hoveredSignal === name;
+                  const refPath = gd.refPaths[name];
+                  return (
+                    <g key={name}>
+                      {refPath && (
+                        <path
+                          d={refPath}
+                          fill="none"
+                          stroke={color}
+                          strokeWidth={1.5}
+                          strokeDasharray="5 4"
+                          opacity={0.45}
+                          clipPath={`url(#multi-graph-clip-${gd.graphIdx})`}
+                          className="waveform-ref-trace"
+                        />
+                      )}
+                      <path
+                        d={gd.paths[name] || ''}
+                        fill="none"
+                        stroke={color}
+                        strokeWidth={isHovered ? 2.6 : 1.8}
+                        clipPath={`url(#multi-graph-clip-${gd.graphIdx})`}
+                        style={{
+                          transition: 'stroke-width 0.15s ease',
+                          filter: isHovered ? `drop-shadow(0 0 4px ${color})` : undefined,
+                        }}
+                      />
+                    </g>
+                  );
+                })}
 
               <text
                 x={14}
@@ -429,7 +486,7 @@ export function FullScreenMultiGraphChart({
                 fontSize={10}
                 fontFamily="monospace"
               >
-                {formatEngineeringValue(t, 's')}
+                {formatSignificant(t, 's', digits)}
               </text>
             </g>
           ))}
@@ -451,13 +508,92 @@ export function FullScreenMultiGraphChart({
       textColor,
       colorOf,
       hoveredSignal,
+      digits,
+      canvasActive,
       t0,
       t1,
     ],
   );
 
+  const canvasTraces = useMemo<CanvasTraceSpec[]>(() => {
+    if (!canvasActive) return [];
+    const list: CanvasTraceSpec[] = [];
+    const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
+    for (const gd of graphData) {
+      for (const name of gd.signals) {
+        const color = colorOf(name);
+        const isHovered = hoveredSignal === name;
+        const refArr = referenceSignals?.[name];
+        if (refArr && refArr.length > 0) {
+          list.push({
+            name: `ref-${name}`,
+            values: refArr,
+            time: refT,
+            minY: gd.minY,
+            maxY: gd.maxY,
+            laneTop: gd.laneY,
+            laneHeight: laneH,
+            color,
+            strokeWidth: 1.5,
+            opacity: 0.45,
+            dashed: true,
+          });
+        }
+        list.push({
+          name,
+          values: signals[name] || [],
+          time,
+          minY: gd.minY,
+          maxY: gd.maxY,
+          laneTop: gd.laneY,
+          laneHeight: laneH,
+          color,
+          strokeWidth: isHovered ? 2.6 : 1.8,
+        });
+      }
+    }
+    return list;
+  }, [canvasActive, graphData, referenceSignals, referenceTime, time, colorOf, hoveredSignal, laneH, signals]);
+
   return (
-    <div className="full-waveform-wrap">
+    <div
+      className="full-waveform-wrap"
+      onDragOver={(e) => {
+        if (e.dataTransfer.types.includes('text/gecko-signal')) {
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+        }
+      }}
+      onDrop={(e) => {
+        const sig = e.dataTransfer.getData('text/gecko-signal');
+        if (!sig) return;
+        e.preventDefault();
+        const svg = svgRef.current;
+        if (!svg) return;
+        const pt = clientToSvgCoords(svg, e.clientX, e.clientY, width, totalH);
+        let targetG = 1;
+        for (const gd of graphData) {
+          if (pt.y >= gd.laneY && pt.y <= gd.laneY + laneH) {
+            targetG = gd.graphIdx;
+            break;
+          }
+        }
+        onDropSignalToGraph?.(sig, targetG);
+      }}
+    >
+      <CanvasTraceLayer
+        width={width}
+        height={totalH}
+        padLeft={padLeft}
+        padTop={padTop}
+        plotW={plotW}
+        plotH={Math.max(100, totalH - padTop - padBottom)}
+        time={time}
+        viewStart={t0}
+        viewEnd={t1}
+        traces={canvasTraces}
+        rendererMode={rendererMode}
+      />
       <svg
         ref={svgRef}
         viewBox={`0 0 ${width} ${totalH}`}
@@ -632,7 +768,7 @@ export function FullScreenMultiGraphChart({
               fontFamily="monospace"
               className="hover-text"
             >
-              {formatEngineeringValue(time[hoverIndex], 's')}
+              {formatSignificant(time[hoverIndex], 's', digits)}
             </text>
 
             {graphData.map((gd) =>
@@ -665,6 +801,7 @@ export function FullScreenMultiGraphChart({
           activeSignals={activeSignals}
           signals={signals}
           colorOf={colorOf}
+          digits={digits}
         />
       )}
     </div>

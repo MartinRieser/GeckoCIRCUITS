@@ -8,6 +8,14 @@ import { lazy, Suspense, useState, useMemo, useEffect, useRef, useCallback } fro
 import type { EditorComponent, EditorWire, SimulationStatus, GraphRegister } from '../model/types';
 import { formatEngineeringValue } from '../model/componentSchema';
 import {
+  formatSignificant,
+  parseReadoutDigits,
+  type ReadoutDigits,
+} from './axisFormat';
+import { type TraceRendererMode } from './charts/CanvasTraceLayer';
+import { SignalListPanel } from './SignalListPanel';
+import { suggestKeySignals } from './probeSuggestions';
+import {
   effectiveWindow,
   panWindow,
   zoomWindow,
@@ -223,7 +231,38 @@ export function ScopeViewTab({
     setDrawerTab,
   } = ctrl;
 
+  const referenceResults = ctrl.referenceResults ?? null;
+  const referenceLabel = ctrl.referenceLabel ?? null;
+  const pinReference = ctrl.pinReference;
+  const clearReference = ctrl.clearReference;
+  const mathChannels = ctrl.mathChannels ?? [];
+  const mathErrors = ctrl.mathErrors ?? {};
+  const addMathChannel = ctrl.addMathChannel;
+  const updateMathChannel = ctrl.updateMathChannel;
+  const removeMathChannel = ctrl.removeMathChannel;
+  const effectiveResults = ctrl.effectiveResults ?? results;
+
   const [isChannelManagerOpen, setIsChannelManagerOpen] = useState(false);
+  const [mathBarOpen, setMathBarOpen] = useState(false);
+  const [mathNameDraft, setMathNameDraft] = useState('P_math');
+  const [mathExprDraft, setMathExprDraft] = useState('');
+  const [digits, setDigits] = useState<ReadoutDigits>(() => {
+    try {
+      return parseReadoutDigits(localStorage.getItem('gecko-readout-digits'));
+    } catch {
+      return 'auto';
+    }
+  });
+  const [rendererMode, setRendererMode] = useState<TraceRendererMode>(() => {
+    try {
+      const v = localStorage.getItem('gecko-trace-renderer');
+      return v === 'svg' || v === 'canvas' ? v : 'auto';
+    } catch {
+      return 'auto';
+    }
+  });
+  const [allSignalsOpen, setAllSignalsOpen] = useState(false);
+  const [suggestionsDismissed, setSuggestionsDismissed] = useState(false);
 
   const activeScopeBlock = useMemo(() => {
     if (selectedScope === 'all') return null;
@@ -395,6 +434,33 @@ export function ScopeViewTab({
   const [hoveredSignal, setHoveredSignal] = useState<string | null>(null);
   const [chartContainerRef, chartDimensions] = useContainerDimensions<HTMLDivElement>();
 
+  useEffect(() => {
+    if (!hoveredSignal) {
+      onHighlightComponent?.(null);
+      onHighlightNet?.(null);
+      return;
+    }
+    const vCompMatch = /^V\(([^|)]+)\)$/.exec(hoveredSignal);
+    const iCompMatch = /^I\(([^)]+)\)$/.exec(hoveredSignal);
+    if (iCompMatch) {
+      onHighlightComponent?.(iCompMatch[1].trim());
+      onHighlightNet?.(null);
+    } else if (vCompMatch) {
+      const inner = vCompMatch[1].trim();
+      const comp = components.find((c) => c.name === inner);
+      if (comp) {
+        onHighlightComponent?.(comp.name);
+        onHighlightNet?.(null);
+      } else {
+        onHighlightComponent?.(null);
+        onHighlightNet?.(inner);
+      }
+    } else {
+      onHighlightComponent?.(null);
+      onHighlightNet?.(hoveredSignal);
+    }
+  }, [hoveredSignal, components, onHighlightComponent, onHighlightNet]);
+
   const win = effectiveWindow(view, dataT0, dataT1);
 
   const zoomAt = useCallback(
@@ -419,12 +485,21 @@ export function ScopeViewTab({
     setYView(null);
   }, [setView, setYView]);
 
+  const activeMathNames = useMemo(
+    () =>
+      mathChannels
+        .filter((ch) => ch.enabled && ch.name.trim() && effectiveResults?.[ch.name.trim()])
+        .map((ch) => ch.name.trim()),
+    [mathChannels, effectiveResults],
+  );
+
   const filteredChannels = useMemo(() => {
-    if (graphRegister) {
-      return graphRegister.signals;
-    }
-    return scopeChannelNames;
-  }, [graphRegister, scopeChannelNames]);
+    const base = graphRegister ? graphRegister.signals : scopeChannelNames;
+    if (activeMathNames.length === 0) return base;
+    const set = new Set(base);
+    for (const m of activeMathNames) set.add(m);
+    return Array.from(set);
+  }, [graphRegister, scopeChannelNames, activeMathNames]);
 
   const isSignalHidden = useCallback(
     (sig: string) => {
@@ -535,6 +610,31 @@ export function ScopeViewTab({
     [],
   );
 
+  const suggestedProbes = useMemo(() => {
+    if (suggestionsDismissed) return [];
+    return suggestKeySignals(components, wires ?? [], effectiveResults);
+  }, [suggestionsDismissed, components, wires, effectiveResults]);
+
+  const handleDropSignalToNewGraph = useCallback(
+    (sig: string) => {
+      if (!graphRegister) {
+        handleAddChannel(sig);
+        return;
+      }
+      const nextNum = Math.min(3, Math.max(2, graphRegister.numGraphs + 1)) as 2 | 3;
+      const nextSignals = graphRegister.signals.includes(sig)
+        ? graphRegister.signals
+        : [...graphRegister.signals, sig];
+      const nextGraphs = { ...graphRegister.signalGraphs, [sig]: nextNum };
+      onUpdateGraphRegister?.({
+        numGraphs: nextNum,
+        signals: nextSignals,
+        signalGraphs: nextGraphs,
+      });
+    },
+    [graphRegister, handleAddChannel, onUpdateGraphRegister],
+  );
+
   const showRow2LayoutControls = !isSidebarOpen || !onToggleSidebar;
 
   return (
@@ -596,6 +696,18 @@ export function ScopeViewTab({
               data-testid="scope-manage-channels-btn"
             >
               <IconPlus size={11} /> Channels ({graphRegister ? graphRegister.signals.length : (assignedChannels.length || scopeChannelNames.length)})
+            </button>
+          )}
+
+          {effectiveResults && signalNames.length > 0 && (
+            <button
+              type="button"
+              className={`sim-mini-btn ${allSignalsOpen ? 'active' : ''}`}
+              data-testid="scope-all-signals-btn"
+              onClick={() => setAllSignalsOpen((p) => !p)}
+              title="Toggle searchable All Signals side panel with drag-to-graph"
+            >
+              All Signals
             </button>
           )}
         </div>
@@ -778,6 +890,92 @@ export function ScopeViewTab({
               <IconCursors size={12} /> Cursors{cursorsEnabled ? ' (ON)' : ''}
             </button>
 
+            {/* Keep as Reference Toggle */}
+            {effectiveResults && (
+              <button
+                type="button"
+                className={`sim-mini-btn scope-ctrl-btn ${referenceResults ? 'active' : ''}`}
+                data-testid="scope-pin-ref-btn"
+                onClick={() => {
+                  if (referenceResults) {
+                    clearReference?.();
+                  } else {
+                    pinReference?.(filename || 'Pinned');
+                  }
+                }}
+                title={
+                  referenceResults
+                    ? `Clear reference ghost overlay (${referenceLabel || 'Pinned'})`
+                    : 'Pin current waveforms as dashed ghost reference for comparison'
+                }
+              >
+                {referenceResults ? 'Clear Ref' : 'Pin Ref'}
+              </button>
+            )}
+
+            {/* Waveform Math Toggle */}
+            <button
+              type="button"
+              className={`sim-mini-btn scope-ctrl-btn ${mathBarOpen || mathChannels.length > 0 ? 'active' : ''}`}
+              data-testid="scope-math-toggle-btn"
+              onClick={() => setMathBarOpen((prev) => !prev)}
+              title="Open Waveform Math expression builder (fx)"
+            >
+              fx Math{mathChannels.length > 0 ? ` (${mathChannels.length})` : ''}
+            </button>
+
+            {/* Trace Renderer Mode (Canvas2D / SVG) */}
+            <button
+              type="button"
+              className={`sim-mini-btn scope-ctrl-btn ${rendererMode === 'svg' ? '' : 'active'}`}
+              data-testid="scope-renderer-toggle"
+              onClick={() => {
+                const next: TraceRendererMode = rendererMode === 'svg' ? 'auto' : 'svg';
+                setRendererMode(next);
+                try {
+                  localStorage.setItem('gecko-trace-renderer', next);
+                } catch {
+                  /* storage unavailable */
+                }
+              }}
+              title={
+                rendererMode === 'svg'
+                  ? 'Currently forcing SVG traces — click to enable Canvas2D fast mode'
+                  : 'Canvas2D fast trace mode (auto SVG fallback) — click to force SVG'
+              }
+            >
+              {rendererMode === 'svg' ? 'SVG' : 'Canvas'}
+            </button>
+
+            {/* Digits precision selector */}
+            <label className="scope-digits-wrap" title="Significant digits for axis & waveform readouts">
+              <span className="scope-digits-label">Digits</span>
+              <select
+                className="scope-digits-select"
+                data-testid="scope-digits-select"
+                aria-label="Readout significant digits"
+                value={String(digits)}
+                onChange={(e) => {
+                  const next = parseReadoutDigits(e.target.value);
+                  setDigits(next);
+                  try {
+                    localStorage.setItem('gecko-readout-digits', String(next));
+                  } catch {
+                    /* storage unavailable */
+                  }
+                }}
+              >
+                <option value="auto">Auto</option>
+                <option value="3">3</option>
+                <option value="4">4</option>
+                <option value="5">5</option>
+                <option value="6">6</option>
+                <option value="7">7</option>
+                <option value="8">8</option>
+                <option value="9">9</option>
+              </select>
+            </label>
+
             {/* Focus Mode (Sidebar Collapse/Restore) */}
             {onToggleSidebar && (
               <button
@@ -790,6 +988,113 @@ export function ScopeViewTab({
               </button>
             )}
           </div>
+        </div>
+      )}
+
+      {/* Collapsible Waveform Math Bar */}
+      {drawerTab === null && mathBarOpen && (
+        <div className="scope-math-bar" data-testid="scope-math-bar">
+          <div className="scope-math-form">
+            <span className="scope-math-label">fx</span>
+            <input
+              type="text"
+              className="scope-math-name-input"
+              aria-label="Math channel name"
+              placeholder="Name"
+              value={mathNameDraft}
+              onChange={(e) => setMathNameDraft(e.target.value)}
+            />
+            <span className="scope-math-eq">=</span>
+            <input
+              type="text"
+              className="scope-math-expr-input"
+              aria-label="Math expression"
+              placeholder="e.g. V_out * I_L or deriv(V_out)"
+              value={mathExprDraft}
+              onChange={(e) => setMathExprDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && mathNameDraft.trim() && mathExprDraft.trim()) {
+                  addMathChannel?.(mathNameDraft, mathExprDraft);
+                  setMathExprDraft('');
+                  setMathNameDraft(`math_${mathChannels.length + 2}`);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="sim-mini-btn active"
+              data-testid="scope-math-add-btn"
+              disabled={!mathNameDraft.trim() || !mathExprDraft.trim()}
+              onClick={() => {
+                if (!mathNameDraft.trim() || !mathExprDraft.trim()) return;
+                addMathChannel?.(mathNameDraft, mathExprDraft);
+                setMathExprDraft('');
+                setMathNameDraft(`math_${mathChannels.length + 2}`);
+              }}
+            >
+              Add Trace
+            </button>
+            {signalNames.length >= 2 && (
+              <div className="scope-math-presets">
+                <button
+                  type="button"
+                  className="scope-math-preset-btn"
+                  onClick={() => setMathExprDraft(`${signalNames[0]} * ${signalNames[1]}`)}
+                  title="Multiply first two signals"
+                >
+                  A*B
+                </button>
+                <button
+                  type="button"
+                  className="scope-math-preset-btn"
+                  onClick={() => setMathExprDraft(`${signalNames[0]} - ${signalNames[1]}`)}
+                  title="Difference of first two signals"
+                >
+                  A-B
+                </button>
+                <button
+                  type="button"
+                  className="scope-math-preset-btn"
+                  onClick={() => setMathExprDraft(`deriv(${signalNames[0]})`)}
+                  title="Time derivative of first signal"
+                >
+                  d/dt
+                </button>
+              </div>
+            )}
+          </div>
+          {mathChannels.length > 0 && (
+            <div className="scope-math-chips">
+              {mathChannels.map((ch) => {
+                const err = mathErrors[ch.id];
+                return (
+                  <div
+                    key={ch.id}
+                    className={`scope-math-chip${err ? ' error' : ''}`}
+                    title={err || `${ch.name} = ${ch.expr}`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={ch.enabled}
+                      onChange={(e) => updateMathChannel?.(ch.id, { enabled: e.target.checked })}
+                      aria-label={`Enable math channel ${ch.name}`}
+                    />
+                    <span className="scope-math-chip-name">{ch.name}</span>
+                    <span className="scope-math-chip-expr">= {ch.expr}</span>
+                    {err && <span className="scope-math-chip-err">! {err}</span>}
+                    <button
+                      type="button"
+                      className="scope-math-chip-del"
+                      onClick={() => removeMathChannel?.(ch.id)}
+                      aria-label={`Remove math channel ${ch.name}`}
+                    >
+                      ×
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -829,7 +1134,7 @@ export function ScopeViewTab({
             </ul>
           </div>
         )}
-        {!results || signalNames.length === 0 ? (
+        {!effectiveResults || signalNames.length === 0 ? (
           graphRegister ? (
             <div className="scope-empty-state pre-sim-screen" data-testid="scope-pre-sim-state">
               <div className="empty-icon"><IconCurves size={32} /></div>
@@ -914,12 +1219,51 @@ export function ScopeViewTab({
                 <IconAutoGroup size={12} /> Auto-Add Probes
               </button>
             </div>
+            {suggestedProbes.length > 0 && (
+              <div className="scope-suggested-probes" data-testid="scope-suggested-probes">
+                <div className="scope-suggested-title">Suggested key signals:</div>
+                <div className="scope-suggested-chips">
+                  {suggestedProbes.map((sig) => (
+                    <span key={sig} className="scope-suggested-chip">
+                      {sig}
+                    </span>
+                  ))}
+                </div>
+                <div className="scope-suggested-actions">
+                  <button
+                    type="button"
+                    className="sim-mini-btn active"
+                    data-testid="scope-add-suggested-btn"
+                    onClick={() => {
+                      if (graphRegister) {
+                        const nextSignals = Array.from(
+                          new Set([...graphRegister.signals, ...suggestedProbes]),
+                        );
+                        onUpdateGraphRegister?.({ signals: nextSignals });
+                      } else {
+                        suggestedProbes.forEach((sig) => handleAddChannel(sig));
+                      }
+                    }}
+                  >
+                    Add Suggested
+                  </button>
+                  <button
+                    type="button"
+                    className="sim-mini-btn"
+                    data-testid="scope-dismiss-suggested-btn"
+                    onClick={() => setSuggestionsDismissed(true)}
+                  >
+                    Dismiss
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         ) : drawerTab === null ? (
           <>
             {/* The Oscilloscope Screen Bezel */}
             <div className="dso-screen-bezel">
-
+              <div className="dso-bezel-main-row">
               {/* Central Chart Viewport with responsive ResizeObserver */}
               <div className="dso-chart-container" ref={chartContainerRef}>
                 {effectiveDisplayLayout === 'stacked' ? (
@@ -927,7 +1271,7 @@ export function ScopeViewTab({
                     width={chartDimensions.width}
                     height={chartDimensions.height}
                     time={timeArray}
-                    signals={results}
+                    signals={effectiveResults!}
                     activeSignals={visibleSignals}
                     colorOf={colorOf}
                     theme={theme}
@@ -946,6 +1290,10 @@ export function ScopeViewTab({
                     onResetZoom={resetZoom}
                     onPanSeconds={(delta) => setView(panWindow(win, delta, dataT0, dataT1))}
                     onOpenContextMenu={handleOpenChartContextMenu}
+                    referenceSignals={referenceResults}
+                    referenceTime={referenceResults?.time ?? null}
+                    digits={digits}
+                    rendererMode={rendererMode}
                   />
                 ) : effectiveDisplayLayout === '2-graphs' || effectiveDisplayLayout === '3-graphs' ? (
                   <FullScreenMultiGraphChart
@@ -953,10 +1301,20 @@ export function ScopeViewTab({
                     width={chartDimensions.width}
                     height={chartDimensions.height}
                     time={timeArray}
-                    signals={results}
+                    signals={effectiveResults!}
                     activeSignals={visibleSignals}
                     signalGraphs={effectiveSignalGraphs}
                     onMoveSignalToGraph={handleMoveSignalToGraph}
+                    onDropSignalToGraph={(sig, targetG) => {
+                      if (graphRegister && !graphRegister.signals.includes(sig)) {
+                        onUpdateGraphRegister?.({
+                          signals: [...graphRegister.signals, sig],
+                          signalGraphs: { ...graphRegister.signalGraphs, [sig]: targetG as 1 | 2 | 3 },
+                        });
+                      } else {
+                        handleMoveSignalToGraph(sig, targetG);
+                      }
+                    }}
                     colorOf={colorOf}
                     theme={theme}
                     hoverIndex={hoverIndex}
@@ -977,13 +1335,17 @@ export function ScopeViewTab({
                     onHoverSignal={setHoveredSignal}
                     onToggleSignal={handleToggleSignal}
                     onOpenContextMenu={handleOpenChartContextMenu}
+                    referenceSignals={referenceResults}
+                    referenceTime={referenceResults?.time ?? null}
+                    digits={digits}
+                    rendererMode={rendererMode}
                   />
                 ) : (
                   <FullScreenOverlayChart
                     width={chartDimensions.width}
                     height={chartDimensions.height}
                     time={timeArray}
-                    signals={results}
+                    signals={effectiveResults!}
                     activeSignals={visibleSignals}
                     colorOf={colorOf}
                     theme={theme}
@@ -1008,8 +1370,57 @@ export function ScopeViewTab({
                     onHoverSignal={setHoveredSignal}
                     onToggleSignal={handleToggleSignal}
                     onOpenContextMenu={handleOpenChartContextMenu}
+                    referenceSignals={referenceResults}
+                    referenceTime={referenceResults?.time ?? null}
+                    digits={digits}
+                    rendererMode={rendererMode}
                   />
                 )}
+              </div>
+
+              {allSignalsOpen && (
+                <div className="dso-signal-rail-slot">
+                  <SignalListPanel
+                    signalNames={signalNames}
+                    activeChannels={filteredChannels}
+                    results={effectiveResults}
+                    timeArray={timeArray}
+                    hoverIndex={hoverIndex}
+                    cursorIndex={cursorA}
+                    colorOf={colorOf}
+                    digits={digits}
+                    onToggleChannel={(sig) => {
+                      if (filteredChannels.includes(sig)) {
+                        handleRemoveChannel(sig);
+                      } else {
+                        handleAddChannel(sig);
+                      }
+                    }}
+                    onHoverSignal={setHoveredSignal}
+                    onClose={() => setAllSignalsOpen(false)}
+                  />
+                  {(!graphRegister || graphRegister.numGraphs < 3) && (
+                    <div
+                      className="signal-rail-new-graph-drop"
+                      data-testid="signal-new-graph-drop"
+                      onDragOver={(e) => {
+                        if (e.dataTransfer.types.includes('text/gecko-signal')) {
+                          e.preventDefault();
+                        }
+                      }}
+                      onDrop={(e) => {
+                        const sig = e.dataTransfer.getData('text/gecko-signal');
+                        if (sig) {
+                          e.preventDefault();
+                          handleDropSignalToNewGraph(sig);
+                        }
+                      }}
+                    >
+                      + Drop here for New Graph
+                    </div>
+                  )}
+                </div>
+              )}
               </div>
 
               {/* Screen Bottom Quick-Measurement Strip */}
@@ -1033,9 +1444,9 @@ export function ScopeViewTab({
                         onMouseLeave={() => setHoveredSignal(null)}
                       >
                         <span style={{ color, fontWeight: 700 }}>{name}</span>
-                        <span>Vpp: <strong className="dso-measure-tile-val">{formatEngineeringValue(st.pkpk, unit)}</strong></span>
-                        <span>Vrms: <strong className="dso-measure-tile-val">{formatEngineeringValue(st.rms, unit)}</strong></span>
-                        <span>Mean: <strong className="dso-measure-tile-val">{formatEngineeringValue(st.mean, unit)}</strong></span>
+                        <span>Vpp: <strong className="dso-measure-tile-val">{formatSignificant(st.pkpk, unit, digits)}</strong></span>
+                        <span>Vrms: <strong className="dso-measure-tile-val">{formatSignificant(st.rms, unit, digits)}</strong></span>
+                        <span>Mean: <strong className="dso-measure-tile-val">{formatSignificant(st.mean, unit, digits)}</strong></span>
                       </div>
                     );
                   })}
@@ -1076,11 +1487,11 @@ export function ScopeViewTab({
                           <span className="dso-ch-led" style={{ backgroundColor: color, color, marginRight: 6 }} />
                           {name}
                         </td>
-                        <td>{formatEngineeringValue(st.min, unit)}</td>
-                        <td>{formatEngineeringValue(st.max, unit)}</td>
-                        <td>{formatEngineeringValue(st.pkpk, unit)}</td>
-                        <td>{formatEngineeringValue(st.rms, unit)}</td>
-                        <td>{formatEngineeringValue(st.mean, unit)}</td>
+                        <td>{formatSignificant(st.min, unit, digits)}</td>
+                        <td>{formatSignificant(st.max, unit, digits)}</td>
+                        <td>{formatSignificant(st.pkpk, unit, digits)}</td>
+                        <td>{formatSignificant(st.rms, unit, digits)}</td>
+                        <td>{formatSignificant(st.mean, unit, digits)}</td>
                         <td>
                           <span className={`channel-status-pill ${isHidden ? 'off' : 'on'}`}>
                             {isHidden ? 'Hidden' : 'Active'}
@@ -1097,7 +1508,7 @@ export function ScopeViewTab({
               <Suspense fallback={<div className="dso-panel-loading">Loading FFT Spectrum…</div>}>
                 <LazyFftPanel
                   time={timeArray}
-                  signals={results}
+                  signals={effectiveResults}
                   activeSignals={visibleSignals}
                   viewStart={win.start}
                   viewEnd={win.end}
@@ -1109,7 +1520,7 @@ export function ScopeViewTab({
               <Suspense fallback={<div className="dso-panel-loading">Loading Power &amp; Losses…</div>}>
                 <LazyLossPanel
                   time={timeArray}
-                  signals={results || undefined}
+                  signals={effectiveResults || undefined}
                   activeSignals={visibleSignals}
                   cursorA={cursorA}
                   cursorB={cursorB}

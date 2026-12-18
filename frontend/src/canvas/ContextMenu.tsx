@@ -145,6 +145,10 @@ export interface ContextMenuProps {
   onToggleGrid?: () => void;
   /** Cycles net label display mode across schematic wires. */
   onCycleNetLabels?: () => void;
+  /** Active bypass mode for the right-clicked component, if any. */
+  bypassMode?: 'open' | 'short' | null;
+  /** Sets or clears bypass state for the right-clicked component. */
+  onSetBypass?: (name: string, mode: 'open' | 'short' | null) => void;
 }
 
 /**
@@ -186,6 +190,8 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onResetZoom,
   onToggleGrid,
   onCycleNetLabels,
+  bypassMode = null,
+  onSetBypass,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
   const [openSubmenu, setOpenSubmenu] = useState<'coupling' | 'quickPlace' | null>(null);
@@ -469,6 +475,29 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
               <span>⧉ Duplicate</span>
               <span className="context-menu-shortcut">Ctrl+D</span>
             </button>
+          )}
+          {onSetBypass && isPowerComp && (
+            <>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() =>
+                  act(() => onSetBypass(target.name!, bypassMode === 'open' ? null : 'open'))
+                }
+              >
+                <span>{bypassMode === 'open' ? '✓ Restore (from Open)' : '⊘ Bypass: Open'}</span>
+                <span className="context-menu-shortcut">Ctrl+Shift+D</span>
+              </button>
+              <button
+                type="button"
+                className="context-menu-item"
+                onClick={() =>
+                  act(() => onSetBypass(target.name!, bypassMode === 'short' ? null : 'short'))
+                }
+              >
+                <span>{bypassMode === 'short' ? '✓ Restore (from Short)' : '⎓ Bypass: Short'}</span>
+              </button>
+            </>
           )}
           <div className="context-menu-sep" />
           <button

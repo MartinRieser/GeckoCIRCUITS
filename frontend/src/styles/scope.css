@@ -1712,3 +1712,345 @@
 .scope-controls-group-right {
   margin-left: auto;
 }
+
+.scope-math-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 6px 12px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.scope-math-form {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scope-math-label {
+  font-weight: 700;
+  font-size: 12px;
+  color: var(--accent);
+  font-family: var(--font-mono);
+}
+
+.scope-math-name-input {
+  width: 110px;
+  padding: 3px 7px;
+  font-size: 11.5px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+}
+
+.scope-math-expr-input {
+  flex: 1;
+  min-width: 180px;
+  padding: 3px 8px;
+  font-size: 11.5px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+  font-family: var(--font-mono);
+}
+
+.scope-math-eq {
+  color: var(--text-dim);
+  font-weight: 700;
+}
+
+.scope-math-presets {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.scope-math-preset-btn {
+  padding: 2px 6px;
+  font-size: 10.5px;
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.scope-math-preset-btn:hover {
+  color: var(--text);
+  border-color: var(--accent);
+}
+
+.scope-math-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.scope-math-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  font-size: 11px;
+}
+
+.scope-math-chip.error {
+  border-color: var(--danger);
+}
+
+.scope-math-chip-name {
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.scope-math-chip-expr {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.scope-math-chip-err {
+  color: var(--danger);
+  font-size: 10px;
+}
+
+.scope-math-chip-del {
+  background: transparent;
+  border: none;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 2px;
+}
+
+.scope-math-chip-del:hover {
+  color: var(--danger);
+}
+
+.waveform-ref-trace {
+  pointer-events: none;
+}
+
+.scope-digits-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.scope-digits-label {
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.scope-digits-select {
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  cursor: pointer;
+}
+
+.dso-bezel-main-row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+}
+
+.dso-signal-rail-slot {
+  display: flex;
+  flex-direction: column;
+  width: 240px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+  min-height: 0;
+}
+
+.scope-signal-rail {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.signal-rail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: var(--panel-header);
+  border-bottom: 1px solid var(--border);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.signal-rail-close {
+  background: transparent;
+  border: none;
+  color: var(--text-muted);
+  cursor: pointer;
+  font-size: 14px;
+}
+
+.signal-rail-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.signal-rail-search {
+  width: 100%;
+  padding: 4px 7px;
+  font-size: 11px;
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1px solid var(--input-border);
+  border-radius: 4px;
+}
+
+.signal-rail-domain-chips {
+  display: flex;
+  gap: 4px;
+}
+
+.signal-domain-chip {
+  flex: 1;
+  padding: 2px 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.signal-domain-chip.active {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.signal-rail-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.signal-rail-empty {
+  padding: 14px 8px;
+  text-align: center;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+
+.signal-rail-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 3px;
+  font-size: 11px;
+  cursor: pointer;
+  color: var(--text-muted);
+}
+
+.signal-rail-row:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.signal-rail-row.plotted {
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.signal-rail-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.signal-rail-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.signal-rail-val {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--text-dim);
+}
+
+.signal-rail-new-graph-drop {
+  padding: 8px;
+  margin: 6px;
+  border: 1px dashed var(--border-light);
+  border-radius: 4px;
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.scope-suggested-probes {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--panel);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.scope-suggested-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.scope-suggested-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  justify-content: center;
+}
+
+.scope-suggested-chip {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--accent);
+}
+
+.scope-suggested-actions {
+  display: flex;
+  gap: 8px;
+}

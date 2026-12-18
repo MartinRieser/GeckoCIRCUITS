@@ -10,6 +10,7 @@ import {
   type ViewWindow,
 } from './viewWindow';
 import { signalColorInList, type TraceTheme } from './traceColors';
+import { evaluateMathExpression, type MathChannelDef } from './mathExpr';
 
 /** Measurement details for a single channel evaluated at the cursor positions. */
 export interface CursorMeasurementChannel {
@@ -103,6 +104,18 @@ export interface ScopeController {
   // Drawer
   drawerTab: 'metrics' | 'fft' | 'losses' | null;
   setDrawerTab: React.Dispatch<React.SetStateAction<'metrics' | 'fft' | 'losses' | null>>;
+
+  // Reference ghost overlay & waveform math
+  referenceResults?: Record<string, number[]> | null;
+  referenceLabel?: string | null;
+  pinReference?: (label?: string) => void;
+  clearReference?: () => void;
+  mathChannels?: MathChannelDef[];
+  mathErrors?: Record<string, string>;
+  addMathChannel?: (name: string, expr: string) => void;
+  updateMathChannel?: (id: string, patch: Partial<MathChannelDef>) => void;
+  removeMathChannel?: (id: string) => void;
+  effectiveResults?: Record<string, number[]> | null;
 }
 
 export function useScopeController({
@@ -120,6 +133,9 @@ export function useScopeController({
   const [activeCursor, setActiveCursor] = useState<'A' | 'B'>('A');
   const [cursorsEnabled, setCursorsEnabled] = useState(false);
   const [drawerTab, setDrawerTab] = useState<'metrics' | 'fft' | 'losses' | null>(null);
+  const [referenceResults, setReferenceResults] = useState<Record<string, number[]> | null>(null);
+  const [referenceLabel, setReferenceLabel] = useState<string | null>(null);
+  const [mathChannels, setMathChannels] = useState<MathChannelDef[]>([]);
 
   // Time-axis view window; null = fit whole simulation
   const [view, setView] = useState<ViewWindow | null>(null);
@@ -133,10 +149,72 @@ export function useScopeController({
     return scopeBlocks.find((sb) => sb.name === selectedScope) || null;
   }, [scopeBlocks, selectedScope]);
 
+  const { effectiveResults, mathErrors } = useMemo(() => {
+    if (!results) {
+      return { effectiveResults: null as Record<string, number[]> | null, mathErrors: {} as Record<string, string> };
+    }
+    if (mathChannels.length === 0) {
+      return { effectiveResults: results, mathErrors: {} as Record<string, string> };
+    }
+    const time = results['time'] || [];
+    const merged: Record<string, number[]> = { ...results };
+    const errs: Record<string, string> = {};
+    for (const ch of mathChannels) {
+      if (!ch.enabled || !ch.name.trim()) continue;
+      const res = evaluateMathExpression(ch.expr, time, merged);
+      if (res.ok) {
+        merged[ch.name.trim()] = res.values;
+      } else {
+        errs[ch.id] = res.error;
+      }
+    }
+    return { effectiveResults: merged, mathErrors: errs };
+  }, [results, mathChannels]);
+
   const { signalNames, timeArray, signalStats } = useMemo(
-    () => mapSimulationResults(results),
-    [results],
+    () => mapSimulationResults(effectiveResults),
+    [effectiveResults],
   );
+
+  const pinReference = useCallback(
+    (label?: string) => {
+      if (!effectiveResults) return;
+      const copy: Record<string, number[]> = {};
+      for (const [k, arr] of Object.entries(effectiveResults)) {
+        copy[k] = arr.slice();
+      }
+      setReferenceResults(copy);
+      setReferenceLabel(label || 'Pinned Ref');
+    },
+    [effectiveResults],
+  );
+
+  const clearReference = useCallback(() => {
+    setReferenceResults(null);
+    setReferenceLabel(null);
+  }, []);
+
+  const addMathChannel = useCallback((name: string, expr: string) => {
+    const cleanName = name.trim();
+    if (!cleanName || !expr.trim()) return;
+    setMathChannels((prev) => [
+      ...prev,
+      {
+        id: `math_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        name: cleanName,
+        expr: expr.trim(),
+        enabled: true,
+      },
+    ]);
+  }, []);
+
+  const updateMathChannel = useCallback((id: string, patch: Partial<MathChannelDef>) => {
+    setMathChannels((prev) => prev.map((ch) => (ch.id === id ? { ...ch, ...patch } : ch)));
+  }, []);
+
+  const removeMathChannel = useCallback((id: string) => {
+    setMathChannels((prev) => prev.filter((ch) => ch.id !== id));
+  }, []);
 
   // Reset view and cursors on new simulation run results
   useEffect(() => {
@@ -384,8 +462,8 @@ export function useScopeController({
 
     const channels: CursorMeasurementChannel[] = scopeChannelNames.map((name) => {
       const color = colorOf(name);
-      const valA = cursorA !== null && results?.[name]?.[cursorA] !== undefined ? results[name][cursorA] : null;
-      const valB = cursorB !== null && results?.[name]?.[cursorB] !== undefined ? results[name][cursorB] : null;
+      const valA = cursorA !== null && effectiveResults?.[name]?.[cursorA] !== undefined ? effectiveResults[name][cursorA] : null;
+      const valB = cursorB !== null && effectiveResults?.[name]?.[cursorB] !== undefined ? effectiveResults[name][cursorB] : null;
       const delta = valA !== null && valB !== null ? valB - valA : null;
       return {
         name,
@@ -403,7 +481,7 @@ export function useScopeController({
       freq,
       channels,
     };
-  }, [cursorsEnabled, cursorA, cursorB, timeArray, scopeChannelNames, colorOf, results]);
+  }, [cursorsEnabled, cursorA, cursorB, timeArray, scopeChannelNames, colorOf, effectiveResults]);
 
   return {
     view,
@@ -439,5 +517,15 @@ export function useScopeController({
     cursorMeasurements,
     drawerTab,
     setDrawerTab,
+    referenceResults,
+    referenceLabel,
+    pinReference,
+    clearReference,
+    mathChannels,
+    mathErrors,
+    addMathChannel,
+    updateMathChannel,
+    removeMathChannel,
+    effectiveResults,
   };
 }

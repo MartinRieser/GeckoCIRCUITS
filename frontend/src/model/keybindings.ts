@@ -20,6 +20,7 @@ export type ActionId =
   | 'selection-nudge-left'
   | 'selection-nudge-right'
   | 'duplicate'
+  | 'bypass-selection'
   | 'terminal-cycle-next'
   | 'terminal-cycle-prev'
   | 'wire-start-or-commit'
@@ -42,6 +43,11 @@ export type ActionId =
   | 'new-circuit'
   | 'toggle-inspector'
   | 'toggle-palette'
+  | 'toggle-split-view'
+  | 'toggle-energy-view'
+  | 'toggle-readout-overlay'
+  | 'cycle-theme'
+  | 'open-calculators'
   | 'show-shortcuts-help';
 
 export interface KeyBinding {
@@ -81,6 +87,27 @@ export const KEYBINDINGS: KeyBinding[] = [
     category: 'General',
   },
   {
+    action: 'toggle-split-view',
+    key: 's',
+    modifiers: { alt: true },
+    description: 'Toggle Split View (Schematic + Scope)',
+    category: 'Navigation',
+  },
+  {
+    action: 'toggle-energy-view',
+    key: 'e',
+    modifiers: { alt: true },
+    description: 'Toggle Energy & Power-Flow View',
+    category: 'Navigation',
+  },
+  {
+    action: 'toggle-readout-overlay',
+    key: 'v',
+    modifiers: { alt: true },
+    description: 'Toggle Post-Simulation Readout Overlay',
+    category: 'Navigation',
+  },
+  {
     action: 'save',
     key: 's',
     modifiers: { ctrlOrMeta: true },
@@ -106,6 +133,13 @@ export const KEYBINDINGS: KeyBinding[] = [
     key: 'n',
     modifiers: { ctrlOrMeta: true },
     description: 'Create Blank Circuit',
+    category: 'General',
+  },
+  {
+    action: 'cycle-theme',
+    key: 'l',
+    modifiers: { ctrlOrMeta: true, shift: true },
+    description: 'Cycle UI Theme (Dark / Graphite / Slate / Gray / Light)',
     category: 'General',
   },
   {
@@ -161,6 +195,14 @@ export const KEYBINDINGS: KeyBinding[] = [
     modifiers: { ctrlOrMeta: true },
     modes: ['idle', 'dragging'],
     description: 'Duplicate Selected Components',
+    category: 'Editing',
+  },
+  {
+    action: 'bypass-selection',
+    key: 'd',
+    modifiers: { ctrlOrMeta: true, shift: true },
+    modes: ['idle', 'dragging'],
+    description: 'Bypass / Restore Selected Component (Open)',
     category: 'Editing',
   },
   {
@@ -342,6 +384,13 @@ export const KEYBINDINGS: KeyBinding[] = [
     modes: ['idle', 'dragging'],
     description: 'Nudge Selection Right',
     category: 'Editing',
+  },
+  {
+    action: 'open-calculators',
+    key: 'c',
+    modifiers: { ctrlOrMeta: true, shift: true },
+    description: 'Open Power Electronics Calculators',
+    category: 'General',
   },
 ];
 

@@ -44,6 +44,8 @@ import { terminalPositions } from '../model/geometry';
 import { SymbolPreview } from '../canvas/symbols';
 import { computeCurrentDirectionHint } from '../canvas/sheetGuides';
 import { SENTINEL_UNSET, SCRIPT_TERMINAL_LIMIT } from '../model/constants';
+import { stepEngineeringValue } from './valueStep';
+import { groupComponentParameters } from './paramGroups';
 
 // Same palette the scope view uses for its traces, so a channel's badge
 // color matches its waveform color everywhere.
@@ -116,6 +118,10 @@ export interface PropertiesPanelProps {
   theme?: 'dark' | 'light';
   /** Monotonic counter requesting focus/selection of the Component Identifier field. */
   focusNameSeq?: number;
+  /** Active bypass state ('open' | 'short') for the selected component, if bypassed. */
+  bypassMode?: 'open' | 'short' | null;
+  /** Callback to set or clear bypass state for a component. */
+  onSetBypass?: (name: string, mode: 'open' | 'short' | null) => void;
 }
 
 /**
@@ -143,10 +149,13 @@ export function PropertiesPanel({
   onAttachNativeLibrary,
   theme = 'dark',
   focusNameSeq,
+  bypassMode = null,
+  onSetBypass,
 }: PropertiesPanelProps) {
   const CHANNEL_COLORS = theme === 'light' ? CHANNEL_TRACE_COLORS_LIGHT : CHANNEL_COLORS_DARK;
   const [name, setName] = useState('');
   const nameInputRef = useRef<HTMLInputElement>(null);
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     setName(component?.name ?? '');
@@ -455,6 +464,30 @@ export function PropertiesPanel({
             />
           </div>
         </div>
+
+        {/* Bypass Toggle (In Circuit / Open / Short) */}
+        {onSetBypass && isCircuitPower && (
+          <div className="prop-group" data-testid="prop-bypass-bar">
+            <span className="prop-label">Simulation State (Ctrl+Shift+D)</span>
+            <div className="prop-bypass-seg">
+              {([
+                { id: null, label: 'In Circuit' },
+                { id: 'open', label: 'Open' },
+                { id: 'short', label: 'Short' },
+              ] as const).map((opt) => (
+                <button
+                  key={opt.label}
+                  type="button"
+                  data-testid={`prop-bypass-${opt.id ?? 'active'}`}
+                  className={`prop-bypass-btn${bypassMode === opt.id ? ' active' : ''}${opt.id && bypassMode === opt.id ? ' bypassed' : ''}`}
+                  onClick={() => onSetBypass(component.name, opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Gate Driver to Switch Coupling */}
         {isGate && (
@@ -942,30 +975,82 @@ export function PropertiesPanel({
         ) : isTextboxComponent(component) ? (
           <TextboxEditor component={component} onSetParameter={onSetParameter} />
         ) : (
-          meta.parameters.length > 0 && (
-            <div className="prop-section">
-              <div className="prop-section-title">
-                {component.family === 'CONTROL' ? 'Control Parameters' : component.family === 'THERM' ? 'Thermal Parameters' : 'Electrical Parameters'}
-              </div>
-              <div className="prop-fields-list">
-                {meta.parameters
-                  .filter((def) => isParameterVisible(def, component.parameters))
-                  .map((def) => {
-                    const resolved = resolveParameterDef(def, component.parameters);
-                    const currentVal =
-                      (component.parameters[resolved.key] as number) ?? resolved.defaultValue;
+          meta.parameters.length > 0 && (() => {
+            const visibleDefs = meta.parameters
+              .filter((def) => isParameterVisible(def, component.parameters))
+              .map((def) => resolveParameterDef(def, component.parameters));
+            const groups = groupComponentParameters(visibleDefs);
+
+            if (groups.length <= 1) {
+              return (
+                <div className="prop-section">
+                  <div className="prop-section-title">
+                    {component.family === 'CONTROL' ? 'Control Parameters' : component.family === 'THERM' ? 'Thermal Parameters' : 'Electrical Parameters'}
+                  </div>
+                  <div className="prop-fields-list">
+                    {visibleDefs.map((resolved) => {
+                      const currentVal =
+                        (component.parameters[resolved.key] as number) ?? resolved.defaultValue;
+                      return (
+                        <SemanticParameterField
+                          key={resolved.key}
+                          componentName={component.name}
+                          def={resolved}
+                          value={currentVal}
+                          onCommit={(val) => onSetParameter(component.name, resolved.key, val)}
+                        />
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div className="prop-section">
+                <div className="prop-section-title">
+                  {component.family === 'CONTROL' ? 'Control Parameters' : component.family === 'THERM' ? 'Thermal Parameters' : 'Electrical Parameters'}
+                </div>
+                <div className="prop-groups-stack">
+                  {groups.map((grp) => {
+                    const isCollapsed = Boolean(collapsedGroups[grp.id]);
                     return (
-                      <SemanticParameterField
-                        key={resolved.key}
-                        def={resolved}
-                        value={currentVal}
-                        onCommit={(val) => onSetParameter(component.name, resolved.key, val)}
-                      />
+                      <div key={grp.id} className="prop-subgroup" data-testid={`prop-group-${grp.id}`}>
+                        <button
+                          type="button"
+                          className="prop-subgroup-header"
+                          aria-expanded={!isCollapsed}
+                          onClick={() =>
+                            setCollapsedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))
+                          }
+                        >
+                          <span>{isCollapsed ? '▸' : '▾'} {grp.label}</span>
+                          <span className="prop-subgroup-count">{grp.parameters.length}</span>
+                        </button>
+                        {!isCollapsed && (
+                          <div className="prop-fields-list">
+                            {grp.parameters.map((resolved) => {
+                              const currentVal =
+                                (component.parameters[resolved.key] as number) ?? resolved.defaultValue;
+                              return (
+                                <SemanticParameterField
+                                  key={resolved.key}
+                                  componentName={component.name}
+                                  def={resolved}
+                                  value={currentVal}
+                                  onCommit={(val) => onSetParameter(component.name, resolved.key, val)}
+                                />
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
                     );
                   })}
+                </div>
               </div>
-            </div>
-          )
+            );
+          })()
         )}
 
         {/* Oscilloscope Waveform Probing (meter-free virtual probes) */}
@@ -1247,10 +1332,12 @@ export function PropertiesPanel({
  * Individual engineering parameter field with SI notation support.
  */
 function SemanticParameterField({
+  componentName,
   def,
   value,
   onCommit,
 }: {
+  componentName?: string;
   def: ParameterDef;
   value: number;
   onCommit: (val: number) => void;
@@ -1258,12 +1345,52 @@ function SemanticParameterField({
   const [text, setText] = useState(() => formatEngineeringValue(value));
   const [isEditing, setIsEditing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [sliderOpen, setSliderOpen] = useState(false);
+  const [sliderLog, setSliderLog] = useState<boolean>(() => {
+    if (!componentName) return false;
+    try {
+      return localStorage.getItem(`gecko-slider-log:${componentName}:${def.key}`) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!isEditing) {
       setText(formatEngineeringValue(value));
     }
   }, [value, isEditing]);
+
+  const defaultNum = typeof def.defaultValue === 'number' ? def.defaultValue : Number(def.defaultValue);
+  const isModified =
+    Number.isFinite(defaultNum) &&
+    Number.isFinite(value) &&
+    Math.abs(value - defaultNum) > 1e-12 * Math.max(1, Math.abs(defaultNum));
+
+  const applySteppedValue = (
+    dir: 1 | -1,
+    mods: { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean },
+  ) => {
+    const mode = mods.altKey
+      ? 'e24'
+      : mods.shiftKey
+        ? 'coarse'
+        : mods.ctrlKey || mods.metaKey
+          ? 'fine'
+          : '125';
+    const next = stepEngineeringValue(value, dir, mode, def.min, def.max);
+    setError(null);
+    onCommit(next);
+    setText(isEditing ? String(next) : formatEngineeringValue(next));
+  };
+
+  const sliderBounds = useMemo(() => {
+    const base = Number.isFinite(value) && value !== 0 ? Math.abs(value) : Number.isFinite(defaultNum) && defaultNum !== 0 ? Math.abs(defaultNum) : 1;
+    const min = def.min !== undefined ? def.min : sliderLog ? Math.max(1e-12, base * 0.1) : 0;
+    const max = def.max !== undefined ? def.max : Math.max(min + 1e-9, base * 5);
+    return { min, max };
+  }, [value, defaultNum, def.min, def.max, sliderLog]);
 
   const handleCommit = () => {
     setIsEditing(false);
@@ -1295,7 +1422,34 @@ function SemanticParameterField({
         <label className="prop-label" title={def.description}>
           {def.label}
         </label>
-        {def.unit && <span className="prop-unit-badge">{def.unit}</span>}
+        <div className="prop-field-header-right">
+          {isModified && !def.options && (
+            <button
+              type="button"
+              className="prop-reset-btn"
+              data-testid={`prop-reset-${def.key}`}
+              onClick={() => {
+                setError(null);
+                onCommit(defaultNum);
+              }}
+              title={`Reset to default (${formatEngineeringValue(defaultNum)}${def.unit ? ' ' + def.unit : ''})`}
+            >
+              ↺
+            </button>
+          )}
+          {!def.options && (
+            <button
+              type="button"
+              className={`prop-slider-toggle-btn${sliderOpen ? ' active' : ''}`}
+              data-testid={`prop-slider-toggle-${def.key}`}
+              onClick={() => setSliderOpen((p) => !p)}
+              title="Toggle live tuning slider"
+            >
+              ⇕
+            </button>
+          )}
+          {def.unit && <span className="prop-unit-badge">{def.unit}</span>}
+        </div>
       </div>
 
       {def.options ? (
@@ -1324,10 +1478,14 @@ function SemanticParameterField({
         <>
           <div className="prop-input-wrap">
             <input
+              ref={inputRef}
               type="text"
               className={error ? 'prop-input prop-input-error' : 'prop-input'}
               value={text}
-              title={error ?? undefined}
+              title={
+                error ??
+                'Type value (e.g. 10k, 4u7) · Arrow Up/Down or Wheel when focused: 1-2-5, Shift: ×10, Ctrl: ±1%, Alt: E24'
+              }
               onFocus={() => {
                 setIsEditing(true);
                 setError(null);
@@ -1335,9 +1493,21 @@ function SemanticParameterField({
               }}
               onChange={(e) => setText(e.target.value)}
               onBlur={handleCommit}
+              onWheel={(e) => {
+                if (document.activeElement !== inputRef.current) return;
+                e.preventDefault();
+                applySteppedValue(e.deltaY < 0 ? 1 : -1, e);
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') handleCommit();
-                if (e.key === 'Escape') {
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  applySteppedValue(1, e);
+                } else if (e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  applySteppedValue(-1, e);
+                } else if (e.key === 'Enter') {
+                  handleCommit();
+                } else if (e.key === 'Escape') {
                   setIsEditing(false);
                   setError(null);
                   setText(formatEngineeringValue(value));
@@ -1364,6 +1534,45 @@ function SemanticParameterField({
               </button>
             </div>
           </div>
+          {sliderOpen && (
+            <div className="prop-live-slider-row" data-testid={`prop-slider-${def.key}`}>
+              <input
+                type="range"
+                className="prop-live-slider"
+                min={sliderLog ? Math.log10(Math.max(1e-12, sliderBounds.min)) : sliderBounds.min}
+                max={sliderLog ? Math.log10(Math.max(1e-11, sliderBounds.max)) : sliderBounds.max}
+                step={sliderLog ? 0.01 : (sliderBounds.max - sliderBounds.min) / 100}
+                value={
+                  sliderLog
+                    ? Math.log10(Math.max(1e-12, Math.min(sliderBounds.max, Math.max(sliderBounds.min, value || sliderBounds.min))))
+                    : Math.min(sliderBounds.max, Math.max(sliderBounds.min, value))
+                }
+                onChange={(e) => {
+                  const raw = Number(e.target.value);
+                  const next = sliderLog ? Number(Math.pow(10, raw).toPrecision(4)) : Number(raw.toPrecision(4));
+                  onCommit(next);
+                }}
+              />
+              <button
+                type="button"
+                className={`prop-slider-mode-btn${sliderLog ? ' active' : ''}`}
+                onClick={() => {
+                  const next = !sliderLog;
+                  setSliderLog(next);
+                  if (componentName) {
+                    try {
+                      localStorage.setItem(`gecko-slider-log:${componentName}:${def.key}`, String(next));
+                    } catch {
+                      /* storage unavailable */
+                    }
+                  }
+                }}
+                title="Toggle Linear / Logarithmic slider scale"
+              >
+                {sliderLog ? 'Log' : 'Lin'}
+              </button>
+            </div>
+          )}
           {error && <div className="prop-field-error">{error}</div>}
         </>
       )}

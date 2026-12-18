@@ -4,7 +4,14 @@
 import { useMemo, useRef, useState } from 'react';
 import type { MouseEvent as ReactMouseEvent } from 'react';
 import { formatEngineeringValue } from '../../model/componentSchema';
+import { computeAxisTicks, formatSignificant, type ReadoutDigits } from '../axisFormat';
 import { buildEnvelopeSvgPath } from '../chartData';
+import {
+  CanvasTraceLayer,
+  isCanvasTraceActive,
+  type CanvasTraceSpec,
+  type TraceRendererMode,
+} from './CanvasTraceLayer';
 import {
   clientToSvgCoords,
   sampleIndexAt,
@@ -42,6 +49,10 @@ export interface OverlayChartProps {
   onHoverSignal?: (name: string | null) => void;
   onToggleSignal?: (name: string) => void;
   onOpenContextMenu?: (x: number, y: number, sampleIdx: number | null) => void;
+  referenceSignals?: Record<string, number[]> | null;
+  referenceTime?: number[] | null;
+  digits?: ReadoutDigits;
+  rendererMode?: TraceRendererMode;
 }
 
 /** Plots all active signals on a single shared vertical axis with 2D box zoom & cursors. */
@@ -74,7 +85,12 @@ export function FullScreenOverlayChart({
   onHoverSignal,
   onToggleSignal,
   onOpenContextMenu,
+  referenceSignals,
+  referenceTime,
+  digits = 'auto',
+  rendererMode = 'auto',
 }: OverlayChartProps) {
+  const canvasActive = isCanvasTraceActive(rendererMode);
   const padLeft = 68;
   const padRight = 24;
   const padTop = 20;
@@ -207,25 +223,23 @@ export function FullScreenOverlayChart({
   const mapX = (t: number) => padLeft + ((t - minT) / (maxT - minT || 1)) * plotW;
   const mapY = (v: number) => padTop + plotH - ((v - minY) / (maxY - minY || 1)) * plotH;
 
-  const yTicks = useMemo(() => {
-    const count = 8;
-    const ticks = [];
-    for (let i = 0; i <= count; i++) {
-      const val = minY + (i / count) * (maxY - minY);
-      ticks.push({ val, y: mapY(val) });
-    }
-    return ticks;
-  }, [minY, maxY, plotH, padTop]);
+  const { yTicks, yBaseLabel } = useMemo(() => {
+    const res = computeAxisTicks(minY, maxY, 8, '', digits);
+    return {
+      yBaseLabel: res.baseLabel,
+      yTicks: res.ticks.map((t) => ({ val: t.val, label: t.label, y: mapY(t.val) })),
+    };
+  }, [minY, maxY, plotH, padTop, digits]);
 
   const xTicks = useMemo(() => {
     const count = 10;
     const ticks = [];
     for (let i = 0; i <= count; i++) {
       const val = minT + (i / count) * (maxT - minT);
-      ticks.push({ val, x: mapX(val) });
+      ticks.push({ val, label: formatSignificant(val, 's', digits), x: mapX(val) });
     }
     return ticks;
-  }, [minT, maxT, plotW, padLeft]);
+  }, [minT, maxT, plotW, padLeft, digits]);
 
   const centerTicks = useMemo(() => {
     const xMid = padLeft + plotW / 2;
@@ -261,6 +275,21 @@ export function FullScreenOverlayChart({
       };
     });
   }, [activeSignals, time, signals, minT, maxT, minY, maxY, plotW]);
+
+  const referencePaths = useMemo(() => {
+    if (!referenceSignals) return [];
+    const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
+    if (refT.length === 0) return [];
+    const i0 = sampleIndexAt(refT, minT);
+    const i1 = sampleIndexAt(refT, maxT);
+    const maxBuckets = Math.max(400, Math.round(plotW));
+    return activeSignals
+      .filter((name) => Array.isArray(referenceSignals[name]) && referenceSignals[name].length > 0)
+      .map((name) => ({
+        name,
+        path: buildEnvelopeSvgPath(refT, referenceSignals[name], i0, i1, mapX, mapY, maxBuckets),
+      }));
+  }, [referenceSignals, referenceTime, activeSignals, time, minT, maxT, minY, maxY, plotW]);
 
   const traceBadges = useMemo(() => {
     if (activeSignals.length === 0 || time.length === 0) return [];
@@ -374,6 +403,46 @@ export function FullScreenOverlayChart({
     }
   };
 
+  const canvasTraces = useMemo<CanvasTraceSpec[]>(() => {
+    if (!canvasActive) return [];
+    const list: CanvasTraceSpec[] = [];
+    if (referenceSignals) {
+      const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
+      for (const name of activeSignals) {
+        const refArr = referenceSignals[name];
+        if (refArr && refArr.length > 0) {
+          list.push({
+            name: `ref-${name}`,
+            values: refArr,
+            time: refT,
+            minY,
+            maxY,
+            color: colorOf(name),
+            strokeWidth: 1.6,
+            opacity: 0.45,
+            dashed: true,
+          });
+        }
+      }
+    }
+    for (const name of activeSignals) {
+      const arr = signals[name] || [];
+      const isHighlighted = currentHoveredSignal === name;
+      const isDimmed = currentHoveredSignal !== null && !isHighlighted;
+      list.push({
+        name,
+        values: arr,
+        time,
+        minY,
+        maxY,
+        color: colorOf(name),
+        strokeWidth: isHighlighted ? 3.2 : 2.2,
+        opacity: isDimmed ? 0.25 : 1,
+      });
+    }
+    return list;
+  }, [canvasActive, referenceSignals, referenceTime, activeSignals, signals, time, minY, maxY, colorOf, currentHoveredSignal]);
+
   const staticOverlayLayer = useMemo(
     () => (
       <>
@@ -393,7 +462,32 @@ export function FullScreenOverlayChart({
           </clipPath>
         </defs>
 
-        {yTicks.map(({ val, y }, i) => (
+        {yBaseLabel && (
+          <g className="axis-base-label" data-testid="axis-base-label">
+            <rect
+              x={4}
+              y={Math.max(2, padTop - 16)}
+              width={Math.max(52, yBaseLabel.length * 6.4 + 10)}
+              height={15}
+              rx={3}
+              fill="var(--chart-badge-bg)"
+              stroke="var(--border)"
+              strokeWidth={1}
+            />
+            <text
+              x={9}
+              y={Math.max(12, padTop - 5)}
+              fill="var(--accent)"
+              fontSize={9.5}
+              fontWeight={700}
+              fontFamily="monospace"
+            >
+              {yBaseLabel}
+            </text>
+          </g>
+        )}
+
+        {yTicks.map(({ label, y }, i) => (
           <g key={i}>
             <line
               x1={padLeft}
@@ -412,12 +506,12 @@ export function FullScreenOverlayChart({
               fontSize={10}
               fontFamily="monospace"
             >
-              {formatEngineeringValue(val, '')}
+              {label}
             </text>
           </g>
         ))}
 
-        {xTicks.map(({ val, x }, i) => (
+        {xTicks.map(({ label, x }, i) => (
           <g key={i}>
             <line
               x1={x}
@@ -437,7 +531,7 @@ export function FullScreenOverlayChart({
               textAnchor="middle"
               fontFamily="monospace"
             >
-              {formatEngineeringValue(val, 's')}
+              {label}
             </text>
           </g>
         ))}
@@ -466,25 +560,39 @@ export function FullScreenOverlayChart({
           />
         )}
 
-        <g clipPath="url(#overlay-plot-clip)">
-          {tracePaths.map(({ name, path }) => {
-            const color = colorOf(name);
-            const isHighlighted = currentHoveredSignal === name;
-            const isDimmed = currentHoveredSignal !== null && !isHighlighted;
-            return (
+        {!canvasActive && (
+          <g clipPath="url(#overlay-plot-clip)">
+            {referencePaths.map(({ name, path }) => (
               <path
-                key={name}
+                key={`ref-${name}`}
                 d={path}
                 fill="none"
-                stroke={color}
-                strokeWidth={isHighlighted ? 3.2 : 2.2}
-                opacity={isDimmed ? 0.25 : 1}
-                strokeLinejoin="round"
-                style={{ transition: 'opacity 0.15s ease, stroke-width 0.15s ease' }}
+                stroke={colorOf(name)}
+                strokeWidth={1.6}
+                strokeDasharray="5 4"
+                opacity={0.45}
+                className="waveform-ref-trace"
               />
-            );
-          })}
-        </g>
+            ))}
+            {tracePaths.map(({ name, path }) => {
+              const color = colorOf(name);
+              const isHighlighted = currentHoveredSignal === name;
+              const isDimmed = currentHoveredSignal !== null && !isHighlighted;
+              return (
+                <path
+                  key={name}
+                  d={path}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth={isHighlighted ? 3.2 : 2.2}
+                  opacity={isDimmed ? 0.25 : 1}
+                  strokeLinejoin="round"
+                  style={{ transition: 'opacity 0.15s ease, stroke-width 0.15s ease' }}
+                />
+              );
+            })}
+          </g>
+        )}
 
         {traceBadges.map(({ name, color, y, targetY, val }) => {
           const isHovered = currentHoveredSignal === name;
@@ -573,12 +681,26 @@ export function FullScreenOverlayChart({
       currentHoveredSignal,
       setHovered,
       onToggleSignal,
+      canvasActive,
       theme,
     ],
   );
 
   return (
     <div className="full-waveform-wrap">
+      <CanvasTraceLayer
+        width={width}
+        height={height}
+        padLeft={padLeft}
+        padTop={padTop}
+        plotW={plotW}
+        plotH={plotH}
+        time={time}
+        viewStart={minT}
+        viewEnd={maxT}
+        traces={canvasTraces}
+        rendererMode={rendererMode}
+      />
       <svg
         ref={svgRef}
         viewBox={`0 0 ${width} ${height}`}
@@ -796,6 +918,7 @@ export function FullScreenOverlayChart({
           activeSignals={activeSignals}
           signals={signals}
           colorOf={colorOf}
+          digits={digits}
         />
       )}
     </div>

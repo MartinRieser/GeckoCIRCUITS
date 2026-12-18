@@ -19,19 +19,23 @@ export interface ChartData {
 
 export function computeSignalStats(arr: number[]): SignalStats | null {
   if (arr.length === 0) return null;
-  let min = arr[0];
-  let max = arr[0];
+  let min = Infinity;
+  let max = -Infinity;
   let sum = 0;
   let sumSq = 0;
+  let count = 0;
   for (let i = 0; i < arr.length; i++) {
     const v = arr[i];
+    if (!Number.isFinite(v)) continue;
     if (v < min) min = v;
     if (v > max) max = v;
     sum += v;
     sumSq += v * v;
+    count++;
   }
-  const mean = sum / arr.length;
-  return { min, max, pkpk: max - min, mean, rms: Math.sqrt(sumSq / arr.length) };
+  if (count === 0) return null;
+  const mean = sum / count;
+  return { min, max, pkpk: max - min, mean, rms: Math.sqrt(sumSq / count) };
 }
 
 /**
@@ -147,4 +151,72 @@ export function buildEnvelopeSvgPath(
   emitUnique(i1);
 
   return parts.join(' ');
+}
+
+export interface PixelColumnSample {
+  x: number;
+  minV: number;
+  maxV: number;
+  firstV: number;
+  lastV: number;
+}
+
+/**
+ * Single-pass O(N) min/max pixel-column decimation for high-speed Canvas2D
+ * waveform rendering across [viewStart, viewEnd].
+ */
+export function computePixelColumns(
+  time: number[],
+  values: number[],
+  viewStart: number,
+  viewEnd: number,
+  plotWidth: number,
+): PixelColumnSample[] {
+  const n = Math.min(time.length, values.length);
+  const w = Math.max(1, Math.floor(plotWidth));
+  const span = viewEnd - viewStart;
+  if (n === 0 || !Number.isFinite(span) || span <= 0) return [];
+
+  // Binary search start index >= viewStart (minus 1 for left continuity)
+  let lo = 0;
+  let hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (time[mid] < viewStart) lo = mid + 1;
+    else hi = mid;
+  }
+  const i0 = Math.max(0, lo - 1);
+
+  // Binary search end index <= viewEnd (plus 1 for right continuity)
+  lo = i0;
+  hi = n - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (time[mid] > viewEnd) hi = mid - 1;
+    else lo = mid;
+  }
+  const i1 = Math.min(n - 1, lo + 1);
+
+  const buckets: (PixelColumnSample | undefined)[] = new Array(w);
+  for (let i = i0; i <= i1; i++) {
+    const t = time[i];
+    const v = values[i];
+    if (!Number.isFinite(t) || !Number.isFinite(v)) continue;
+    const col = Math.max(0, Math.min(w - 1, Math.floor(((t - viewStart) / span) * w)));
+    const existing = buckets[col];
+    if (!existing) {
+      buckets[col] = { x: col, minV: v, maxV: v, firstV: v, lastV: v };
+    } else {
+      if (v < existing.minV) existing.minV = v;
+      if (v > existing.maxV) existing.maxV = v;
+      existing.lastV = v;
+    }
+  }
+
+  const out: PixelColumnSample[] = [];
+  for (let c = 0; c < w; c++) {
+    const item = buckets[c];
+    if (item) out.push(item);
+  }
+  return out;
 }

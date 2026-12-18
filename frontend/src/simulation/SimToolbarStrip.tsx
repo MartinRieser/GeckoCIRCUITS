@@ -59,6 +59,10 @@ export interface SimToolbarStripProps {
   onOpenConfigModal: () => void;
   /** Optional status bar notification callback (e.g. after Auto-dt calculation). */
   onStatusMessage?: (msg: string) => void;
+  /** Whether Live Tweak auto-resimulation after parameter changes is enabled. */
+  liveTweakEnabled?: boolean;
+  /** Callback to toggle Live Tweak auto-resimulation mode. */
+  onToggleLiveTweak?: () => void;
 }
 
 /** Formats an estimated solver step count compactly (e.g. `20k steps`, `1.5M steps`). */
@@ -101,6 +105,8 @@ export function SimToolbarStrip({
   onCancel,
   onOpenConfigModal,
   onStatusMessage,
+  liveTweakEnabled = false,
+  onToggleLiveTweak,
 }: SimToolbarStripProps) {
   const resolved = useMemo(
     () => resolveActiveSimSettings(defaults, settings),
@@ -298,6 +304,21 @@ export function SimToolbarStrip({
             <span>Run</span>{' '}
             <span className="kbd-shortcut run-kbd">F5</span>
           </button>
+
+          {onToggleLiveTweak && (
+            <button
+              type="button"
+              data-testid="live-tweak-toggle"
+              aria-pressed={Boolean(liveTweakEnabled)}
+              className={`nav-btn live-tweak-btn${liveTweakEnabled ? ' active' : ''}`}
+              onClick={onToggleLiveTweak}
+              disabled={!circuitId}
+              title="Live Tweak: automatically re-simulate 250 ms after parameter edits"
+            >
+              <span className="live-tweak-dot" aria-hidden="true" />
+              <span>Live</span>
+            </button>
+          )}
 
           {/* Compact Timing Chip + Popover */}
           <div className="sim-timing-wrap" ref={timingWrapRef}>

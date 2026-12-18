@@ -1,7 +1,7 @@
 /**
  * Component palette with visual SVG schematic symbols, categorized tabs,
- * instant search filtering, keyboard shortcut hints, and drag-and-drop /
- * click-to-arm support.
+ * instant search filtering, keyboard shortcut hints, collapsible category
+ * groups, recent parts strip, and drag-and-drop / click-to-arm support.
  */
 import { useMemo, useState } from 'react';
 import type { CatalogEntry } from '../model/types';
@@ -10,9 +10,6 @@ import type { CategoryId } from '../model/componentSchema';
 import { ControlComponentType } from '../model/constants';
 import { SymbolPreview } from '../canvas/symbols';
 
-/**
- * Properties for the {@link Palette} component.
- */
 export interface PaletteProps {
   /** List of available catalog entries from engine or standard component library. */
   catalog: CatalogEntry[];
@@ -22,13 +19,49 @@ export interface PaletteProps {
   onCollapse?: () => void;
 }
 
-/**
- * Component palette sidebar with categorized component lists, search filtering,
- * instant keyboard shortcut indicators, and drag-and-drop / click-to-arm workflows.
- */
+const RECENT_PARTS_KEY = 'gecko-recent-parts';
+
+const GROUP_SHORT_LABELS: Record<string, string> = {
+  documentation: 'Documentation',
+  passives: 'Passives',
+  sources: 'Sources',
+  semiconductors: 'Semiconductors',
+  switches: 'Switches',
+  transformers: 'Transformers & Coupled',
+  machines: 'Motors & Op-Amps',
+  sensors: 'Sensors & Probes',
+  control: 'Control & Signal',
+  logic: 'Logic Gates',
+  thermal: 'Thermal Domain',
+};
+
 export function Palette({ catalog, onArm, onCollapse }: PaletteProps) {
   const [filter, setFilter] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<CategoryId>('all');
+  const [collapsedGroups, setCollapsedGroups] = useState<Record<string, boolean>>({});
+  const [recentKeys, setRecentKeys] = useState<string[]>(() => {
+    try {
+      const raw = localStorage.getItem(RECENT_PARTS_KEY);
+      const parsed = raw ? (JSON.parse(raw) as unknown) : [];
+      return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string') : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const handleArmEntry = (entry: CatalogEntry) => {
+    const key = `${entry.family}-${entry.type}`;
+    setRecentKeys((prev) => {
+      const next = [key, ...prev.filter((k) => k !== key)].slice(0, 5);
+      try {
+        localStorage.setItem(RECENT_PARTS_KEY, JSON.stringify(next));
+      } catch {
+        /* storage unavailable */
+      }
+      return next;
+    });
+    onArm(entry);
+  };
 
   // Augment catalog entries with schema metadata (hide legacy Java block and Scope from new part palette)
   const catalogWithMeta = useMemo(() => {
@@ -82,6 +115,59 @@ export function Palette({ catalog, onArm, onCollapse }: PaletteProps) {
       );
     });
   }, [catalogWithMeta, filter, selectedCategory]);
+
+  const groupedSections = useMemo(() => {
+    if (selectedCategory !== 'all' || filter.trim() !== '') return null;
+    const byCat = new Map<string, typeof filteredEntries>();
+    for (const entry of filteredEntries) {
+      const list = byCat.get(entry.category) ?? [];
+      list.push(entry);
+      byCat.set(entry.category, list);
+    }
+    return CATEGORIES.filter((c) => c.id !== 'all' && byCat.has(c.id)).map((c) => ({
+      id: c.id,
+      label: GROUP_SHORT_LABELS[c.id] || c.label,
+      entries: byCat.get(c.id)!,
+    }));
+  }, [selectedCategory, filter, filteredEntries]);
+
+  const recentEntries = useMemo(() => {
+    if (recentKeys.length === 0) return [];
+    return recentKeys
+      .map((k) => catalogWithMeta.find((e) => `${e.family}-${e.type}` === k))
+      .filter((e): e is (typeof catalogWithMeta)[number] => Boolean(e));
+  }, [recentKeys, catalogWithMeta]);
+
+  const renderCard = (entry: (typeof filteredEntries)[number]) => (
+    <button
+      key={`${entry.family}-${entry.type}`}
+      type="button"
+      className="component-card palette-entry"
+      onClick={() => handleArmEntry(entry)}
+      draggable
+      onDragStart={(e) => {
+        e.dataTransfer.setData('text/plain', JSON.stringify(entry));
+        handleArmEntry(entry);
+      }}
+      title={`${entry.displayName} — click to arm, then click the sheet; or drag onto the sheet`}
+    >
+      <div className="card-symbol-wrap">
+        <SymbolPreview
+          type={entry.type}
+          family={entry.family}
+          size={44}
+          color={entry.family === 'CONTROL' ? '#4ade80' : entry.family === 'THERM' ? '#fb923c' : undefined}
+        />
+      </div>
+      <div className="card-info">
+        <div className="card-name-row">
+          <span className="card-name">{entry.displayName}</span>
+          {entry.shortcut && <kbd className="card-shortcut">{entry.shortcut}</kbd>}
+        </div>
+        <span className="card-desc">{entry.description}</span>
+      </div>
+    </button>
+  );
 
   return (
     <div className="palette-container">
@@ -172,39 +258,52 @@ export function Palette({ catalog, onArm, onCollapse }: PaletteProps) {
               </button>
             )}
           </div>
-        ) : (
-          <div className="palette-list">
-            {filteredEntries.map((entry) => (
-              <button
-                key={`${entry.family}-${entry.type}`}
-                type="button"
-                className="component-card palette-entry"
-                onClick={() => onArm(entry)}
-                draggable
-                onDragStart={(e) => {
-                  e.dataTransfer.setData('text/plain', JSON.stringify(entry));
-                  onArm(entry);
-                }}
-                title={`${entry.displayName} — click to arm, then click the sheet; or drag onto the sheet`}
-              >
-                <div className="card-symbol-wrap">
-                  <SymbolPreview
-                    type={entry.type}
-                    family={entry.family}
-                    size={44}
-                    color={entry.family === 'CONTROL' ? '#4ade80' : entry.family === 'THERM' ? '#fb923c' : undefined}
-                  />
+        ) : groupedSections ? (
+          <div className="palette-grouped-body">
+            {recentEntries.length > 0 && (
+              <div className="palette-recent-strip" data-testid="palette-recent-strip">
+                <span className="palette-recent-label">Recent:</span>
+                {recentEntries.map((entry) => (
+                  <button
+                    key={`recent-${entry.family}-${entry.type}`}
+                    type="button"
+                    className="palette-recent-pill"
+                    onClick={() => handleArmEntry(entry)}
+                    title={`Arm ${entry.displayName}`}
+                  >
+                    {entry.shortcut || entry.displayName.slice(0, 8)}
+                  </button>
+                ))}
+              </div>
+            )}
+            {groupedSections.map((grp) => {
+              const isCollapsed = Boolean(collapsedGroups[grp.id]);
+              return (
+                <div
+                  key={grp.id}
+                  className="palette-group-box"
+                  data-testid={`palette-group-${grp.id}`}
+                >
+                  <button
+                    type="button"
+                    className="palette-group-header"
+                    aria-expanded={!isCollapsed}
+                    onClick={() =>
+                      setCollapsedGroups((prev) => ({ ...prev, [grp.id]: !prev[grp.id] }))
+                    }
+                  >
+                    <span>{isCollapsed ? '▸' : '▾'} {grp.label}</span>
+                    <span className="palette-group-count">{grp.entries.length}</span>
+                  </button>
+                  {!isCollapsed && (
+                    <div className="palette-list">{grp.entries.map(renderCard)}</div>
+                  )}
                 </div>
-                <div className="card-info">
-                  <div className="card-name-row">
-                    <span className="card-name">{entry.displayName}</span>
-                    {entry.shortcut && <kbd className="card-shortcut">{entry.shortcut}</kbd>}
-                  </div>
-                  <span className="card-desc">{entry.description}</span>
-                </div>
-              </button>
-            ))}
+              );
+            })}
           </div>
+        ) : (
+          <div className="palette-list">{filteredEntries.map(renderCard)}</div>
         )}
       </div>
     </div>

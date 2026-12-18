@@ -1413,3 +1413,121 @@
 .sim-signal-vis-btn.hidden {
   opacity: 0.4;
 }
+
+.prop-field-header-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.prop-reset-btn,
+.prop-slider-toggle-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 3px;
+  padding: 0 4px;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.prop-reset-btn:hover,
+.prop-slider-toggle-btn:hover,
+.prop-slider-toggle-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.prop-live-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.prop-live-slider {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.prop-slider-mode-btn {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 10px;
+  cursor: pointer;
+}
+
+.prop-slider-mode-btn.active {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.prop-groups-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.prop-subgroup {
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--surface);
+}
+
+.prop-subgroup-header {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  background: var(--panel-header);
+  border: none;
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  text-align: left;
+}
+
+.prop-subgroup-count {
+  font-size: 10px;
+  color: var(--text-dim);
+}
+
+.prop-subgroup .prop-fields-list {
+  padding: 8px;
+}
+
+.prop-bypass-seg {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+}
+
+.prop-bypass-btn {
+  padding: 4px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  background: var(--surface);
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.prop-bypass-btn.active {
+  background: rgba(56, 189, 248, 0.14);
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.prop-bypass-btn.active.bypassed {
+  background: rgba(245, 158, 11, 0.16);
+  color: #f59e0b;
+  border-color: #f59e0b;
+}
