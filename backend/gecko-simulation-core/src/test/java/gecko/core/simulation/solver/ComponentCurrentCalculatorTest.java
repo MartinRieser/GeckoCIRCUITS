@@ -354,4 +354,26 @@ class ComponentCurrentCalculatorTest {
         assertEquals(0.01, diodeOn[0], EPSILON);
         assertEquals(1e6, diodeOff[0], EPSILON);
     }
+
+    @Test
+    void testIdealMosfetWithZeroForwardVoltageStillConductsBodyDiode() {
+        matrixSolver.initializeMatrices(5, 1, 2);
+        // Gate OFF, drain negative relative to source (V_SD = +1.0 V) -> body diode must turn ON even with uF = 0.0
+        matrixSolver.getP()[0] = -1.0;
+        matrixSolver.getP()[1] = 0.0;
+
+        double[] mosfetParams = new double[15];
+        mosfetParams[0] = 1e6;   // current R (OFF)
+        mosfetParams[1] = 0.0;   // u_forward = 0.0 (ideal)
+        mosfetParams[2] = 0.01;  // r_on
+        mosfetParams[3] = 1e6;   // r_off
+        mosfetParams[8] = 0.0;   // gate signal OFF
+
+        SimpleNetList netlist = new SimpleNetList();
+        netlist.addComponent(CircuitTypCore.LK_MOSFET, 0, 1, mosfetParams);
+
+        boolean stepBack = calculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, DT, 0.0, true);
+        assertTrue(stepBack, "Ideal MOSFET body diode (uF=0) must trigger turn-on stepBack when V_SD > 0");
+        assertEquals(0.01, mosfetParams[0], EPSILON);
+    }
 }

@@ -984,5 +984,60 @@ class CircuitBuilderTest {
                 )
         )));
     }
+
+    @Test
+    void scriptBlockAutoCreatesGatesAndParameterizedBlockReadsNestedParameters(
+            @org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path p = tempDir.resolve("script_gate_and_dt.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", p.toString(),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("vin", "0"),
+                                "parameters", Map.of("voltage", 48.0)),
+                        Map.of("name", "Q1", "type", "MOSFET", "nodes", List.of("vin", "sw"),
+                                "parameters", Map.of("r_on", 0.01, "r_off", 1e6, "u_forward", 0.0)),
+                        Map.of("name", "Q2", "type", "MOSFET", "nodes", List.of("sw", "0"),
+                                "parameters", Map.of("r_on", 0.01, "r_off", 1e6, "u_forward", 0.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("sw", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "control", Map.of(
+                        "blocks", List.of(
+                                Map.of("name", "PWM", "type", "SCRIPT", "out_signals", List.of("pwm"),
+                                        "source_code", "yOUT[0] = 1.0; return yOUT;"),
+                                Map.of("name", "DT1", "type", "DEADTIME_GENERATOR",
+                                        "parameters", Map.of("dead_time", 2.0e-7),
+                                        "in_signal", "pwm", "out_signals", List.of("gh", "gl"),
+                                        "switches", List.of("Q1", "Q2"))
+                        )
+                )
+        ));
+        String ipes = java.nio.file.Files.readString(p);
+        assertTrue(ipes.contains("2.000000e-07"), "DEADTIME_GENERATOR must read nested parameters.dead_time");
+        assertTrue(ipes.contains("GATE_Q1") && ipes.contains("GATE_Q2"), "Must create gate blocks");
+
+        Path pScriptGate = tempDir.resolve("script_auto_gate.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", pScriptGate.toString(),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("vin", "0"),
+                                "parameters", Map.of("voltage", 12.0)),
+                        Map.of("name", "Q1", "type", "MOSFET", "nodes", List.of("vin", "sw"),
+                                "parameters", Map.of("r_on", 0.01, "r_off", 1e6, "u_forward", 0.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("sw", "0"),
+                                "parameters", Map.of("resistance", 6.0))
+                ),
+                "control", Map.of(
+                        "blocks", List.of(
+                                Map.of("name", "PWM", "type", "SCRIPT",
+                                        "out_signals", List.of("g1"),
+                                        "switches", List.of("Q1"),
+                                        "source_code", "yOUT[0] = 1.0; return yOUT;")
+                        )
+                )
+        ));
+        String ipes2 = java.nio.file.Files.readString(pScriptGate);
+        assertTrue(ipes2.contains("GATE_Q1"), "SCRIPT block with switches must auto-create GATE_Q1");
+    }
 }
 

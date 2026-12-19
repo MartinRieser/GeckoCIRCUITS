@@ -182,7 +182,7 @@ public class ComponentCurrentCalculator {
                             parameters[SwitchParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_ON];
                             stepBack = true;
                         }
-                    } else if (uf > 0.0
+                    } else if (uf >= 0.0
                             && parameters.length > DiodeParameters.INDEX_R_OFF
                             && parameters[DiodeParameters.INDEX_R_OFF] > 0.0) {
                         // Gate OFF: antiparallel body diode conducts when V_SD = V_Y - V_X > uF (voltage < 0)

@@ -518,6 +518,21 @@ public final class CircuitBuilder {
             @SuppressWarnings("unchecked")
             List<String> outputs = (List<String>) sb.getOrDefault("outputs",
                     sb.getOrDefault("out_signals", sb.getOrDefault("output_signals", List.of())));
+            @SuppressWarnings("unchecked")
+            List<String> scriptSwitches = (List<String>) sb.getOrDefault("switches",
+                    sb.getOrDefault("target_switches", List.of()));
+            for (int swIdx = 0; swIdx < scriptSwitches.size() && swIdx < outputs.size(); swIdx++) {
+                String swName = scriptSwitches.get(swIdx);
+                String sigName = outputs.get(swIdx);
+                if (swName != null && !swName.isBlank() && !explicitlyGatedSwitches.contains(swName)) {
+                    explicitlyGatedSwitches.add(swName);
+                    autoGates.add(Map.of(
+                            "name", "GATE_" + swName,
+                            "target_switch", swName,
+                            "in_signal", sigName
+                    ));
+                }
+            }
             String sourceCode = (String) sb.getOrDefault("source_code",
                     sb.getOrDefault("code", sb.getOrDefault("sourceCode", "")));
             String staticVariables = (String) sb.getOrDefault("static_variables",
@@ -934,7 +949,20 @@ public final class CircuitBuilder {
         }
 
         List<Map<String, Object>> synthesized = new ArrayList<>();
-        for (Map<String, Object> spec : specs) {
+        for (Map<String, Object> rawSpec : specs) {
+            Map<String, Object> spec = rawSpec;
+            Object nestedParams = rawSpec.get("parameters");
+            if (!(nestedParams instanceof Map<?, ?>)) {
+                nestedParams = rawSpec.get("params");
+            }
+            if (nestedParams instanceof Map<?, ?> pm && !pm.isEmpty()) {
+                Map<String, Object> merged = new LinkedHashMap<>();
+                for (Map.Entry<?, ?> e : pm.entrySet()) {
+                    merged.put(String.valueOf(e.getKey()), e.getValue());
+                }
+                merged.putAll(rawSpec);
+                spec = merged;
+            }
             String type = (String) spec.getOrDefault("type", "");
             String t = type.trim().toUpperCase(Locale.ROOT);
             long uid = nextCtrlId[0]++;
