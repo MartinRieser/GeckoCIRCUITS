@@ -1927,6 +1927,16 @@ public final class CircuitBuilder {
                                 new Point(attachX, trunkY)
                         );
                         usedVerts.add(new VertSpan(detourX, y1, y2, net));
+                        int hx1 = Math.min(p.x(), detourX);
+                        int hx2 = Math.max(p.x(), detourX);
+                        if (hx1 < hx2) {
+                            usedTrunks.add(new TrackSpan(p.y(), hx1, hx2, net));
+                        }
+                        int ax1 = Math.min(detourX, attachX);
+                        int ax2 = Math.max(detourX, attachX);
+                        if (ax1 < ax2) {
+                            usedTrunks.add(new TrackSpan(trunkY, ax1, ax2, net));
+                        }
                     }
                     addUnitSteppedConnection(model, connType, connectorTypeCode, net, stubPath);
                 }
