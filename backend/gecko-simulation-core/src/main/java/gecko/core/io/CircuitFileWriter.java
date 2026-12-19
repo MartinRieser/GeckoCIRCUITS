@@ -34,6 +34,16 @@ import java.util.zip.GZIPOutputStream;
  */
 public final class CircuitFileWriter {
 
+    /**
+     * Token language used when serializing a {@link CircuitModel} to .ipes text.
+     * {@link #LEGACY_GERMAN} matches classic GeckoCIRCUITS for backward compatibility;
+     * {@link #ENGLISH} emits English token names accepted by {@link CircuitFileParser}.
+     */
+    public enum TokenLanguage {
+        LEGACY_GERMAN,
+        ENGLISH
+    }
+
     private static final String[] DEFAULT_DISPLAY_TOKENS = {
             "ANSICHT_SHOW_LK_NAME",
             "ANSICHT_SHOW_LK_PARAMETER",
@@ -46,6 +56,20 @@ public final class CircuitFileWriter {
             "ANSICHT_SHOW_CONTROL_NAME",
             "ANSICHT_SHOW_CONTROL_PARAMETER",
             "ANSICHT_SHOW_CONTROL_TEXTLINIE"
+    };
+
+    private static final String[] ENGLISH_DISPLAY_TOKENS = {
+            "VIEW_SHOW_LK_NAME",
+            "VIEW_SHOW_LK_PARAMETER",
+            "VIEW_SHOW_LK_FLOWDIR",
+            "VIEW_SHOW_LK_TEXTLINE",
+            "VIEW_SHOW_THERM_NAME",
+            "VIEW_SHOW_THERM_PARAMETER",
+            "VIEW_SHOW_THERM_FLOWDIR",
+            "VIEW_SHOW_THERM_TEXTLINE",
+            "VIEW_SHOW_CONTROL_NAME",
+            "VIEW_SHOW_CONTROL_PARAMETER",
+            "VIEW_SHOW_CONTROL_TEXTLINE"
     };
 
     private CircuitFileWriter() {
@@ -72,10 +96,23 @@ public final class CircuitFileWriter {
      * @throws IOException if compression fails
      */
     public static byte[] write(CircuitModel model, boolean gzip) throws IOException {
+        return write(model, gzip, TokenLanguage.LEGACY_GERMAN);
+    }
+
+    /**
+     * Serializes the given circuit model to byte array using the specified token language.
+     *
+     * @param model circuit model to serialize
+     * @param gzip whether to apply gzip compression
+     * @param language token language ({@link TokenLanguage#LEGACY_GERMAN} or {@link TokenLanguage#ENGLISH})
+     * @return byte array (gzip-compressed or UTF-8 ASCII)
+     * @throws IOException if compression fails
+     */
+    public static byte[] write(CircuitModel model, boolean gzip, TokenLanguage language) throws IOException {
         if (model == null) {
             throw new IllegalArgumentException("CircuitModel must not be null");
         }
-        String ascii = writeToString(model);
+        String ascii = writeToString(model, language);
         byte[] rawBytes = ascii.getBytes(StandardCharsets.UTF_8);
         if (!gzip) {
             return rawBytes;
@@ -108,10 +145,23 @@ public final class CircuitFileWriter {
      * @throws IOException if writing fails
      */
     public static void write(CircuitModel model, Path file, boolean gzip) throws IOException {
+        write(model, file, gzip, TokenLanguage.LEGACY_GERMAN);
+    }
+
+    /**
+     * Serializes the circuit model to a file using the specified token language.
+     *
+     * @param model circuit model to serialize
+     * @param file target file path
+     * @param gzip whether to apply gzip compression
+     * @param language token language ({@link TokenLanguage#LEGACY_GERMAN} or {@link TokenLanguage#ENGLISH})
+     * @throws IOException if writing fails
+     */
+    public static void write(CircuitModel model, Path file, boolean gzip, TokenLanguage language) throws IOException {
         if (file == null) {
             throw new IllegalArgumentException("Target file path must not be null");
         }
-        byte[] bytes = write(model, gzip);
+        byte[] bytes = write(model, gzip, language);
         if (file.getParent() != null) {
             Files.createDirectories(file.getParent());
         }
@@ -119,29 +169,44 @@ public final class CircuitFileWriter {
     }
 
     /**
-     * Generates the line-oriented ASCII representation of the circuit model.
+     * Generates the line-oriented ASCII representation of the circuit model
+     * using legacy GeckoCIRCUITS tokens.
      *
      * @param model circuit model to convert
      * @return ASCII string matching .ipes file format
      */
     public static String writeToString(CircuitModel model) {
+        return writeToString(model, TokenLanguage.LEGACY_GERMAN);
+    }
+
+    /**
+     * Generates the line-oriented ASCII representation of the circuit model
+     * using the specified token language.
+     *
+     * @param model circuit model to convert
+     * @param language token language ({@link TokenLanguage#LEGACY_GERMAN} or {@link TokenLanguage#ENGLISH})
+     * @return ASCII string matching .ipes file format
+     */
+    public static String writeToString(CircuitModel model, TokenLanguage language) {
         if (model == null) {
             throw new IllegalArgumentException("CircuitModel must not be null");
         }
+        boolean english = language == TokenLanguage.ENGLISH;
 
         StringBuilder sb = new StringBuilder();
         int elementCounter = 0;
 
         // 1. Wire Connections
+        String connTag = english ? "Connection" : "Verbindung";
         for (CircuitModel.ConnectionData conn : model.getConnections()) {
             String connHeader = switch (conn.getType()) {
-                case "CONTROL" -> "verbindungCONTROL";
-                case "THERMAL" -> "verbindungTHERM";
-                default -> "verbindungLK";
+                case "CONTROL" -> english ? "connectionCONTROL" : "verbindungCONTROL";
+                case "THERMAL" -> english ? "connectionTHERM" : "verbindungTHERM";
+                default -> english ? "connectionLK" : "verbindungLK";
             };
 
             sb.append("\n").append(connHeader).append(" (").append(elementCounter).append(")\n");
-            sb.append("<Verbindung>");
+            sb.append("<").append(connTag).append(">");
 
             sb.append("\nlabel");
             SerializationUtils.appendAsString(sb, conn.getLabel());
@@ -172,7 +237,7 @@ public final class CircuitFileWriter {
                 SerializationUtils.appendAsString(sb, conn.getUniqueObjectIdentifier());
             }
 
-            sb.append("\n<\\Verbindung>\n");
+            sb.append("\n<\\").append(connTag).append(">\n");
             elementCounter++;
         }
 
@@ -208,10 +273,10 @@ public final class CircuitFileWriter {
             sb.append("\n").append(exportChar).append(" (").append(elementCounter).append(")\n");
             sb.append("<").append(saveId).append(">");
 
-            sb.append("\nlabelAnfangsKnoten");
+            sb.append(english ? "\nlabelStartNode" : "\nlabelAnfangsKnoten");
             SerializationUtils.appendStringArray(sb, comp.getRawTerminalXLabels());
 
-            sb.append("\nlabelEndKnoten");
+            sb.append(english ? "\nlabelEndNode" : "\nlabelEndKnoten");
             SerializationUtils.appendStringArray(sb, comp.getRawTerminalYLabels());
 
             sb.append("\nenabledShorted");
@@ -220,7 +285,7 @@ public final class CircuitFileWriter {
             sb.append("\nparentSheetIdentifier");
             SerializationUtils.appendAsString(sb, comp.getParentSheetIdentifier());
 
-            sb.append("\ntyp");
+            sb.append(english ? "\ntype" : "\ntyp");
             SerializationUtils.appendAsString(sb, comp.getType());
 
             sb.append("\nuniqueObjectIdentifier");
@@ -247,10 +312,10 @@ public final class CircuitFileWriter {
             sb.append("\nnameOpt");
             SerializationUtils.appendStringArray(sb, comp.getNameOpt());
 
-            sb.append("\norientierung");
+            sb.append(english ? "\norientation" : "\norientierung");
             SerializationUtils.appendAsString(sb, comp.getOrientation());
 
-            sb.append("\nidStringDialog");
+            sb.append(english ? "\nname" : "\nidStringDialog");
             SerializationUtils.appendAsString(sb, comp.getName());
 
             // Script block source (ScriptBlockCalculator / Java function
@@ -368,26 +433,33 @@ public final class CircuitFileWriter {
         // 7. Display settings
         sb.append("\n\ndpix ").append(model.getDisplayPixels());
         sb.append("\nfontSize ").append(model.getFontSize());
-        sb.append("\nfontTyp ").append(model.getFontType() != null ? model.getFontType() : "Arial");
-        sb.append("\nfensterWidth ").append(model.getWindowWidth());
-        sb.append("\nfensterHeight ").append(model.getWindowHeight());
+        sb.append(english ? "\nfontType " : "\nfontTyp ").append(model.getFontType() != null ? model.getFontType() : "Arial");
+        sb.append(english ? "\nwindowWidth " : "\nfensterWidth ").append(model.getWindowWidth());
+        sb.append(english ? "\nwindowHeight " : "\nfensterHeight ").append(model.getWindowHeight());
         if (model.getWorksheetSize() != null && !model.getWorksheetSize().isEmpty()) {
             sb.append("\nworksheetSize ").append(model.getWorksheetSize());
         }
 
         // 8. Display mode flags
         Map<String, String> extra = model.getExtraTokens();
-        for (String tokenName : DEFAULT_DISPLAY_TOKENS) {
+        String[] targetTokens = english ? ENGLISH_DISPLAY_TOKENS : DEFAULT_DISPLAY_TOKENS;
+        String[] altTokens = english ? DEFAULT_DISPLAY_TOKENS : ENGLISH_DISPLAY_TOKENS;
+        for (int i = 0; i < targetTokens.length; i++) {
+            String tokenName = targetTokens[i];
+            String altName = altTokens[i];
             if (extra.containsKey(tokenName)) {
                 sb.append("\n").append(tokenName).append(" ").append(extra.get(tokenName));
+            } else if (extra.containsKey(altName)) {
+                sb.append("\n").append(tokenName).append(" ").append(extra.get(altName));
             } else {
                 boolean defVal = !tokenName.contains("FLOWDIR");
                 sb.append("\n").append(tokenName).append(" ").append(defVal);
             }
         }
         for (Map.Entry<String, String> entry : extra.entrySet()) {
-            if (!entry.getKey().startsWith("ANSICHT_SHOW_") && !entry.getKey().equals("worksheetSize")) {
-                sb.append("\n").append(entry.getKey()).append(" ").append(entry.getValue());
+            String key = entry.getKey();
+            if (!key.startsWith("ANSICHT_SHOW_") && !key.startsWith("VIEW_SHOW_") && !key.equals("worksheetSize")) {
+                sb.append("\n").append(key).append(" ").append(entry.getValue());
             }
         }
 

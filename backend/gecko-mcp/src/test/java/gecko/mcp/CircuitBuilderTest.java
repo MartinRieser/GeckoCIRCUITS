@@ -616,11 +616,11 @@ class CircuitBuilderTest {
 
         // Read synthesized file content to ensure TEXTBOX and generic control blocks are present
         String ipesText = IpesSupport.readIpesText(outputPath);
-        assertTrue(ipesText.contains("typ 2001"), "Special TEXTBOX typ 2001 should be serialized");
+        assertTrue(ipesText.contains("type 2001"), "Special TEXTBOX type 2001 should be serialized");
         assertTrue(ipesText.contains("# Resistive Divider with Math Blocks"), "Markdown note text should be preserved");
-        assertTrue(ipesText.contains("typ 1019"), "MUL typ 1019 should be serialized in control elements");
-        assertTrue(ipesText.contains("typ 1020"), "DIV typ 1020 should be serialized in control elements");
-        assertTrue(ipesText.contains("typ 1030"), "HYS typ 1030 should be serialized in control elements");
+        assertTrue(ipesText.contains("type 1019"), "MUL type 1019 should be serialized in control elements");
+        assertTrue(ipesText.contains("type 1020"), "DIV type 1020 should be serialized in control elements");
+        assertTrue(ipesText.contains("type 1030"), "HYS type 1030 should be serialized in control elements");
 
         // Validate DRC
         Map<String, Object> valResult = CircuitValidator.validate(outputPath);
@@ -665,7 +665,7 @@ class CircuitBuilderTest {
         assertEquals("CREATED", createResult.get("status"));
 
         String ipes = IpesSupport.readIpesText(outputPath);
-        assertTrue(ipes.contains("verbindungLK"));
+        assertTrue(ipes.contains("connectionLK"));
         assertTrue(ipes.contains("x[] 6 16"));
         assertTrue(ipes.contains("y[] 8 8"));
         assertTrue(ipes.contains("y[] 12 12"));

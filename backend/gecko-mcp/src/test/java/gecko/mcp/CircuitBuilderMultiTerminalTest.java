@@ -118,7 +118,7 @@ class CircuitBuilderMultiTerminalTest {
         Path output = build("pmsm_raw.ipes", def);
 
         String content = IpesSupport.readIpesText(output);
-        int pmsmBlock = content.indexOf("idStringDialog M1");
+        int pmsmBlock = content.indexOf("name M1");
         String parameters = content.substring(0, pmsmBlock)
                 .substring(content.substring(0, pmsmBlock).lastIndexOf("parameter[]"));
         assertTrue(parameters.contains("1.5") && parameters.contains("2.5") && parameters.contains("3.5"),
@@ -133,7 +133,7 @@ class CircuitBuilderMultiTerminalTest {
                                 "nodes", List.of("a", "b"),
                                 "parameters", Map.of("resistance", 10.0)))));
         String content = IpesSupport.readIpesText(output);
-        assertTrue(content.contains("labelAnfangsKnoten[] /a\n"));
-        assertTrue(content.contains("labelEndKnoten[] /b\n"));
+        assertTrue(content.contains("labelStartNode[] /a\n"));
+        assertTrue(content.contains("labelEndNode[] /b\n"));
     }
 }

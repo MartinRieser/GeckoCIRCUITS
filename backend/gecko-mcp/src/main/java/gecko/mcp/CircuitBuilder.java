@@ -742,7 +742,7 @@ public final class CircuitBuilder {
         }
 
         // 7. Serialize through the full-fidelity core writer
-        byte[] bytes = CircuitFileWriter.write(model, compress);
+        byte[] bytes = CircuitFileWriter.write(model, compress, CircuitFileWriter.TokenLanguage.ENGLISH);
         if (outputPath.getParent() != null) {
             Files.createDirectories(outputPath.getParent());
         }

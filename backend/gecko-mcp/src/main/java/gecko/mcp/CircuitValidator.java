@@ -419,8 +419,8 @@ public final class CircuitValidator {
             if (uid == 0L) {
                 uid = fallbackUidGen++;
             }
-            String name = named(group(block, "idStringDialog\\s+([^\\s\\r\\n]+)"), "COMP_" + uid);
-            int typ = parseInt(group(block, "typ\\s+([0-9]+)"), 0);
+            String name = named(group(block, "(?:^|\\n)(?:idStringDialog|name)\\s+([^\\s\\r\\n]+)"), "COMP_" + uid);
+            int typ = parseInt(group(block, "(?:^|\\n)(?:typ|type)\\s+([0-9]+)"), 0);
 
             long switchCoupledId = parseLong(group(block, "coupledReferenceID(?:\\[\\])?[ \\t]+([0-9-]+)"), 0L);
             if (switchCoupledId != 0L) {
@@ -434,8 +434,8 @@ public final class CircuitValidator {
             int x = hasPos ? posX : 0;
             int y = hasPos ? posY : 0;
 
-            List<String> nodesA = parseNodes(group(block, "labelAnfangsKnoten\\[\\][ \\t]*([^\\r\\n]*)"));
-            List<String> nodesB = parseNodes(group(block, "labelEndKnoten\\[\\][ \\t]*([^\\r\\n]*)"));
+            List<String> nodesA = parseNodes(group(block, "(?:labelAnfangsKnoten|labelStartNode)\\[\\][ \\t]*([^\\r\\n]*)"));
+            List<String> nodesB = parseNodes(group(block, "(?:labelEndKnoten|labelEndNode)\\[\\][ \\t]*([^\\r\\n]*)"));
 
             List<Point> pins;
             String xinXStr = group(block, "(?:^|\\n)xXIN(?:\\[\\])?\\s+([0-9\\s-]+)");
@@ -478,8 +478,8 @@ public final class CircuitValidator {
             if (uid == 0L) {
                 uid = fallbackUidGen++;
             }
-            String name = named(group(block, "idStringDialog\\s+([^\\s\\r\\n]+)"), "THERM_" + uid);
-            int typ = parseInt(group(block, "typ\\s+([0-9]+)"), 0);
+            String name = named(group(block, "(?:^|\\n)(?:idStringDialog|name)\\s+([^\\s\\r\\n]+)"), "THERM_" + uid);
+            int typ = parseInt(group(block, "(?:^|\\n)(?:typ|type)\\s+([0-9]+)"), 0);
 
             Integer posX = parseOptionalInt(group(block, "(?:^|\\n)x\\s+([0-9-]+)"));
             Integer posY = parseOptionalInt(group(block, "(?:^|\\n)y\\s+([0-9-]+)"));
@@ -488,8 +488,8 @@ public final class CircuitValidator {
             int x = hasPos ? posX : 0;
             int y = hasPos ? posY : 0;
 
-            List<String> nodesA = parseNodes(group(block, "labelAnfangsKnoten\\[\\][ \\t]*([^\\r\\n]*)"));
-            List<String> nodesB = parseNodes(group(block, "labelEndKnoten\\[\\][ \\t]*([^\\r\\n]*)"));
+            List<String> nodesA = parseNodes(group(block, "(?:labelAnfangsKnoten|labelStartNode)\\[\\][ \\t]*([^\\r\\n]*)"));
+            List<String> nodesB = parseNodes(group(block, "(?:labelEndKnoten|labelEndNode)\\[\\][ \\t]*([^\\r\\n]*)"));
 
             List<Point> pins = computeComponentPins(typ, "THERMAL", hasPos, x, y, orient);
 
@@ -790,8 +790,8 @@ public final class CircuitValidator {
         while (ctrlMatcher.find()) {
             String block = ctrlMatcher.group(1);
             long uid = parseLong(group(block, "uniqueObjectIdentifier\\s+([0-9-]+)"), 0L);
-            String name = named(group(block, "idStringDialog\\s+([^\\s\\r\\n]+)"), "CTRL_" + uid);
-            int typ = parseInt(group(block, "typ\\s+([0-9]+)"), 0);
+            String name = named(group(block, "(?:^|\\n)(?:idStringDialog|name)\\s+([^\\s\\r\\n]+)"), "CTRL_" + uid);
+            int typ = parseInt(group(block, "(?:^|\\n)(?:typ|type)\\s+([0-9]+)"), 0);
             long coupledId = parseLong(group(block, "coupledReferenceID(?:\\[\\])?[ \\t]+([0-9-]+)"), 0L);
             String coupledName = extractFirstParameterString(block);
             List<String> paramStrings = extractParameterStrings(block);
@@ -804,8 +804,8 @@ public final class CircuitValidator {
 
             // Rule 4: Control coupling integrity (Probes & Gates)
             if (typ == 1 || typ == 2 || typ == 1001 || typ == 1002) { // Voltmeter / Ammeter
-                String inNode = cleanNode(group(block, "labelAnfangsKnoten(?:\\[\\])?[ \\t]*([^\\r\\n]*)"));
-                String outNode = cleanNode(group(block, "labelEndKnoten(?:\\[\\])?[ \\t]*([^\\r\\n]*)"));
+                String inNode = cleanNode(group(block, "(?:labelAnfangsKnoten|labelStartNode)(?:\\[\\])?[ \\t]*([^\\r\\n]*)"));
+                String outNode = cleanNode(group(block, "(?:labelEndKnoten|labelEndNode)(?:\\[\\])?[ \\t]*([^\\r\\n]*)"));
 
                 boolean hasCoupledComp = (coupledId != 0L && (lkComponents.containsKey(coupledId) || thermComponents.containsKey(coupledId)))
                         || (coupledName != null && (lkComponentsByName.containsKey(coupledName) || thermComponentsByName.containsKey(coupledName)));

@@ -153,6 +153,7 @@ class CircuitFileWriterTest {
         CircuitModel model = new CircuitModel();
         model.setSimulationDuration(0.02);
         model.setTimeStep(1e-6);
+        model.setPreSimulationTimeStep(1e-6);
 
         CircuitModel.ComponentData l = new CircuitModel.ComponentData(2, "L1", 10, 10, 2);
         l.setRawParameters(new double[]{0.01});
@@ -476,5 +477,89 @@ class CircuitFileWriterTest {
                 .filter(l -> l.trim().equals("# My Title"))
                 .count();
         assertEquals(1, count, "Markdown text must appear exactly once in serialized .ipes file");
+    }
+
+    @Test
+    void roundTrip_englishTokenLanguage_emitsNoLegacyGermanTokens() throws Exception {
+        CircuitModel model = new CircuitModel();
+        model.setSimulationDuration(0.02);
+        model.setTimeStep(1e-6);
+        model.setPreSimulationTimeStep(1e-6);
+        model.setSolverType(SolverType.SOLVER_BE);
+        model.setDisplayPixels(16);
+        model.setFontSize(12);
+        model.setFileVersion(175);
+        model.setCreationDate("2026-12-19");
+        model.setPath("english_variant.ipes");
+        model.setFontType("Arial");
+        model.setWindowWidth(1200);
+        model.setWindowHeight(800);
+        model.setExtraToken("ANSICHT_SHOW_LK_NAME", "true");
+        model.setExtraToken("ANSICHT_SHOW_LK_TEXTLINIE", "false");
+
+        CircuitModel.ComponentData r1 = new CircuitModel.ComponentData(1, "R1", 10, 20, 503);
+        r1.setRawParameters(new double[]{100.0});
+        r1.setRawTerminalXLabels(new String[]{"n_in"});
+        r1.setRawTerminalYLabels(new String[]{"n_out"});
+        r1.setTerminalXLabels(new String[]{"n_in"});
+        r1.setTerminalYLabels(new String[]{"n_out"});
+        r1.setUniqueObjectIdentifier(101L);
+        model.addCircuitComponent(r1);
+
+        CircuitModel.ComponentData g1 = new CircuitModel.ComponentData(101, "G1", 30, 40, 503);
+        g1.setRawParameters(new double[]{2.0});
+        g1.setUniqueObjectIdentifier(201L);
+        model.addControlComponent(g1);
+
+        CircuitModel.ConnectionData lkWire = new CircuitModel.ConnectionData("LK", new int[][]{{0, 0}, {10, 0}});
+        lkWire.setLabel("n_in");
+        lkWire.setConnectorType(0);
+        lkWire.setUniqueObjectIdentifier(301L);
+        model.addConnection(lkWire);
+
+        CircuitModel.ConnectionData ctrlWire = new CircuitModel.ConnectionData("CONTROL", new int[][]{{20, 20}, {30, 20}});
+        ctrlWire.setLabel("");
+        ctrlWire.setConnectorType(1);
+        ctrlWire.setUniqueObjectIdentifier(302L);
+        model.addConnection(ctrlWire);
+
+        String english = CircuitFileWriter.writeToString(model, CircuitFileWriter.TokenLanguage.ENGLISH);
+
+        // Verify English tokens are emitted
+        assertTrue(english.contains("connectionLK ("));
+        assertTrue(english.contains("connectionCONTROL ("));
+        assertTrue(english.contains("<Connection>"));
+        assertTrue(english.contains("<\\Connection>"));
+        assertTrue(english.contains("labelStartNode[] /n_in"));
+        assertTrue(english.contains("labelEndNode[] /n_out"));
+        assertTrue(english.contains("orientation 503"));
+        assertTrue(english.contains("type 1"));
+        assertTrue(english.contains("name R1"));
+        assertTrue(english.contains("fontType Arial"));
+        assertTrue(english.contains("windowWidth 1200"));
+        assertTrue(english.contains("windowHeight 800"));
+        assertTrue(english.contains("VIEW_SHOW_LK_NAME true"));
+        assertTrue(english.contains("VIEW_SHOW_LK_TEXTLINE false"));
+
+        // Verify legacy German tokens are absent
+        assertFalse(english.contains("verbindungLK"));
+        assertFalse(english.contains("verbindungCONTROL"));
+        assertFalse(english.contains("<Verbindung>"));
+        assertFalse(english.contains("labelAnfangsKnoten"));
+        assertFalse(english.contains("labelEndKnoten"));
+        assertFalse(english.contains("orientierung"));
+        assertFalse(english.contains("idStringDialog"));
+        assertFalse(english.contains("fontTyp "));
+        assertFalse(english.contains("fensterWidth"));
+        assertFalse(english.contains("fensterHeight"));
+        assertFalse(english.contains("ANSICHT_SHOW_"));
+
+        // Round-trip back through CircuitFileParser
+        CircuitModel parsed = new CircuitFileParser().parse(
+                new ByteArrayInputStream(english.getBytes(java.nio.charset.StandardCharsets.UTF_8)),
+                "english_variant.ipes");
+        assertCircuitModelsEqual(model, parsed);
+        assertEquals("true", parsed.getExtraTokens().get("VIEW_SHOW_LK_NAME"));
+        assertEquals("false", parsed.getExtraTokens().get("VIEW_SHOW_LK_TEXTLINE"));
     }
 }

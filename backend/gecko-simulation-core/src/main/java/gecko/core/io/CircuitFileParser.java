@@ -36,10 +36,13 @@ public class CircuitFileParser {
 
     private static final Set<String> KNOWN_ELEMENT_TOKENS = Set.of(
             "labelAnfangsKnoten[]",
+            "labelStartNode[]",
             "labelEndKnoten[]",
+            "labelEndNode[]",
             "enabledShorted",
             "parentSheetIdentifier",
             "typ",
+            "type",
             "uniqueObjectIdentifier",
             "coupledReferenceID[]",
             "copyCoupledReferenceID[]",
@@ -52,7 +55,9 @@ public class CircuitFileParser {
             "nameOpt[]",
             "nameOpt",
             "orientierung",
+            "orientation",
             "idStringDialog",
+            "name",
             "boxWidth",
             "boxHeight",
             "anzXIN",
@@ -304,14 +309,22 @@ public class CircuitFileParser {
             String fontLine = lines[tokenMap.get("fontTyp")];
             String fontType = fontLine.substring("fontTyp ".length()).trim();
             model.setFontType(fontType);
+        } else if (tokenMap.containsKey("fontType")) {
+            String fontLine = lines[tokenMap.get("fontType")];
+            String fontType = fontLine.substring("fontType ".length()).trim();
+            model.setFontType(fontType);
         }
 
         if (tokenMap.containsKey("fensterWidth")) {
             model.setWindowWidth(readInt(lines, tokenMap, "fensterWidth", -1));
+        } else if (tokenMap.containsKey("windowWidth")) {
+            model.setWindowWidth(readInt(lines, tokenMap, "windowWidth", -1));
         }
 
         if (tokenMap.containsKey("fensterHeight")) {
             model.setWindowHeight(readInt(lines, tokenMap, "fensterHeight", -1));
+        } else if (tokenMap.containsKey("windowHeight")) {
+            model.setWindowHeight(readInt(lines, tokenMap, "windowHeight", -1));
         }
 
         if (tokenMap.containsKey("worksheetSize")) {
@@ -415,7 +428,7 @@ public class CircuitFileParser {
         for (Map.Entry<String, Integer> entry : lineTokenMap.entrySet()) {
             String token = entry.getKey();
             int lineIdx = entry.getValue();
-            if (token.startsWith("ANSICHT_SHOW_") || token.startsWith("worksheetSize")) {
+            if (token.startsWith("ANSICHT_SHOW_") || token.startsWith("VIEW_SHOW_") || token.startsWith("worksheetSize")) {
                 String line = lines[lineIdx].trim();
                 int spaceIdx = line.indexOf(' ');
                 if (spaceIdx > 0) {

@@ -251,7 +251,7 @@ final class CircuitBatchEditor {
         Path target = outStr != null ? IpesSupport.resolve(outStr) : path;
         boolean compress = target.toString().toLowerCase(Locale.ROOT).endsWith(".gz")
                 || (outStr == null && IpesSupport.isGzipped(path));
-        CircuitFileWriter.write(model, target, compress);
+        CircuitFileWriter.write(model, target, compress, CircuitFileWriter.TokenLanguage.ENGLISH);
 
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "SUCCESS");

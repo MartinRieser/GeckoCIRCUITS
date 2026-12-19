@@ -96,7 +96,7 @@ final class CircuitPatcher {
         Path target = outputPath != null ? IpesSupport.resolve(outputPath) : path;
         boolean compress = target.toString().toLowerCase(Locale.ROOT).endsWith(".gz")
                 || IpesSupport.isGzipped(path);
-        CircuitFileWriter.write(model, target, compress);
+        CircuitFileWriter.write(model, target, compress, CircuitFileWriter.TokenLanguage.ENGLISH);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "SUCCESS");
         result.put("component", componentName);
@@ -176,7 +176,7 @@ final class CircuitPatcher {
         Path target = outputPath != null ? IpesSupport.resolve(outputPath) : path;
         boolean compress = target.toString().toLowerCase(Locale.ROOT).endsWith(".gz")
                 || IpesSupport.isGzipped(path);
-        CircuitFileWriter.write(model, target, compress);
+        CircuitFileWriter.write(model, target, compress, CircuitFileWriter.TokenLanguage.ENGLISH);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "SUCCESS");
         result.put("block", blockName);

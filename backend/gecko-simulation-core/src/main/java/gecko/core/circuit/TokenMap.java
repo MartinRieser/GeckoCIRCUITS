@@ -42,9 +42,14 @@ public final class TokenMap {
             // ...) plus aliases used by some .ipes writers (block tag names in
             // mixed case); all map onto the same <Connection>/<Element...> pairs.
             _specialTokens.put("verbindungLK", new SpecialPair("<Connection>", "<\\Connection>"));
+            _specialTokens.put("connectionLK", new SpecialPair("<Connection>", "<\\Connection>"));
             _specialTokens.put("verbindungControl", new SpecialPair("<Connection>", "<\\Connection>"));
+            _specialTokens.put("connectionControl", new SpecialPair("<Connection>", "<\\Connection>"));
             _specialTokens.put("verbindungCONTROL", new SpecialPair("<Connection>", "<\\Connection>"));
+            _specialTokens.put("connectionCONTROL", new SpecialPair("<Connection>", "<\\Connection>"));
             _specialTokens.put("verbindungTHERM", new SpecialPair("<Connection>", "<\\Connection>"));
+            _specialTokens.put("connectionTHERM", new SpecialPair("<Connection>", "<\\Connection>"));
+            _specialTokens.put("connectionThermal", new SpecialPair("<Connection>", "<\\Connection>"));
             _specialTokens.put("e", new SpecialPair("<ElementLK>", "<\\ElementLK>"));
             _specialTokens.put("ElementLK", new SpecialPair("<ElementLK>", "<\\ElementLK>"));
             _specialTokens.put("sp", new SpecialPair("<ElementSPECIAL>", "<\\ElementSPECIAL>"));
