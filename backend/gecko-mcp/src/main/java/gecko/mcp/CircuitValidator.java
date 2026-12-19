@@ -85,7 +85,9 @@ public final class CircuitValidator {
                     : new CircuitFileParser().parse(
                             new BufferedReader(new StringReader(content)), "inline_circuit");
             try {
+                compileOk &= checkPassiveValues(model, compileChecks, result);
                 CircuitNetlist netlist = NetlistBuilder.buildFromCircuitModel(model);
+                checkWireForeignPinCollisions(model, compileChecks);
                 java.util.Set<String> netlistWarnings = new java.util.LinkedHashSet<>(netlist.getBuildWarnings());
                 for (String warning : netlistWarnings) {
                     compileChecks.add(compileEntry("WARNING", "NETLIST_WARNING", warning, null));
@@ -96,6 +98,15 @@ public final class CircuitValidator {
                 result.put("probes", coupling.probes().size());
                 result.put("gates", coupling.gateDrives().size());
                 result.put("signal_taps", coupling.signalTaps().size());
+                for (String cw : coupling.warnings()) {
+                    if (cw != null && cw.startsWith("CONTROL_WIRE_SHORT:")) {
+                        compileOk = false;
+                        compileChecks.add(compileEntry("ERROR", "CONTROL_WIRE_SHORT", cw,
+                                "Reroute control wires or use distinct output_label / in_signals net labels so two control outputs do not share a net."));
+                        int prevErr = result.get("error_count") instanceof Number n ? n.intValue() : 0;
+                        result.put("error_count", prevErr + 1);
+                    }
+                }
                 compileOk &= testSolve(model, compileChecks, netlistWarnings);
             } catch (RuntimeException e) {
                 compileOk = false;
@@ -146,6 +157,184 @@ public final class CircuitValidator {
         }
         checks.add(compileEntry("ERROR", "TEST_SOLVE", errorMsg, fix));
         return false;
+    }
+
+    private record PinInfo(String component, String net) {}
+
+    /**
+     * Checks whether any labeled LK wire runs across a component pin belonging to
+     * a different net label, which silently shorts those two nets in the netlist.
+     */
+    private static boolean checkPassiveValues(
+            CircuitModel model, List<Map<String, Object>> checks, Map<String, Object> result) {
+        boolean ok = true;
+        int addedErrors = 0;
+        int addedWarnings = 0;
+        for (CircuitModel.ComponentData comp : model.getCircuitComponents()) {
+            String family = comp.getFamily();
+            if (family != null && !"LK".equalsIgnoreCase(family)) {
+                continue;
+            }
+            double[] params = comp.getRawParameters();
+            if (params == null || params.length == 0) {
+                continue;
+            }
+            int typ = comp.getType();
+            if (typ != 1 && typ != 2 && typ != 3 && typ != 12) {
+                continue;
+            }
+            double p0 = params[0];
+            String name = comp.getName();
+            if (!Double.isFinite(p0)) {
+                checks.add(compileEntry("ERROR", "INVALID_PASSIVE_VALUE",
+                        "Component '" + name + "' has non-finite primary parameter: " + p0,
+                        "Set a finite numeric value."));
+                ok = false;
+                addedErrors++;
+                continue;
+            }
+            if (typ == 1 && p0 == 0.0) { // LK_R
+                checks.add(compileEntry("ERROR", "ZERO_RESISTANCE",
+                        "Resistor '" + name + "' has resistance 0.0 Ohm (division by zero / ideal short).",
+                        "Use a positive resistance (e.g. 1e-3 Ohm for a very low-impedance sense resistor)."));
+                ok = false;
+                addedErrors++;
+            } else if (typ == 1 && p0 < 0.0) {
+                checks.add(compileEntry("WARNING", "NEGATIVE_RESISTANCE",
+                        "Resistor '" + name + "' has negative resistance (" + p0 + " Ohm).",
+                        "Verify negative resistance is intentional; passive resistors must be > 0 Ohm."));
+                addedWarnings++;
+            } else if ((typ == 2 || typ == 12) && p0 <= 0.0) { // LK_L, LK_LKOP2
+                checks.add(compileEntry("ERROR", "INVALID_INDUCTANCE",
+                        "Inductor '" + name + "' has non-positive inductance (" + p0 + " H).",
+                        "Set inductance > 0 H."));
+                ok = false;
+                addedErrors++;
+            } else if (typ == 3 && p0 <= 0.0) { // LK_C
+                checks.add(compileEntry("ERROR", "INVALID_CAPACITANCE",
+                        "Capacitor '" + name + "' has non-positive capacitance (" + p0 + " F).",
+                        "Set capacitance > 0 F."));
+                ok = false;
+                addedErrors++;
+            }
+        }
+        if (addedErrors > 0) {
+            int prevErr = result.get("error_count") instanceof Number n ? n.intValue() : 0;
+            result.put("error_count", prevErr + addedErrors);
+        }
+        if (addedWarnings > 0) {
+            int prevWarn = result.get("warning_count") instanceof Number n ? n.intValue() : 0;
+            result.put("warning_count", prevWarn + addedWarnings);
+        }
+        return ok;
+    }
+
+    private static void checkWireForeignPinCollisions(
+            CircuitModel model, List<Map<String, Object>> checks) {
+        Map<String, PinInfo> pinNetByCoord = new HashMap<>();
+
+        for (CircuitModel.ComponentData comp : model.getCircuitComponents()) {
+            int typ = comp.getType();
+            if (typ == 9 || typ == 14 || typ == 23 || typ == 33) {
+                continue;
+            }
+            int[] pos = comp.getPosition();
+            if (pos == null || pos.length < 2) {
+                continue;
+            }
+            List<int[]> terms = ComponentTerminals.terminalsOf(comp, pos, comp.getOrientation());
+            String[] xLabels = comp.getTerminalXLabels();
+            String[] yLabels = comp.getTerminalYLabels();
+            if (terms.size() == 2) {
+                String lblA = xLabels != null && xLabels.length > 0 ? normalizeNet(xLabels[0]) : null;
+                String lblB = yLabels != null && yLabels.length > 0 ? normalizeNet(yLabels[0]) : null;
+                if (lblA != null) {
+                    pinNetByCoord.put(terms.get(0)[0] + "," + terms.get(0)[1], new PinInfo(comp.getName(), lblA));
+                }
+                if (lblB != null) {
+                    pinNetByCoord.put(terms.get(1)[0] + "," + terms.get(1)[1], new PinInfo(comp.getName(), lblB));
+                }
+            } else if (terms.size() == 1 && (typ == 31 || typ == 32)) {
+                String lbl = xLabels != null && xLabels.length > 0 ? normalizeNet(xLabels[0]) : null;
+                if (lbl != null) {
+                    pinNetByCoord.put(terms.get(0)[0] + "," + terms.get(0)[1], new PinInfo(comp.getName(), lbl));
+                }
+            }
+        }
+
+        if (pinNetByCoord.isEmpty()) {
+            return;
+        }
+        Set<String> reported = new HashSet<>();
+        for (CircuitModel.ConnectionData conn : model.getConnections()) {
+            if (conn.getType() != null && !"LK".equalsIgnoreCase(conn.getType())) {
+                continue;
+            }
+            String wireNet = normalizeNet(conn.getLabel());
+            if (wireNet == null) {
+                continue;
+            }
+            int[][] pts = conn.getPoints();
+            if (pts == null || pts.length == 0) {
+                continue;
+            }
+            for (int i = 0; i < pts.length; i++) {
+                int x1 = pts[i][0];
+                int y1 = pts[i][1];
+                checkPinCollisionAt(x1, y1, wireNet, pinNetByCoord, reported, checks);
+                if (i + 1 < pts.length) {
+                    int x2 = pts[i + 1][0];
+                    int y2 = pts[i + 1][1];
+                    int dx = Integer.compare(x2, x1);
+                    int dy = Integer.compare(y2, y1);
+                    if ((dx == 0 || dy == 0) && (dx != 0 || dy != 0)) {
+                        int cx = x1 + dx;
+                        int cy = y1 + dy;
+                        while (cx != x2 || cy != y2) {
+                            checkPinCollisionAt(cx, cy, wireNet, pinNetByCoord, reported, checks);
+                            cx += dx;
+                            cy += dy;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void checkPinCollisionAt(
+            int x, int y, String wireNet, Map<String, PinInfo> pinNetByCoord,
+            Set<String> reported, List<Map<String, Object>> checks) {
+        String key = x + "," + y;
+        PinInfo info = pinNetByCoord.get(key);
+        if (info == null || netsEquivalent(wireNet, info.net())) {
+            return;
+        }
+        String dedupKey = wireNet + "|" + info.net() + "|" + info.component() + "|" + key;
+        if (reported.add(dedupKey)) {
+            checks.add(compileEntry(
+                    "WARNING",
+                    "WIRE_HITS_FOREIGN_PIN",
+                    "Wire labeled '" + wireNet + "' crosses (" + x + ", " + y + ") which belongs to "
+                            + info.component() + " pin '" + info.net() + "', shorting those nets.",
+                    "Reroute '" + wireNet + "' around (" + x + ", " + y + ") or move " + info.component() + "."));
+        }
+    }
+
+    private static String normalizeNet(String raw) {
+        if (raw == null) return null;
+        String s = raw.trim();
+        if (s.startsWith("/")) s = s.substring(1).trim();
+        if (s.isEmpty() || s.equalsIgnoreCase("NIX_NIX_NIX")) return null;
+        return s;
+    }
+
+    private static boolean netsEquivalent(String a, String b) {
+        if (a.equals(b)) return true;
+        String al = a.toLowerCase(Locale.ROOT);
+        String bl = b.toLowerCase(Locale.ROOT);
+        boolean ag = al.equals("0") || al.equals("gnd") || al.equals("ground");
+        boolean bg = bl.equals("0") || bl.equals("gnd") || bl.equals("ground");
+        return ag && bg;
     }
 
     private static Map<String, Object> compileEntry(String severity, String code, String message, String suggestedFix) {
@@ -576,6 +765,25 @@ public final class CircuitValidator {
             }
         }
 
+        // Rule 3b: Warn on GUI-only power components that lack a headless MNA stamper
+        for (ComponentData comp : allComponents) {
+            if ("THERMAL".equals(comp.domain) || comp.typ == 29 || comp.typ == 30 || comp.typ == 31 || comp.typ == 32) {
+                continue;
+            }
+            for (ComponentCatalog.ComponentDef def : ComponentCatalog.all().values()) {
+                if ("POWER_LK".equals(def.domain()) && def.typeNumber() == comp.typ && !def.headlessExecutable()) {
+                    diagnostics.add(new Diagnostic(
+                            "WARNING",
+                            "NON_EXECUTABLE_HEADLESS",
+                            comp.name,
+                            "Component '" + comp.name + "' (type " + comp.typ + " / " + def.id()
+                                    + ") is GUI-only and has no headless simulation stamper.",
+                            def.description()));
+                    break;
+                }
+            }
+        }
+
         // Parse Control Elements
         Map<Long, Map<String, Object>> ctrlComponents = new LinkedHashMap<>();
         Matcher ctrlMatcher = ELEMENT_CONTROL.matcher(content);
@@ -727,6 +935,20 @@ public final class CircuitValidator {
                         vsUf.union(net0, net1);
                     }
                 }
+            }
+        }
+
+        // Rule 7b: Duplicate component names within the same domain
+        Set<String> seenDomainNames = new HashSet<>();
+        for (ComponentData comp : allComponents) {
+            if (comp.name == null || comp.name.isBlank()) continue;
+            if (comp.typ == 31 || comp.typ == 32 || comp.typ == 50) continue; // ground/terminal markers
+            String key = comp.domain + ":" + comp.name;
+            if (!seenDomainNames.add(key)) {
+                diagnostics.add(new Diagnostic("WARNING", "DUPLICATE_COMPONENT_NAME", comp.name,
+                        "Duplicate component name '" + comp.name + "' in domain " + comp.domain
+                                + "; parameter overrides and lookups may target the wrong instance.",
+                        "Rename one of the components so every component name in the domain is unique."));
             }
         }
 

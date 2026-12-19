@@ -106,7 +106,7 @@ final class CircuitPatcher {
     }
 
     /** Resolves a catalog parameter name to its raw slot for the component's type. */
-    private static Integer catalogSlot(CircuitModel.ComponentData component, String name) {
+    static Integer catalogSlot(CircuitModel.ComponentData component, String name) {
         for (ComponentCatalog.ComponentDef def : ComponentCatalog.all().values()) {
             if (def.typeNumber() != component.getType()) {
                 continue;
@@ -122,7 +122,7 @@ final class CircuitPatcher {
         return null;
     }
 
-    private static CircuitModel.ComponentData findComponent(CircuitModel model, String componentName) {
+    static CircuitModel.ComponentData findComponent(CircuitModel model, String componentName) {
         for (CircuitModel.ComponentData comp : model.getAllComponents()) {
             if (componentName.equals(comp.getName())) {
                 return comp;
@@ -190,7 +190,7 @@ final class CircuitPatcher {
      * the parameters map is now authoritative, and the writer would otherwise
      * emit the stale script next to (or instead of) the updated one.
      */
-    private static void stripScriptExtraLines(CircuitModel.ComponentData block) {
+    static void stripScriptExtraLines(CircuitModel.ComponentData block) {
         List<String> stripped = new ArrayList<>();
         boolean insideScriptTag = false;
         for (String line : block.getExtraLines()) {

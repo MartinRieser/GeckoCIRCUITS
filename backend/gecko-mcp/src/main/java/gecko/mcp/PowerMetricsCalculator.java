@@ -60,6 +60,26 @@ public final class PowerMetricsCalculator {
         }
 
         double startTime = getDouble(args, "start_time", -1.0);
+        double endTime = getDouble(args, "end_time", Double.NaN);
+        int endIndex = time.size();
+        if (Double.isFinite(endTime) && endTime > 0.0) {
+            for (int i = time.size() - 1; i >= 0; i--) {
+                if (time.get(i) <= endTime) {
+                    endIndex = i + 1;
+                    break;
+                }
+            }
+            if (endIndex < time.size() && endIndex >= 2) {
+                Map<String, List<Double>> sliced = new LinkedHashMap<>();
+                for (Map.Entry<String, List<Double>> entry : columns.entrySet()) {
+                    List<Double> list = entry.getValue();
+                    int limit = Math.min(endIndex, list.size());
+                    sliced.put(entry.getKey(), list.subList(0, limit));
+                }
+                columns = sliced;
+                time = columns.get("time");
+            }
+        }
         int startIndex = 0;
         if (startTime > 0) {
             for (int i = 0; i < time.size(); i++) {
@@ -106,7 +126,9 @@ public final class PowerMetricsCalculator {
             double mean = sum / count;
             double rms = Math.sqrt(sumSq / count);
             double pkPk = max - min;
-            double ripplePct = Math.abs(mean) > 1e-6 ? pkPk / Math.abs(mean) * 100.0 : 0.0;
+            boolean isAcSignal = rms > 1e-9
+                    && (Math.abs(mean) < 0.05 * rms
+                    || (min < -0.05 * rms && max > 0.05 * rms && Math.abs(mean) < 0.25 * rms));
 
             Map<String, Object> stats = new LinkedHashMap<>();
             stats.put("mean", round(mean, 4));
@@ -114,7 +136,14 @@ public final class PowerMetricsCalculator {
             stats.put("min", round(min, 4));
             stats.put("max", round(max, 4));
             stats.put("peak_to_peak_ripple", round(pkPk, 4));
-            stats.put("ripple_percent", round(ripplePct, 2));
+            if (isAcSignal) {
+                double maxAbs = Math.max(Math.abs(min), Math.abs(max));
+                stats.put("ripple_percent", null);
+                stats.put("crest_factor", round(maxAbs / rms, 4));
+            } else {
+                double ripplePct = Math.abs(mean) > 1e-6 ? pkPk / Math.abs(mean) * 100.0 : 0.0;
+                stats.put("ripple_percent", round(ripplePct, 2));
+            }
 
             signalStats.put(sigName, stats);
         }
@@ -168,10 +197,10 @@ public final class PowerMetricsCalculator {
                 || "true".equalsIgnoreCase(String.valueOf(args.get("is_three_phase")));
 
         if (vOutSignal == null) {
-            vOutSignal = findSignal(columns, "uOUT", "u_out", "V_out", "vout", "Vout", "V_OUT", "VLOAD", "V_load");
+            vOutSignal = findSignal(columns, "uOUT", "u_out", "V_out", "vout", "Vout", "V_OUT", "VLOAD", "V_load", "v_dc", "V_dc");
         }
         if (iOutSignal == null) {
-            iOutSignal = findSignal(columns, "iOUT", "i_out", "I_out", "iout", "Iout", "I_OUT", "ILOAD", "I_load");
+            iOutSignal = findSignal(columns, "iOUT", "i_out", "I_out", "iout", "Iout", "I_OUT", "ILOAD", "I_load", "i_dc", "I_dc");
         }
         if (vInSignal == null) {
             vInSignal = findSignal(columns, "uIN", "u_in", "V_in", "vin", "Vin", "V_IN", "vGRID", "v_grid");
@@ -234,9 +263,15 @@ public final class PowerMetricsCalculator {
 
             if (systemMetrics.containsKey("p_out_avg_w")) {
                 double pOut = (double) systemMetrics.get("p_out_avg_w");
-                if (pInAvg > 1e-6) {
-                    double eff = pOut / pInAvg * 100.0;
+                // Voltage-source branch currents follow passive sign convention (negative when delivering power)
+                double pInDelivered = pInAvg < -1e-6 ? -pInAvg : pInAvg;
+                if (pInDelivered > 1e-6) {
+                    double eff = Math.abs(pOut) / pInDelivered * 100.0;
                     systemMetrics.put("efficiency_percent", round(eff, 2));
+                    if (eff > 100.5 || eff < 0.0) {
+                        systemMetrics.put("efficiency_warning",
+                                "Efficiency outside [0%, 100.5%] indicates transient stored-energy discharge or non-steady-state window; increase duration or move start_time later.");
+                    }
                 }
             }
         }

@@ -98,6 +98,17 @@ final class CircuitInspector {
             if ("CONTROL".equals(domain)) {
                 appendControlDetails(comp, entry);
             }
+            if (comp.getExtraLines() != null && !comp.getExtraLines().isEmpty()) {
+                for (String line : comp.getExtraLines()) {
+                    if (line.startsWith("isNonlinear true")) {
+                        entry.put("is_nonlinear", true);
+                    } else if (line.startsWith("nonlinX[] ")) {
+                        entry.put("nonlin_x", line.substring("nonlinX[] ".length()).trim());
+                    } else if (line.startsWith("nonlinY[] ")) {
+                        entry.put("nonlin_y", line.substring("nonlinY[] ".length()).trim());
+                    }
+                }
+            }
             entry.put("parameters", floatList(comp.getRawParameters()));
             described.add(entry);
         }

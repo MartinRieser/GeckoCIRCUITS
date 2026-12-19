@@ -340,4 +340,66 @@ class PowerMetricsCalculatorTest {
         assertTrue(result.containsKey("magnetic_metrics"), "Should auto-detect phi_mag and i_L_boost");
         assertTrue(result.containsKey("mechanical_metrics"), "Should auto-detect omega_rotor and t_load");
     }
+
+    @Test
+    void acSignalsReportCrestFactorInsteadOfExplodingRipplePercentAndSupportEndTime() {
+        int points = 1000;
+        double dt = 1e-4;
+        List<Double> time = new ArrayList<>(points);
+        List<Double> ac = new ArrayList<>(points);
+        for (int i = 0; i < points; i++) {
+            double t = i * dt;
+            time.add(t);
+            ac.add(100.0 * Math.sin(2.0 * Math.PI * 50.0 * t));
+        }
+        SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
+                List.of("time", "v_ac"), Map.of("time", time, "v_ac", ac));
+        Map<String, Object> result = PowerMetricsCalculator.calculate(
+                csv, Map.of("start_time", 0.02, "end_time", 0.06));
+        assertEquals(0.06, (Double) result.get("analysis_window_end_s"), 1e-3);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sigs = (Map<String, Object>) result.get("signals");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> vAc = (Map<String, Object>) sigs.get("v_ac");
+        assertNull(vAc.get("ripple_percent"), "Zero-mean AC signal must not report exploding ripple_percent");
+        assertEquals(Math.sqrt(2.0), (Double) vAc.get("crest_factor"), 0.05);
+    }
+
+    @Test
+    void computesEfficiencyUnderSourcePassiveSignConventionAndWarnsWhenOutOfRange() {
+        int points = 100;
+        List<Double> time = new ArrayList<>(points);
+        List<Double> vIn = new ArrayList<>(points);
+        List<Double> iIn = new ArrayList<>(points);
+        List<Double> vOut = new ArrayList<>(points);
+        List<Double> iOut = new ArrayList<>(points);
+        for (int i = 0; i < points; i++) {
+            time.add(i * 1e-4);
+            vIn.add(48.0);
+            iIn.add(-2.5); // passive sign convention: source delivers 120 W
+            vOut.add(24.0);
+            iOut.add(4.8); // 115.2 W output -> 96.0% efficiency
+        }
+        SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
+                List.of("time", "v_in", "i_in", "v_out", "i_out"),
+                Map.of("time", time, "v_in", vIn, "i_in", iIn, "v_out", vOut, "i_out", iOut));
+        Map<String, Object> result = PowerMetricsCalculator.calculate(
+                csv, 0.0, null, "v_in", "i_in", "v_out", "i_out", false);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sys = (Map<String, Object>) result.get("system_metrics");
+        assertEquals(96.0, (Double) sys.get("efficiency_percent"), 0.1);
+        assertNull(sys.get("efficiency_warning"));
+
+        // Transient efficiency > 100.5% should emit efficiency_warning
+        List<Double> iOutHigh = new ArrayList<>(points);
+        for (int i = 0; i < points; i++) iOutHigh.add(6.0); // 144 W / 120 W = 120%
+        SimulationService.ParsedCsv csvHigh = new SimulationService.ParsedCsv(
+                List.of("time", "v_in", "i_in", "v_out", "i_out"),
+                Map.of("time", time, "v_in", vIn, "i_in", iIn, "v_out", vOut, "i_out", iOutHigh));
+        Map<String, Object> resHigh = PowerMetricsCalculator.calculate(
+                csvHigh, 0.0, null, "v_in", "i_in", "v_out", "i_out", false);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sysHigh = (Map<String, Object>) resHigh.get("system_metrics");
+        assertNotNull(sysHigh.get("efficiency_warning"), "Expected efficiency_warning for > 100.5%");
+    }
 }

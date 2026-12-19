@@ -49,13 +49,32 @@ class StdioEndToEndIT {
                 .initializationTimeout(Duration.ofSeconds(30))
                 .build();
         try {
-            client.initialize();
+            McpSchema.InitializeResult init = client.initialize();
+            assertTrue(init.instructions() != null && init.instructions().contains("gecko://reference/workflow"),
+                    "server instructions should guide clients to gecko://reference/workflow");
 
             McpSchema.ListToolsResult tools = client.listTools();
-            assertEquals(16, tools.tools().size(), "server should expose the 16 tools");
+            assertEquals(28, tools.tools().size(), "server should expose the 28 tools");
 
             McpSchema.ListResourcesResult resources = client.listResources();
-            assertEquals(7, resources.resources().size(), "server should expose 7 MCP resources");
+            assertEquals(8, resources.resources().size(), "server should expose 8 MCP resources");
+
+            McpSchema.ListPromptsResult prompts = client.listPrompts();
+            assertEquals(6, prompts.prompts().size(), "server should expose 6 MCP prompts");
+
+            McpSchema.GetPromptResult buckPrompt = client.getPrompt(
+                    McpSchema.GetPromptRequest.builder("design-buck")
+                            .arguments(Map.of("vin", "48", "vout", "12", "iout", "5"))
+                            .build());
+            assertFalse(buckPrompt.messages().isEmpty(), "design-buck prompt should return messages");
+
+            McpSchema.CallToolResult pngResult = client.callTool(McpSchema.CallToolRequest.builder(
+                    "gecko_render_schematic_png")
+                    .arguments(Map.of("circuit_path", circuit.toString(), "width", 640, "height", 420))
+                    .build());
+            assertFalse(Boolean.TRUE.equals(pngResult.isError()));
+            assertTrue(pngResult.content().stream().anyMatch(c -> c instanceof McpSchema.ImageContent),
+                    "gecko_render_schematic_png should return ImageContent over stdio");
 
             McpSchema.ReadResourceResult catRes = client.readResource(
                     McpSchema.ReadResourceRequest.builder("gecko://catalog/components").build());

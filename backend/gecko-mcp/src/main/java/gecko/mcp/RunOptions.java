@@ -35,6 +35,7 @@ import gecko.core.thermal.ThermalCoupling;
 import gecko.core.thermal.ThermalRCModel;
 
 import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -79,14 +80,88 @@ final class RunOptions {
      * argument map of a simulate-family tool call.
      */
     static SimulationConfig buildConfig(Path circuit, Map<String, Object> args) {
+        Map<String, Object> effectiveArgs = resolveCatalogOverridesForCircuit(circuit, args);
         SimulationConfig.Builder builder = SimulationConfig.builder()
                 .circuitFile(circuit.toString())
-                .solverType(solver(str(args, "solver", "be")))
-                .stepWidth(optionalDouble(args, "dt", DEFAULT_DT))
-                .simulationDuration(optionalDouble(args, "duration",
-                        optionalDouble(args, "simulation_time", DEFAULT_DURATION)));
-        applyOptions(builder, args);
+                .solverType(solver(str(effectiveArgs, "solver", "be")))
+                .stepWidth(optionalDouble(effectiveArgs, "dt", DEFAULT_DT))
+                .simulationDuration(optionalDouble(effectiveArgs, "duration",
+                        optionalDouble(effectiveArgs, "simulation_time", DEFAULT_DURATION)));
+        applyOptions(builder, effectiveArgs);
         return builder.build();
+    }
+
+    /**
+     * Rewrites any {@code parameter_overrides} entry using a {@link ComponentCatalog}
+     * parameter name not yet known to {@code CircuitModel.ComponentData.resolveSemanticSlot}
+     * (such as control-block parameters like {@code CTRL_LIMITER} or {@code CTRL_PT1})
+     * into its canonical {@code Comp.param<slot>} form.
+     */
+    private static Map<String, Object> resolveCatalogOverridesForCircuit(Path circuit, Map<String, Object> args) {
+        if (circuit == null || !Files.isRegularFile(circuit)
+                || !(args.get("parameter_overrides") instanceof Map<?, ?> rawOverrides)
+                || rawOverrides.isEmpty()) {
+            return args;
+        }
+        CircuitModel model;
+        try {
+            model = new CircuitFileParser().parse(circuit.toString());
+        } catch (Exception e) {
+            return args;
+        }
+        Map<String, Object> resolved = new LinkedHashMap<>();
+        boolean changed = false;
+        for (Map.Entry<?, ?> entry : rawOverrides.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            Object val = entry.getValue();
+            String rewritten = rewriteCatalogOverrideKey(model, key);
+            if (!rewritten.equals(key)) {
+                changed = true;
+            }
+            resolved.put(rewritten, val);
+        }
+        if (!changed) {
+            return args;
+        }
+        Map<String, Object> copy = new LinkedHashMap<>(args);
+        copy.put("parameter_overrides", resolved);
+        return copy;
+    }
+
+    private static String rewriteCatalogOverrideKey(CircuitModel model, String path) {
+        int lastDot = path.lastIndexOf('.');
+        if (lastDot <= 0 || lastDot >= path.length() - 1) {
+            return path;
+        }
+        String compName = path.substring(0, lastDot);
+        String paramKey = path.substring(lastDot + 1);
+        CircuitModel.ComponentData comp = CircuitPatcher.findComponent(model, compName);
+        if (comp == null) {
+            int firstDot = path.indexOf('.');
+            if (firstDot > 0 && firstDot != lastDot) {
+                compName = path.substring(0, firstDot);
+                paramKey = path.substring(firstDot + 1);
+                comp = CircuitPatcher.findComponent(model, compName);
+            }
+        }
+        if (comp == null || isIndexedParamKey(paramKey)
+                || CircuitModel.ComponentData.resolveSemanticSlot(comp, paramKey) >= 0) {
+            return path;
+        }
+        Integer slot = CircuitPatcher.catalogSlot(comp, paramKey);
+        return slot != null ? compName + ".param" + slot : path;
+    }
+
+    private static boolean isIndexedParamKey(String key) {
+        if (!key.startsWith("param") || key.length() <= 5) {
+            return false;
+        }
+        for (int i = 5; i < key.length(); i++) {
+            if (!Character.isDigit(key.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -107,11 +182,48 @@ final class RunOptions {
         if (!result.isSuccess()) {
             throw new IllegalStateException("Simulation failed: " + result.getErrorMessage());
         }
+        java.util.List<String> warnings = new java.util.ArrayList<>(result.getWarnings());
+        String[] names = result.getSignalNames();
+        java.util.List<String> nonFinite = new java.util.ArrayList<>();
+        java.util.List<String> blownUp = new java.util.ArrayList<>();
+        for (int s = 0; s < names.length; s++) {
+            float[] data = result.getSignalData(s);
+            if (data == null || data.length == 0) continue;
+            boolean hasNanInf = false;
+            boolean hasBlowup = false;
+            for (float v : data) {
+                if (!Float.isFinite(v)) {
+                    hasNanInf = true;
+                    break;
+                }
+                if (Math.abs(v) > 1e6f) {
+                    hasBlowup = true;
+                }
+            }
+            if (hasNanInf) nonFinite.add(names[s]);
+            else if (hasBlowup) blownUp.add(names[s]);
+        }
+        if (!nonFinite.isEmpty()) {
+            warnings.add("NUMERICAL_BLOWUP: Non-finite (NaN/Inf) values detected in signals: " + nonFinite);
+        }
+        if (!blownUp.isEmpty()) {
+            warnings.add("NUMERICAL_BLOWUP: Magnitude > 1e6 detected in signals: " + blownUp);
+        }
+        double[] tArr = result.getTimeArray();
+        Object energy = result.getMetadata().get("totalLossEnergy");
+        if (energy instanceof Number eNum && tArr != null && tArr.length >= 2) {
+            double dur = tArr[tArr.length - 1] - tArr[0];
+            if (dur > 0.0 && eNum.doubleValue() / dur > 1e6) {
+                warnings.add(String.format(Locale.ROOT,
+                        "NUMERICAL_BLOWUP: Average loss power %.3g W exceeds 1 MW (possible solver/model divergence; try smaller dt or classic_pwl).",
+                        eNum.doubleValue() / dur));
+            }
+        }
         return new RunResult(result.getTotalTimeSteps(),
-                List.of(result.getSignalNames()),
+                List.of(names),
                 result.getExecutionTimeMs(),
                 new LinkedHashMap<>(result.getMetadata()),
-                List.copyOf(result.getWarnings()));
+                List.copyOf(warnings));
     }
 
     /** Applies the shared optional arguments onto a config builder. */
@@ -247,37 +359,67 @@ final class RunOptions {
         Map<?, ?> network = asMap(networks.get(0), "magnetic network");
         MagneticNetworkSolver solver = new MagneticNetworkSolver(
                 SolverType.SOLVER_BE);
+        Map<String, Integer> magNodeIds = new LinkedHashMap<>();
+        int[] nextMagNodeId = new int[]{1};
         if (network.get("windings") instanceof List<?> windings) {
             for (Object item : windings) {
-                solver.addWinding(parseWinding(asMap(item, "magnetic winding")));
+                solver.addWinding(parseWinding(asMap(item, "magnetic winding"), magNodeIds, nextMagNodeId));
             }
         }
         if (network.get("branches") instanceof List<?> branches) {
             for (Object item : branches) {
-                parseBranch(asMap(item, "magnetic branch"), solver);
+                parseBranch(asMap(item, "magnetic branch"), solver, magNodeIds, nextMagNodeId);
             }
         }
         builder.enableMagneticDomain(true).magneticNetwork(solver);
     }
 
-    private static MagneticWinding parseWinding(Map<?, ?> winding) {
+    private static MagneticNode resolveMagneticNode(
+            Object raw, Map<String, Integer> nodeIds, int[] nextId) {
+        if (raw == null) {
+            return MagneticNode.of(0);
+        }
+        if (raw instanceof Number num) {
+            return MagneticNode.of(num.intValue());
+        }
+        String text = String.valueOf(raw).trim();
+        if (text.isEmpty() || "0".equals(text) || "gnd".equalsIgnoreCase(text)
+                || "ref".equalsIgnoreCase(text) || "m0".equalsIgnoreCase(text)) {
+            return MagneticNode.of(0);
+        }
+        try {
+            return MagneticNode.of(Integer.parseInt(text));
+        } catch (NumberFormatException ignored) {
+            return MagneticNode.of(nodeIds.computeIfAbsent(text.toLowerCase(Locale.ROOT), k -> {
+                while (nodeIds.containsValue(nextId[0])) {
+                    nextId[0]++;
+                }
+                return nextId[0]++;
+            }));
+        }
+    }
+
+    private static MagneticWinding parseWinding(
+            Map<?, ?> winding, Map<String, Integer> nodeIds, int[] nextId) {
         String name = str(winding, "name", "");
         if (name.isBlank()) {
             throw new IllegalArgumentException("magnetic winding requires a 'name' (the bound LK_L inductor name)");
         }
         int turns = (int) optionalDouble(winding, "turns", 1.0);
         return new MagneticWinding(name, turns,
-                MagneticNode.of((int) optionalDouble(winding, "node_a", 0.0)),
-                MagneticNode.of((int) optionalDouble(winding, "node_b", 0.0)));
+                resolveMagneticNode(winding.get("node_a"), nodeIds, nextId),
+                resolveMagneticNode(winding.get("node_b"), nodeIds, nextId));
     }
 
-    private static void parseBranch(Map<?, ?> branch, MagneticNetworkSolver solver) {
+    private static void parseBranch(
+            Map<?, ?> branch, MagneticNetworkSolver solver,
+            Map<String, Integer> nodeIds, int[] nextId) {
         String name = str(branch, "name", "");
         if (name.isBlank()) {
             throw new IllegalArgumentException("magnetic branch requires a 'name'");
         }
-        MagneticNode nodeA = MagneticNode.of((int) optionalDouble(branch, "node_a", 0.0));
-        MagneticNode nodeB = MagneticNode.of((int) optionalDouble(branch, "node_b", 0.0));
+        MagneticNode nodeA = resolveMagneticNode(branch.get("node_a"), nodeIds, nextId);
+        MagneticNode nodeB = resolveMagneticNode(branch.get("node_b"), nodeIds, nextId);
         if (branch.get("reluctance") instanceof Number reluctance) {
             solver.addReluctance(name, nodeA, nodeB, ReluctanceBranch.ofReluctance(reluctance.doubleValue()));
             return;

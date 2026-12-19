@@ -183,8 +183,8 @@ labelEndKnoten[] /0
 enabledShorted 1
 typ 3
 uniqueObjectIdentifier 1006
-x 10
-y 10
+x 12
+y 12
 parameter[] 1.500e-09 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
 orientierung 503
 idStringDialog C.OSS

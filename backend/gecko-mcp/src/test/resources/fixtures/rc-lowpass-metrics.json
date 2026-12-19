@@ -9,10 +9,7 @@
    "min_volts": 100.0,
    "max_volts": 100.0,
    "ripple_peak_to_peak_volts": 0.0,
-   "ripple_percentage": 0.0,
-   "output_power_watts": 2500.0,
-   "output_current_amps": 25.0,
-   "load_resistance_ohms": 4.0
+   "ripple_percentage": 0.0
   }
  }
 }

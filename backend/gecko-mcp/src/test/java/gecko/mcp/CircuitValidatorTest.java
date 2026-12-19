@@ -868,6 +868,193 @@ class CircuitValidatorTest {
             }
         }
     }
+
+    @Test
+    void detectsWireCrossingForeignComponentPin() throws IOException {
+        Path tempFile = Files.createTempFile("gecko-foreign-pin-", ".ipes");
+        tempFile.toFile().deleteOnExit();
+        String ipes = """
+                verbindungLK (0)
+                <Verbindung>
+                label ac_n
+                x[] 6 26
+                y[] 10 10
+                enabledShorted 1
+                parentSheetIdentifier 0
+                connectorType 0
+                <\\Verbindung>
+
+                e (0)
+                <ElementLK>
+                labelAnfangsKnoten[] /0
+                labelEndKnoten[] /ac_l
+                enabledShorted 1
+                parentSheetIdentifier 0
+                typ 6
+                uniqueObjectIdentifier 106
+                x 18
+                y 12
+                parameter[] 1.0E7 0.7 0.01 1.0E7
+                parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+                orientierung 501
+                idStringDialog D_B3
+                <\\ElementLK>
+                """;
+        Files.writeString(tempFile, ipes);
+        Map<String, Object> res = CircuitValidator.validate(tempFile, "compile");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) res.get("compile_checks");
+        assertNotNull(checks);
+        assertTrue(checks.stream().anyMatch(c -> "WIRE_HITS_FOREIGN_PIN".equals(c.get("code"))),
+                "Expected WIRE_HITS_FOREIGN_PIN warning when ac_n crosses D_B3 pin ac_l at (18,10), got: " + checks);
+    }
+
+    @Test
+    void warnsOnGuiOnlyLisnComponentWhileStayingValid() {
+        String ipes = """
+                ElementLKAnzahl 3
+                c (0)
+                <ElementLK>
+                labelAnfangsKnoten[] /vin
+                labelEndKnoten[] /0
+                typ 4
+                uniqueObjectIdentifier 101
+                idStringDialog V1
+                parameter[] 401.0 10.0
+                <\\ElementLK>
+                c (1)
+                <ElementLK>
+                labelAnfangsKnoten[] /vin
+                labelEndKnoten[] /eut
+                typ 13
+                uniqueObjectIdentifier 102
+                idStringDialog LISN1
+                parameter[]
+                <\\ElementLK>
+                c (2)
+                <ElementLK>
+                labelAnfangsKnoten[] /eut
+                labelEndKnoten[] /0
+                typ 1
+                uniqueObjectIdentifier 103
+                idStringDialog R1
+                parameter[] 50.0
+                <\\ElementLK>
+                """;
+        Map<String, Object> result = CircuitValidator.validateContent(ipes, "test_lisn_warn");
+        assertTrue((Boolean) result.get("valid"), "Warning should not mark circuit invalid");
+        @SuppressWarnings("unchecked")
+        List<Map<String, String>> diags = (List<Map<String, String>>) result.get("diagnostics");
+        assertTrue(diags.stream().anyMatch(d ->
+                        "WARNING".equals(d.get("level"))
+                                && "NON_EXECUTABLE_HEADLESS".equals(d.get("rule"))
+                                && "LISN1".equals(d.get("component"))),
+                "Expected NON_EXECUTABLE_HEADLESS warning for LISN1, got: " + diags);
+    }
+
+    @Test
+    void detectsMultiDriverControlWireShortInCompileMode(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path path = tempDir.resolve("shorted_ctrl.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", path.toString(),
+                "simulation", Map.of("duration", 0.0001, "dt", 1e-5),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 10.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "control", Map.of(
+                        "blocks", List.of(
+                                Map.of("name", "C1", "type", "CONSTANT", "x", 20, "y", 20,
+                                        "parameters", Map.of("value", 1.0)),
+                                Map.of("name", "C2", "type", "CONSTANT", "x", 20, "y", 26,
+                                        "parameters", Map.of("value", 2.0)),
+                                Map.of("name", "G1", "type", "GAIN", "x", 30, "y", 23,
+                                        "parameters", Map.of("k", 1.0))
+                        ),
+                        "wires", List.of(
+                                // Deliberate multi-driver short: orthogonal wire touching both C1.out (22,20) and C2.out (22,26)
+                                Map.of("from", "C1", "to", "G1", "to_input", 0,
+                                        "points", List.of(List.of(22, 20), List.of(22, 26), List.of(25, 26), List.of(25, 23), List.of(28, 23)))
+                        )
+                )
+        ));
+        Map<String, Object> val = CircuitValidator.validate(path, "compile");
+        assertFalse((Boolean) val.get("valid"), "Multi-driver control wire short must fail compile validation: " + val);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> checks = (List<Map<String, Object>>) val.get("compile_checks");
+        assertTrue(checks.stream().anyMatch(c ->
+                        "ERROR".equals(c.get("severity")) && "CONTROL_WIRE_SHORT".equals(c.get("code"))),
+                "Expected CONTROL_WIRE_SHORT error in compile_checks, got: " + checks);
+    }
+
+    @Test
+    void flagsInvalidPassiveValuesAndDuplicateNames(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path zeroR = tempDir.resolve("zero_r.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", zeroR.toString(),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 10.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", 0.0))
+                )
+        ));
+        Map<String, Object> zeroRes = CircuitValidator.validate(zeroR, "compile");
+        assertFalse((Boolean) zeroRes.get("valid"), "Zero resistance must fail validation: " + zeroRes);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> zeroChecks = (List<Map<String, Object>>) zeroRes.get("compile_checks");
+        assertTrue(zeroChecks.stream().anyMatch(c ->
+                        "ERROR".equals(c.get("severity")) && "ZERO_RESISTANCE".equals(c.get("code"))),
+                "Expected ZERO_RESISTANCE, got: " + zeroChecks);
+
+        Path negR = tempDir.resolve("neg_r.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", negR.toString(),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 10.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", -10.0))
+                )
+        ));
+        Map<String, Object> negRes = CircuitValidator.validate(negR, "compile");
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> negChecks = (List<Map<String, Object>>) negRes.get("compile_checks");
+        assertTrue(negChecks.stream().anyMatch(c ->
+                        "WARNING".equals(c.get("severity")) && "NEGATIVE_RESISTANCE".equals(c.get("code"))),
+                "Expected NEGATIVE_RESISTANCE warning, got: " + negChecks);
+
+        Path badLC = tempDir.resolve("bad_lc.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", badLC.toString(),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 10.0)),
+                        Map.of("name", "L1", "type", "INDUCTOR", "nodes", List.of("n1", "n2"),
+                                "parameters", Map.of("inductance", -1e-3)),
+                        Map.of("name", "C1", "type", "CAPACITOR", "nodes", List.of("n2", "0"),
+                                "parameters", Map.of("capacitance", 0.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n2", "0"),
+                                "parameters", Map.of("resistance", 10.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", 20.0))
+                )
+        ));
+        Map<String, Object> lcRes = CircuitValidator.validate(badLC, "compile");
+        assertFalse((Boolean) lcRes.get("valid"), "Bad L/C must fail validation: " + lcRes);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> lcChecks = (List<Map<String, Object>>) lcRes.get("compile_checks");
+        @SuppressWarnings("unchecked")
+        List<Map<String, String>> lcDiags = (List<Map<String, String>>) lcRes.get("diagnostics");
+        assertTrue(lcChecks.stream().anyMatch(c -> "INVALID_INDUCTANCE".equals(c.get("code"))),
+                "Expected INVALID_INDUCTANCE, got: " + lcChecks);
+        assertTrue(lcChecks.stream().anyMatch(c -> "INVALID_CAPACITANCE".equals(c.get("code"))),
+                "Expected INVALID_CAPACITANCE, got: " + lcChecks);
+        assertTrue(lcDiags.stream().anyMatch(d -> "DUPLICATE_COMPONENT_NAME".equals(d.get("rule"))),
+                "Expected DUPLICATE_COMPONENT_NAME, got: " + lcDiags);
+    }
 }
 
 

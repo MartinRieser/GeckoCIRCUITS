@@ -250,4 +250,229 @@ class RunOptionsTest {
                 "settled DC signal has a small window ripple");
         assertFalse(vmidStats.containsKey("time"));
     }
+
+    @Test
+    void waveformAnalysis_usesMeasuredCurrentAndStartTimeSlice() {
+        List<Double> t = new java.util.ArrayList<>();
+        List<Double> vout = new java.util.ArrayList<>();
+        List<Double> iout = new java.util.ArrayList<>();
+        for (int i = 0; i < 100; i++) {
+            double ti = i * 1e-4;
+            t.add(ti);
+            vout.add(ti < 0.005 ? 0.0 : 12.0);
+            iout.add(ti < 0.005 ? 0.0 : 4.1666667);
+        }
+        Map<String, List<Double>> cols = new LinkedHashMap<>();
+        cols.put("time", t);
+        cols.put("u_out", vout);
+        cols.put("i_out", iout);
+        SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
+                List.of("time", "u_out", "i_out"), cols);
+
+        Map<String, Object> analysis = WaveformAnalysis.analyse(
+                csv, "", List.of("u_out", "i_out"), 200, 0.005, Map.of());
+        assertEquals(0.005, ((Number) analysis.get("analysis_window_start_s")).doubleValue(), 1e-9);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> metrics = (Map<String, Object>) analysis.get("metrics");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> vo = (Map<String, Object>) metrics.get("output_voltage");
+        assertEquals(12.0, ((Number) vo.get("steady_state_dc_volts")).doubleValue(), 1e-3);
+        assertEquals(2.88, ((Number) vo.get("load_resistance_ohms")).doubleValue(), 1e-2,
+                "Should derive true load resistance from measured i_out, not hardcoded 4.0");
+        assertEquals(50.0, ((Number) vo.get("output_power_watts")).doubleValue(), 0.2,
+                "Should compute true output power V*I instead of V^2/4.0");
+    }
+
+    /** Creates a DC source -> DIODE (D1) -> gated MOSFET (Q1) -> R_LOAD (10 Ohm) circuit. */
+    private static Path writeSemiconductorCircuit() throws Exception {
+        Path file = Files.createTempFile("gecko-semi-override", ".ipes");
+        Map<String, Object> spec = Map.of(
+                "output_path", file.toString(),
+                "simulation", Map.of("duration", 0.0005, "dt", 1e-6, "solver", 0),
+                "components", List.of(
+                        Map.of("name", "V_IN", "type", "VOLTAGE_SOURCE_DC", "nodes", List.of("vin", "0"),
+                                "parameters", Map.of("voltage", 24.0)),
+                        Map.of("name", "D1", "type", "DIODE", "nodes", List.of("vin", "mid"),
+                                "parameters", Map.of("u_forward", 0.7, "r_on", 0.01, "r_off", 1e7)),
+                        Map.of("name", "Q1", "type", "MOSFET", "nodes", List.of("mid", "out"),
+                                "parameters", Map.of("r_on", 0.01, "r_off", 1e7)),
+                        Map.of("name", "R_LOAD", "type", "RESISTOR", "nodes", List.of("out", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "control", Map.of(
+                        "probes", List.of(
+                                Map.of("name", "VM_OUT", "type", "VOLTMETER", "target_component", "R_LOAD", "signal_name", "u_out")
+                        ),
+                        "script_blocks", List.of(
+                                Map.of("name", "DRV_ON", "in_signals", List.of("u_out"), "out_signals", List.of("s_on"),
+                                        "code", "yOUT[0] = 1.0; return yOUT;")
+                        ),
+                        "gates", List.of(
+                                Map.of("name", "G_Q1", "target_switch", "Q1", "in_signal", "s_on")
+                        )
+                )
+        );
+        Map<String, Object> created = CircuitBuilder.create(spec);
+        assertEquals("CREATED", created.get("status"));
+        return file;
+    }
+
+    @Test
+    void runOptions_semiconductorParameterOverrides_alterConductionVoltageAndLosses() throws Exception {
+        Path circuit = writeSemiconductorCircuit();
+        try {
+            Map<String, Object> baseArgs = Map.of(
+                    "duration", 0.0005,
+                    "dt", DT,
+                    "signals", List.of("u_out", "P_loss_total"));
+            SimulationService.ParsedCsv baseCsv = SimulationService.simulateToCsv(circuit, baseArgs);
+            List<Double> baseV = baseCsv.columns().get("u_out");
+            List<Double> baseLoss = baseCsv.columns().get("P_loss_total");
+            double vBase = baseV.get(baseV.size() - 1);
+            double pLossBase = baseLoss.get(baseLoss.size() - 1);
+            // Analytical: I = (24 - 0.7) / 10.02 = 2.32535 A -> V = 23.2535 V, P_loss = 1.7359 W
+            assertEquals(23.2535, vBase, 0.05);
+            assertEquals(1.7359, pLossBase, 0.08);
+
+            Map<String, Object> overrideArgs = Map.of(
+                    "duration", 0.0005,
+                    "dt", DT,
+                    "signals", List.of("u_out", "P_loss_total"),
+                    "parameter_overrides", Map.of(
+                            "D1.u_forward", 1.8,
+                            "D1.r_on", 0.25,
+                            "Q1.r_on", 0.5));
+            RunOptions.RunResult run = RunOptions.run(circuit, overrideArgs);
+            assertEquals(3, run.metadata().get("parameterOverridesApplied"),
+                    "All 3 semiconductor overrides must be applied: " + run.metadata());
+            assertTrue(run.warnings().isEmpty(), "Unexpected warnings: " + run.warnings());
+
+            SimulationService.ParsedCsv ovCsv = SimulationService.simulateToCsv(circuit, overrideArgs);
+            List<Double> ovV = ovCsv.columns().get("u_out");
+            List<Double> ovLoss = ovCsv.columns().get("P_loss_total");
+            double vOv = ovV.get(ovV.size() - 1);
+            double pLossOv = ovLoss.get(ovLoss.size() - 1);
+            // Analytical: I = (24 - 1.8) / 10.75 = 2.06512 A -> V = 20.6512 V, P_loss = 6.9157 W
+            assertEquals(20.6512, vOv, 0.05);
+            assertEquals(6.9157, pLossOv, 0.15);
+            assertTrue(pLossOv > pLossBase + 4.0,
+                    "Conduction loss must rise substantially with higher u_forward and r_on");
+        } finally {
+            Files.deleteIfExists(circuit);
+        }
+    }
+
+    @Test
+    void runOptions_unmatchedOverride_producesWarningAndMetadata() throws Exception {
+        Path circuit = writeDividerCircuit(10.0);
+        try {
+            Map<String, Object> args = Map.of(
+                    "duration", 0.0005,
+                    "dt", DT,
+                    "signals", List.of("vmid"),
+                    "parameter_overrides", Map.of("R.load.nonexistent", 5.0));
+            RunOptions.RunResult run = RunOptions.run(circuit, args);
+            assertEquals(0, run.metadata().get("parameterOverridesApplied"));
+            assertEquals(List.of("R.load.nonexistent"), run.metadata().get("parameterOverridesUnmatched"));
+            assertTrue(run.warnings().stream().anyMatch(w -> w.contains("Unmatched parameter override ignored")),
+                    "Expected unmatched override warning, got: " + run.warnings());
+        } finally {
+            Files.deleteIfExists(circuit);
+        }
+    }
+
+    @Test
+    void sweepRunner_sweepsSemiconductorParameter() throws Exception {
+        Path circuit = writeSemiconductorCircuit();
+        try {
+            Map<String, Object> sweepArgs = Map.of(
+                    "circuit_path", circuit.toString(),
+                    "duration", 0.0005,
+                    "dt", DT,
+                    "signals", List.of("u_out"),
+                    "max_parallel", 2,
+                    "parameters", Map.of("D1.u_forward", List.of(0.5, 1.5, 2.5)));
+            Map<String, Object> result = SweepRunner.runSweep(sweepArgs);
+            assertEquals("COMPLETED", result.get("status"));
+            assertEquals(3, result.get("succeeded"));
+            @SuppressWarnings("unchecked")
+            List<Map<String, Object>> rows = (List<Map<String, Object>>) result.get("rows");
+            assertEquals(3, rows.size());
+            double v0 = extractAvg(rows.get(0), "u_out");
+            double v1 = extractAvg(rows.get(1), "u_out");
+            double v2 = extractAvg(rows.get(2), "u_out");
+            assertTrue(v0 > v1 + 0.8 && v1 > v2 + 0.8,
+                    "Expected monotonically decreasing output voltages as D1.u_forward rises: "
+                            + v0 + ", " + v1 + ", " + v2);
+        } finally {
+            Files.deleteIfExists(circuit);
+        }
+    }
+
+    @Test
+    void sweepRunner_failsFastOnUnknownComponent() throws Exception {
+        Path circuit = writeDividerCircuit(10.0);
+        try {
+            Map<String, Object> sweepArgs = Map.of(
+                    "circuit_path", circuit.toString(),
+                    "duration", 0.0002,
+                    "dt", DT,
+                    "parameters", Map.of("NONEXISTENT_R.resistance", List.of(10.0, 20.0)));
+            assertThrows(IllegalArgumentException.class, () -> SweepRunner.runSweep(sweepArgs));
+        } finally {
+            Files.deleteIfExists(circuit);
+        }
+    }
+
+    @Test
+    void runOptions_surfacesScriptCompileAndDivideByZeroWarnings(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {
+        Path pCompile = dir.resolve("bad_script.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", pCompile.toString(),
+                "simulation", Map.of("duration", 0.0002, "dt", 1e-5),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 10.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "control", Map.of(
+                        "blocks", List.of(
+                                Map.of("name", "BAD", "type", "SCRIPT", "out_signals", List.of("y0"),
+                                        "source_code", "yOUT[0] = (;")
+                        )
+                )
+        ));
+        RunOptions.RunResult rCompile = RunOptions.run(pCompile, Map.of("duration", 0.0002, "dt", 1e-5));
+        assertTrue(rCompile.warnings().stream().anyMatch(w -> w.contains("SCRIPT_COMPILE_ERROR")),
+                "Expected SCRIPT_COMPILE_ERROR warning, got: " + rCompile.warnings());
+
+        Path pDiv0 = dir.resolve("div0_script.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", pDiv0.toString(),
+                "simulation", Map.of("duration", 0.0002, "dt", 1e-5),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 10.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "control", Map.of(
+                        "blocks", List.of(
+                                Map.of("name", "DIV0", "type", "SCRIPT", "out_signals", List.of("y0"),
+                                        "source_code", "yOUT[0] = 1.0 / 0.0;\nreturn yOUT;")
+                        )
+                )
+        ));
+        RunOptions.RunResult rDiv0 = RunOptions.run(pDiv0, Map.of("duration", 0.0002, "dt", 1e-5));
+        assertTrue(rDiv0.warnings().stream().anyMatch(w -> w.contains("SCRIPT_DIVIDE_BY_ZERO")),
+                "Expected SCRIPT_DIVIDE_BY_ZERO warning, got: " + rDiv0.warnings());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static double extractAvg(Map<String, Object> row, String signal) {
+        Map<String, Object> metrics = (Map<String, Object>) row.get("metrics");
+        Map<String, Object> sig = (Map<String, Object>) metrics.get(signal);
+        return ((Number) sig.get("dc_avg")).doubleValue();
+    }
 }

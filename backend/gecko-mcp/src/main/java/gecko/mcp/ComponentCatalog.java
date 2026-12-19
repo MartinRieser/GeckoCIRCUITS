@@ -192,10 +192,11 @@ public final class ComponentCatalog {
                 "MOSFET", "Power MOSFET", "POWER_LK", 28, "MOSFET",
                 List.of("drain", "source"),
                 List.of(
+                        new ParameterDef("u_forward", "number", "V", 0.0, 1, "Optional anti-parallel body-diode forward voltage drop in Volts (0.0 disables body diode; set e.g. 0.7 V for Si or 2.5 V for SiC to enable reverse freewheeling during dead time)"),
                         new ParameterDef("r_on", "number", "Ohm", 0.005, 2, "Conducting ON-state resistance in Ohms"),
                         new ParameterDef("r_off", "number", "Ohm", 1e7, 3, "Blocking OFF-state resistance in Ohms")
                 ),
-                "Power MOSFET driven by a coupled GATE signal (on/off resistance slots 2/3, gate slot 8)."
+                "Power MOSFET driven by a coupled GATE signal (on/off resistance slots 2/3, gate slot 8). Conducts bidirectionally with r_on when GATE > 0.5. When GATE <= 0.5 and u_forward (slot 1) > 0, an internal anti-parallel body diode conducts in reverse (V_source - V_drain > u_forward)."
         ));
 
         register(new ComponentDef(
@@ -228,10 +229,9 @@ public final class ComponentCatalog {
                 List.of("uA", "uB", "uC"),
                 List.of(),
                 "Three-terminal permanent magnet synchronous motor (all pins on the input side). "
-                        + "Ships with a typical 10 kW machine preset (from resources/articles/ipes_files/"
-                        + "dq_control_pmsm.ipes); override any slot with 'parameters_raw' copied from a "
-                        + "reference machine datasheet.",
-                3
+                        + "GUI-only block (no headless MNA stamper yet). For headless drive simulations, "
+                        + "model each phase with RESISTOR (R_s) + INDUCTOR (L_s) + VOLTAGE_SOURCE_AC (back-EMF).",
+                3, false
         ));
 
         register(new ComponentDef(
@@ -268,7 +268,10 @@ public final class ComponentCatalog {
                 "LISN", "LISN (Line Impedance Stabilization Network)", "POWER_LK", 13, "LISN",
                 List.of("line_in", "eut_out"),
                 List.of(),
-                "Line Impedance Stabilization Network for conducted electromagnetic compatibility (EMC) measurements."
+                "GUI-only LISN block (no headless MNA stamper yet). For headless conducted EMC simulations, "
+                        + "build a discrete CISPR-16 LISN from INDUCTOR (50 uH), CAPACITOR (0.1 uF coupling / 1 uF line decoupling), "
+                        + "and RESISTOR (50 Ohm measurement port). See gecko://reference/workflow Cookbook 6.",
+                1, false
         ));
 
         register(new ComponentDef(
@@ -278,47 +281,48 @@ public final class ComponentCatalog {
                         new ParameterDef("r_armature", "number", "Ohm", 0.5, 0, "Armature circuit resistance in Ohms"),
                         new ParameterDef("l_armature", "number", "H", 0.01, 1, "Armature circuit inductance in Henrys")
                 ),
-                "Separately or series excited DC machine."
+                "GUI-only separately or series excited DC machine (no headless MNA stamper yet). For headless simulations, model armature with RESISTOR + INDUCTOR + VOLTAGE_SOURCE_DC (back-EMF).",
+                1, false
         ));
 
         register(new ComponentDef(
                 "SYNC_MOTOR_SALIENT", "Synchronous Motor (Salient Pole)", "POWER_LK", 16, "SM",
                 List.of("uA", "uB", "uC"),
                 List.of(),
-                "Three-phase synchronous machine with salient poles.",
-                3
+                "GUI-only three-phase salient-pole synchronous machine (no headless MNA stamper yet). For headless simulations, use per-phase RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
+                3, false
         ));
 
         register(new ComponentDef(
                 "SYNC_MOTOR_ROUND", "Synchronous Motor (Round Rotor)", "POWER_LK", 17, "SM",
                 List.of("uA", "uB", "uC"),
                 List.of(),
-                "Three-phase synchronous machine with round rotor (cylindrical rotor).",
-                3
+                "GUI-only three-phase round-rotor synchronous machine (no headless MNA stamper yet). For headless simulations, use per-phase RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
+                3, false
         ));
 
         register(new ComponentDef(
                 "INDUCTION_MOTOR_CAGE", "Induction Motor (Cage Type A)", "POWER_LK", 18, "IM",
                 List.of("uA", "uB", "uC"),
                 List.of(),
-                "Three-phase squirrel-cage induction machine (cage type A).",
-                3
+                "GUI-only three-phase squirrel-cage induction machine (no headless MNA stamper yet). For headless simulations, use per-phase equivalent RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
+                3, false
         ));
 
         register(new ComponentDef(
                 "INDUCTION_MOTOR", "Induction Motor (Generic)", "POWER_LK", 20, "IM",
                 List.of("uA", "uB", "uC"),
                 List.of(),
-                "Generic three-phase induction machine.",
-                3
+                "GUI-only generic three-phase induction machine (no headless MNA stamper yet). For headless simulations, use per-phase equivalent RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
+                3, false
         ));
 
         register(new ComponentDef(
                 "INDUCTION_MOTOR_SAT", "Induction Motor with Saturation", "POWER_LK", 21, "IM",
                 List.of("uA", "uB", "uC"),
                 List.of(),
-                "Three-phase induction machine with magnetic saturation characteristic.",
-                3
+                "GUI-only three-phase induction machine with saturation (no headless MNA stamper yet). For headless simulations, use per-phase RESISTOR + NONLINEAR_INDUCTOR + VOLTAGE_SOURCE_AC.",
+                3, false
         ));
 
         register(new ComponentDef(
@@ -332,8 +336,8 @@ public final class ComponentCatalog {
                         new ParameterDef("u_max", "number", "V", 12.0, 7, "Positive saturation output rail voltage limit"),
                         new ParameterDef("u_min", "number", "V", -12.0, 8, "Negative saturation output rail voltage limit")
                 ),
-                "Macro-model operational amplifier with finite input/output impedance, gain-bandwidth product, and voltage rail limits.",
-                2
+                "GUI-only macro-model operational amplifier (no headless MNA stamper yet). For headless control loops, use native CONTROL blocks (PI, GAIN, SUB, LIMIT, PT1, COMPARATOR) or SCRIPT_BLOCK.",
+                2, false
         ));
 
         register(new ComponentDef(
@@ -352,7 +356,8 @@ public final class ComponentCatalog {
                         new ParameterDef("inductance", "number", "H", 1e-3, 0, "Winding inductance in Henrys"),
                         new ParameterDef("i_init", "number", "A", 0.0, 1, "Initial winding current in Amperes")
                 ),
-                "Inductor winding coupled into the magnetic reluctance network."
+                "GUI-only reluctance-coupled coil (no headless MNA stamper yet). For headless magnetic coupling, use INDUCTOR bound by name via the per-run 'magnetic' config or NONLINEAR_INDUCTOR with 'saturation_table'.",
+                1, false
         ));
 
         register(new ComponentDef(
@@ -435,7 +440,8 @@ public final class ComponentCatalog {
                 List.of(),
                 "Voltage probe coupled to a power component (branch voltage) or to a node label pair "
                         + "(nodeA/nodeB). Outputs the measured voltage as a control signal. "
-                        + "Legacy editor type number: 1."
+                        + "Legacy editor type number: 1.",
+                0, true
         ));
 
         register(new ComponentDef(
@@ -443,7 +449,8 @@ public final class ComponentCatalog {
                 List.of("out"),
                 List.of(),
                 "Current probe coupled to a power component. Outputs the component's branch current as a "
-                        + "control signal. Legacy editor type number: 2."
+                        + "control signal. Legacy editor type number: 2.",
+                0, true
         ));
 
         register(new ComponentDef(
@@ -466,7 +473,8 @@ public final class ComponentCatalog {
                         new ParameterDef("phase_rad", "number", "rad", 0.0, 4, "Initial phase angle in radians (control sources use radians, LK sources degrees)"),
                         new ParameterDef("duty", "number", "", 0.5, 5, "Pulse duty ratio (0..1) for rectangle PWM signals")
                 ),
-                "Periodic signal generator for references and PWM carriers."
+                "Periodic signal generator for references and PWM carriers.",
+                0, true
         ));
 
         register(new ComponentDef(
@@ -475,7 +483,8 @@ public final class ComponentCatalog {
                 List.of(
                         new ParameterDef("value", "number", "", 1.0, 0, "Constant output value")
                 ),
-                "Outputs a constant numerical value. Legacy editor type number: 3."
+                "Outputs a constant numerical value. Legacy editor type number: 3.",
+                0, true
         ));
 
         register(new ComponentDef(
@@ -1025,7 +1034,10 @@ public final class ComponentCatalog {
                 List.of(
                         new ParameterDef("loss_factor", "number", "", 1.0, 0, "Loss scaling factor (default 1.0)")
                 ),
-                "Power loss chip injecting semiconductor losses from a coupled power switch (target switch in parameterString[0]) into a thermal node."
+                "Power loss chip coupling a power switch (target switch in parameterString[0]) into a thermal node. "
+                        + "Not stamped in headless schematic runs: use explicit TH_FLOW/heat_flow or the runtime 'thermal' "
+                        + "configuration on gecko_simulate for closed-loop electro-thermal simulation.",
+                1, false
         ));
 
         register(new ComponentDef(
@@ -1592,6 +1604,13 @@ public final class ComponentCatalog {
                 "Conditionals: 'if (cond) { ... } else { ... }' and ternary 'cond ? expr1 : expr2'",
                 "End of script: 'return yOUT;'"
         ));
+        scriptGuide.put("json_schema", Map.of(
+                "name", "CTRL_MCU",
+                "in_signals", List.of("v_in", "i_L1", "v_out"),
+                "out_signals", List.of("g1"),
+                "static_variables", "double integ = 0.0; double phase = 0.0;",
+                "code", "double err = 400.0 - xIN[2]; integ += 5.0 * err * dt; phase += dt * 48000.0; if (phase >= 1.0) phase -= 1.0; yOUT[0] = (phase < 0.5) ? 1.0 : 0.0; return yOUT;"
+        ));
         scriptGuide.put("safety_rules", List.of(
                 "Always guard divisions against 0: e.g. '(vDc > 50.0 ? vDc : 750.0)'",
                 "Always clamp integrator variables to prevent windup"
@@ -1599,11 +1618,13 @@ public final class ComponentCatalog {
         result.put("script_block_guide", scriptGuide);
 
         Map<String, Object> synthGuide = new LinkedHashMap<>();
-        synthGuide.put("probes", "VOLTMETER targets a power component (e.g. C_1) or node pair; AMMETER targets an inductor or switch branch. 'signal_name' assigns the net label.");
+        synthGuide.put("probes", "VOLTMETER targets a power component ('target_component': 'R_LOAD') OR a node pair ('node_a': 'bus_neg', 'node_b': '0', or 'nodes': ['bus_neg', '0']). AMMETER targets a branch component (inductor, switch, or 1 mOhm sense resistor). 'signal_name' assigns the recorded channel name.");
         synthGuide.put("control_blocks", "Control blocks chain through CONTROL wires: place a block, wire its output terminal point to the next block's input terminal point. A labeled output (signal name) makes the value recordable.");
         synthGuide.put("gates", "GATE couples an 'in_signal' to 'target_switch' by component name.");
         synthGuide.put("closed_loop_pattern", "Reference CONSTANT and feedback VOLTMETER feed the two COMPARATOR inputs; the COMPARATOR output drives a GATE. Replace the comparator with a SCRIPT_BLOCK (PI + PWM) for regulated converters.");
-        synthGuide.put("parameterized_control_blocks", "Built-in pre-verified control blocks: 'SPWM_GENERATOR' (carrier comparison, single/three-phase), 'PI_CONTROLLER' (anti-windup clamping, reset, error setpoint), 'DEADTIME_GENERATOR' (complementary half-bridge gate delays with td). Can specify directly under control.parameterized_blocks with auto-coupling to switches.");
+        synthGuide.put("parameterized_control_blocks", "Built-in pre-verified control blocks: 'SPWM_GENERATOR' (carrier_frequency, grid_frequency, modulation_index, dead_time, three_phase, switches, in_signals, out_signals), 'PI_CONTROLLER' (kp, ki|ti, limit_min, limit_max, anti_windup, in_signals: [ref, fb], out_signals), 'DEADTIME_GENERATOR' (dead_time, in_signal, out_signals: [g_hi, g_lo], switches: [Q_hi, Q_lo]).");
+        synthGuide.put("loss_modeling", "Per-device P_cond_* reports piecewise-linear conduction losses (I^2*r_on + |I|*u_forward), matching electrical (P_in - P_out). By default, P_sw_* reports a generic scaled-energy estimate (E_on=E_off=1 mJ at I_ref=10 A, V_ref=600 V), and P_loss_* = P_cond_* + P_sw_*. Always use P_cond_* (not P_loss_*) when comparing against electrical P_in - P_out, and substitute calibrated datasheet E_on/E_off/Q_rr for high-frequency trade-offs.");
+        synthGuide.put("coupled_inductors", "Define coupled windings as COUPLED_INDUCTOR components, then add a MUTUAL_INDUCTANCE entry in 'components' with 'inductors': ['Lp', 'Ls'] and 'parameters': {'k': 0.999}.");
         synthGuide.put("thermal_network", "Build heat networks from TH_RTH / TH_CTH between thermal nodes, inject losses with TH_FLOW, pin the reference with TH_AMBIENT, and drive junction temperatures with TH_TEMP sources. Electro-thermal feedback (R(T), Vf(T)) is configured per simulation run, see the multi-domain reference.");
         result.put("circuit_synthesis_guide", synthGuide);
 
@@ -1652,8 +1673,8 @@ public final class ComponentCatalog {
 
     private static Map<String, Object> parameterOverrides() {
         Map<String, Object> overrides = new LinkedHashMap<>();
-        overrides.put("syntax", "Dotted paths '<component name>.<parameter name>' applied before the netlist is built, e.g. {'R.load.resistance': 4.0}");
-        overrides.put("where", "Accepted by gecko_simulate, gecko_get_waveforms and gecko_measure_metrics via the parameter_overrides map - no file edit needed for sweeps");
+        overrides.put("syntax", "Dotted paths '<component name>.<parameter name>' applied before the netlist is built, e.g. {'R.load.resistance': 4.0, 'D1.u_forward': 1.2, 'Q1.r_on': 0.05}. Supports all catalog parameter names (semiconductors r_on/r_off/u_forward, passives, sources, control blocks) as well as raw 'param<N>' slots.");
+        overrides.put("where", "Accepted by gecko_simulate, gecko_get_waveforms, gecko_measure_metrics, gecko_sweep, and related run tools via parameter_overrides — no file edit needed for sweeps. Unmatched keys are reported in warnings and metadata.parameterOverridesUnmatched.");
         return overrides;
     }
 

@@ -3,14 +3,27 @@ package gecko.mcp;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * Power-electronics waveform metrics — a faithful port of the Python
- * {@code gecko_get_waveforms} metric block, including its fixed analysis
- * windows and the r_load regex quirk (kept bug-for-bug).
+ * Power-electronics waveform metrics with optional {@code start_time} steady-state
+ * slicing and accurate output-load power derivation (measured output current when
+ * available, parsed {@code R_LOAD}/{@code R.LOAD} resistance otherwise, defaulting
+ * to {@code 4.0} Ω only when neither exists).
  */
 final class WaveformAnalysis {
+
+    private static final Pattern ELEMENT_LK_BLOCK =
+            Pattern.compile("<ElementLK>(.*?)<\\\\ElementLK>", Pattern.DOTALL);
+    private static final Pattern ID_DIALOG =
+            Pattern.compile("idStringDialog\\s+(\\S+)");
+    private static final Pattern PARAM_FIRST =
+            Pattern.compile("parameter\\[\\]\\s+([0-9eE.+-]+)");
+    private static final Pattern ELEMENT_TYPE =
+            Pattern.compile("typ\\s+(\\d+)");
 
     private WaveformAnalysis() {
     }
@@ -21,7 +34,19 @@ final class WaveformAnalysis {
 
     static Map<String, Object> analyse(SimulationService.ParsedCsv csv, String circuitContent,
                                        List<String> signals, int maxPoints) {
-        Map<String, List<Double>> parsed = csv.columns();
+        return analyse(csv, circuitContent, signals, maxPoints, Double.NaN, Map.of());
+    }
+
+    static Map<String, Object> analyse(SimulationService.ParsedCsv csv, String circuitContent,
+                                       List<String> signals, int maxPoints,
+                                       double startTime, Map<String, Object> paramOverrides) {
+        return analyse(csv, circuitContent, signals, maxPoints, startTime, Double.NaN, paramOverrides);
+    }
+
+    static Map<String, Object> analyse(SimulationService.ParsedCsv csv, String circuitContent,
+                                       List<String> signals, int maxPoints,
+                                       double startTime, double endTime, Map<String, Object> paramOverrides) {
+        Map<String, List<Double>> rawParsed = csv.columns();
         Map<String, Object> result = new LinkedHashMap<>();
 
         if (csv.rowCount() < 2) {
@@ -30,8 +55,65 @@ final class WaveformAnalysis {
             return result;
         }
 
+        if (Double.isFinite(startTime) && startTime < 0.0) {
+            throw new IllegalArgumentException("start_time must be >= 0, got: " + startTime);
+        }
+        if (Double.isFinite(endTime) && endTime < 0.0) {
+            throw new IllegalArgumentException("end_time must be >= 0, got: " + endTime);
+        }
+        if (Double.isFinite(startTime) && Double.isFinite(endTime) && startTime >= endTime) {
+            throw new IllegalArgumentException("start_time (" + startTime
+                    + ") must be strictly less than end_time (" + endTime + ").");
+        }
+
         int totalRows = csv.rowCount();
-        int downsample = Math.max(1, totalRows / maxPoints);
+        List<Double> rawTime = rawParsed.get("time");
+        boolean hasStartSlice = Double.isFinite(startTime) && startTime > 0.0
+                && rawTime != null && !rawTime.isEmpty();
+        boolean hasEndSlice = Double.isFinite(endTime) && endTime > 0.0
+                && rawTime != null && !rawTime.isEmpty();
+        int sliceStart = 0;
+        int sliceEnd = totalRows;
+        if (hasStartSlice) {
+            for (int i = 0; i < rawTime.size(); i++) {
+                if (rawTime.get(i) >= startTime) {
+                    sliceStart = i;
+                    break;
+                }
+            }
+            if (sliceStart >= totalRows - 1) {
+                sliceStart = Math.max(0, totalRows - 2);
+            }
+        }
+        if (hasEndSlice) {
+            for (int i = rawTime.size() - 1; i >= sliceStart; i--) {
+                if (rawTime.get(i) <= endTime) {
+                    sliceEnd = i + 1;
+                    break;
+                }
+            }
+            if (sliceEnd <= sliceStart + 1) {
+                sliceEnd = Math.min(totalRows, sliceStart + 2);
+            }
+        }
+
+        Map<String, List<Double>> parsed;
+        if (sliceStart > 0 || sliceEnd < totalRows) {
+            parsed = new LinkedHashMap<>();
+            for (Map.Entry<String, List<Double>> entry : rawParsed.entrySet()) {
+                List<Double> col = entry.getValue();
+                if (col.size() >= totalRows) {
+                    parsed.put(entry.getKey(), col.subList(sliceStart, sliceEnd));
+                } else {
+                    parsed.put(entry.getKey(), col);
+                }
+            }
+        } else {
+            parsed = rawParsed;
+        }
+
+        int windowRows = sliceEnd - sliceStart;
+        int downsample = Math.max(1, windowRows / Math.max(1, maxPoints));
 
         List<String> selected = signals != null && !signals.isEmpty() ? signals : csv.header();
         Map<String, List<Double>> filtered = new LinkedHashMap<>();
@@ -45,28 +127,43 @@ final class WaveformAnalysis {
         Map<String, Object> metrics = new LinkedHashMap<>();
         List<Double> time = parsed.get("time");
 
-        String voutKey = firstOf(parsed, "uOUT", "u_out", "V_out", "vout", "Vout");
+        String voutKey = firstOf(parsed, "uOUT", "u_out", "V_out", "v_out", "vout", "Vout", "v_dc", "V_dc");
         if (voutKey != null) {
             List<Double> vData = parsed.get(voutKey);
-            int ssStart = (int) (vData.size() * 0.8);
+            int ssStart = hasStartSlice ? 0 : (int) (vData.size() * 0.8);
             List<Double> ssSlice = vData.subList(ssStart, vData.size());
             if (!ssSlice.isEmpty()) {
                 double vMean = mean(ssSlice);
                 double vMin = minOf(ssSlice);
                 double vMax = maxOf(ssSlice);
                 double ripplePp = vMax - vMin;
-                double ripplePct = Math.abs(vMean) > 1e-3 ? ripplePp / vMean * 100 : 0.0;
-                double rLoad = 4.0;
-                // bug-for-bug port: this regex never matches across lines, so the
-                // extracted load resistance is always the 4.0 default (as in Python)
-                java.util.regex.Matcher rl = java.util.regex.Pattern
-                        .compile("parameter\\[\\]\\s+([0-9.]+).*?idStringDialog\\s+R\\.LOAD")
-                        .matcher(circuitContent);
-                if (rl.find()) {
-                    rLoad = Double.parseDouble(rl.group(1));
+                double ripplePct = Math.abs(vMean) > 1e-3 ? ripplePp / Math.abs(vMean) * 100 : 0.0;
+
+                Double rLoad = null;
+                Double pOutW = null;
+                Double iOutA = null;
+                String ioutKey = firstOf(parsed, "iOUT", "i_out", "I_out", "i_load", "I_load", "iout");
+                if (ioutKey != null && parsed.get(ioutKey).size() == vData.size()) {
+                    List<Double> iSlice = parsed.get(ioutKey).subList(ssStart, vData.size());
+                    double iMean = mean(iSlice);
+                    if (Math.abs(iMean) > 1e-6) {
+                        iOutA = iMean;
+                        pOutW = sumProducts(ssSlice, iSlice) / ssSlice.size();
+                        rLoad = Math.abs(vMean / iMean);
+                    } else {
+                        rLoad = resolveLoadResistance(circuitContent, paramOverrides);
+                        if (rLoad != null && rLoad > 0) {
+                            pOutW = vMean * vMean / rLoad;
+                            iOutA = vMean / rLoad;
+                        }
+                    }
+                } else {
+                    rLoad = resolveLoadResistance(circuitContent, paramOverrides);
+                    if (rLoad != null && rLoad > 0) {
+                        pOutW = vMean * vMean / rLoad;
+                        iOutA = vMean / rLoad;
+                    }
                 }
-                double pOutW = rLoad > 0 ? vMean * vMean / rLoad : 0.0;
-                double iOutA = rLoad > 0 ? vMean / rLoad : 0.0;
 
                 Map<String, Object> outputVoltage = new LinkedHashMap<>();
                 outputVoltage.put("signal_name", voutKey);
@@ -75,9 +172,9 @@ final class WaveformAnalysis {
                 outputVoltage.put("max_volts", round(vMax, 3));
                 outputVoltage.put("ripple_peak_to_peak_volts", round(ripplePp, 3));
                 outputVoltage.put("ripple_percentage", round(ripplePct, 2));
-                outputVoltage.put("output_power_watts", round(pOutW, 1));
-                outputVoltage.put("output_current_amps", round(iOutA, 2));
-                outputVoltage.put("load_resistance_ohms", round(rLoad, 3));
+                if (pOutW != null) outputVoltage.put("output_power_watts", round(pOutW, 2));
+                if (iOutA != null) outputVoltage.put("output_current_amps", round(iOutA, 2));
+                if (rLoad != null) outputVoltage.put("load_resistance_ohms", round(rLoad, 3));
                 metrics.put("output_voltage", outputVoltage);
             }
         }
@@ -172,15 +269,15 @@ final class WaveformAnalysis {
             metrics.put("llc_resonant", llc);
         }
 
-        // Generic per-signal statistics over the steady-state (second half)
-        // window. Additive to the legacy special-purpose metric blocks above.
+        // Generic per-signal statistics over the selected window (entire slice
+        // when start_time is supplied, otherwise the steady-state second half).
         Map<String, Object> signalStats = new LinkedHashMap<>();
         for (Map.Entry<String, List<Double>> column : parsed.entrySet()) {
             if ("time".equals(column.getKey())) {
                 continue;
             }
             List<Double> values = column.getValue();
-            List<Double> ss = values.subList(values.size() / 2, values.size());
+            List<Double> ss = hasStartSlice ? values : values.subList(values.size() / 2, values.size());
             if (ss.isEmpty()) {
                 continue;
             }
@@ -197,11 +294,60 @@ final class WaveformAnalysis {
 
         result.put("status", "SUCCESS");
         result.put("total_time_steps", totalRows);
-        result.put("returned_points", filtered.getOrDefault("time", List.of()).size());
+        int returnedPoints = filtered.containsKey("time")
+                ? filtered.get("time").size()
+                : filtered.values().stream().findFirst().map(List::size).orElse(0);
+        result.put("returned_points", returnedPoints);
+        if (hasStartSlice && time != null && !time.isEmpty()) {
+            result.put("analysis_window_start_s", time.get(0));
+            result.put("analysis_window_end_s", time.get(time.size() - 1));
+        }
         result.put("metrics", metrics);
         result.put("signal_statistics", signalStats);
         result.put("waveforms", filtered);
         return result;
+    }
+
+    private static Double resolveLoadResistance(
+            String circuitContent, Map<String, Object> paramOverrides) {
+        if (paramOverrides != null && !paramOverrides.isEmpty()) {
+            for (Map.Entry<String, Object> e : paramOverrides.entrySet()) {
+                String k = e.getKey().toUpperCase(Locale.ROOT);
+                if ((k.equals("R_LOAD.RESISTANCE") || k.equals("R.LOAD.RESISTANCE")
+                        || k.equals("RLOAD.RESISTANCE") || k.equals("R_LOAD.PARAM0")
+                        || k.equals("R.LOAD.PARAM0") || k.equals("RLOAD.PARAM0"))
+                        && e.getValue() instanceof Number n && n.doubleValue() > 0) {
+                    return n.doubleValue();
+                }
+            }
+        }
+        if (circuitContent != null && !circuitContent.isBlank()) {
+            Matcher blockMatcher = ELEMENT_LK_BLOCK.matcher(circuitContent);
+            while (blockMatcher.find()) {
+                String block = blockMatcher.group(1);
+                Matcher typeMatcher = ELEMENT_TYPE.matcher(block);
+                if (!typeMatcher.find() || !"1".equals(typeMatcher.group(1))) {
+                    continue;
+                }
+                Matcher idMatcher = ID_DIALOG.matcher(block);
+                if (!idMatcher.find()) {
+                    continue;
+                }
+                String name = idMatcher.group(1).toUpperCase(Locale.ROOT);
+                if (name.equals("R_LOAD") || name.equals("R.LOAD") || name.equals("RLOAD")) {
+                    Matcher pMatcher = PARAM_FIRST.matcher(block);
+                    if (pMatcher.find()) {
+                        try {
+                            double val = Double.parseDouble(pMatcher.group(1));
+                            if (val > 0) return val;
+                        } catch (NumberFormatException ignored) {
+                            // fall through to default
+                        }
+                    }
+                }
+            }
+        }
+        return null;
     }
 
     private static List<Double> decimate(List<Double> values, int step) {

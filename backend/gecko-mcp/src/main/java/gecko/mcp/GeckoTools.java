@@ -16,6 +16,10 @@ import java.util.Map;
  */
 final class GeckoTools {
 
+    /** Multi-content MCP tool result pairing JSON metadata with an inline image (e.g. PNG). */
+    record RichToolResult(Map<String, Object> metadata, String base64Data, String mimeType) {
+    }
+
     /** One MCP tool: name, description, JSON schema, and the handler. */
     record ToolSpec(String name, String description, Map<String, Object> inputSchema,
                     ToolHandler handler) {
@@ -34,7 +38,11 @@ final class GeckoTools {
                 serverStatus(), catalog(), createCircuit(), validateCircuit(), measureMetrics(),
                 setupPfc(), setupLlc(), inspectCircuit(),
                 patchComponent(), setScriptCode(), simulate(), getWaveforms(), tunePfc(),
-                listSignals(), exportSchematicSvg(), serverReload());
+                listSignals(), exportSchematicSvg(), serverReload(),
+                liveListCircuits(), liveEdit(),
+                applyEdits(), importSpice(),
+                renderSchematicPng(), plotWaveformsPng(), exportReport(),
+                sweep(), verifySimulation(), fftAnalysis(), bodeSweep(), checkSpecs());
     }
 
     // ---------- schemas ----------
@@ -95,6 +103,27 @@ final class GeckoTools {
                 args -> {
                     Map<String, Object> status = new LinkedHashMap<>();
                     status.put("status", "READY");
+                    String implVer = GeckoTools.class.getPackage() != null
+                            ? GeckoTools.class.getPackage().getImplementationVersion() : null;
+                    status.put("server_version", implVer != null && !implVer.isBlank() ? implVer : "2.0.0-mcp");
+                    status.put("tool_count", all().size());
+                    String sourceJarProp = System.getProperty("gecko.mcp.sourceJar");
+                    if (sourceJarProp != null && !sourceJarProp.isBlank()) {
+                        status.put("source_jar", sourceJarProp);
+                    }
+                    try {
+                        var cs = GeckoTools.class.getProtectionDomain().getCodeSource();
+                        if (cs != null && cs.getLocation() != null) {
+                            Path jarPath = Path.of(cs.getLocation().toURI());
+                            status.put("jar_path", jarPath.toString());
+                            if (Files.isRegularFile(jarPath)) {
+                                status.put("jar_last_modified",
+                                        Files.getLastModifiedTime(jarPath).toInstant().toString());
+                            }
+                        }
+                    } catch (Exception ignored) {
+                        // Metadata is best-effort only
+                    }
                     status.put("platform", System.getProperty("os.name"));
                     status.put("java_version", System.getProperty("java.version"));
                     status.put("java_home", System.getProperty("java.home"));
@@ -108,7 +137,10 @@ final class GeckoTools {
                             "matrix_solver_selection", "adaptive_step_size",
                             "shockley_newton_raphson_diodes",
                             "electro_thermal_feedback", "magnetic_reluctance_networks",
-                            "loss_calculation", "closed_loop_tuning"));
+                            "loss_calculation", "closed_loop_tuning",
+                            "live_gui_bridge", "atomic_batch_edits", "spice_import",
+                            "png_visual_feedback", "parallel_sweeps", "numerical_verification",
+                            "fft_harmonics", "bode_sweep", "spec_checking", "html_reports"));
                     return status;
                 });
     }
@@ -133,28 +165,31 @@ final class GeckoTools {
     private static ToolSpec createCircuit() {
         return new ToolSpec("gecko_create_circuit",
                 "Synthesize a new GeckoCIRCUITS (.ipes) model across power, control, thermal, and magnetic domains. "
-                        + "Supports N-terminal components (e.g. PMSM_MOTOR), mutual inductor coupling (coupled_inductors, "
+                        + "Supports N-terminal components, mutual inductor coupling (coupled_inductors, "
                         + "auto-upgrading to LK_LKOP2), nonlinear saturating inductors (saturation_table), declarative "
-                        + "electro-thermal networks (Foster & Cauer RC chains via thermal_networks, loss coupling via TH_PvCHIP, "
-                        + "ambient reference via TH_TEMP), and direct thermal_components (TH_RTH, TH_CTH, TH_FLOW, TH_TEMP, TH_AMBIENT, TH_GLOBAL_TERMINAL). "
-                        + "Automatically computes collision-free 2D schematic layouts, places components, routes net connections, "
-                        + "wires control probes and gates, and normalizes companion parameter slots for MNA numerical stability.",
+                        + "electro-thermal networks (Foster & Cauer RC chains via thermal_networks), and direct "
+                        + "thermal_components. Call gecko_catalog for exact pinouts, parameter names, and "
+                        + "headless_executable flags. See gecko://reference/workflow and gecko://reference/script-blocks "
+                        + "for copy-paste cookbooks. Automatically computes collision-free 2D schematic layouts, "
+                        + "routes wires, wires probes/gates, and normalizes MNA companion parameter slots.",
                 objectSchema(properties(
                         Map.of("output_path", str("Output .ipes path relative to workspace (e.g. resources/projects/my_circuit.ipes)")),
                         Map.of("simulation", objectOf("Simulation parameters", properties(
                                 Map.of("duration", num("Simulation duration in seconds (default 0.05)")),
-                                Map.of("dt", num("Simulation timestep in seconds (default 1e-6)")),
+                                Map.of("dt", num("Simulation timestep in seconds (default 1e-6; use <= 1/(500*f_sw) for digital PWM)")),
                                 Map.of("solver", num("Solver algorithm: 0=Backward Euler (BE), 1=Trapezoidal (TRZ), 2=Gear-Shichman (GS)"))
                         ))),
-                        Map.of("components", arrayOf("List of power circuit components to place and connect (RESISTOR, INDUCTOR, COUPLED_INDUCTOR, NONLINEAR_INDUCTOR, CAPACITOR, SWITCH, DIODE, IGBT, MOSFET, BJT, TRANSFORMER, PMSM_MOTOR)", "object")),
-                        Map.of("coupled_inductors", arrayOf("Declarative mutual inductances between inductors (e.g. [{'inductors': ['L1', 'L2'], 'k': 0.98}])", "object")),
-                        Map.of("thermal_components", arrayOf("Direct thermal components (TH_RTH, TH_CTH, TH_FLOW, TH_TEMP, TH_AMBIENT, TH_PvCHIP, TH_GLOBAL_TERMINAL)", "object")),
-                        Map.of("thermal_networks", arrayOf("Declarative Foster/Cauer thermal networks (e.g. [{'target_switch': 'SW', 'model_type': 'foster', 'r_th': [0.4, 0.3], 'c_th': [0.01, 0.05], 'ambient_temperature': 25.0}])", "object")),
-                        Map.of("control", objectOf("Control domain definitions (probes, parameterized blocks, microcontroller script blocks, gates)", properties(
-                                Map.of("probes", arrayOf("Measurement probes (VOLTMETER, AMMETER) coupled to power/thermal components or node pairs", "object")),
-                                Map.of("parameterized_blocks", arrayOf("Built-in pre-verified controllers: SPWM_GENERATOR (triangular carrier, 1-ph/3-ph), PI_CONTROLLER (anti-windup clamping, reset, setpoint error), DEADTIME_GENERATOR (complementary half-bridge gate delays)", "object")),
-                                Map.of("script_blocks", arrayOf("Microcontroller script blocks (custom DSP/C-like algorithms)", "object")),
-                                Map.of("gates", arrayOf("Gate drivers coupling control signals to semiconductor switches", "object"))
+                        Map.of("components", arrayOf("Power components: {name, type, nodes: [pin0, pin1, ...], parameters?: {...}, saturation_table?: [[I0, L0], ...]}. Check gecko_catalog for valid types, pin order, and parameters.", "object")),
+                        Map.of("coupled_inductors", arrayOf("Mutual inductances: {inductors: ['L1', 'L2'], k: 0.99}. Coupling k is always positive (0 < k <= 1); nodes[0] of each inductor is its dotted polarity pin.", "object")),
+                        Map.of("thermal_components", arrayOf("Direct thermal components: {name, type: 'TH_RTH'|'TH_CTH'|'TH_FLOW'|'TH_TEMP'|'TH_AMBIENT'|'TH_PvCHIP'|'TH_GLOBAL_TERMINAL', nodes, parameters}", "object")),
+                        Map.of("thermal_networks", arrayOf("Declarative Foster/Cauer RC chains: {target_switch, model_type?: 'foster'|'cauer', r_th: [...], c_th: [...], ambient_temperature?: 25.0, junction_node?: 'Tj_<sw>'}", "object")),
+                        Map.of("control", objectOf("Control domain definitions (probes, native blocks, wires, parameterized blocks, script blocks, gates)", properties(
+                                Map.of("probes", arrayOf("Measurement probes: {name, type: 'VOLTMETER'|'AMMETER', target_component? | (node_a, node_b?) | nodes?: [a, b], signal_name}", "object")),
+                                Map.of("blocks", arrayOf("Native control blocks: {name, type: 'CONSTANT'|'PI'|'GAIN'|'COMPARATOR'|'SIGNAL_SOURCE'|'LIMIT'|'PT1'|..., parameters?: {...}, in_signals?: [...], output_label?: '...', x?: int, y?: int}. Use either in_signals/output_label (label wiring, zero crossings) or control.wires (collision-free auto-routed).", "object")),
+                                Map.of("wires", arrayOf("Control wires chaining native blocks/probes: {from: '<blockOrProbe>', to: '<block>', to_input?: 0}", "object")),
+                                Map.of("parameterized_blocks", arrayOf("Pre-verified generators: SPWM_GENERATOR (carrier_frequency, grid_frequency, modulation_index, dead_time, three_phase, switches, in_signals, out_signals), PI_CONTROLLER (kp, ki|ti, limit_min, limit_max, anti_windup, in_signals: [ref, fb], out_signals), DEADTIME_GENERATOR (dead_time, in_signal, out_signals: [g_hi, g_lo], switches: [Q_hi, Q_lo])", "object")),
+                                Map.of("script_blocks", arrayOf("DSP/Java script blocks: {name, in_signals: [...], out_signals: [...], static_variables?: 'double state = 0.0;', code: '... yOUT[0] = ...; return yOUT;'}. Variables: t, dt, PI, xIN[], yOUT[]. See gecko://reference/script-blocks.", "object")),
+                                Map.of("gates", arrayOf("Gate drivers coupling control signals to switches: {name, target_switch, in_signal, x?: int, y?: int}", "object"))
                         )))),
                         List.of("output_path", "components")),
                 args -> CircuitBuilder.create(args));
@@ -207,6 +242,7 @@ final class GeckoTools {
                         Map.of("duration", num("Simulation duration (s); default 20e-3")),
                         Map.of("dt", num("Time step (s); default 1e-6")),
                         Map.of("start_time", num("Start time for steady-state analysis window (s); default last 50%")),
+                        Map.of("end_time", num("Optional end time for steady-state analysis window (s)")),
                         Map.of("signals", arrayOf("Optional list of specific probe signal names to calculate statistics for", "string")),
                         Map.of("v_in_signal", str("Input voltage probe signal name (e.g. uIN, v_grid)")),
                         Map.of("i_in_signal", str("Input current probe signal name (e.g. iIN, i_grid)")),
@@ -235,8 +271,16 @@ final class GeckoTools {
                     if (!Files.exists(path)) {
                         throw new IllegalArgumentException("Circuit file not found: " + path);
                     }
-                    SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(path, args);
-                    return PowerMetricsCalculator.calculate(csv, args);
+                    var raw = RunOptions.runRaw(path, args);
+                    if (!raw.isSuccess()) {
+                        throw new IllegalStateException("Simulation failed: " + raw.getErrorMessage());
+                    }
+                    SimulationService.ParsedCsv csv = SimulationService.fromSimulationResult(raw);
+                    Map<String, Object> metrics = new LinkedHashMap<>(PowerMetricsCalculator.calculate(csv, args));
+                    if (!raw.getWarnings().isEmpty()) {
+                        metrics.put("warnings", List.copyOf(raw.getWarnings()));
+                    }
+                    return metrics;
                 });
     }
 
@@ -380,7 +424,10 @@ final class GeckoTools {
                         + "Supports the full simulation surface: explicit signals, parameter "
                         + "overrides (dotted paths '<component>.<param>'), matrix solver selection, "
                         + "adaptive step size, semiconductor modeling, and per-run electro-thermal "
-                        + "(thermal) and magnetic (magnetic) domain configuration.",
+                        + "(thermal) and magnetic (magnetic) domain configuration. Note: P_loss_*/P_cond_* "
+                        + "reflect piecewise-linear conduction losses (r_on, u_forward); P_sw_* uses a generic default "
+                        + "switching-energy preset unless custom device loss models are configured — use P_cond_* and "
+                        + "steady-state P_out / P_in for conduction-accurate efficiency.",
                 objectSchema(properties(
                         Map.of("circuit_path", str("Path to the .ipes file")),
                         Map.of("duration", num("Simulation duration (s); default 20e-3")),
@@ -463,6 +510,8 @@ final class GeckoTools {
                         Map.of("circuit_path", str("Path to the .ipes file")),
                         Map.of("duration", num("Simulation duration (s); default 20e-3")),
                         Map.of("dt", num("Time step (s); default 1e-6")),
+                        Map.of("start_time", num("Optional analysis start time (s); slices returned waveforms, statistics, and steady-state metrics to t >= start_time")),
+                        Map.of("end_time", num("Optional analysis end time (s); slices returned waveforms, statistics, and steady-state metrics to t <= end_time")),
                         Map.of("max_points", num("Downsampling target (default 2000)")),
                         runOptionsSchemaProperties()),
                         List.of("circuit_path")),
@@ -476,9 +525,21 @@ final class GeckoTools {
                         signals = list.stream().map(String::valueOf).toList();
                     }
                     int maxPoints = (int) num_(args, "max_points", 2000);
-                    SimulationService.ParsedCsv csv =
-                            SimulationService.simulateToCsv(path, args);
-                    return WaveformAnalysis.analyse(csv, safeRead(path), signals, maxPoints);
+                    double startTime = num_(args, "start_time", Double.NaN);
+                    double endTime = num_(args, "end_time", Double.NaN);
+                    Map<String, Object> overrides = args.get("parameter_overrides") instanceof Map<?, ?>
+                            ? castMap(args.get("parameter_overrides")) : Map.of();
+                    var raw = RunOptions.runRaw(path, args);
+                    if (!raw.isSuccess()) {
+                        throw new IllegalStateException("Simulation failed: " + raw.getErrorMessage());
+                    }
+                    SimulationService.ParsedCsv csv = SimulationService.fromSimulationResult(raw);
+                    Map<String, Object> analysis = new LinkedHashMap<>(
+                            WaveformAnalysis.analyse(csv, safeRead(path), signals, maxPoints, startTime, endTime, overrides));
+                    if (!raw.getWarnings().isEmpty()) {
+                        analysis.put("warnings", List.copyOf(raw.getWarnings()));
+                    }
+                    return analysis;
                 });
     }
 
@@ -506,7 +567,8 @@ final class GeckoTools {
                     double actualV = asDouble(vout.get("steady_state_dc_volts"));
                     double vErr = actualV - target;
                     double ripple = asDouble(vout.get("ripple_peak_to_peak_volts"));
-                    double pf = asDouble(grid.get("power_factor"));
+                    Object pfObj = grid.get("power_factor");
+                    Double pf = pfObj instanceof Number n ? n.doubleValue() : null;
 
                     List<String> recommendation = new java.util.ArrayList<>();
                     if (Math.abs(vErr) > 1.0) {
@@ -551,7 +613,8 @@ final class GeckoTools {
                         Map.of("circuit_path", str("Path to the circuit file (.ipes or .ipes.gz).")),
                         Map.of("output_path", str("Optional file path where the generated .svg will be saved.")),
                         Map.of("theme", str("Visual theme: 'light' (default) or 'dark'.")),
-                        Map.of("scale", num("Zoom/scaling factor for the SVG canvas (default 1.0)."))
+                        Map.of("scale", num("Zoom/scaling factor for the SVG canvas (default 1.0).")),
+                        Map.of("include_svg", bool("Include full SVG XML in JSON response (default: true when output_path omitted, false when saved to output_path)."))
                 ), List.of("circuit_path")),
                 args -> {
                     Path ipesPath = IpesSupport.resolve(str_(args, "circuit_path", null));
@@ -562,7 +625,8 @@ final class GeckoTools {
                     Path outputPath = outStr != null ? IpesSupport.resolve(outStr) : null;
                     String theme = str_(args, "theme", "light");
                     double scale = num_(args, "scale", 1.0);
-                    return SchematicSvgRenderer.exportSvg(ipesPath, outputPath, theme, scale);
+                    boolean includeSvg = args.get("include_svg") instanceof Boolean b ? b : (outputPath == null);
+                    return SchematicSvgRenderer.exportSvg(ipesPath, outputPath, theme, scale, includeSvg);
                 });
     }
 
@@ -580,6 +644,212 @@ final class GeckoTools {
                     resp.put("total_memory_mb", Runtime.getRuntime().totalMemory() / (1024 * 1024));
                     return resp;
                 });
+    }
+
+    private static ToolSpec liveListCircuits() {
+        return new ToolSpec("gecko_live_list_circuits",
+                "Discover circuits currently open in a running GeckoCIRCUITS GUI/REST session, including each circuit's AI lock status.",
+                objectSchema(properties(
+                        Map.of("base_url", str("Optional REST API base URL override (defaults to GECKO_REST_URL or auto-probe localhost:8080)"))
+                ), null),
+                args -> LiveBridgeClient.defaultClient().listCircuits(strOrNull(args, "base_url")));
+    }
+
+    private static ToolSpec liveEdit() {
+        return new ToolSpec("gecko_live_edit",
+                "Apply a live edit or query directly against a running GeckoCIRCUITS GUI circuit (with Undo/WebSocket broadcast). "
+                        + "Respects human-priority AI lock (returns status='LOCKED' when the user paused AI via Esc or Pause AI).",
+                objectSchema(properties(
+                        Map.of("circuit_id", str("Active circuit ID from gecko_live_list_circuits")),
+                        Map.of("operation", str("One of: get_model, get_ai_lock, create_component, patch_component, delete_component, create_connection, patch_connection, delete_connection, set_node_label, undo, redo")),
+                        Map.of("component_name", str("Target component name (for patch_component, delete_component, set_node_label)")),
+                        Map.of("index", num("Target wire index (for patch_connection, delete_connection)")),
+                        Map.of("payload", objectOf("Operation-specific JSON body", null)),
+                        Map.of("base_url", str("Optional REST API base URL override"))
+                ), List.of("circuit_id", "operation")),
+                args -> LiveBridgeClient.defaultClient().executeLiveEdit(args));
+    }
+
+    private static ToolSpec applyEdits() {
+        return new ToolSpec("gecko_apply_edits",
+                "Atomically apply multiple structural/parameter edits to an existing .ipes circuit file in a single transaction "
+                        + "(add_component, remove_component, patch_component, add_wire, remove_wire, set_script_code, set_sim_settings). "
+                        + "If any operation fails validation, the file is left untouched.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to existing .ipes circuit file")),
+                        Map.of("output_path", str("Optional output path (defaults to in-place update)")),
+                        Map.of("edits", arrayOf("Ordered edit objects with 'op': "
+                                + "patch_component({component|component_name, parameters?, x?, y?, orientation?, new_name?}), "
+                                + "add_component({type, name, nodes?, parameters?, x?, y?, orientation?}), "
+                                + "remove_component({component|component_name}), "
+                                + "add_wire({type?: 'LK'|'CONTROL'|'THERM', points: [[x,y],...]}), "
+                                + "remove_wire({index}), "
+                                + "set_script_code({component|block_name, source_code, static_variables?, static_code?}), "
+                                + "set_sim_settings({duration?, dt?, solver?})", "object"))
+                ), List.of("circuit_path", "edits")),
+                args -> CircuitBatchEditor.applyEdits(args));
+    }
+
+    private static ToolSpec importSpice() {
+        return new ToolSpec("gecko_import_spice",
+                "Import a SPICE netlist (.cir/.sp/.net) or LTspice schematic (.asc) into a runnable GeckoCIRCUITS .ipes circuit file.",
+                objectSchema(properties(
+                        Map.of("input_path", str("Path to source SPICE netlist or LTspice .asc file")),
+                        Map.of("content", str("Inline raw SPICE or LTspice .asc text (alternative to input_path)")),
+                        Map.of("output_path", str("Destination .ipes file path")),
+                        Map.of("duration", num("Simulation duration in seconds (default 0.01)")),
+                        Map.of("dt", num("Simulation timestep in seconds (default 1e-6)"))
+                ), List.of("output_path")),
+                args -> SpiceImporter.importSpice(args));
+    }
+
+    private static ToolSpec renderSchematicPng() {
+        return new ToolSpec("gecko_render_schematic_png",
+                "Render a circuit schematic to a PNG image returned natively as MCP ImageContent (plus metadata JSON) for visual inspection.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("output_path", str("Optional file path to also save the PNG")),
+                        Map.of("theme", str("Color theme: 'light' (default) or 'dark'")),
+                        Map.of("width", num("Image width in pixels (default 1024)")),
+                        Map.of("height", num("Image height in pixels (default 680)"))
+                ), List.of("circuit_path")),
+                args -> {
+                    Path ipes = IpesSupport.resolve(str_(args, "circuit_path", null));
+                    if (!Files.exists(ipes)) throw new IllegalArgumentException("Circuit file not found: " + ipes);
+                    String outStr = strOrNull(args, "output_path");
+                    Path out = outStr != null ? IpesSupport.resolve(outStr) : null;
+                    return VisualRenderer.renderSchematicPng(
+                            ipes, out, str_(args, "theme", "light"),
+                            (int) num_(args, "width", 1024), (int) num_(args, "height", 680));
+                });
+    }
+
+    private static ToolSpec plotWaveformsPng() {
+        return new ToolSpec("gecko_plot_waveforms_png",
+                "Simulate a circuit and render stacked or overlay waveform traces to a PNG image returned natively as MCP ImageContent.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("output_path", str("Optional file path to also save the PNG")),
+                        Map.of("signals", arrayOf("Signals to plot (defaults to top 6 non-ground signals)", "string")),
+                        Map.of("layout", str("Chart layout: 'stacked' (default) or 'overlay'")),
+                        Map.of("theme", str("Color theme: 'dark' (default) or 'light'")),
+                        Map.of("duration", num("Simulation duration in seconds")),
+                        Map.of("dt", num("Simulation timestep in seconds")),
+                        Map.of("start_time", num("Optional plot window start time in seconds")),
+                        Map.of("end_time", num("Optional plot window end time in seconds")),
+                        Map.of("solver", str("Solver: be, trz, or gs")),
+                        Map.of("parameter_overrides", objectOf("Optional 'Comp.param' -> value overrides for this run", null)),
+                        Map.of("width", num("Image width in pixels (default 1024)")),
+                        Map.of("height", num("Image height in pixels (default 620)"))
+                ), List.of("circuit_path")),
+                args -> {
+                    Path ipes = IpesSupport.resolve(str_(args, "circuit_path", null));
+                    if (!Files.exists(ipes)) throw new IllegalArgumentException("Circuit file not found: " + ipes);
+                    return VisualRenderer.renderWaveformsPng(ipes, args);
+                });
+    }
+
+    private static ToolSpec exportReport() {
+        return new ToolSpec("gecko_export_report",
+                "Generate a self-contained, printable HTML5 Engineering Report with embedded schematic SVG, BOM, optional simulation metrics/sparklines, and diagnostics.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("output_path", str("Destination .html file path")),
+                        Map.of("include_simulation", bool("Run simulation and include waveform metrics/sparklines (default true)")),
+                        Map.of("duration", num("Simulation duration in seconds")),
+                        Map.of("dt", num("Simulation timestep in seconds")),
+                        Map.of("solver", str("Solver: be, trz, or gs")),
+                        Map.of("parameter_overrides", objectOf("Optional 'Comp.param' -> value overrides for this run", null))
+                ), List.of("circuit_path", "output_path")),
+                args -> HtmlReportExporter.exportReport(args));
+    }
+
+    private static ToolSpec sweep() {
+        return new ToolSpec("gecko_sweep",
+                "Run a parallel parametric sweep or corner matrix across Java virtual threads using parameter_overrides.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("parameters", objectOf("Map of 'Comp.param' -> [values] or {min, max, steps, scale}", null)),
+                        Map.of("signals", arrayOf("Signals to summarize", "string")),
+                        Map.of("duration", num("Simulation duration in seconds")),
+                        Map.of("dt", num("Simulation timestep in seconds")),
+                        Map.of("start_time", num("Optional steady-state analysis start time in seconds")),
+                        Map.of("solver", str("Solver: be, trz, or gs")),
+                        Map.of("max_parallel", num("Max concurrent simulation runs (default 4)")),
+                        Map.of("max_runs", num("Safety cap on total grid points (default 64)"))
+                ), List.of("circuit_path", "parameters")),
+                args -> SweepRunner.runSweep(args));
+    }
+
+    private static ToolSpec verifySimulation() {
+        return new ToolSpec("gecko_verify_simulation",
+                "Self-verify simulation trustworthiness: timestep convergence (dt vs dt/2), solver cross-check (BE vs TRZ), steady-state drift, and NaN/Inf blowup checks.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("duration", num("Simulation duration in seconds")),
+                        Map.of("dt", num("Base timestep in seconds (default 1e-6)")),
+                        Map.of("solver", str("Primary solver (default 'be')")),
+                        Map.of("tolerance_pct", num("Relative RMS drift tolerance percentage (default 2.0)")),
+                        Map.of("check_solver", bool("Cross-check alternate solver BE <-> TRZ (default true)")),
+                        Map.of("parameter_overrides", objectOf("Optional 'Comp.param' -> value overrides for this run", null))
+                ), List.of("circuit_path")),
+                args -> SimulationVerifier.verify(args));
+    }
+
+    private static ToolSpec fftAnalysis() {
+        return new ToolSpec("gecko_fft_analysis",
+                "Compute steady-state radix-2 FFT, THD %, harmonic spectrum (H1..H40), and optional IEC 61000-3-2 Class A limit check. "
+                        + "Supports both low-frequency mains harmonics (e.g. 50 Hz over 2-4 grid cycles with standard='iec61000-3-2') "
+                        + "and high-frequency switching/conducted-EMI spectra (short fine-dt burst near mains peak).",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("signal", str("Signal name to analyze")),
+                        Map.of("duration", num("Simulation duration in seconds")),
+                        Map.of("dt", num("Simulation timestep in seconds")),
+                        Map.of("fft_size", num("Power-of-2 FFT size between 256 and 16384 (default 2048)")),
+                        Map.of("window", str("Window function: 'hann' (default) or 'rect'")),
+                        Map.of("window_start_frac", num("Steady-state window start fraction 0..0.95 (default 0.5)")),
+                        Map.of("start_time", num("Optional FFT window start time in seconds (overrides window_start_frac)")),
+                        Map.of("end_time", num("Optional FFT window end time in seconds")),
+                        Map.of("standard", str("Optional compliance check: 'iec61000-3-2'")),
+                        Map.of("parameter_overrides", objectOf("Optional 'Comp.param' -> value overrides for this run", null))
+                ), List.of("circuit_path", "signal")),
+                args -> FrequencyAnalysis.fftAnalysis(args));
+    }
+
+    private static ToolSpec bodeSweep() {
+        return new ToolSpec("gecko_bode_sweep",
+                "Run a parallel stepped-sine small-signal Bode sweep across switching or linear circuits using single-bin DFT phasor extraction.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("source_component", str("AC perturbation source component name")),
+                        Map.of("output_signal", str("Output response signal name")),
+                        Map.of("input_signal", str("Optional measured input signal name")),
+                        Map.of("f_start", num("Start frequency in Hz (default 100)")),
+                        Map.of("f_stop", num("Stop frequency in Hz (default 50000)")),
+                        Map.of("num_points", num("Log-spaced frequency points (default 10)")),
+                        Map.of("cycles_per_point", num("Cycles simulated per frequency point (default 6)")),
+                        Map.of("settling_time", num("Optional pre-measurement settling time in seconds before extracting DFT phasor")),
+                        Map.of("amplitude", num("Optional source amplitude override")),
+                        Map.of("dt", num("Max timestep in seconds (auto-tightened to <= 1/(40*f))")),
+                        Map.of("max_parallel", num("Max concurrent simulation runs (default 4)"))
+                ), List.of("circuit_path", "source_component", "output_signal")),
+                args -> FrequencyAnalysis.bodeSweep(args));
+    }
+
+    private static ToolSpec checkSpecs() {
+        return new ToolSpec("gecko_check_specs",
+                "Evaluate declarative pass/fail engineering specs (dc_avg, rms, min, max, ripple_pp, thd_pct, max_tj_c, total_loss_w) against a simulation run.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("specs", arrayOf("List of spec objects: {signal, metric, min, max, target, tolerance, tolerance_pct}", "object")),
+                        Map.of("duration", num("Simulation duration in seconds")),
+                        Map.of("dt", num("Simulation timestep in seconds")),
+                        Map.of("start_time", num("Optional steady-state analysis start time in seconds")),
+                        Map.of("solver", str("Solver: be, trz, or gs")),
+                        Map.of("parameter_overrides", objectOf("Optional 'Comp.param' -> value overrides for this run", null))
+                ), List.of("circuit_path", "specs")),
+                args -> SpecChecker.checkSpecs(args));
     }
 
     // ---------- helpers ----------

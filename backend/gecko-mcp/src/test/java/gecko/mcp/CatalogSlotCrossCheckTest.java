@@ -25,6 +25,7 @@ import gecko.core.circuit.parameters.TransformerParameters;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -315,6 +316,28 @@ class CatalogSlotCrossCheckTest {
         Map<String, Object> orientations = (Map<String, Object>) json.get("orientation_codes");
         for (String code : new String[]{"501", "502", "503", "504"}) {
             assertTrue(orientations.containsKey(code), "orientation " + code + " documented");
+        }
+    }
+
+    @Test
+    void mosfetBodyDiodeAndHeadlessExecutableFlagsAreAccurate() {
+        ComponentCatalog.ComponentDef mosfet = ComponentCatalog.get("MOSFET");
+        assertNotNull(mosfet);
+        assertEquals(DiodeParameters.INDEX_FORWARD_VOLTAGE, slotOf("MOSFET", "u_forward"));
+        double defaultUf = mosfet.parameters().stream()
+                .filter(p -> "u_forward".equals(p.name()))
+                .findFirst()
+                .orElseThrow()
+                .defaultValue();
+        assertEquals(0.0, defaultUf, 1e-12, "MOSFET body diode default must remain 0.0 for compatibility");
+
+        for (String guiOnly : List.of("LISN", "OPAMP", "PMSM_MOTOR", "DC_MOTOR", "RELUCTANCE_COIL")) {
+            assertTrue(!ComponentCatalog.get(guiOnly).headlessExecutable(),
+                    guiOnly + " has no headless stamper and must be flagged headlessExecutable=false");
+        }
+        for (String executable : List.of("RESISTOR", "MOSFET", "DIODE", "TRANSFORMER", "BJT")) {
+            assertTrue(ComponentCatalog.get(executable).headlessExecutable(),
+                    executable + " must be flagged headlessExecutable=true");
         }
     }
 }

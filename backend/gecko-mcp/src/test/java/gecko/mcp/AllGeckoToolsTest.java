@@ -13,7 +13,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * End-to-end integration and error-handling tests for all 16 MCP tools registered in GeckoTools.
+ * End-to-end integration and error-handling tests for MCP tools registered in GeckoTools.
  */
 class AllGeckoToolsTest {
 
@@ -40,6 +40,10 @@ class AllGeckoToolsTest {
         @SuppressWarnings("unchecked")
         Map<String, Object> result = (Map<String, Object>) tool.handler().apply(Map.of());
         assertEquals("READY", result.get("status"));
+        assertNotNull(result.get("server_version"));
+        assertTrue(((Number) result.get("tool_count")).intValue() >= 28,
+                "Expected >= 28 registered MCP tools, got: " + result.get("tool_count"));
+        assertNotNull(result.get("jar_path"));
         assertNotNull(result.get("platform"));
         assertNotNull(result.get("java_version"));
         assertNotNull(result.get("workspace_root"));

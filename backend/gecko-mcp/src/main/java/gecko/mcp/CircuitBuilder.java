@@ -123,8 +123,24 @@ public final class CircuitBuilder {
 
         // power nets: net name -> terminal points (one ConnectionData per net)
         Map<String, Set<Point>> netToPoints = new LinkedHashMap<>();
+        List<String> warnings = new ArrayList<>();
+        Set<String> knownTopLevel = Set.of(
+                "output_path", "simulation", "compress", "components",
+                "thermal_components", "thermal_networks", "control",
+                "power_connections", "connections", "notes", "textboxes",
+                "coupled_inductors", "parameterized_blocks", "controllers",
+                "control_blocks", "name", "title", "description");
+        for (String topKey : request.keySet()) {
+            if (!knownTopLevel.contains(topKey)) {
+                String hint = topKey.toLowerCase(Locale.ROOT).contains("coupl")
+                        ? " (did you mean 'coupled_inductors'?)"
+                        : "";
+                warnings.add("Unknown top-level key '" + topKey + "' ignored" + hint + ".");
+            }
+        }
         Map<String, SeriesPlacement> seriesByNodePair = new HashMap<>();
         List<Map<String, Object>> deferredCouplers = new ArrayList<>();
+        Set<String> coupledInductorNames = collectCoupledInductorNames(request, rawComponents);
         long[] lkIdCounter = new long[]{nextLkId};
         long[] thermIdCounter = new long[]{nextThermId};
 
@@ -164,6 +180,7 @@ public final class CircuitBuilder {
             if (pObj == null) pObj = c.get("params");
             @SuppressWarnings("unchecked")
             Map<String, Object> params = (pObj instanceof Map) ? (Map<String, Object>) pObj : Map.of();
+            collectUnknownParamWarnings(warnings, (String) c.getOrDefault("name", typeStr), def, params);
 
             boolean hasExplicitOrient = c.containsKey("orientation");
             int orient = getOrientation(c, def);
@@ -185,14 +202,50 @@ public final class CircuitBuilder {
                 } else if (nodes.size() == 2) {
                     String n0 = nodes.get(0);
                     String n1 = nodes.get(1);
-                    boolean g0 = isGroundNode(n0);
-                    boolean g1 = isGroundNode(n1);
-                    if (g0 ^ g1) {
-                        // Shunt component between active node and ground rail
+                    boolean r0 = isReturnRailNode(n0);
+                    boolean r1 = isReturnRailNode(n1);
+                    if (r0 ^ r1) {
+                        // Shunt component between active node and ground/return rail
                         posX = gridX;
                         posY = SHUNT_ROW_Y;
                         if (!hasExplicitOrient) {
-                            orient = g1 ? ORIENT_NORTH_SOUTH : ORIENT_SOUTH_NORTH; // 503: top=n0, bottom=0; 501: bottom=0, top=n1
+                            orient = r1 ? ORIENT_NORTH_SOUTH : ORIENT_SOUTH_NORTH; // 503: top=n0, bottom=ret; 501: bottom=ret, top=n1
+                        }
+                        gridX += HORIZONTAL_PITCH;
+                    } else if (r0 && r1 && !n0.equals(n1)) {
+                        // Isolation bridge between two distinct return rails (e.g. R_ISO between sec_gnd and 0)
+                        Set<Point> pts0 = netToPoints.get(n0);
+                        Set<Point> pts1 = netToPoints.get(n1);
+                        if (pts0 != null && !pts0.isEmpty() && pts1 != null && !pts1.isEmpty()) {
+                            int min0 = pts0.stream().mapToInt(Point::x).min().orElse(0);
+                            int max0 = pts0.stream().mapToInt(Point::x).max().orElse(0);
+                            int min1 = pts1.stream().mapToInt(Point::x).min().orElse(0);
+                            int max1 = pts1.stream().mapToInt(Point::x).max().orElse(0);
+                            boolean n0IsLeft = max0 <= min1 || min0 < min1;
+                            int leftMaxX = n0IsLeft ? max0 : max1;
+                            int rightMinX = n0IsLeft ? min1 : min0;
+                            int gap = rightMinX - leftMaxX;
+                            int midX = (leftMaxX + rightMinX) / 2;
+                            if (midX % 2 != 0) midX++;
+                            posX = midX;
+                            posY = gap >= 6 ? GROUND_RAIL_Y : GROUND_RAIL_Y + 4;
+                            if (!hasExplicitOrient) {
+                                orient = n0IsLeft ? ORIENT_WEST_EAST : ORIENT_EAST_WEST;
+                            }
+                        } else {
+                            posX = gridX;
+                            posY = GROUND_RAIL_Y;
+                            if (!hasExplicitOrient) {
+                                orient = isGroundNode(n0) ? ORIENT_WEST_EAST : ORIENT_EAST_WEST;
+                            }
+                            gridX += HORIZONTAL_PITCH;
+                        }
+                    } else if (!r0 && !r1 && coupledInductorNames.contains(name(c))) {
+                        // Coupled transformer winding placed vertically so primary/secondary windings face each other
+                        posX = gridX;
+                        posY = 8;
+                        if (!hasExplicitOrient) {
+                            orient = ORIENT_NORTH_SOUTH;
                         }
                         gridX += HORIZONTAL_PITCH;
                     } else {
@@ -368,7 +421,7 @@ public final class CircuitBuilder {
         }
 
         // Synthesize declarative thermal networks
-        int thermEndY = synthesizeThermalNetworks(request, model, componentIdMap, thermNetToPoints, maxRowY + 8, thermIdCounter);
+        int thermEndY = synthesizeThermalNetworks(request, model, componentIdMap, thermNetToPoints, maxRowY + 8, thermIdCounter, warnings);
         if (!model.getThermalComponents().isEmpty()) {
             maxRowY = Math.max(maxRowY, thermEndY);
         }
@@ -389,11 +442,21 @@ public final class CircuitBuilder {
             String targetName = (String) p.getOrDefault("target_component",
                     p.getOrDefault("target", p.get("component")));
             Long targetUid = targetName != null ? componentIdMap.get(targetName) : null;
-            String nodeA = (String) p.get("nodeA");
-            String nodeB = (String) p.getOrDefault("nodeB", "0");
+            String nodeA = firstNonBlank(p, "node_a", "nodeA");
+            String nodeB = firstNonBlank(p, "node_b", "nodeB");
+            if (nodeA == null && p.get("nodes") instanceof List<?> probeNodes && probeNodes.size() >= 1) {
+                nodeA = String.valueOf(probeNodes.get(0));
+                if (probeNodes.size() >= 2) {
+                    nodeB = String.valueOf(probeNodes.get(1));
+                }
+            }
+            if (nodeA != null && nodeB == null) {
+                nodeB = "0";
+            }
             if (targetUid == null && nodeA == null) {
                 throw new IllegalArgumentException(
-                        "Probe " + name + " references unknown power/thermal component: '" + targetName + "'");
+                        "Probe " + name + " requires either target_component (an existing power/thermal component name) "
+                                + "or node_a / node_b (net labels); got target_component='" + targetName + "'");
             }
             String signal = (String) p.getOrDefault("signal_name",
                     p.getOrDefault("signal", name.toLowerCase(Locale.ROOT)));
@@ -439,6 +502,11 @@ public final class CircuitBuilder {
         nextCtrlId = ctrlIdCounter[0];
 
         List<Map<String, Object>> allScriptBlocks = new ArrayList<>(scriptList(control));
+        for (Map<String, Object> b : blockList(control)) {
+            if (!isParameterizedBlock(b) && isScriptBlockEntry(b)) {
+                allScriptBlocks.add(b);
+            }
+        }
         allScriptBlocks.addAll(synthesizedScriptBlocks);
 
         int mcuY = ctrlY;
@@ -520,7 +588,7 @@ public final class CircuitBuilder {
         int blockX = CONTROL_BLOCK_BASE_X;
         int blockY = ctrlY;
         for (Map<String, Object> b : blockList(control)) {
-            if (isParameterizedBlock(b)) {
+            if (isParameterizedBlock(b) || isScriptBlockEntry(b)) {
                 continue;
             }
             String typeStr = (String) b.get("type");
@@ -537,6 +605,11 @@ public final class CircuitBuilder {
             @SuppressWarnings("unchecked")
             Map<String, Object> params = (Map<String, Object>) b.getOrDefault("parameters", Map.of());
             String outputLabel = (String) b.getOrDefault("output_label", b.get("signal_name"));
+            List<String> inLabels = stringList(b, "in_signals", "inputs", "input_signals");
+            List<String> outLabels = stringList(b, "out_signals", "outputs", "output_signals");
+            if (outLabels.isEmpty()) {
+                outLabels = outputLabel == null ? List.of("NIX_NIX_NIX") : List.of(outputLabel);
+            }
 
             int posX = getInt(b, "x", blockX);
             int posY = getInt(b, "y", blockY);
@@ -545,9 +618,10 @@ public final class CircuitBuilder {
             long uid = nextCtrlId++;
             PlacedControl placed = new PlacedControl(name(b, def.defaultPrefix() + "." + uid),
                     def.typeNumber(), uid, posX, posY, orientation,
-                    List.of(), outputLabel == null ? List.of("NIX_NIX_NIX") : List.of(outputLabel),
+                    inLabels, outLabels,
                     null, 0L, normalizeControlParams(def, params),
                     controlStringParams(b));
+            collectUnknownParamWarnings(warnings, placed.name(), def, params);
             controlsByName.put(placed.name(), placed);
             model.addControlComponent(placed.toComponentData());
             if (!b.containsKey("x") && !b.containsKey("y")) {
@@ -559,8 +633,9 @@ public final class CircuitBuilder {
             }
         }
 
-        // 5. CONTROL wires routed between the terminal points of named blocks
-        int wireIndex = 0;
+        // 5. Obstacle-aware, collision-free CONTROL wire router shared between
+        // explicit control.wires and label-matched script/gate/probe signal nets
+        ControlRouter controlRouter = new ControlRouter(controlsByName.values());
         for (Map<String, Object> w : wireList(control)) {
             String from = (String) w.get("from");
             String to = (String) w.get("to");
@@ -574,11 +649,13 @@ public final class CircuitBuilder {
             int toInput = (int) getDouble(w, "to_input", 0);
             Point start = source.outputPoint(source.orientation(), fromOutput);
             Point end = target.inputPoint(target.orientation(), toInput);
+            String netKey = "SRC:" + start.x() + "," + start.y();
             List<Point> path;
             if (w.containsKey("points")) {
                 path = parsePoints((List<?>) w.get("points"));
+                controlRouter.registerPath(path, netKey);
             } else {
-                path = routeWire(start, end, wireIndex++);
+                path = controlRouter.route(start, end, netKey);
             }
             CircuitModel.ConnectionData conn = new CircuitModel.ConnectionData("CONTROL", toPoints(path));
             conn.setConnectorType(1);
@@ -616,8 +693,8 @@ public final class CircuitBuilder {
         // Auto-generate orthogonal LK connections for nets not explicitly defined
         routeDomainNets(model, netToPoints, explicitlyConnectedNets, model.getCircuitComponents(), "LK", 0);
 
-        // Auto-generate orthogonal CONTROL connections for signal nets
-        routeControlSignalNets(model, ctrlNetToPoints);
+        // Auto-generate orthogonal CONTROL connections for signal nets (sharing the same collision-free router)
+        routeControlSignalNets(model, ctrlNetToPoints, controlRouter);
 
         // Auto-generate orthogonal THERMAL connections for thermal nets
         routeDomainNets(model, thermNetToPoints, explicitlyConnectedNets, model.getThermalComponents(), "THERMAL", 2);
@@ -664,10 +741,56 @@ public final class CircuitBuilder {
         result.put("special_components_count", model.getSpecialComponents().size());
         result.put("nets_count", netToPoints.size());
         result.put("control_signals_count", ctrlNetToPoints.size());
+        if (!warnings.isEmpty()) {
+            result.put("warnings", warnings);
+        }
         return result;
     }
 
+    private static void collectUnknownParamWarnings(
+            List<String> warnings, String compName,
+            ComponentCatalog.ComponentDef def, Map<String, Object> inputParams) {
+        if (inputParams == null || inputParams.isEmpty()) {
+            return;
+        }
+        Set<String> valid = new LinkedHashSet<>();
+        for (ComponentCatalog.ParameterDef p : def.parameters()) {
+            valid.add(p.name());
+            valid.add(p.name().toLowerCase(Locale.ROOT));
+            valid.add("param" + p.targetSlot());
+        }
+        if ("TH_RTH".equals(def.id())) {
+            valid.add("resistance");
+        }
+        if ("TH_CTH".equals(def.id())) {
+            valid.add("capacitance");
+        }
+        if ("VOLTAGE_SOURCE_AC".equals(def.id()) || "CURRENT_SOURCE_AC".equals(def.id())) {
+            valid.add("phase");
+        }
+        for (String key : inputParams.keySet()) {
+            if (!valid.contains(key) && !valid.contains(key.toLowerCase(Locale.ROOT))) {
+                List<String> knownNames = def.parameters().stream()
+                        .map(ComponentCatalog.ParameterDef::name).toList();
+                warnings.add("Unknown parameter '" + key + "' on component '" + compName
+                        + "' (" + def.id() + ") was ignored. Valid parameters: " + knownNames);
+            }
+        }
+    }
+
     // ---------- placement helpers ----------
+
+    private static String firstNonBlank(Map<String, Object> m, String key1, String key2) {
+        Object v = m.get(key1);
+        if (v != null && !String.valueOf(v).isBlank()) {
+            return String.valueOf(v).trim();
+        }
+        v = m.get(key2);
+        if (v != null && !String.valueOf(v).isBlank()) {
+            return String.valueOf(v).trim();
+        }
+        return null;
+    }
 
     private static String name(Map<String, Object> c) {
         return name(c, "COMP." + System.identityHashCode(c));
@@ -720,6 +843,16 @@ public final class CircuitBuilder {
     private static List<Map<String, Object>> wireList(Map<String, Object> control) {
         Object value = control.getOrDefault("wires", List.of());
         return value instanceof List ? (List<Map<String, Object>>) value : List.of();
+    }
+
+    private static boolean isScriptBlockEntry(Map<String, Object> b) {
+        Object t = b.get("type");
+        if (t == null) {
+            return false;
+        }
+        ComponentCatalog.ComponentDef def = ComponentCatalog.get(t.toString());
+        return def != null && "CONTROL".equals(def.domain())
+                && (def.typeNumber() == TYP_SCRIPT || def.typeNumber() == 1016);
     }
 
     private static boolean isParameterizedBlock(Map<String, Object> b) {
@@ -805,14 +938,15 @@ public final class CircuitBuilder {
             String type = (String) spec.getOrDefault("type", "");
             String t = type.trim().toUpperCase(Locale.ROOT);
             long uid = nextCtrlId[0]++;
-            if (t.contains("SPWM") || t.contains("PWM_SPWM")) {
+            if (t.equals("SPWM") || t.equals("SPWM_GENERATOR") || t.equals("PWM_SPWM") || t.contains("SPWM")) {
                 synthesized.add(synthesizeSpwmGenerator(spec, uid, autoGates, explicitlyGatedSwitches));
-            } else if (t.contains("PI")) {
+            } else if (t.equals("PI") || t.equals("PI_CONTROLLER") || t.equals("PI_CTRL")) {
                 synthesized.add(synthesizePiController(spec, uid));
-            } else if (t.contains("DEADTIME") || t.contains("DEAD_TIME") || t.contains("DT")) {
+            } else if (t.equals("DEADTIME") || t.equals("DEAD_TIME") || t.equals("DEADTIME_GENERATOR") || t.equals("DT")) {
                 synthesized.add(synthesizeDeadtimeGenerator(spec, uid, autoGates, explicitlyGatedSwitches));
             } else {
-                throw new IllegalArgumentException("Unknown parameterized control block type: '" + type + "'");
+                throw new IllegalArgumentException("Unknown parameterized control block type: '" + type
+                        + "'. Supported: SPWM_GENERATOR, PI_CONTROLLER, DEADTIME_GENERATOR");
             }
         }
         return synthesized;
@@ -828,6 +962,9 @@ public final class CircuitBuilder {
         String name = name(spec, "SPWM." + uid);
         double fCarrier = getDouble(spec, "carrier_frequency",
                 getDouble(spec, "f_carrier", getDouble(spec, "fc", 10000.0)));
+        if (!Double.isFinite(fCarrier) || fCarrier <= 0.0) {
+            throw new IllegalArgumentException("SPWM_GENERATOR '" + name + "' carrier_frequency must be > 0, got: " + fCarrier);
+        }
         double fGrid = getDouble(spec, "grid_frequency",
                 getDouble(spec, "f_grid", getDouble(spec, "f_line", getDouble(spec, "frequency", 50.0))));
         double ma = getDouble(spec, "modulation_index",
@@ -1035,6 +1172,10 @@ public final class CircuitBuilder {
         }
         double limitMin = getDouble(spec, "limit_min", getDouble(spec, "y_min", getDouble(spec, "min", -1.0)));
         double limitMax = getDouble(spec, "limit_max", getDouble(spec, "y_max", getDouble(spec, "max", 1.0)));
+        if (limitMin > limitMax) {
+            throw new IllegalArgumentException("PI_CONTROLLER '" + name + "' limit_min (" + limitMin
+                    + ") must be <= limit_max (" + limitMax + ")");
+        }
         boolean antiWindup = !Boolean.FALSE.equals(spec.get("anti_windup"));
         double y0 = getDouble(spec, "initial_output", getDouble(spec, "y0", getDouble(spec, "initial_integral", 0.0)));
 
@@ -1305,26 +1446,273 @@ public final class CircuitBuilder {
     }
 
     /**
-     * Routes an orthogonal CONTROL wire between two terminal points: forward
-     * wires lane just right of the source, feedback wires lane to the left of
-     * both blocks, each wire in its own disjoint lane.
+     * Reads a string-list parameter from the first matching alias key.
      */
-    private static List<Point> routeWire(Point start, Point end, int wireIndex) {
-        List<Point> path = new ArrayList<>();
-        path.add(start);
-        if (start.x() != end.x() && start.y() != end.y()) {
-            if (end.x() > start.x()) {
-                int midX = (start.x() + end.x()) / 2;
-                path.add(new Point(midX, start.y()));
-                path.add(new Point(midX, end.y()));
-            } else {
-                int laneX = Math.min(start.x(), end.x()) - FEEDBACK_LANE_BASE_OFFSET - 2 * (wireIndex % 6);
-                path.add(new Point(laneX, start.y()));
-                path.add(new Point(laneX, end.y()));
+    private static List<String> stringList(Map<String, Object> map, String... keys) {
+        for (String key : keys) {
+            Object raw = map.get(key);
+            if (raw instanceof List<?> list && !list.isEmpty()) {
+                List<String> out = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    if (item == null) {
+                        out.add("NIX_NIX_NIX");
+                    } else {
+                        String s = String.valueOf(item).trim();
+                        out.add(s.isEmpty() ? "NIX_NIX_NIX" : s);
+                    }
+                }
+                return out;
             }
         }
-        path.add(end);
-        return path;
+        return List.of();
+    }
+
+    /**
+     * Collision-free, obstacle-aware orthogonal router for CONTROL wires.
+     * Enforces three strict invariants across distinct nets:
+     * <ol>
+     *   <li>No segment passes through any foreign control terminal (or block pin).</li>
+     *   <li>No segment overlaps collinearly with a wire belonging to a different net.</li>
+     *   <li>No endpoint of one net lies on any segment of a different net (no unintended T-junctions).</li>
+     * </ol>
+     * Perpendicular crossings between distinct nets are legal in {@code ControlCalculatorBuilder}
+     * (only endpoints join nets). Fan-out wires from the same net may legally share a stem.
+     */
+    private static final class ControlRouter {
+        private record HSeg(int y, int minX, int maxX, String net) {}
+        private record VSeg(int x, int minY, int maxY, String net) {}
+
+        private final Set<Point> allPins = new HashSet<>();
+        private final Set<Point> allBodies = new HashSet<>();
+        private final List<HSeg> hSegs = new ArrayList<>();
+        private final List<VSeg> vSegs = new ArrayList<>();
+        private final Map<Point, String> endpointOwner = new HashMap<>();
+        private final int minBlockX;
+        private final int maxBlockX;
+        private final int minBlockY;
+        private final int maxBlockY;
+        private int fallbackLaneIdx = 0;
+
+        ControlRouter(Collection<PlacedControl> controls) {
+            int minX = Integer.MAX_VALUE;
+            int maxX = Integer.MIN_VALUE;
+            int minY = Integer.MAX_VALUE;
+            int maxY = Integer.MIN_VALUE;
+            for (PlacedControl c : controls) {
+                minX = Math.min(minX, c.x() - 2);
+                maxX = Math.max(maxX, c.x() + 2);
+                int maxPinIdx = Math.max(Math.max(2, c.inNodes().size()), c.outNodes().size());
+                // Match ControlCalculatorBuilder pin geometry conservatively (inputs 0..maxPinIdx, outputs 0..maxPinIdx)
+                for (int i = 0; i <= maxPinIdx; i++) {
+                    allPins.add(c.inputPoint(c.orientation(), i));
+                    allPins.add(c.outputPoint(c.orientation(), i));
+                }
+                int maxSpanY = Math.max(1, maxPinIdx);
+                for (int dy = -1; dy <= maxSpanY; dy++) {
+                    allBodies.add(new Point(c.x(), c.y() + dy));
+                }
+                minY = Math.min(minY, c.y() - 1);
+                maxY = Math.max(maxY, c.y() + maxSpanY);
+            }
+            if (minX > maxX) {
+                minX = 0; maxX = 40; minY = 0; maxY = 40;
+            }
+            this.minBlockX = minX;
+            this.maxBlockX = maxX;
+            this.minBlockY = minY;
+            this.maxBlockY = maxY;
+        }
+
+        List<Point> route(Point start, Point end, String netKey) {
+            if (start.equals(end)) {
+                return List.of(start, end);
+            }
+            // 1. Direct straight line if axis-aligned and completely clear
+            if (start.x() == end.x() || start.y() == end.y()) {
+                List<Point> straight = List.of(start, end);
+                if (isPathClear(straight, start, end, netKey)) {
+                    registerPath(straight, netKey);
+                    return straight;
+                }
+            }
+            // 2. 4-point Z-route searching midX outward from midpoint, preferring interior then outer lanes
+            if (start.x() != end.x() && start.y() != end.y()) {
+                int lo = Math.min(start.x(), end.x());
+                int hi = Math.max(start.x(), end.x());
+                int ideal = (end.x() > start.x())
+                        ? (start.x() + end.x()) / 2
+                        : lo - FEEDBACK_LANE_BASE_OFFSET;
+                for (int d = 0; d <= 64; d++) {
+                    int[] cands = d == 0 ? new int[]{ideal} : new int[]{ideal + d, ideal - d};
+                    for (int midX : cands) {
+                        if (midX == start.x() || midX == end.x()) {
+                            continue;
+                        }
+                        if (end.x() > start.x() && (midX < lo - 40 || midX > hi + 40)) {
+                            continue;
+                        }
+                        List<Point> cand = List.of(
+                                start,
+                                new Point(midX, start.y()),
+                                new Point(midX, end.y()),
+                                end);
+                        if (isPathClear(cand, start, end, netKey)) {
+                            registerPath(cand, netKey);
+                            return cand;
+                        }
+                    }
+                }
+            }
+            // 3. 6-point dogleg using guaranteed-free horizontal trunk channel above or below all blocks
+            int[] stubOffsets = {1, -1, 2, -2, 3, -3, 4, -4};
+            for (int laneStep = 0; laneStep <= 120; laneStep++) {
+                int laneY = (laneStep % 2 == 0)
+                        ? maxBlockY + 3 + (laneStep / 2)
+                        : minBlockY - 3 - (laneStep / 2);
+                for (int d1 : stubOffsets) {
+                    int sx = start.x() + d1;
+                    for (int d2 : stubOffsets) {
+                        int ex = end.x() + d2;
+                        if (sx == ex) {
+                            continue;
+                        }
+                        List<Point> cand = List.of(
+                                start,
+                                new Point(sx, start.y()),
+                                new Point(sx, laneY),
+                                new Point(ex, laneY),
+                                new Point(ex, end.y()),
+                                end);
+                        if (isPathClear(cand, start, end, netKey)) {
+                            registerPath(cand, netKey);
+                            return cand;
+                        }
+                    }
+                }
+            }
+            // 4. Ultimate isolated perimeter lane (uniquely indexed per call so collinear overlap is impossible)
+            int unique = fallbackLaneIdx++;
+            int sx = maxBlockX + 4 + unique;
+            int ex = minBlockX - 4 - unique;
+            int ly = maxBlockY + 4 + unique;
+            List<Point> fallback = List.of(
+                    start,
+                    new Point(sx, start.y()),
+                    new Point(sx, ly),
+                    new Point(ex, ly),
+                    new Point(ex, end.y()),
+                    end);
+            registerPath(fallback, netKey);
+            return fallback;
+        }
+
+        private boolean isPathClear(List<Point> pts, Point start, Point end, String netKey) {
+            for (int i = 0; i < pts.size() - 1; i++) {
+                Point a = pts.get(i);
+                Point b = pts.get(i + 1);
+                if (!isSegmentClear(a, b, start, end, netKey)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private boolean isSegmentClear(Point a, Point b, Point start, Point end, String netKey) {
+            if (a.y() == b.y()) {
+                int y = a.y();
+                int lo = Math.min(a.x(), b.x());
+                int hi = Math.max(a.x(), b.x());
+                // Check foreign collinear horizontal overlap
+                for (HSeg h : hSegs) {
+                    if (h.y == y && !h.net.equals(netKey) && Math.min(hi, h.maxX) >= Math.max(lo, h.minX)) {
+                        return false;
+                    }
+                }
+                // Check foreign pin / body / endpoint collisions along this horizontal segment
+                for (int x = lo; x <= hi; x++) {
+                    Point p = new Point(x, y);
+                    boolean isOwnEnd = p.equals(start) || p.equals(end);
+                    if (!isOwnEnd && (allPins.contains(p) || allBodies.contains(p))) {
+                        return false;
+                    }
+                    String owner = endpointOwner.get(p);
+                    if (owner != null && !owner.equals(netKey)) {
+                        return false;
+                    }
+                }
+                // Check if our endpoints land on an existing foreign vertical segment
+                if (start.y() == y && start.x() >= lo && start.x() <= hi && hitsForeignVSeg(start, netKey)) {
+                    return false;
+                }
+                if (end.y() == y && end.x() >= lo && end.x() <= hi && hitsForeignVSeg(end, netKey)) {
+                    return false;
+                }
+                return true;
+            } else if (a.x() == b.x()) {
+                int x = a.x();
+                int lo = Math.min(a.y(), b.y());
+                int hi = Math.max(a.y(), b.y());
+                for (VSeg v : vSegs) {
+                    if (v.x == x && !v.net.equals(netKey) && Math.min(hi, v.maxY) >= Math.max(lo, v.minY)) {
+                        return false;
+                    }
+                }
+                for (int y = lo; y <= hi; y++) {
+                    Point p = new Point(x, y);
+                    boolean isOwnEnd = p.equals(start) || p.equals(end);
+                    if (!isOwnEnd && (allPins.contains(p) || allBodies.contains(p))) {
+                        return false;
+                    }
+                    String owner = endpointOwner.get(p);
+                    if (owner != null && !owner.equals(netKey)) {
+                        return false;
+                    }
+                }
+                if (start.x() == x && start.y() >= lo && start.y() <= hi && hitsForeignHSeg(start, netKey)) {
+                    return false;
+                }
+                if (end.x() == x && end.y() >= lo && end.y() <= hi && hitsForeignHSeg(end, netKey)) {
+                    return false;
+                }
+                return true;
+            }
+            return false;
+        }
+
+        private boolean hitsForeignVSeg(Point p, String netKey) {
+            for (VSeg v : vSegs) {
+                if (!v.net.equals(netKey) && v.x == p.x() && p.y() >= v.minY && p.y() <= v.maxY) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean hitsForeignHSeg(Point p, String netKey) {
+            for (HSeg h : hSegs) {
+                if (!h.net.equals(netKey) && h.y == p.y() && p.x() >= h.minX && p.x() <= h.maxX) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void registerPath(List<Point> pts, String netKey) {
+            if (pts.size() < 2) {
+                return;
+            }
+            endpointOwner.putIfAbsent(pts.get(0), netKey);
+            endpointOwner.putIfAbsent(pts.get(pts.size() - 1), netKey);
+            for (int i = 0; i < pts.size() - 1; i++) {
+                Point a = pts.get(i);
+                Point b = pts.get(i + 1);
+                if (a.y() == b.y()) {
+                    hSegs.add(new HSeg(a.y(), Math.min(a.x(), b.x()), Math.max(a.x(), b.x()), netKey));
+                } else if (a.x() == b.x()) {
+                    vSegs.add(new VSeg(a.x(), Math.min(a.y(), b.y()), Math.max(a.y(), b.y()), netKey));
+                }
+            }
+        }
     }
 
     /**
@@ -1345,9 +1733,16 @@ public final class CircuitBuilder {
 
     /**
      * Represents an occupied horizontal routing track at row {@code y} spanning
-     * {@code [minX, maxX]} to prevent distinct nets from sharing overlapping trunk lines.
+     * {@code [minX, maxX]} to prevent distinct nets from sharing overlapping trunk lines
+     * or unnecessarily crossing each other.
      */
-    private record TrackSpan(int y, int minX, int maxX) {}
+    private record TrackSpan(int y, int minX, int maxX, String net) {}
+
+    /**
+     * Represents an occupied vertical routing segment at column {@code x} spanning
+     * {@code [minY, maxY]} so subsequent horizontal trunks can choose crossing-free rows.
+     */
+    private record VertSpan(int x, int minY, int maxY, String net) {}
 
     /**
      * Returns {@code true} if the given node name represents the reference ground net.
@@ -1359,6 +1754,55 @@ public final class CircuitBuilder {
         if (node == null) return false;
         String t = node.trim().toLowerCase(Locale.ROOT);
         return t.equals("0") || t.equals("/0") || t.equals("gnd") || t.equals("ground");
+    }
+
+    /**
+     * Returns {@code true} for primary ground references as well as isolated secondary
+     * return rails (e.g. {@code sec_gnd}, {@code pri_ret}, {@code vss}) so each domain
+     * lays out cleanly as vertical shunts down to a bottom return bus while remaining
+     * electrically distinct in the netlist.
+     */
+    private static boolean isReturnRailNode(String node) {
+        if (isGroundNode(node)) return true;
+        if (node == null) return false;
+        String t = node.trim().toLowerCase(Locale.ROOT);
+        return t.endsWith("_gnd") || t.endsWith("gnd") || t.startsWith("gnd_")
+                || t.equals("return") || t.equals("com")
+                || t.endsWith("_ret") || t.endsWith("_return")
+                || t.equals("sec_com") || t.equals("vss");
+    }
+
+    private static Set<String> collectCoupledInductorNames(
+            Map<String, Object> request, List<Map<String, Object>> rawComponents) {
+        Set<String> names = new HashSet<>();
+        List<Map<String, Object>> couplers = new ArrayList<>();
+        if (request.get("coupled_inductors") instanceof List<?> list) {
+            for (Object o : list) {
+                if (o instanceof Map<?, ?> m) {
+                    @SuppressWarnings("unchecked")
+                    Map<String, Object> map = (Map<String, Object>) m;
+                    couplers.add(map);
+                }
+            }
+        }
+        for (Map<String, Object> c : rawComponents) {
+            ComponentCatalog.ComponentDef def = ComponentCatalog.get((String) c.get("type"));
+            if (def != null && def.typeNumber() == 9) {
+                couplers.add(c);
+            }
+        }
+        for (Map<String, Object> c : couplers) {
+            if (c.get("inductors") instanceof List<?> inds && inds.size() >= 2) {
+                names.add(String.valueOf(inds.get(0)));
+                names.add(String.valueOf(inds.get(1)));
+            } else {
+                Object i1 = c.getOrDefault("inductor1", c.getOrDefault("target_1", c.get("target1")));
+                Object i2 = c.getOrDefault("inductor2", c.getOrDefault("target_2", c.get("target2")));
+                if (i1 != null) names.add(String.valueOf(i1));
+                if (i2 != null) names.add(String.valueOf(i2));
+            }
+        }
+        return names;
     }
 
     /**
@@ -1397,6 +1841,7 @@ public final class CircuitBuilder {
         }
 
         List<TrackSpan> usedTrunks = new ArrayList<>();
+        List<VertSpan> usedVerts = new ArrayList<>();
 
         for (Map.Entry<String, Set<Point>> entry : netToPoints.entrySet()) {
             String net = entry.getKey();
@@ -1418,18 +1863,17 @@ public final class CircuitBuilder {
                 if (!verticalSegmentBlocked(minX, minY, maxY, net, terminalOwner, domainComponents)) {
                     addUnitSteppedConnection(model, connType, connectorTypeCode, net,
                             List.of(new Point(minX, minY), new Point(minX, maxY)));
+                    usedVerts.add(new VertSpan(minX, minY, maxY, net));
                     continue;
                 }
             }
 
-            int trunkY = chooseCleanTrunkY(net, pts, minX, maxX, terminalOwner, domainComponents, usedTrunks);
-            usedTrunks.add(new TrackSpan(trunkY, minX, maxX));
+            int trunkY = chooseCleanTrunkY(net, pts, minX, maxX, terminalOwner, domainComponents, usedTrunks, usedVerts);
+            usedTrunks.add(new TrackSpan(trunkY, minX, maxX, net));
 
-            boolean labelAssigned = false;
             if (minX < maxX) {
                 addUnitSteppedConnection(model, connType, connectorTypeCode, net,
                         List.of(new Point(minX, trunkY), new Point(maxX, trunkY)));
-                labelAssigned = true;
             }
             for (Point p : pts) {
                 if (p.y() != trunkY) {
@@ -1438,8 +1882,9 @@ public final class CircuitBuilder {
                     List<Point> stubPath;
                     if (!verticalSegmentBlocked(p.x(), y1, y2, net, terminalOwner, domainComponents)) {
                         stubPath = List.of(new Point(p.x(), p.y()), new Point(p.x(), trunkY));
+                        usedVerts.add(new VertSpan(p.x(), y1, y2, net));
                     } else {
-                        int detourX = findClearDetourX(p, trunkY, minX, maxX, net, terminalOwner, domainComponents);
+                        int detourX = findClearDetourX(p, trunkY, minX, maxX, net, terminalOwner, domainComponents, usedVerts, usedTrunks);
                         int attachX = Math.min(Math.max(detourX, minX), maxX);
                         stubPath = List.of(
                                 new Point(p.x(), p.y()),
@@ -1447,11 +1892,9 @@ public final class CircuitBuilder {
                                 new Point(detourX, trunkY),
                                 new Point(attachX, trunkY)
                         );
+                        usedVerts.add(new VertSpan(detourX, y1, y2, net));
                     }
-                    addUnitSteppedConnection(model, connType, connectorTypeCode,
-                            labelAssigned ? null : net,
-                            stubPath);
-                    labelAssigned = true;
+                    addUnitSteppedConnection(model, connType, connectorTypeCode, net, stubPath);
                 }
             }
         }
@@ -1469,17 +1912,85 @@ public final class CircuitBuilder {
             int maxX,
             String net,
             Map<Point, String> terminalOwner,
-            List<CircuitModel.ComponentData> comps
+            List<CircuitModel.ComponentData> comps,
+            List<VertSpan> usedVerts,
+            List<TrackSpan> usedTrunks
     ) {
         int y1 = Math.min(p.y(), trunkY);
         int y2 = Math.max(p.y(), trunkY);
-        for (int offset : new int[]{-2, 2, -4, 4, -6, 6}) {
-            int candX = offset < 0 ? minX + offset : maxX + offset;
-            if (!verticalSegmentBlocked(candX, y1, y2, net, terminalOwner, comps)) {
+        // Try nearby offsets first (both sides of minX and maxX, and right next to p.x())
+        int[] candidates = new int[]{
+                minX - 2, maxX + 2, minX - 4, maxX + 4,
+                minX - 6, maxX + 6, minX - 8, maxX + 8,
+                minX - 10, maxX + 10, minX - 12, maxX + 12,
+                p.x() - 2, p.x() + 2, p.x() - 3, p.x() + 3
+        };
+        for (int candX : candidates) {
+            if (verticalSegmentBlocked(candX, y1, y2, net, terminalOwner, comps)) {
+                continue;
+            }
+            int hx1 = Math.min(p.x(), candX);
+            int hx2 = Math.max(p.x(), candX);
+            if (horizontalStubBlocked(hx1, hx2, p.y(), net, terminalOwner, comps, usedTrunks)) {
+                continue;
+            }
+            boolean overlapsUsed = false;
+            for (VertSpan v : usedVerts) {
+                if (v.x() == candX && !net.equals(v.net())
+                        && Math.max(v.minY(), y1) <= Math.min(v.maxY(), y2)) {
+                    overlapsUsed = true;
+                    break;
+                }
+            }
+            if (!overlapsUsed) {
                 return candX;
             }
         }
-        return minX - 2;
+        return minX - 14;
+    }
+
+    private static boolean horizontalStubBlocked(
+            int x1,
+            int x2,
+            int y,
+            String net,
+            Map<Point, String> terminalOwner,
+            List<CircuitModel.ComponentData> comps,
+            List<TrackSpan> usedTrunks
+    ) {
+        for (TrackSpan span : usedTrunks) {
+            if (span.y() == y && !net.equals(span.net())
+                    && Math.max(span.minX(), x1) <= Math.min(span.maxX(), x2)) {
+                return true;
+            }
+        }
+        for (int x = x1; x <= x2; x++) {
+            String owner = terminalOwner.get(new Point(x, y));
+            if (owner != null && !owner.equals(net)) {
+                return true;
+            }
+        }
+        for (CircuitModel.ComponentData c : comps) {
+            if (c.getType() == 31 || c.getType() == 32 || c.getType() == 50 || c.getType() == 9) {
+                continue;
+            }
+            int[] pos = c.getPosition();
+            if (pos == null || pos.length < 2) continue;
+            int cx = pos[0];
+            int cy = pos[1];
+            int orient = c.getOrientation();
+            boolean horiz = orient == ORIENT_WEST_EAST || orient == ORIENT_EAST_WEST;
+            if (horiz) {
+                if (cy == y && Math.max(cx - 1, x1) <= Math.min(cx + 1, x2)) {
+                    return true;
+                }
+            } else {
+                if (cx >= x1 && cx <= x2 && y >= cy - 1 && y <= cy + 1) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -1494,13 +2005,14 @@ public final class CircuitBuilder {
             int maxX,
             Map<Point, String> terminalOwner,
             List<CircuitModel.ComponentData> comps,
-            List<TrackSpan> usedTrunks
+            List<TrackSpan> usedTrunks,
+            List<VertSpan> usedVerts
     ) {
         List<Integer> candidates = new ArrayList<>();
         int maxPtY = pts.stream().mapToInt(Point::y).max().orElse(GROUND_RAIL_Y);
         int minPtY = pts.stream().mapToInt(Point::y).min().orElse(4);
         int midPtY = (minPtY + maxPtY) / 2;
-        if (isGroundNode(net)) {
+        if (isReturnRailNode(net)) {
             for (int y : new int[]{maxPtY, maxPtY + 2, GROUND_RAIL_Y, GROUND_SYMBOL_Y, Math.max(GROUND_SYMBOL_Y, maxPtY) + 2}) {
                 if (!candidates.contains(y)) {
                     candidates.add(y);
@@ -1511,30 +2023,91 @@ public final class CircuitBuilder {
             if (allSameY) {
                 candidates.add(pts.get(0).y());
             }
-            for (int y : new int[]{minPtY, midPtY, maxPtY, minPtY + 1, maxPtY - 1, minPtY - 2, maxPtY + 2, SERIES_ROW_Y, 8, 7, 9, 4, 5, 3, 1, 0, 15, 17, 18}) {
+            for (int y : new int[]{minPtY, maxPtY, minPtY - 2, maxPtY + 2, 0, -2, 8, 10, SERIES_ROW_Y, 7, 9, midPtY, minPtY + 1, maxPtY - 1, 4, 5, 3, 1, 15, 17, 18}) {
                 if (!candidates.contains(y)) {
                     candidates.add(y);
                 }
             }
         }
 
+        int bestY = Integer.MIN_VALUE;
+        int bestCrossings = Integer.MAX_VALUE;
         for (int y : candidates) {
-            if (isTrunkValid(y, net, pts, minX, maxX, terminalOwner, comps, usedTrunks)) {
-                return y;
+            if (isTrunkValid(y, net, pts, minX, maxX, terminalOwner, comps, usedTrunks, usedVerts)) {
+                int crossings = countCrossings(y, net, pts, minX, maxX, usedTrunks, usedVerts);
+                if (crossings == 0) {
+                    return y;
+                }
+                if (crossings < bestCrossings) {
+                    bestCrossings = crossings;
+                    bestY = y;
+                }
             }
         }
         int centerRef = (minPtY + maxPtY) / 2;
         for (int delta = 1; delta <= 40; delta++) {
-            int yDown = centerRef + delta;
-            if (isTrunkValid(yDown, net, pts, minX, maxX, terminalOwner, comps, usedTrunks)) {
-                return yDown;
-            }
-            int yUp = centerRef - delta;
-            if (isTrunkValid(yUp, net, pts, minX, maxX, terminalOwner, comps, usedTrunks)) {
-                return yUp;
+            for (int cand : new int[]{centerRef + delta, centerRef - delta}) {
+                if (isTrunkValid(cand, net, pts, minX, maxX, terminalOwner, comps, usedTrunks, usedVerts)) {
+                    int crossings = countCrossings(cand, net, pts, minX, maxX, usedTrunks, usedVerts);
+                    if (crossings == 0) {
+                        return cand;
+                    }
+                    if (crossings < bestCrossings) {
+                        bestCrossings = crossings;
+                        bestY = cand;
+                    }
+                }
             }
         }
-        return isGroundNode(net) ? Math.max(GROUND_SYMBOL_Y, maxPtY) : minPtY;
+        if (bestY != Integer.MIN_VALUE) {
+            return bestY;
+        }
+        // Fallback: allow trunks whose vertical stubs need detours, while STILL keeping the
+        // horizontal trunk itself free of foreign pins, other trunks, component bodies,
+        // and T-junctions on foreign vertical segments.
+        for (int y : candidates) {
+            if (isTrunkRowOnlyValid(y, net, minX, maxX, terminalOwner, comps, usedTrunks, usedVerts)) {
+                return y;
+            }
+        }
+        for (int delta = 1; delta <= 40; delta++) {
+            for (int cand : new int[]{centerRef + delta, centerRef - delta}) {
+                if (isTrunkRowOnlyValid(cand, net, minX, maxX, terminalOwner, comps, usedTrunks, usedVerts)) {
+                    return cand;
+                }
+            }
+        }
+        return isReturnRailNode(net) ? Math.max(GROUND_SYMBOL_Y, maxPtY) + 2 : minPtY - 2;
+    }
+
+    private static int countCrossings(
+            int trunkY,
+            String net,
+            List<Point> pts,
+            int minX,
+            int maxX,
+            List<TrackSpan> usedTrunks,
+            List<VertSpan> usedVerts
+    ) {
+        int crossings = 0;
+        for (VertSpan v : usedVerts) {
+            if (net.equals(v.net())) continue;
+            if (v.x() >= minX && v.x() <= maxX && trunkY >= v.minY() && trunkY <= v.maxY()) {
+                crossings++;
+            }
+        }
+        for (Point p : pts) {
+            if (p.y() == trunkY) continue;
+            int y1 = Math.min(p.y(), trunkY);
+            int y2 = Math.max(p.y(), trunkY);
+            for (TrackSpan t : usedTrunks) {
+                if (net.equals(t.net())) continue;
+                if (p.x() >= t.minX() && p.x() <= t.maxX() && t.y() >= y1 && t.y() <= y2) {
+                    crossings++;
+                }
+            }
+        }
+        return crossings;
     }
 
     /**
@@ -1542,18 +2115,28 @@ public final class CircuitBuilder {
      * to {@code maxX} and all its vertical drop-stubs to {@code pts} are free of
      * collisions with other trunks, foreign pins, and component bodies.
      */
-    private static boolean isTrunkValid(
+    private static boolean isTrunkRowOnlyValid(
             int trunkY,
             String net,
-            List<Point> pts,
             int minX,
             int maxX,
             Map<Point, String> terminalOwner,
             List<CircuitModel.ComponentData> comps,
-            List<TrackSpan> usedTrunks
+            List<TrackSpan> usedTrunks,
+            List<VertSpan> usedVerts
     ) {
         for (TrackSpan span : usedTrunks) {
             if (span.y() == trunkY && Math.max(span.minX(), minX) <= Math.min(span.maxX(), maxX)) {
+                return false;
+            }
+        }
+        // Prevent horizontal trunk endpoints from landing on a foreign vertical segment
+        // (NetlistBuilder merges any endpoint touching another wire's interior as a T-junction).
+        for (VertSpan v : usedVerts) {
+            if (net.equals(v.net())) {
+                continue;
+            }
+            if ((v.x() == minX || v.x() == maxX) && trunkY >= v.minY() && trunkY <= v.maxY()) {
                 return false;
             }
         }
@@ -1582,6 +2165,23 @@ public final class CircuitBuilder {
                     return false;
                 }
             }
+        }
+        return true;
+    }
+
+    private static boolean isTrunkValid(
+            int trunkY,
+            String net,
+            List<Point> pts,
+            int minX,
+            int maxX,
+            Map<Point, String> terminalOwner,
+            List<CircuitModel.ComponentData> comps,
+            List<TrackSpan> usedTrunks,
+            List<VertSpan> usedVerts
+    ) {
+        if (!isTrunkRowOnlyValid(trunkY, net, minX, maxX, terminalOwner, comps, usedTrunks, usedVerts)) {
+            return false;
         }
         for (Point p : pts) {
             int y1 = Math.min(p.y(), trunkY);
@@ -1635,11 +2235,11 @@ public final class CircuitBuilder {
     }
 
     /**
-     * Routes label-matched CONTROL signal nets into orthogonal L- or Z-shaped
-     * unit-stepped wires when explicit {@code control_connections} are not provided.
+     * Routes label-matched CONTROL signal nets into orthogonal collision-free
+     * unit-stepped wires using the shared {@link ControlRouter}.
      */
-    private static void routeControlSignalNets(CircuitModel model, Map<String, Set<Point>> ctrlNetToPoints) {
-        int netIdx = 0;
+    private static void routeControlSignalNets(
+            CircuitModel model, Map<String, Set<Point>> ctrlNetToPoints, ControlRouter router) {
         for (Map.Entry<String, Set<Point>> entry : ctrlNetToPoints.entrySet()) {
             String signal = entry.getKey();
             List<Point> pts = new ArrayList<>(entry.getValue());
@@ -1648,22 +2248,12 @@ public final class CircuitBuilder {
             }
             pts.sort(Comparator.comparingInt(Point::x).thenComparingInt(Point::y));
             Point start = pts.get(0);
+            String netKey = "SIG:" + signal;
             for (int i = 1; i < pts.size(); i++) {
                 Point end = pts.get(i);
-                List<Point> path = new ArrayList<>();
-                path.add(start);
-                if (start.x() != end.x() && start.y() != end.y()) {
-                    int midX = (start.x() + end.x()) / 2 + (netIdx % 3) - 1;
-                    if (midX <= Math.min(start.x(), end.x()) || midX >= Math.max(start.x(), end.x())) {
-                        midX = (start.x() + end.x()) / 2;
-                    }
-                    path.add(new Point(midX, start.y()));
-                    path.add(new Point(midX, end.y()));
-                }
-                path.add(end);
+                List<Point> path = router.route(start, end, netKey);
                 addUnitSteppedConnection(model, "CONTROL", 1, i == 1 ? signal : null, path);
             }
-            netIdx++;
         }
     }
 
@@ -1793,6 +2383,8 @@ public final class CircuitBuilder {
                 out[p.targetSlot()] = getDouble(inputParams, "resistance", p.defaultValue());
             } else if ("c_th".equals(p.name()) && inputParams.containsKey("capacitance")) {
                 out[p.targetSlot()] = getDouble(inputParams, "capacitance", p.defaultValue());
+            } else if ("phase_deg".equals(p.name()) && inputParams.containsKey("phase")) {
+                out[p.targetSlot()] = getDouble(inputParams, "phase", p.defaultValue());
             }
         }
 
@@ -1815,7 +2407,8 @@ public final class CircuitBuilder {
                 out[0] = 401.0; // SourceType.QUELLE_DC
             }
             case "DIODE", "THYRISTOR" -> {
-                double uF = out[1] > 0 ? out[1] : 0.7;
+                double uF = (inputParams.containsKey("u_forward") && out[1] >= 0.0)
+                        ? out[1] : (out[1] > 0 ? out[1] : 0.7);
                 double rOn = out[2] > 0 ? out[2] : 0.005;
                 double rOff = out[3] > 0 ? out[3] : 1e7;
                 out[0] = rOff; // Initial resistance rD
@@ -1838,7 +2431,8 @@ public final class CircuitBuilder {
                 out[2] = rOff;
             }
             case "IGBT" -> {
-                double uF = out[1] > 0 ? out[1] : 1.2;
+                double uF = (inputParams.containsKey("u_forward") && out[1] >= 0.0)
+                        ? out[1] : (out[1] > 0 ? out[1] : 1.2);
                 double rOn = out[2] > 0 ? out[2] : 0.005;
                 double rOff = out[3] > 0 ? out[3] : 1e7;
                 out[0] = rOff;
@@ -1988,6 +2582,26 @@ public final class CircuitBuilder {
                     ? comp.getRawParameters()[0] : 1e-3;
             xList = List.of(0.0, 10.0, 15.0, 30.0);
             yList = List.of(lNom, lNom, lNom * 0.3, lNom * 0.2);
+        } else {
+            if (xList.size() != yList.size()) {
+                throw new IllegalArgumentException("Nonlinear inductor '" + comp.getName()
+                        + "' saturation curve length mismatch: " + xList.size() + " currents vs " + yList.size() + " inductances");
+            }
+            if (xList.size() < 2) {
+                throw new IllegalArgumentException("Nonlinear inductor '" + comp.getName()
+                        + "' saturation curve requires at least 2 points, got: " + xList.size());
+            }
+            for (int i = 0; i < xList.size(); i++) {
+                double yv = yList.get(i);
+                if (!Double.isFinite(yv) || yv <= 0.0) {
+                    throw new IllegalArgumentException("Nonlinear inductor '" + comp.getName()
+                            + "' saturation inductance must be > 0, got: " + yv);
+                }
+                if (i > 0 && xList.get(i) <= xList.get(i - 1)) {
+                    throw new IllegalArgumentException("Nonlinear inductor '" + comp.getName()
+                            + "' saturation currents must be strictly increasing, got " + xList.get(i - 1) + " >= " + xList.get(i));
+                }
+            }
         }
         comp.addExtraLine("berechneVerluste false");
         comp.addExtraLine("isNonlinear true");
@@ -2019,8 +2633,9 @@ public final class CircuitBuilder {
         for (Map<String, Object> c : couplers) {
             String name = (String) c.get("name");
             double k = getDouble(c, "k", 0.99);
-            if (k <= 0.0 || k > 1.0) {
-                k = 0.99;
+            if (!Double.isFinite(k) || k <= 0.0 || k > 1.0) {
+                throw new IllegalArgumentException(
+                        "Coupling coefficient k must be in (0, 1] (swap nodes[0]/nodes[1] of one inductor to invert polarity), got: " + k);
             }
 
             String ind1Name = null;
@@ -2055,7 +2670,7 @@ public final class CircuitBuilder {
 
             String kName = name != null && !name.isBlank() ? name : "K_" + ind1.getName() + "_" + ind2.getName();
             int kX = (ind1.getPosition()[0] + ind2.getPosition()[0]) / 2;
-            int kY = Math.min(ind1.getPosition()[1], ind2.getPosition()[1]) - 3;
+            int kY = Math.max(2, Math.min(ind1.getPosition()[1], ind2.getPosition()[1]) - 4);
 
             CircuitModel.ComponentData kComp = new CircuitModel.ComponentData(9, kName, kX, kY, 503);
             kComp.setFamily("LK");
@@ -2096,7 +2711,8 @@ public final class CircuitBuilder {
             Map<String, Long> componentIdMap,
             Map<String, Set<Point>> thermNetToPoints,
             int startY,
-            long[] thermIdGen) {
+            long[] thermIdGen,
+            List<String> warnings) {
         List<Map<String, Object>> networks = (List<Map<String, Object>>) request.get("thermal_networks");
         if (networks == null || networks.isEmpty()) {
             return startY;
@@ -2164,7 +2780,11 @@ public final class CircuitBuilder {
 
                 Point termPv = getTerminalB(netX, pvY, 503);
                 thermNetToPoints.computeIfAbsent(junctionNode, k -> new LinkedHashSet<>()).add(termPv);
-                thermNetToPoints.computeIfAbsent("0", k -> new LinkedHashSet<>()).add(getTerminalA(netX, pvY, 503));
+                if (!net.containsKey("heat_flow")) {
+                    warnings.add("Thermal network '" + name + "' uses TH_PvCHIP ('" + targetSwitch
+                            + "'), which is not stamped in headless schematic runs (Tj will stay at ambient). "
+                            + "Specify 'heat_flow' or use the runtime 'thermal' config on gecko_simulate/gecko_measure_metrics.");
+                }
             }
             if (net.containsKey("heat_flow") || targetSwitch == null) {
                 double heatFlow = getDouble(net, "heat_flow", 50.0);

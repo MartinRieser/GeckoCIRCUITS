@@ -677,5 +677,312 @@ class CircuitBuilderTest {
         double lastV = vr1.get(vr1.size() - 1);
         assertEquals(24.0, lastV, 1e-3);
     }
+
+    @Test
+    void nodePairVoltmeterProbesSupportSnakeCaseAndNodesArray() throws IOException {
+        Path tempDir = Files.createTempDirectory("gecko-node-probe-test");
+        Path outputPath = tempDir.resolve("node_pair.ipes");
+
+        Map<String, Object> circuitDef = Map.of(
+                "output_path", outputPath.toString(),
+                "simulation", Map.of("duration", 0.001, "dt", 1e-6, "solver", 0),
+                "components", List.of(
+                        Map.of("name", "V_IN", "type", "DC_VOLTAGE", "nodes", List.of("n_top", "0"),
+                                "parameters", Map.of("voltage", 30.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n_top", "n_mid"),
+                                "parameters", Map.of("resistance", 10.0)),
+                        Map.of("name", "R2", "type", "RESISTOR", "nodes", List.of("n_mid", "n_low"),
+                                "parameters", Map.of("resistance", 10.0)),
+                        Map.of("name", "R3", "type", "RESISTOR", "nodes", List.of("n_low", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "control", Map.of(
+                        "probes", List.of(
+                                Map.of("name", "VM_SNAKE", "type", "VOLTMETER",
+                                        "node_a", "n_top", "node_b", "n_mid", "signal_name", "v_top_mid"),
+                                Map.of("name", "VM_NODES", "type", "VOLTMETER",
+                                        "nodes", List.of("n_top", "n_low"), "signal_name", "v_top_low")
+                        )
+                )
+        );
+
+        Map<String, Object> created = CircuitBuilder.create(circuitDef);
+        assertEquals("CREATED", created.get("status"));
+        Map<String, Object> val = CircuitValidator.validate(outputPath, "compile");
+        assertTrue((Boolean) val.get("valid"), "Validation failed: " + val.get("diagnostics"));
+
+        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(outputPath, 0.001, 1e-6);
+        List<Double> vTopMid = csv.columns().get("v_top_mid");
+        List<Double> vTopLow = csv.columns().get("v_top_low");
+        assertEquals(10.0, vTopMid.get(vTopMid.size() - 1), 0.05);
+        assertEquals(20.0, vTopLow.get(vTopLow.size() - 1), 0.05);
+    }
+
+    @Test
+    void controlBlocksWireByInSignalsWithoutPhysicalWires(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path outputPath = tempDir.resolve("label_wired_ctrl.ipes");
+        Map<String, Object> circuitDef = Map.of(
+                "output_path", outputPath.toString(),
+                "simulation", Map.of("duration", 0.0002, "dt", 1e-5, "solver", 0),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 12.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", 6.0))
+                ),
+                "control", Map.of(
+                        "probes", List.of(
+                                Map.of("name", "VM1", "type", "VOLTMETER", "target_component", "R1", "signal_name", "v1")
+                        ),
+                        "blocks", List.of(
+                                Map.of("name", "C1", "type", "CONSTANT", "parameters", Map.of("value", 5.0),
+                                        "output_label", "s1"),
+                                Map.of("name", "G1", "type", "GAIN", "parameters", Map.of("k", 2.0),
+                                        "in_signals", List.of("s1"), "output_label", "s2"),
+                                Map.of("name", "CMP1", "type", "COMPARATOR",
+                                        "in_signals", List.of("v1", "s2"), "output_label", "s3")
+                        ),
+                        "wires", List.of()
+                )
+        );
+        CircuitBuilder.create(circuitDef);
+        Map<String, Object> val = CircuitValidator.validate(outputPath, "compile");
+        assertTrue((Boolean) val.get("valid"), "Validation failed: " + val);
+
+        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(outputPath, 0.0002, 1e-5);
+        List<Double> s2 = csv.columns().get("s2");
+        List<Double> s3 = csv.columns().get("s3");
+        assertNotNull(s2);
+        assertNotNull(s3);
+        assertEquals(10.0, s2.get(s2.size() - 1), 1e-6);
+        assertEquals(1.0, s3.get(s3.size() - 1), 1e-6);
+    }
+
+    @Test
+    void autoRoutedMultiBlockPfcHasZeroControlWireShortsAndRegulates(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path outputPath = tempDir.resolve("pfc_autoroute.ipes");
+        Map<String, Object> circuitDef = Map.of(
+                "output_path", outputPath.toString(),
+                "simulation", Map.of("duration", 0.02, "dt", 1e-6, "solver", 0),
+                "components", List.of(
+                        Map.of("name", "V_AC", "type", "VOLTAGE_SOURCE_AC", "nodes", List.of("n_ac_src", "n_ac_n"),
+                                "parameters", Map.of("amplitude", 325.269, "frequency", 50.0)),
+                        Map.of("name", "R_GRID", "type", "RESISTOR", "nodes", List.of("n_ac_src", "n_ac_l"),
+                                "parameters", Map.of("resistance", 0.08)),
+                        Map.of("name", "D_B1", "type", "DIODE", "nodes", List.of("n_ac_l", "n_rect_p"),
+                                "parameters", Map.of("u_forward", 0.85, "r_on", 0.015, "r_off", 1e7)),
+                        Map.of("name", "D_B2", "type", "DIODE", "nodes", List.of("n_ac_n", "n_rect_p"),
+                                "parameters", Map.of("u_forward", 0.85, "r_on", 0.015, "r_off", 1e7)),
+                        Map.of("name", "D_B3", "type", "DIODE", "nodes", List.of("0", "n_ac_l"),
+                                "parameters", Map.of("u_forward", 0.85, "r_on", 0.015, "r_off", 1e7)),
+                        Map.of("name", "D_B4", "type", "DIODE", "nodes", List.of("0", "n_ac_n"),
+                                "parameters", Map.of("u_forward", 0.85, "r_on", 0.015, "r_off", 1e7)),
+                        Map.of("name", "L_BOOST", "type", "INDUCTOR", "nodes", List.of("n_rect_p", "n_sw"),
+                                "parameters", Map.of("inductance", 1.8e-3)),
+                        Map.of("name", "S1", "type", "MOSFET", "nodes", List.of("n_sw", "0"),
+                                "parameters", Map.of("r_on", 0.04, "r_off", 1e7)),
+                        Map.of("name", "D_BOOST", "type", "DIODE", "nodes", List.of("n_sw", "n_dc_p"),
+                                "parameters", Map.of("u_forward", 1.1, "r_on", 0.02, "r_off", 1e7)),
+                        Map.of("name", "C_BUS", "type", "CAPACITOR", "nodes", List.of("n_dc_p", "0"),
+                                "parameters", Map.of("capacitance", 2.2e-3, "v_init", 400.0)),
+                        Map.of("name", "R_LOAD", "type", "RESISTOR", "nodes", List.of("n_dc_p", "0"),
+                                "parameters", Map.of("resistance", 44.444))
+                ),
+                "control", Map.of(
+                        "probes", List.of(
+                                Map.of("name", "VM_AC", "type", "VOLTMETER", "target_component", "V_AC", "signal_name", "v_ac"),
+                                Map.of("name", "AM_L", "type", "AMMETER", "target_component", "L_BOOST", "signal_name", "i_L"),
+                                Map.of("name", "VM_DC", "type", "VOLTMETER", "target_component", "R_LOAD", "signal_name", "v_dc")
+                        ),
+                        // Deliberately NO manual (x, y) coordinates on any block or gate
+                        "blocks", List.of(
+                                Map.of("name", "ABS_VAC", "type", "ABS"),
+                                Map.of("name", "G_NORM", "type", "GAIN", "parameters", Map.of("k", 0.00307438)),
+                                Map.of("name", "C_ONE", "type", "CONSTANT", "parameters", Map.of("value", 1.0)),
+                                Map.of("name", "LIM_VDC", "type", "LIMIT", "parameters", Map.of("min", 340.0, "max", 600.0)),
+                                Map.of("name", "DIV_FF", "type", "DIV"),
+                                Map.of("name", "SUB_FF", "type", "SUB"),
+                                Map.of("name", "C_VREF", "type", "CONSTANT", "parameters", Map.of("value", 400.0)),
+                                Map.of("name", "SUB_V", "type", "SUB"),
+                                Map.of("name", "PI_V", "type", "PI", "parameters", Map.of("kp", 0.18, "ti", 0.045)),
+                                Map.of("name", "C_IBIAS", "type", "CONSTANT", "parameters", Map.of("value", 22.0)),
+                                Map.of("name", "ADD_IPK", "type", "ADD"),
+                                Map.of("name", "LIM_IPK", "type", "LIMIT", "parameters", Map.of("min", 0.5, "max", 35.0),
+                                        "output_label", "i_pk_ref"),
+                                Map.of("name", "MUL_IREF", "type", "MUL", "output_label", "i_ref"),
+                                Map.of("name", "SUB_I", "type", "SUB"),
+                                Map.of("name", "PI_I", "type", "PI", "parameters", Map.of("kp", 0.07, "ti", 0.0003)),
+                                Map.of("name", "LIM_PI_I", "type", "LIMIT", "parameters", Map.of("min", -0.4, "max", 0.4)),
+                                Map.of("name", "ADD_D", "type", "ADD"),
+                                Map.of("name", "LIM_D", "type", "LIMIT", "parameters", Map.of("min", 0.0, "max", 0.96),
+                                        "output_label", "duty"),
+                                Map.of("name", "TRI1", "type", "SIGNAL_SOURCE",
+                                        "parameters", Map.of("waveform", 403.0, "amplitude", 0.5, "frequency", 25000.0, "offset", 0.5)),
+                                Map.of("name", "CMP1", "type", "COMPARATOR", "output_label", "g1")
+                        ),
+                        "gates", List.of(
+                                Map.of("name", "GATE_1", "target_switch", "S1", "in_signal", "g1")
+                        ),
+                        "wires", List.of(
+                                Map.of("from", "VM_AC", "to", "ABS_VAC", "to_input", 0),
+                                Map.of("from", "ABS_VAC", "to", "G_NORM", "to_input", 0),
+                                Map.of("from", "ABS_VAC", "to", "DIV_FF", "to_input", 0),
+                                Map.of("from", "VM_DC", "to", "LIM_VDC", "to_input", 0),
+                                Map.of("from", "LIM_VDC", "to", "DIV_FF", "to_input", 1),
+                                Map.of("from", "C_ONE", "to", "SUB_FF", "to_input", 0),
+                                Map.of("from", "DIV_FF", "to", "SUB_FF", "to_input", 1),
+                                Map.of("from", "C_VREF", "to", "SUB_V", "to_input", 0),
+                                Map.of("from", "VM_DC", "to", "SUB_V", "to_input", 1),
+                                Map.of("from", "SUB_V", "to", "PI_V", "to_input", 0),
+                                Map.of("from", "PI_V", "to", "ADD_IPK", "to_input", 0),
+                                Map.of("from", "C_IBIAS", "to", "ADD_IPK", "to_input", 1),
+                                Map.of("from", "ADD_IPK", "to", "LIM_IPK", "to_input", 0),
+                                Map.of("from", "G_NORM", "to", "MUL_IREF", "to_input", 0),
+                                Map.of("from", "LIM_IPK", "to", "MUL_IREF", "to_input", 1),
+                                Map.of("from", "MUL_IREF", "to", "SUB_I", "to_input", 0),
+                                Map.of("from", "AM_L", "to", "SUB_I", "to_input", 1),
+                                Map.of("from", "SUB_I", "to", "PI_I", "to_input", 0),
+                                Map.of("from", "PI_I", "to", "LIM_PI_I", "to_input", 0),
+                                Map.of("from", "SUB_FF", "to", "ADD_D", "to_input", 0),
+                                Map.of("from", "LIM_PI_I", "to", "ADD_D", "to_input", 1),
+                                Map.of("from", "ADD_D", "to", "LIM_D", "to_input", 0),
+                                Map.of("from", "LIM_D", "to", "CMP1", "to_input", 0),
+                                Map.of("from", "TRI1", "to", "CMP1", "to_input", 1)
+                        )
+                )
+        );
+        CircuitBuilder.create(circuitDef);
+        Map<String, Object> val = CircuitValidator.validate(outputPath, "compile");
+        assertTrue((Boolean) val.get("valid"), "Auto-routed 20-block PFC must compile with zero control shorts: " + val);
+
+        // Verify simulated behavior: DC bus stays near 400 V and inductor current does NOT run away
+        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(outputPath, 0.02, 1e-6);
+        List<Double> vdc = csv.columns().get("v_dc");
+        List<Double> iL = csv.columns().get("i_L");
+        double vMean = vdc.stream().mapToDouble(Double::doubleValue).average().orElse(0.0);
+        double iMax = iL.stream().mapToDouble(Math::abs).max().orElse(999.0);
+        assertTrue(vMean > 380.0 && vMean < 420.0, "Expected regulated ~400 V bus, got mean=" + vMean);
+        assertTrue(iMax < 40.0, "Expected bounded inductor current (<40 A), got max=" + iMax);
+    }
+
+    @Test
+    void scriptBlockInControlBlocksExecutesSourceCode(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path outputPath = tempDir.resolve("script_in_blocks.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", outputPath.toString(),
+                "simulation", Map.of("duration", 0.0002, "dt", 1e-5),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("voltage", 10.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "control", Map.of(
+                        "blocks", List.of(
+                                Map.of("name", "SC1", "type", "SCRIPT",
+                                        "out_signals", List.of("y0"),
+                                        "source_code", "yOUT[0] = 7.5;\nreturn yOUT;")
+                        )
+                )
+        ));
+        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(outputPath, 0.0002, 1e-5);
+        List<Double> y0 = csv.columns().get("y0");
+        assertNotNull(y0, "Expected y0 signal recorded, got keys: " + csv.columns().keySet());
+        assertEquals(7.5, y0.get(y0.size() - 1), 1e-9);
+    }
+
+    @Test
+    void preservesZeroUForwardAliasesPhaseAndWarnsOnUnknownTopLevelKey(
+            @org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path p = tempDir.resolve("params_check.ipes");
+        Map<String, Object> created = CircuitBuilder.create(Map.of(
+                "output_path", p.toString(),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "AC_VOLTAGE", "nodes", List.of("a", "0"),
+                                "parameters", Map.of("amplitude", 10.0, "frequency", 50.0, "phase", 120.0)),
+                        Map.of("name", "D1", "type", "DIODE", "nodes", List.of("a", "b"),
+                                "parameters", Map.of("u_forward", 0.0, "r_on", 0.01, "r_off", 1e6)),
+                        Map.of("name", "T1", "type", "THYRISTOR", "nodes", List.of("b", "c"),
+                                "parameters", Map.of("u_forward", 0.0, "r_on", 0.01, "r_off", 1e6)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("c", "0"),
+                                "parameters", Map.of("resistance", 10.0))
+                ),
+                "couplings", List.of(Map.of("ignored", true))
+        ));
+        @SuppressWarnings("unchecked")
+        List<String> warnings = (List<String>) created.get("warnings");
+        assertNotNull(warnings);
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("couplings") && w.contains("coupled_inductors")),
+                "Expected unknown top-level key warning with coupled_inductors hint, got: " + warnings);
+        assertFalse(warnings.stream().anyMatch(w -> w.contains("Unknown parameter 'phase'")),
+                "phase alias must not trigger unknown parameter warning, got: " + warnings);
+
+        Map<String, Object> insp = CircuitInspector.inspect(p);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> lk = (List<Map<String, Object>>) insp.get("lk_components");
+        for (Map<String, Object> c : lk) {
+            @SuppressWarnings("unchecked")
+            List<Double> params = (List<Double>) c.get("parameters");
+            if ("V1".equals(c.get("name"))) {
+                assertEquals(120.0, params.get(4), 1e-9, "phase alias must populate phase_deg slot 4");
+            } else if ("D1".equals(c.get("name")) || "T1".equals(c.get("name"))) {
+                assertEquals(0.0, params.get(1), 1e-9, "explicit u_forward=0 must not be overwritten with 0.7");
+            }
+        }
+    }
+
+    @Test
+    void thermalRcNetworkRoutesWithoutShorting(@org.junit.jupiter.api.io.TempDir Path tempDir) throws Exception {
+        Path p = tempDir.resolve("therm_rc.ipes");
+        CircuitBuilder.create(Map.of(
+                "output_path", p.toString(),
+                "simulation", Map.of("duration", 0.05, "dt", 1e-4),
+                "components", List.of(
+                        Map.of("name", "V1", "type", "DC_VOLTAGE", "nodes", List.of("v1", "0"),
+                                "parameters", Map.of("voltage", 1.0)),
+                        Map.of("name", "R1", "type", "RESISTOR", "nodes", List.of("v1", "0"),
+                                "parameters", Map.of("resistance", 100.0))
+                ),
+                "thermal_components", List.of(
+                        Map.of("name", "P1", "type", "TH_FLOW", "nodes", List.of("0", "tj"),
+                                "parameters", Map.of("power", 10.0), "x", 6, "y", 30, "orientation", 503),
+                        Map.of("name", "Rth", "type", "TH_RTH", "nodes", List.of("tj", "0"),
+                                "parameters", Map.of("r_th", 2.5), "x", 12, "y", 30, "orientation", 503),
+                        Map.of("name", "Cth", "type", "TH_CTH", "nodes", List.of("tj", "0"),
+                                "parameters", Map.of("c_th", 0.004, "t_init", 0.0), "x", 18, "y", 30, "orientation", 503)
+                )
+        ));
+        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(p, 0.05, 1e-4);
+        List<Double> tj = csv.columns().get("tj");
+        assertNotNull(tj);
+        double tjEnd = tj.get(tj.size() - 1);
+        assertEquals(24.832, tjEnd, 0.2, "Expected steady-state thermal rise ~24.83 K, got " + tjEnd);
+    }
+
+    @Test
+    void rejectsOutOfRangeCouplingFactorAndInvalidSaturationCurve(
+            @org.junit.jupiter.api.io.TempDir Path tempDir) {
+        Path p = tempDir.resolve("bad_k.ipes");
+        assertThrows(IllegalArgumentException.class, () -> CircuitBuilder.create(Map.of(
+                "output_path", p.toString(),
+                "components", List.of(
+                        Map.of("name", "L1", "type", "COUPLED_INDUCTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("inductance", 1e-3)),
+                        Map.of("name", "L2", "type", "COUPLED_INDUCTOR", "nodes", List.of("n2", "0"),
+                                "parameters", Map.of("inductance", 1e-3))
+                ),
+                "coupled_inductors", List.of(Map.of("inductors", List.of("L1", "L2"), "k", -0.95))
+        )));
+
+        Path pSat = tempDir.resolve("bad_sat.ipes");
+        assertThrows(IllegalArgumentException.class, () -> CircuitBuilder.create(Map.of(
+                "output_path", pSat.toString(),
+                "components", List.of(
+                        Map.of("name", "Lsat", "type", "NONLINEAR_INDUCTOR", "nodes", List.of("n1", "0"),
+                                "parameters", Map.of("inductance", 1e-3),
+                                "saturation_table", List.of(List.of(0.0, 1e-3)))
+                )
+        )));
+    }
 }
 
