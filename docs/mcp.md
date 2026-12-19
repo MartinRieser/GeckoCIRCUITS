@@ -13,8 +13,10 @@ GeckoCIRCUITS ships a native [Model Context Protocol (MCP)](https://modelcontext
 | **Requirements** | Bundled Java 25 runtime (zero external dependencies) |
 | **Transports** | `stdio` |
 | **Simulation** | In-process headless simulation engine |
-| **Tools Exposed** | **16 tools** (full authoring, multi-domain simulation, native control blocks, SVG export) |
-| **Resources** | 7 (catalog, script language, control blocks, workflow, multi-domain, topologies, examples) |
+| **Tools Exposed** | **28 tools** (authoring, live GUI bridge, atomic batch edits, SPICE import, PNG visual feedback, sweeps, verification, FFT/Bode, specs, HTML reports) |
+| **Resources** | **8** (catalog, script language, control blocks, workflow, multi-domain, topologies, examples, live session) |
+| **Prompts** | **6** (`design-buck`, `design-llc`, `thermal-audit`, `debug-convergence`, `emi-filter-design`, `compare-pfc-topologies`) |
+| **CLI Modes** | `java -jar gecko-mcp.jar [mcp \| tools \| version]` |
 
 Simulations run in-process via the bundled Java server (`launch-mcp.py` / `gecko-mcp.jar`), the full `SimulationConfig` surface is exposed (parameter overrides, matrix solver selection, adaptive stepping, thermal and magnetic domains), and circuits are authored through the same `CircuitModel` the engine consumes.
 
@@ -104,26 +106,38 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 
 ---
 
-## Complete Tools Reference (16 Tools)
+## Complete Tools Reference (28 Tools)
 
 | Tool | Category | Description |
 |---|---|---|
-| `gecko_server_status` | System | Engine version, solvers, catalog size, workspace root. |
+| `gecko_server_status` | System | Engine version, `server_version`, `tool_count`, `jar_path`, `jar_last_modified`, solvers, catalog size, workspace root. |
 | `gecko_catalog` | Discovery | Authoritative component catalog: power, control and thermal components with type numbers, pins, parameter slots, units and defaults, plus orientation codes, grid/wiring rules, signal naming, override syntax and solver options. |
 | `gecko_create_circuit` | Authoring | Synthesizes `.ipes` projects from a JSON netlist: power, thermal and control components (probes, gates, native control blocks, script blocks), automatic layout and wire routing. |
-| `gecko_validate_circuit` | DRC & Diagnostics | `level: "lint"` regex design-rule check; `level: "compile"` additionally builds the real MNA netlist and control graph and reports genuine errors (unknown labels, failed couplings, build warnings). |
+| `gecko_apply_edits` | Authoring | Atomically applies multiple edits (`add_component`, `remove_component`, `patch_component`, `add_wire`, `remove_wire`, `set_script_code`, `set_sim_settings`) to an existing `.ipes` file. |
+| `gecko_import_spice` | Interop | Imports SPICE netlists (`.cir`/`.sp`/`.net`) and LTspice schematics (`.asc`) into runnable `.ipes` projects. |
+| `gecko_validate_circuit` | DRC & Diagnostics | `level: "lint"` regex design-rule check; `level: "compile"` additionally builds the real MNA netlist and control graph, checks `WIRE_HITS_FOREIGN_PIN` collisions, and reports genuine errors. |
 | `gecko_inspect_circuit` | Introspection | Structured parse of a `.ipes` file: simulation settings, per-domain components with semantic + raw parameters, control blocks with script sources, connections. |
 | `gecko_patch_component` | Tuning | Edit component parameters by catalog name (`{"resistance": 25.0}`) or raw slot (`{"param0": 25.0}`); rewrites the file losslessly. |
 | `gecko_set_script_code` | Controller | Updates the script source, static variables and static code of a script block. |
-| `gecko_list_signals` | Discovery | Enumerates all recordable channels of a circuit (probe outputs, node labels, loss channels, `Tj_*`, `Phi_*`) without running it. |
-| `gecko_simulate` | Execution | Runs the headless engine with the full simulation surface: signals, parameter overrides, solver, matrix solver, adaptive stepping, semiconductor model, thermal and magnetic domain configuration. Returns metadata (loss totals, max junction temperature, peak flux). |
-| `gecko_get_waveforms` | Waveforms | Same options as simulate; returns downsampled time series plus per-signal statistics (min/max/mean/RMS/ripple). |
+| `gecko_list_signals` | Discovery | Enumerates all recordable channels of a circuit without running it. |
+| `gecko_simulate` | Execution | Runs the headless engine with the full simulation surface (overrides, solvers, thermal/magnetic domains). |
+| `gecko_get_waveforms` | Waveforms | Returns downsampled time series (with optional `start_time` window slicing) plus per-signal statistics and measured-current / `R_LOAD`-based output power. |
 | `gecko_measure_metrics` | Analytics | DC average, peak-to-peak ripple, RMS, power factor, power and efficiency figures of merit. |
+| `gecko_sweep` | Optimization | Parallel parametric sweep / corner matrix executed on virtual threads using `parameter_overrides` (optional `start_time` steady-state window). |
+| `gecko_verify_simulation` | Verification | Automated self-verification: timestep convergence (`dt` vs `dt/2`), solver cross-check (`BE` vs `TRZ`), steady-state drift, and NaN/Inf checks. |
+| `gecko_fft_analysis` | Frequency | Steady-state radix-2 FFT, THD %, harmonic table (H1..H40), and optional IEC 61000-3-2 Class A check. |
+| `gecko_bode_sweep` | Control | Parallel stepped-sine small-signal Bode sweep across switching or linear circuits (gain, phase, crossover, phase/gain margin). |
+| `gecko_check_specs` | Verification | Evaluates declarative pass/fail engineering specs (`dc_avg`, `rms`, `min`, `max`, `ripple_pp`, `thd_pct`, `max_tj_c`, `total_loss_w`) with optional `start_time`. |
 | `gecko_setup_pfc_project` | Parametric | Generates a 2-phase interleaved boost PFC project with MCU script controller and dynamic load step. |
-| `gecko_setup_llc_project` | Parametric | Generates a half-bridge resonant LLC converter with ZVS snubber and tank analytics (f0, Z0, Q, k). |
-| `gecko_tune_pfc` | Evaluation | Simulates a PFC project and evaluates DC regulation and ripple against a target (single evaluation; use `parameter_overrides` on the simulate family for sweeps). |
-| `gecko_export_schematic_svg` | Visualization | Exports circuit schematics to scalable SVG graphics with component symbols, multi-domain wiring, junction dots, and net labels. |
-| `gecko_server_reload` | System | Performs a graceful reset of the headless simulation engine (flushes caches, runs GC, and returns server status). |
+| `gecko_setup_llc_project` | Parametric | Generates a half-bridge resonant LLC converter with ZVS snubber and tank analytics. |
+| `gecko_tune_pfc` | Evaluation | Simulates a PFC project and evaluates DC regulation and ripple against a target. |
+| `gecko_export_schematic_svg` | Visualization | Exports circuit schematics to scalable SVG graphics. |
+| `gecko_render_schematic_png` | Visualization | Renders circuit schematic to PNG returned natively as MCP `ImageContent`. |
+| `gecko_plot_waveforms_png` | Visualization | Simulates and renders stacked/overlay waveform traces to PNG returned natively as MCP `ImageContent`. |
+| `gecko_export_report` | Reporting | Generates a self-contained printable HTML5 Engineering Report with SVG schematic, BOM, metrics, sparklines, and diagnostics. |
+| `gecko_live_list_circuits` | Live Co-Design | Lists circuits open in a running GeckoCIRCUITS GUI/REST session along with AI lock state. |
+| `gecko_live_edit` | Live Co-Design | Applies live edits directly to a running GUI circuit (`X-Gecko-Client: mcp`), respecting human-priority AI lock (`423 LOCKED`). |
+| `gecko_server_reload` | System | Graceful reset of the headless engine (flushes caches, runs GC). |
 
 ---
 
@@ -134,10 +148,22 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 | `gecko://catalog/components` | The full catalog JSON (same as `gecko_catalog`). |
 | `gecko://reference/script-blocks` | ScriptBlockCalculator language manual (variables, functions, syntax, safety rules). |
 | `gecko://reference/control-blocks` | Native control blocks (typ 1000–1058, classic 61): parameter slots, terminal geometry, wiring rules, canonical regulated-buck pattern. |
-| `gecko://reference/workflow` | End-to-end authoring workflow with complete JSON cookbook payloads (RLC divider, closed-loop buck, thermal rectifier). |
+| `gecko://reference/workflow` | End-to-end authoring workflow with complete JSON cookbook payloads (RLC divider, closed-loop buck, thermal rectifier), coupled-inductor polarity, isolated return rails, ammeter sign, and PWM resolution rules. |
 | `gecko://reference/multi-domain` | Electro-thermal feedback, in-file thermal networks, magnetic reluctance networks, loss channels. |
 | `gecko://reference/topologies` | Design equations for Vienna rectifier, buck and LLC. |
 | `gecko://examples/list` | Index of example `.ipes` projects in the workspace. |
+| `gecko://session/active` | Live GUI/REST discovery snapshot (open circuits, AI lock state, active mode). |
+
+## Prompts (Workflow Templates)
+
+| Prompt | Description |
+|---|---|
+| `design-buck` | End-to-end buck converter synthesis, verification, spec check, and visual rendering. |
+| `design-llc` | Half-bridge LLC generation, frequency/load sweep, waveform inspection, and report export. |
+| `thermal-audit` | Loss/junction-temperature audit against safe thermal margins. |
+| `debug-convergence` | Compile check, `dt` vs `dt/2` and `BE` vs `TRZ` verification, and visual debugging. |
+| `emi-filter-design` | IEC 61000-3-2 harmonic check, discrete CISPR-16 LISN + CM probe guidance, LC filter editing, and Bode attenuation verification. |
+| `compare-pfc-topologies` | End-to-end 5-topology PFC benchmark across load corners, BOM/MCU cost, dual-stage FFT/EMC, and conduction + analytical switching losses. |
 
 ---
 
@@ -205,6 +231,34 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 
 ---
 
+## Analysis Parameters, Loss Behavior & Diagnostics
+
+### Additional Analysis Options
+- `end_time` (seconds): supported on `gecko_get_waveforms`, `gecko_measure_metrics`, and `gecko_fft_analysis` to bound the analysis window (`start_time` must be non-negative and strictly less than `end_time`).
+- `settling_time` (seconds): supported on `gecko_bode_sweep` to discard initial turn-on/DC-bias transients before single-bin DFT extraction (detrended and Hann-windowed over whole cycles).
+- `include_svg` (boolean): supported on `gecko_create_circuit` to return the rendered schematic SVG inline.
+- Parameter aliases in `gecko_create_circuit`: `phase` → `phase_deg` on AC sources, `resistance` → `r_th` on `TH_RTH`, `capacitance` → `c_th` on `TH_CTH`. Explicit `u_forward: 0.0` is preserved on `DIODE`, `THYRISTOR`, and `IGBT`. `SCRIPT` / `JAVA_BLOCK` entries may be placed in either `control.script_blocks` or `control.blocks`.
+
+### Semiconductor Loss Channels (`P_cond_*` vs `P_sw_*`)
+- `P_cond_*` reports piecewise-linear conduction loss (`I^2 * r_on + |I| * u_forward`), matching electrical `P_in - P_out`.
+- By default, `P_sw_*` reports a generic scaled-energy estimate (`E_on = E_off = 1 mJ` at `I_ref = 10 A`, `V_ref = 600 V`), and `P_loss_* = P_cond_* + P_sw_*`. Use `P_cond_*` when balancing against electrical `P_in - P_out`, and supply calibrated datasheet curves for high-frequency switching-loss trade-offs.
+
+### FFT Windowing & Harmonics
+- When `gecko_fft_analysis` downsamples, it applies boxcar bin-averaging and emits `aliasing_warning` along with `source_nyquist_hz` and `raw_sample_count`.
+- When a `hann` window spans fewer than 2 fundamental cycles (`fundBin < 2`), the analyzer automatically falls back to `rect` and emits `window_warning` to avoid 50% H1→H2 mainlobe leakage.
+- IEC 61000-3-2 Class A even harmonic limits use `0.23 * (8 / n)` for `n >= 8`.
+
+### Runtime & DRC Warnings / Errors
+- `NUMERICAL_BLOWUP`: emitted on NaN/Inf values, `|v| > 1e6`, or average loss `> 1 MW`.
+- `SCRIPT_COMPILE_ERROR`: emitted when a script block fails to compile (outputs remain at their initial values).
+- `SCRIPT_DIVIDE_BY_ZERO`: emitted when a script block evaluates division or modulo by zero at runtime (result forced to `0`).
+- `CONTROL_WIRE_SHORT`: error emitted when two control outputs share the same control net.
+- `ZERO_RESISTANCE` / `NEGATIVE_RESISTANCE` / `INVALID_INDUCTANCE` / `INVALID_CAPACITANCE` / `INVALID_PASSIVE_VALUE`: compile-mode DRC checks on parsed `LK` passive values.
+- `DUPLICATE_COMPONENT_NAME`: warning when two components in the same domain share a name.
+- Unknown top-level keys in `gecko_create_circuit` (e.g. `couplings` instead of `coupled_inductors`) and unknown component parameters emit warnings instead of being silently ignored.
+
+---
+
 ## Scripting Reference
 
 See the `gecko://reference/script-blocks` resource — it is the authoritative manual for the `ScriptBlockCalculator` language (input/output arrays `xIN[]`/`yOUT[]`, simulation variables `t`/`dt`, persistent `static_variables`, math functions, and divide-guard/windup safety rules).
@@ -212,5 +266,5 @@ See the `gecko://reference/script-blocks` resource — it is the authoritative m
 ## Security & Concurrency
 
 - The server is a plain stdio process: it only touches files under the resolved workspace root (`GECKO_HOME` environment variable or the current working directory).
-- One simulation runs at a time per server process; the engine rejects concurrent runs with a clear error.
+- Each simulation instantiates an isolated `HeadlessSimulationEngine`, allowing parallel `gecko_sweep` and `gecko_bode_sweep` runs via Java virtual threads.
 - Script blocks are interpreted by the built-in sandboxed calculator; native C blocks (`typ 88`) load only the library path explicitly configured on the block.
