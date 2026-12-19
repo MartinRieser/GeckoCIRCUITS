@@ -569,6 +569,7 @@ public final class CircuitBuilder {
         List<Map<String, Object>> allGates = new ArrayList<>(gateList(control));
         allGates.addAll(autoGates);
 
+        int defaultGateX = 32 + Math.max(0, allGates.size() - 4) * 2;
         int gateY = ctrlY;
         for (Map<String, Object> g : allGates) {
             String name = name(g, "GATE." + nextCtrlId);
@@ -582,7 +583,7 @@ public final class CircuitBuilder {
             String signal = (String) g.getOrDefault("in_signal",
                     g.getOrDefault("signal", g.get("signal_name")));
 
-            int gx = getInt(g, "x", 32);
+            int gx = getInt(g, "x", defaultGateX);
             int gy = getInt(g, "y", gateY);
 
             long uid = nextCtrlId++;
@@ -1618,10 +1619,15 @@ public final class CircuitBuilder {
                     }
                 }
             }
-            // 4. Ultimate isolated perimeter lane (uniquely indexed per call so collinear overlap is impossible)
+            // 4. Ultimate isolated perimeter lane (uniquely indexed per call so collinear overlap is impossible).
+            // Pick the perimeter side closer to start/end to avoid cutting across foreign block rows.
             int unique = fallbackLaneIdx++;
-            int sx = maxBlockX + 4 + unique;
-            int ex = minBlockX - 4 - unique;
+            int midBlockX = (minBlockX + maxBlockX) / 2;
+            int sx = (start.x() >= midBlockX) ? (maxBlockX + 4 + unique) : (minBlockX - 4 - unique);
+            int ex = (end.x() >= midBlockX) ? (maxBlockX + 4 + unique) : (minBlockX - 4 - unique);
+            if (sx == ex) {
+                ex = (end.x() >= midBlockX) ? (sx + 1) : (sx - 1);
+            }
             int ly = maxBlockY + 4 + unique;
             List<Point> fallback = List.of(
                     start,
