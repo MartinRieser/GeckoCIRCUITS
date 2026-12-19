@@ -608,7 +608,15 @@ public class CircuitFileParser {
                     comp.setParameter("param" + i, params[i]);
                 }
                 if (params.length > 0) {
-                    comp.setParameter(CircuitModel.ComponentData.resolveParameterKey(type), params[0]);
+                    String primaryKey = CircuitModel.ComponentData.resolveParameterKey(type);
+                    int primarySlot = CircuitModel.ComponentData.resolveSemanticSlot(comp, primaryKey);
+                    if (primarySlot >= 0) {
+                        if (primarySlot < params.length) {
+                            comp.getParameters().put(primaryKey, params[primarySlot]);
+                        }
+                    } else {
+                        comp.getParameters().put(primaryKey, params[0]);
+                    }
                 }
                 if (paramStrings != null && paramStrings.length > 0 && paramStrings[0] != null) {
                     String first = paramStrings[0].trim();

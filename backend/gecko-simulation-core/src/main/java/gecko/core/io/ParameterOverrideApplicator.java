@@ -179,27 +179,22 @@ public final class ParameterOverrideApplicator {
 
     private static boolean isKnownSemanticAlias(CircuitModel.ComponentData comp, String key) {
         if (key == null || comp == null) return false;
-        int typ = comp.getType();
-        String family = comp.getFamily();
-        if ("CONTROL".equals(family)) {
-            if (typ == 4) { // TYP_SIGNAL_SOURCE
-                return switch (key) {
-                    case "duty", "tastverhaeltnis", "frequency", "frequenz", "amplitude", "offset" -> true;
-                    default -> false;
-                };
-            }
-        } else {
-            return switch (key) {
-                case "initialVoltage", "uC0" -> typ == 3;
-                case "initialCurrent", "iL0" -> typ == 2;
-                case "resistance" -> typ == 1 || typ == 7;
-                case "inductance" -> typ == 2;
-                case "capacitance" -> typ == 3;
-                case "voltage" -> typ == 4;
-                default -> false;
-            };
+        if (isValidIndexedParamKey(key)) {
+            return true;
         }
-        return false;
+        return CircuitModel.ComponentData.resolveSemanticSlot(comp, key) >= 0;
+    }
+
+    private static boolean isValidIndexedParamKey(String key) {
+        if (!key.startsWith("param") || key.length() <= 5) {
+            return false;
+        }
+        for (int i = 5; i < key.length(); i++) {
+            if (!Character.isDigit(key.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**

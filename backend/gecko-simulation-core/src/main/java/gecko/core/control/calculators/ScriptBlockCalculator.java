@@ -177,6 +177,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         return hasWarnedDivideByZero;
     }
 
+    public String getBlockName() {
+        return blockName;
+    }
+
     @Override
     public void calculateYOUT(double deltaT) {
         lastDeltaT = deltaT;
@@ -324,6 +328,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         // Normalize Math.method calls to direct method calls
         cleaned = replaceAllKeepLines(cleaned, Pattern.compile("\\bMath\\."), match -> "");
 
+        // Map Java boolean literals to numeric truth values (all script variables are doubles)
+        cleaned = replaceAllKeepLines(cleaned, Pattern.compile("\\btrue\\b"), match -> "1.0");
+        cleaned = replaceAllKeepLines(cleaned, Pattern.compile("\\bfalse\\b"), match -> "0.0");
+
         // Remove Java type keywords: double, int, float, final, etc.
         cleaned = replaceAllKeepLines(cleaned,
                 Pattern.compile("\\b(double|int|float|long|boolean|final)\\s*\\[\\s*\\]\\s*\\[\\s*\\]"), match -> "");
@@ -461,13 +469,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             if (lower.equals("dt") || lower.equals("deltat")) {
                 return dt;
             }
-            if (lower.equals("pi")) {
-                return Math.PI;
-            }
-            if (lower.equals("e")) {
-                return Math.E;
-            }
-            // Check inputs: u1, u2...
+            // Check inputs: u1, u2... (explicitly stay bound to input signals)
             if (name.length() > 1 && (name.charAt(0) == 'u' || name.charAt(0) == 'U')) {
                 try {
                     int idx = Integer.parseInt(name.substring(1)) - 1;
@@ -477,7 +479,18 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 } catch (NumberFormatException ignored) {
                 }
             }
-            return variables.getOrDefault(name, 0.0);
+            // User-assigned variables take precedence over math constants (e.g. control error `e`)
+            Double userVal = variables.get(name);
+            if (userVal != null) {
+                return userVal;
+            }
+            if (lower.equals("pi")) {
+                return Math.PI;
+            }
+            if (lower.equals("e")) {
+                return Math.E;
+            }
+            return 0.0;
         }
 
         void setVariable(String name, double val) {

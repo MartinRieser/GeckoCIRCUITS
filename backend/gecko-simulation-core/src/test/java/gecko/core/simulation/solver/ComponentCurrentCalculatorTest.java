@@ -312,4 +312,46 @@ class ComponentCurrentCalculatorTest {
             assertTrue(Double.isFinite(solverInstance.getICurrent()[1]) && solverInstance.getICurrent()[1] != 0.0);
         }
     }
+
+    @Test
+    void testIsConductingHandlesSub10MOhmOffResistance() {
+        double[] diodeOff = {1e6, 0.7, 0.01, 1e6, 0, 0, 0, 0, 0, 0, 0, 0};
+        double[] diodeOn = {0.01, 0.7, 0.01, 1e6, 0, 0, 0, 0, 0, 0, 0, 0};
+        assertFalse(ComponentCurrentCalculator.isConducting(CircuitTypCore.LK_D, diodeOff));
+        assertTrue(ComponentCurrentCalculator.isConducting(CircuitTypCore.LK_D, diodeOn));
+
+        double[] switchOff = {1e6, 0.01, 1e6, 0, 0};
+        double[] switchOn = {0.01, 0.01, 1e6, 0, 0};
+        assertFalse(ComponentCurrentCalculator.isConducting(CircuitTypCore.LK_S, switchOff));
+        assertTrue(ComponentCurrentCalculator.isConducting(CircuitTypCore.LK_S, switchOn));
+
+        // Reverse-biased diode with rOff = 1e6 must stay OFF without triggering stepBack
+        matrixSolver.initializeMatrices(5, 1, 2);
+        matrixSolver.getP()[0] = -10.0;
+        matrixSolver.getP()[1] = 0.0;
+        SimpleNetList netlist = new SimpleNetList();
+        netlist.addComponent(CircuitTypCore.LK_D, 0, 1, diodeOff);
+        assertFalse(calculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, DT, 0.0, true));
+        assertEquals(1e6, diodeOff[0], EPSILON);
+    }
+
+    @Test
+    void testRelaxationThresholdFormsStableHysteresisDeadBand() {
+        matrixSolver.initializeMatrices(5, 1, 2);
+        // Voltage exactly at threshold uf=0.7; with errorCounter=400 (tier 1 = 0.1 V),
+        // neither an ON diode nor an OFF diode should flip.
+        matrixSolver.getP()[0] = 0.7;
+        matrixSolver.getP()[1] = 0.0;
+
+        double[] diodeOn = {0.01, 0.7, 0.01, 1e6, 0, 0, 0, 0, 0, 0, 0, 0};
+        double[] diodeOff = {1e6, 0.7, 0.01, 1e6, 0, 0, 0, 0, 0, 0, 0, 0};
+        SimpleNetList netlist = new SimpleNetList();
+        netlist.addComponent(CircuitTypCore.LK_D, 0, 1, diodeOn);
+        netlist.addComponent(CircuitTypCore.LK_D, 0, 1, diodeOff);
+
+        assertFalse(calculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, DT, 0.0, true, 400),
+                "At errorCounter=400, voltage inside [uf-0.1, uf+0.1] must not chatter");
+        assertEquals(0.01, diodeOn[0], EPSILON);
+        assertEquals(1e6, diodeOff[0], EPSILON);
+    }
 }

@@ -654,6 +654,10 @@ public final class ControlCalculatorBuilder {
                 warnings.add("Control block '" + comp.getName() + "' has an unsupported type and is skipped");
                 continue;
             }
+            if (calculator instanceof ScriptBlockCalculator script && !script.isCompiled()) {
+                warnings.add("SCRIPT_COMPILE_ERROR: Script block '" + comp.getName()
+                        + "' failed to compile (outputs stay at initial value): " + script.getCompileError());
+            }
             calculatorByComp.put(keyOf(comp), calculator);
             if (calculator instanceof GateCalculator) {
                 Integer elementIndex = resolveCoupledElementIndex(comp, model, netlist, elementIndexByUid);
@@ -701,7 +705,7 @@ public final class ControlCalculatorBuilder {
             }
         }
 
-        Map<String, Object[]> producerByNode = wireInputs(controlComponents, calculatorByComp, controlWireNets);
+        Map<String, Object[]> producerByNode = wireInputs(controlComponents, calculatorByComp, controlWireNets, warnings);
 
         // 2) Record taps for labeled CONTROL wires connected to a producer
         if (model.getConnections() != null) {
@@ -1245,9 +1249,11 @@ public final class ControlCalculatorBuilder {
 
     private static Map<String, Object[]> wireInputs(List<CircuitModel.ComponentData> controlComponents,
                                                     Map<String, AbstractControlCalculatable> calculatorByComp,
-                                                    ControlWireNets wireNets) {
+                                                    ControlWireNets wireNets,
+                                                    List<String> warnings) {
         // producer map: signal node -> (calculator, output index)
         Map<String, Object[]> producerByNode = new HashMap<>();
+        Map<String, String> producerNameByNode = new HashMap<>();
         for (CircuitModel.ComponentData comp : controlComponents) {
             int[] layout = getTerminalLayout(comp);
             AbstractControlCalculatable calculator = calculatorByComp.get(keyOf(comp));
@@ -1256,8 +1262,18 @@ public final class ControlCalculatorBuilder {
             }
             for (int j = 0; j < layout[1]; j++) {
                 int[] point = terminalPoint(comp, -1, j, layout[2]);
-                producerByNode.putIfAbsent(wireNets.netKey(point[0], point[1]),
-                        new Object[]{calculator, j});
+                String netKey = wireNets.netKey(point[0], point[1]);
+                String myName = displayName(comp) + (layout[1] > 1 ? ("[" + j + "]") : "");
+                Object[] existing = producerByNode.putIfAbsent(netKey, new Object[]{calculator, j});
+                if (existing == null) {
+                    producerNameByNode.put(netKey, myName);
+                } else if (existing[0] != calculator || !Integer.valueOf(j).equals(existing[1])) {
+                    String otherName = producerNameByNode.getOrDefault(netKey, "<unknown>");
+                    String msg = "CONTROL_WIRE_SHORT: Control outputs '" + otherName + "' and '" + myName
+                            + "' are shorted on the same control net";
+                    warnings.add(msg);
+                    LOGGER.warn("{}", msg);
+                }
             }
         }
 
@@ -1592,6 +1608,9 @@ public final class ControlCalculatorBuilder {
 
         if (controlComponents != null) {
             for (CircuitModel.ComponentData comp : controlComponents) {
+                if (comp == null || isDisplayOnlyType(comp.getType())) {
+                    continue;
+                }
                 int[] layout = getTerminalLayout(comp);
                 if (layout == null) {
                     continue;

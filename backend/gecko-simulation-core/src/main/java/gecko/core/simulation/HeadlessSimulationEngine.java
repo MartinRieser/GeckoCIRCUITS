@@ -168,6 +168,9 @@ public class HeadlessSimulationEngine {
     /** Highest flux magnitude over all magnetic windings of the current run [Wb]. */
     private double peakFlux;
 
+    /** Result of applying parameter overrides for the current run (if any). */
+    private ParameterOverrideApplicator.OverrideResult lastOverrideResult;
+
     /**
      * Gets the semiconductor loss calculation engine.
      *
@@ -200,6 +203,7 @@ public class HeadlessSimulationEngine {
         }
 
         cancelRequested.set(false);
+        lastOverrideResult = null;
         long startTime = System.currentTimeMillis();
         simulationStartTime = startTime;
 
@@ -237,7 +241,7 @@ public class HeadlessSimulationEngine {
         // Build netlists from circuit model
         // Apply parameter overrides before building the netlist
         if (circuitModel != null && !config.getParameterOverrides().isEmpty()) {
-            ParameterOverrideApplicator.applyOverrides(circuitModel, config.getParameterOverrides());
+            lastOverrideResult = ParameterOverrideApplicator.applyOverrides(circuitModel, config.getParameterOverrides());
         }
 
         circuitNetlist = NetlistBuilder.buildFromCircuitModel(circuitModel);
@@ -737,7 +741,7 @@ public class HeadlessSimulationEngine {
         dataContainer.setContainerStatus(ContainerStatus.FINISHED);
         long executionTimeMs = System.currentTimeMillis() - startTime;
 
-        return SimulationResult.builder()
+        SimulationResult.Builder resultBuilder = SimulationResult.builder()
                 .status(SimulationResult.Status.SUCCESS)
                 .dataContainer(dataContainer)
                 .executionTimeMs(executionTimeMs)
@@ -753,13 +757,19 @@ public class HeadlessSimulationEngine {
                 .metadata("circuitFile", config.getCircuitFilePath() != null
                         ? config.getCircuitFilePath() : "in-memory model")
                 .metadata("parameterOverrides", config.getParameterOverrides().size())
+                .metadata("parameterOverridesApplied",
+                        lastOverrideResult != null ? lastOverrideResult.appliedCount() : 0)
                 .metadata("totalConductionLoss", lossEngine != null ? lossEngine.getTotalConductionLosses() : 0.0)
                 .metadata("totalSwitchingLoss", lossEngine != null ? lossEngine.getTotalSwitchingLosses() : 0.0)
                 .metadata("totalLossEnergy", lossEngine != null ? lossEngine.getCumulativeEnergy() : 0.0)
                 .metadata("maxJunctionTemperature",
                         thermalCouplings.isEmpty() ? 0.0 : maxJunctionTemperature)
-                .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux)
-                .build();
+                .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux);
+        if (lastOverrideResult != null && !lastOverrideResult.unmatchedPaths().isEmpty()) {
+            resultBuilder.metadata("parameterOverridesUnmatched",
+                    List.copyOf(lastOverrideResult.unmatchedPaths()));
+        }
+        return resultBuilder.build();
     }
 
 
@@ -1087,6 +1097,11 @@ public class HeadlessSimulationEngine {
      */
     private java.util.List<String> collectEngineWarnings() {
         java.util.Set<String> warnings = new java.util.LinkedHashSet<>();
+        if (lastOverrideResult != null) {
+            for (String path : lastOverrideResult.unmatchedPaths()) {
+                warnings.add("Unmatched parameter override ignored: '" + path + "'");
+            }
+        }
         if (circuitNetlist != null) {
             warnings.addAll(circuitNetlist.getBuildWarnings());
         }
@@ -1095,6 +1110,14 @@ public class HeadlessSimulationEngine {
         }
         if (controlCoupling != null) {
             warnings.addAll(controlCoupling.warnings());
+            for (AbstractControlCalculatable calculator : controlCoupling.calculators()) {
+                if (calculator instanceof ScriptBlockCalculator script && script.hasWarnedDivideByZero()) {
+                    String name = script.getBlockName();
+                    String label = (name != null && !name.isBlank()) ? "'" + name + "'" : "unnamed";
+                    warnings.add("SCRIPT_DIVIDE_BY_ZERO: Script block " + label
+                            + " evaluated a division or modulo by zero (result forced to 0).");
+                }
+            }
         }
         return new ArrayList<>(warnings);
     }

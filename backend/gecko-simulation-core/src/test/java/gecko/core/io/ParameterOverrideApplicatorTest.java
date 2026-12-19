@@ -218,4 +218,139 @@ class ParameterOverrideApplicatorTest {
         assertEquals(1, result.appliedCount());
         assertEquals(2, result.failedCount());
     }
+
+    @Test
+    void applyOverrides_diodeParameters_updateTrueSlotsWithoutClobberingSlot0() {
+        CircuitModel.ComponentData d1 = new CircuitModel.ComponentData(6, "D1");
+        d1.setFamily("LK");
+        d1.setRawParameters(new double[]{1e7, 0.7, 0.01, 1e7, 0.0, 0.0});
+        model.addCircuitComponent(d1);
+
+        ParameterOverrideApplicator.OverrideResult res = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of("D1.u_forward", 1.8, "D1.r_on", 0.05, "D1.r_off", 2e6));
+        assertTrue(res.allApplied(), "unmatched: " + res.unmatchedPaths());
+        assertEquals(3, res.appliedCount());
+        double[] raw = d1.getRawParameters();
+        assertEquals(2e6, raw[0], 1e-12, "slot 0 (dynamic rD) tracks updated blocking resistance r_off");
+        assertEquals(1.8, raw[1], 1e-12, "u_forward must map to slot 1");
+        assertEquals(0.05, raw[2], 1e-12, "r_on must map to slot 2");
+        assertEquals(2e6, raw[3], 1e-12, "r_off must map to slot 3");
+
+        ParameterOverrideApplicator.OverrideResult res2 = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of("D1.forwardVoltage", 1.2));
+        assertTrue(res2.allApplied());
+        assertEquals(1.2, d1.getRawParameters()[1], 1e-12);
+        assertEquals(2e6, d1.getRawParameters()[0], 1e-12, "forwardVoltage must NOT clobber slot 0");
+    }
+
+    @Test
+    void applyOverrides_mosfetParameters_updateSlots2And3() {
+        CircuitModel.ComponentData q1 = new CircuitModel.ComponentData(28, "Q1");
+        q1.setFamily("LK");
+        q1.setRawParameters(new double[]{1e7, 0.0, 0.01, 1e7, 0.0, 0.0});
+        model.addCircuitComponent(q1);
+
+        ParameterOverrideApplicator.OverrideResult res = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of("Q1.r_on", 0.25, "Q1.r_off", 5e6));
+        assertTrue(res.allApplied(), "unmatched: " + res.unmatchedPaths());
+        assertEquals(0.25, q1.getRawParameters()[2], 1e-12);
+        assertEquals(5e6, q1.getRawParameters()[3], 1e-12);
+
+        ParameterOverrideApplicator.OverrideResult res2 = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of("Q1.rds_on", 0.5));
+        assertTrue(res2.allApplied());
+        assertEquals(0.5, q1.getRawParameters()[2], 1e-12);
+    }
+
+    @Test
+    void applyOverrides_igbtAndThyristor_growShortArrayWhenNeeded() {
+        CircuitModel.ComponentData igbt = new CircuitModel.ComponentData(10, "T1");
+        igbt.setFamily("LK");
+        igbt.setRawParameters(new double[]{1e7, 1.2, 0.01, 1e7});
+        model.addCircuitComponent(igbt);
+
+        CircuitModel.ComponentData thyr = new CircuitModel.ComponentData(8, "TH1_SCR");
+        thyr.setFamily("LK");
+        thyr.setRawParameters(new double[]{1e7, 0.8, 0.01, 1e7});
+        model.addCircuitComponent(thyr);
+
+        ParameterOverrideApplicator.OverrideResult res = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of(
+                        "T1.u_forward", 2.0,
+                        "T1.r_on", 0.04,
+                        "T1.r_off", 1e6,
+                        "TH1_SCR.turn_off_delay", 25e-6));
+        assertTrue(res.allApplied(), "unmatched: " + res.unmatchedPaths());
+        assertEquals(2.0, igbt.getRawParameters()[1], 1e-12);
+        assertEquals(0.04, igbt.getRawParameters()[2], 1e-12);
+        assertEquals(1e6, igbt.getRawParameters()[3], 1e-12);
+        assertTrue(thyr.getRawParameters().length >= 10);
+        assertEquals(25e-6, thyr.getRawParameters()[9], 1e-15);
+    }
+
+    @Test
+    void applyOverrides_idealSwitch_mapsROnAndROffWithoutClobberingSlot0() {
+        CircuitModel.ComponentData sw = new CircuitModel.ComponentData(7, "SW1");
+        sw.setFamily("LK");
+        sw.setRawParameters(new double[]{1e6, 0.005, 1e6});
+        model.addCircuitComponent(sw);
+
+        ParameterOverrideApplicator.OverrideResult res = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of("SW1.r_on", 0.12, "SW1.r_off", 2e6));
+        assertTrue(res.allApplied());
+        assertEquals(2e6, sw.getRawParameters()[0], 1e-12, "slot 0 tracks initial blocking state, not r_on");
+        assertEquals(0.12, sw.getRawParameters()[1], 1e-12);
+        assertEquals(2e6, sw.getRawParameters()[2], 1e-12);
+
+        ParameterOverrideApplicator.OverrideResult res2 = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of("SW1.resistance", 0.2));
+        assertTrue(res2.allApplied());
+        assertEquals(0.2, sw.getRawParameters()[1], 1e-12);
+        assertEquals(2e6, sw.getRawParameters()[0], 1e-12);
+    }
+
+    @Test
+    void applyOverrides_capacitorAndAcSource_syncCompanionSlotsAndPreserveSourceType() {
+        CircuitModel.ComponentData cap = new CircuitModel.ComponentData(3, "C_BUS");
+        cap.setFamily("LK");
+        cap.setRawParameters(new double[]{100e-6, 0.0, 0.0, 0.0, 0.0, 0.0, 100e-6, 100e-6});
+        model.addCircuitComponent(cap);
+
+        CircuitModel.ComponentData vac = new CircuitModel.ComponentData(4, "V_AC");
+        vac.setFamily("LK");
+        vac.setRawParameters(new double[]{402.0, 325.0, 50.0, 0.0, 0.0});
+        model.addCircuitComponent(vac);
+
+        ParameterOverrideApplicator.OverrideResult res = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of(
+                        "C_BUS.capacitance", 470e-6,
+                        "V_AC.amplitude", 311.0,
+                        "V_AC.frequency", 60.0,
+                        "V_AC.phase_deg", 120.0));
+        assertTrue(res.allApplied(), "unmatched: " + res.unmatchedPaths());
+        assertEquals(470e-6, cap.getRawParameters()[0], 1e-12);
+        assertEquals(470e-6, cap.getRawParameters()[6], 1e-12);
+        assertEquals(470e-6, cap.getRawParameters()[7], 1e-12);
+
+        assertEquals(402.0, vac.getRawParameters()[0], 1e-12, "source_type at slot 0 must be preserved");
+        assertEquals(311.0, vac.getRawParameters()[1], 1e-12);
+        assertTrue(vac.getRawParameters().length >= 21);
+        assertEquals(311.0, vac.getRawParameters()[20], 1e-12, "SIN amplitude companion slot 20 must sync");
+        assertEquals(60.0, vac.getRawParameters()[2], 1e-12);
+        assertEquals(120.0, vac.getRawParameters()[4], 1e-12);
+    }
+
+    @Test
+    void applyOverrides_rawParamSlotPastArrayLength_isApplied() {
+        CircuitModel.ComponentData r = new CircuitModel.ComponentData(1, "R_SHORT");
+        r.setFamily("LK");
+        r.setRawParameters(new double[]{10.0});
+        model.addCircuitComponent(r);
+
+        ParameterOverrideApplicator.OverrideResult res = ParameterOverrideApplicator.applyOverrides(
+                model, Map.of("R_SHORT.param3", 42.0));
+        assertTrue(res.allApplied());
+        assertTrue(r.getRawParameters().length >= 4);
+        assertEquals(42.0, r.getRawParameters()[3], 1e-12);
+    }
 }

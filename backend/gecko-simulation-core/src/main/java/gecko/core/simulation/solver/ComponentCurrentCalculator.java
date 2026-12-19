@@ -39,6 +39,38 @@ public class ComponentCurrentCalculator {
     /** Above this resistance a semiconductor branch counts as blocking (legacy rDoffDEFAULT). */
     private static final double RD_OFF_THRESHOLD = SolverConstants.RD_OFF_THRESHOLD;
 
+    /**
+     * Determines whether a piecewise-linear diode, thyristor, IGBT, or MOSFET
+     * ({@code [rD, uF, rOn, rOff, ...]}) is currently in its conducting state.
+     * Uses the geometric mean of {@code rOn} and {@code rOff} so devices with
+     * {@code rOff < 1e7} (e.g. {@code 1e6}) are classified accurately instead of
+     * being stuck permanently ON.
+     */
+    public static boolean isConducting(double[] parameters) {
+        return isConducting(CircuitTypCore.LK_D, parameters);
+    }
+
+    /**
+     * Determines whether a piecewise-linear semiconductor or switch is currently
+     * conducting, accounting for {@code LK_S} slot layout ({@code [rD, rOn, rOff]}).
+     */
+    public static boolean isConducting(CircuitTypCore type, double[] parameters) {
+        if (parameters == null || parameters.length == 0) {
+            return false;
+        }
+        double rD = parameters[DiodeParameters.INDEX_CURRENT_RESISTANCE];
+        int rOnIdx = (type == CircuitTypCore.LK_S) ? 1 : DiodeParameters.INDEX_R_ON;
+        int rOffIdx = (type == CircuitTypCore.LK_S) ? 2 : DiodeParameters.INDEX_R_OFF;
+        if (parameters.length > rOffIdx) {
+            double rOn = parameters[rOnIdx];
+            double rOff = parameters[rOffIdx];
+            if (rOff > rOn && rOff > 0.0) {
+                return rD < Math.sqrt(Math.max(rOn, FAST_NULL_R) * rOff);
+            }
+        }
+        return rD < RD_OFF_THRESHOLD;
+    }
+
     /** When true, the Shockley Newton-Raphson controller owns the LK_D slots. */
     private boolean diodesHandledByNewtonRaphson;
 
@@ -141,7 +173,7 @@ public class ComponentCurrentCalculator {
                     boolean gateOn = parameters.length > SwitchParameters.INDEX_GATE_SIGNAL
                             && parameters[SwitchParameters.INDEX_GATE_SIGNAL] > 0.5;
                     double voltage = p[nodeX] - p[nodeY];
-                    boolean conducting = rD < RD_OFF_THRESHOLD;
+                    boolean conducting = isConducting(parameters);
                     if (gateOn) {
                         writeCurrentAndVoltage(parameters, SwitchParameters.INDEX_CURRENT,
                                 voltage / rD, voltage);
@@ -158,10 +190,10 @@ public class ComponentCurrentCalculator {
                         writeCurrentAndVoltage(parameters, SwitchParameters.INDEX_CURRENT,
                                 (voltage - effectiveUf) / rD, voltage);
                         double reverseVoltage = -voltage;
-                        if (conducting && reverseVoltage < stoergroesse * uf + acceptanceThreshold) {
+                        if (conducting && reverseVoltage < stoergroesse * uf - acceptanceThreshold) {
                             parameters[SwitchParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_OFF];
                             stepBack = true;
-                        } else if (!conducting && reverseVoltage > stoergroesse * uf - acceptanceThreshold) {
+                        } else if (!conducting && reverseVoltage > stoergroesse * uf + acceptanceThreshold) {
                             parameters[SwitchParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_ON];
                             stepBack = true;
                         }
@@ -279,12 +311,12 @@ public class ComponentCurrentCalculator {
                     double uf = parameters[DiodeParameters.INDEX_FORWARD_VOLTAGE];
                     double voltage = p[nodeX] - p[nodeY];
                     writeCurrentAndVoltage(parameters, DiodeParameters.INDEX_CURRENT, (voltage - uf) / rD, voltage);
-                    boolean conducting = rD < RD_OFF_THRESHOLD;
-                    if (conducting && voltage < stoergroesse * uf + acceptanceThreshold) {
+                    boolean conducting = isConducting(parameters);
+                    if (conducting && voltage < stoergroesse * uf - acceptanceThreshold) {
                         parameters[DiodeParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_OFF];
                         stepBack = true;
-                    } else if (!conducting && rD >= RD_OFF_THRESHOLD
-                            && voltage > stoergroesse * uf - acceptanceThreshold) {
+                    } else if (!conducting
+                            && voltage > stoergroesse * uf + acceptanceThreshold) {
                         parameters[DiodeParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_ON];
                         stepBack = true;
                     }
@@ -294,7 +326,7 @@ public class ComponentCurrentCalculator {
                     double uf = parameters[DiodeParameters.INDEX_FORWARD_VOLTAGE];
                     double voltage = p[nodeX] - p[nodeY];
                     writeCurrentAndVoltage(parameters, DiodeParameters.INDEX_CURRENT, (voltage - uf) / rD, voltage);
-                    if (voltage < stoergroesse * uf + acceptanceThreshold
+                    if (voltage < stoergroesse * uf - acceptanceThreshold
                             && rD < 0.5 * parameters[DiodeParameters.INDEX_R_OFF]) {
                         if (time - parameters[DiodeParameters.INDEX_LAST_CROSSING_TIME]
                                 > 3 * parameters[DiodeParameters.INDEX_TURN_OFF_DELAY]) {
@@ -307,8 +339,8 @@ public class ComponentCurrentCalculator {
                         }
                     }
                     if (parameters[DiodeParameters.INDEX_GATE_SIGNAL] == 1.0
-                            && voltage > stoergroesse * uf - acceptanceThreshold
-                            && rD >= RD_OFF_THRESHOLD) {
+                            && voltage > stoergroesse * uf + acceptanceThreshold
+                            && !isConducting(parameters)) {
                         parameters[DiodeParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_ON];
                         stepBack = true;
                     }
@@ -319,14 +351,14 @@ public class ComponentCurrentCalculator {
                     double uf = parameters[DiodeParameters.INDEX_FORWARD_VOLTAGE];
                     double voltage = p[nodeX] - p[nodeY];
                     writeCurrentAndVoltage(parameters, DiodeParameters.INDEX_CURRENT, (voltage - uf) / rD, voltage);
-                    boolean conducting = rD < RD_OFF_THRESHOLD;
+                    boolean conducting = isConducting(parameters);
                     if (conducting && parameters[DiodeParameters.INDEX_GATE_SIGNAL] == 1.0
-                            && voltage < stoergroesse * uf + acceptanceThreshold) {
+                            && voltage < stoergroesse * uf - acceptanceThreshold) {
                         parameters[DiodeParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_OFF];
                         stepBack = true;
                     }
                     if (parameters[DiodeParameters.INDEX_GATE_SIGNAL] == 1.0 && !conducting
-                            && voltage > stoergroesse * uf - acceptanceThreshold) {
+                            && voltage > stoergroesse * uf + acceptanceThreshold) {
                         parameters[DiodeParameters.INDEX_CURRENT_RESISTANCE] = parameters[DiodeParameters.INDEX_R_ON];
                         stepBack = true;
                     }

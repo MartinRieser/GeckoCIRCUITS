@@ -446,7 +446,7 @@ public class MatrixSolver implements MnaSolver {
                     boolean gateOn = params.length > DiodeParameters.INDEX_GATE_SIGNAL
                             && params[DiodeParameters.INDEX_GATE_SIGNAL] > 0.5;
                     if (!gateOn
-                            && params[DiodeParameters.INDEX_CURRENT_RESISTANCE] < SolverConstants.RD_OFF_THRESHOLD
+                            && ComponentCurrentCalculator.isConducting(params)
                             && params.length > DiodeParameters.INDEX_FORWARD_VOLTAGE
                             && params[DiodeParameters.INDEX_FORWARD_VOLTAGE] > 0.0) {
                         // Antiparallel body diode conducting in reverse (anode at nodeY, cathode at nodeX)
@@ -552,7 +552,7 @@ public class MatrixSolver implements MnaSolver {
                 // ===== Nonlinear Semiconductors (Diodes, IGBTs, Thyristors) =====
                 case LK_IGBT, LK_D, LK_THYR -> {
                     double[] params = netlist.getParameter(elementIdx);
-                    if (params[DiodeParameters.INDEX_CURRENT_RESISTANCE] < SolverConstants.RD_OFF_THRESHOLD) {
+                    if (ComponentCurrentCalculator.isConducting(params)) {
                         // ON-state resistance component
                         bContribution = params[DiodeParameters.INDEX_FORWARD_VOLTAGE] / params[DiodeParameters.INDEX_CURRENT_RESISTANCE];
                         bVector[nodeX] += bContribution;

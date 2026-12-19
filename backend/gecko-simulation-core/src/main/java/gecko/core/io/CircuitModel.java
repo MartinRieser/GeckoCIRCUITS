@@ -488,49 +488,213 @@ public class CircuitModel {
 
         public void setParameter(String key, Object value) {
             parameters.put(key, value);
-            if (value instanceof Number num && rawParameters.length > 0) {
+            if (value instanceof Number num) {
                 if (key.startsWith("param")) {
                     try {
                         int idx = Integer.parseInt(key.substring("param".length()));
-                        if (idx >= 0 && idx < rawParameters.length) {
-                            setRawSlot(idx, num.doubleValue());
-                            if (idx == 1) {
-                                if (type == 3) { // Capacitor
-                                    if (rawParameters.length > 2) { setRawSlot(2, 0.0); }
-                                    if (rawParameters.length > 3) { setRawSlot(3, num.doubleValue()); }
-                                    if (rawParameters.length > 4) { setRawSlot(4, num.doubleValue()); }
-                                    if (rawParameters.length > 5) { setRawSlot(5, 0.0); }
-                                } else if (type == 2) { // Inductor
-                                    if (rawParameters.length > 2) { setRawSlot(2, num.doubleValue()); }
-                                }
-                            }
+                        if (idx >= 0) {
+                            applyIndexedSlot(idx, num.doubleValue());
                         }
                     } catch (NumberFormatException ignored) {
                     }
-                } else if (key.equals(resolveParameterKey(type))) {
-                    setRawSlot(0, num.doubleValue());
-                } else if (("initialVoltage".equals(key) || "uC0".equals(key)) && type == 3) {
-                    if (rawParameters.length > 1) setRawSlot(1, num.doubleValue());
-                    if (rawParameters.length > 2) setRawSlot(2, 0.0);
-                    if (rawParameters.length > 3) setRawSlot(3, num.doubleValue());
-                    if (rawParameters.length > 4) setRawSlot(4, num.doubleValue());
-                    if (rawParameters.length > 5) setRawSlot(5, 0.0);
-                } else if (("initialCurrent".equals(key) || "iL0".equals(key)) && type == 2) {
-                    if (rawParameters.length > 1) setRawSlot(1, num.doubleValue());
-                    if (rawParameters.length > 2) setRawSlot(2, num.doubleValue());
-                } else if ("CONTROL".equals(family) && type == 4) { // Signal source
-                    if (("duty".equals(key) || "tastverhaeltnis".equals(key)) && rawParameters.length > 5) {
-                        setRawSlot(5, num.doubleValue());
-                    } else if (("frequency".equals(key) || "frequenz".equals(key)) && rawParameters.length > 2) {
-                        setRawSlot(2, num.doubleValue());
-                    } else if (("amplitude".equals(key) || "amplitudeAC".equals(key)) && rawParameters.length > 1) {
-                        setRawSlot(1, num.doubleValue());
+                } else {
+                    int slot = resolveSemanticSlot(this, key);
+                    if (slot >= 0) {
+                        applyIndexedSlot(slot, num.doubleValue());
                     }
-                } else if ("voltage".equals(key) && type == 4 && "LK".equals(family)) {
-                    if (rawParameters.length > 1) setRawSlot(1, num.doubleValue());
-                    if (rawParameters.length > 7) setRawSlot(7, num.doubleValue());
                 }
             }
+        }
+
+        /**
+         * Writes a numeric value to a raw parameter slot (growing {@code rawParameters}
+         * when needed if it is already non-empty), keeps {@code param<idx>} synchronized,
+         * and updates companion/derived slots required by the MNA solver.
+         */
+        private void applyIndexedSlot(int idx, double val) {
+            if (rawParameters.length == 0) {
+                parameters.put("param" + idx, val);
+                return;
+            }
+            boolean existed = idx < rawParameters.length;
+            double oldVal = existed ? rawParameters[idx] : Double.NaN;
+            if (!existed) {
+                rawParameters = Arrays.copyOf(rawParameters, idx + 1);
+            }
+            setRawSlot(idx, val);
+
+            if ("CONTROL".equals(family)) {
+                return;
+            }
+            if (type == 3) { // LK_C
+                if (idx == 0) {
+                    if (rawParameters.length > 6) setRawSlot(6, val);
+                    if (rawParameters.length > 7) setRawSlot(7, val);
+                } else if (idx == 1) {
+                    if (rawParameters.length > 2) setRawSlot(2, 0.0);
+                    if (rawParameters.length > 3) setRawSlot(3, val);
+                    if (rawParameters.length > 4) setRawSlot(4, val);
+                    if (rawParameters.length > 5) setRawSlot(5, 0.0);
+                }
+            } else if (type == 2 || type == 12) { // LK_L, LK_LKOP2
+                if (idx == 0 && type == 12 && rawParameters.length > 10) {
+                    setRawSlot(10, val);
+                } else if (idx == 1 && rawParameters.length > 2) {
+                    setRawSlot(2, val);
+                }
+            } else if ((type == 4 || type == 5) && idx == 1) { // LK_U, LK_I
+                int srcType = (int) rawParameters[0];
+                if ((srcType == 401 || srcType == 0) && rawParameters.length > 7) {
+                    setRawSlot(7, val);
+                }
+                if (srcType == 402 || srcType == 1) {
+                    if (rawParameters.length <= 20) {
+                        rawParameters = Arrays.copyOf(rawParameters, 21);
+                    }
+                    setRawSlot(20, val);
+                } else if (rawParameters.length > 20) {
+                    setRawSlot(20, val);
+                }
+            } else if (((type == 6 || type == 8 || type == 10 || type == 28) && (idx == 2 || idx == 3))
+                    || (type == 7 && (idx == 1 || idx == 2))) {
+                // Keep initial dynamic resistance rD in slot 0 aligned if it matched the replaced r_on/r_off
+                if (existed && Double.isFinite(oldVal) && rawParameters[0] == oldVal) {
+                    setRawSlot(0, val);
+                }
+            }
+        }
+
+        /**
+         * Resolves a semantic parameter name (case- and underscore-insensitive) to its
+         * raw parameter slot index for the given component, or {@code -1} if unrecognized.
+         *
+         * @param comp target component metadata
+         * @param key  semantic parameter name (e.g. {@code "r_on"}, {@code "u_forward"}, {@code "resistance"})
+         * @return zero-based raw parameter slot index, or {@code -1} if unknown
+         */
+        public static int resolveSemanticSlot(ComponentData comp, String key) {
+            if (comp == null || key == null || key.isEmpty()) {
+                return -1;
+            }
+            String norm = key.toLowerCase(Locale.ROOT).replace("_", "");
+            int typ = comp.getType();
+            String fam = comp.getFamily();
+
+            if ("CONTROL".equals(fam)) {
+                return switch (typ) {
+                    case 4, 1003 -> switch (norm) { // CTRL_SIGNAL_SOURCE
+                        case "amplitude", "amplitudeac" -> 1;
+                        case "frequency", "freq", "frequenz" -> 2;
+                        case "offset", "dcoffset" -> 3;
+                        case "phase", "phasedeg" -> 4;
+                        case "duty", "tastverhaeltnis", "dutycycle" -> 5;
+                        default -> -1;
+                    };
+                    case 2, 1001 -> switch (norm) { // CTRL_CONST
+                        case "value", "constant" -> 0;
+                        default -> -1;
+                    };
+                    case 6, 1004 -> switch (norm) { // CTRL_GAIN
+                        case "gain", "k" -> 0;
+                        default -> -1;
+                    };
+                    case 8, 1005 -> switch (norm) { // CTRL_PI
+                        case "gain", "kp", "r0" -> 0;
+                        case "timeconstant", "ti", "a1" -> 1;
+                        default -> -1;
+                    };
+                    default -> -1;
+                };
+            }
+
+            if ("THERMAL".equals(fam) || typ == 41 || typ == 42 || typ == 43 || typ == 44) {
+                return switch (typ) {
+                    case 41 -> switch (norm) { // TH_RTH
+                        case "resistance", "rth", "thermalresistance" -> 0;
+                        default -> -1;
+                    };
+                    case 42 -> switch (norm) { // TH_CTH
+                        case "capacitance", "cth", "thermalcapacitance" -> 0;
+                        case "initialtemperature", "tinit" -> 1;
+                        default -> -1;
+                    };
+                    case 43, 44 -> switch (norm) { // TH_TEMP, TH_FLOW
+                        case "temperature", "temp", "power", "flow", "amplitude", "value" -> 1;
+                        default -> -1;
+                    };
+                    default -> -1;
+                };
+            }
+
+            return switch (typ) {
+                case 1 -> switch (norm) { // LK_R
+                    case "resistance", "r" -> 0;
+                    default -> -1;
+                };
+                case 2, 12 -> switch (norm) { // LK_L, LK_LKOP2
+                    case "inductance", "l" -> 0;
+                    case "iinit", "initialcurrent", "il0" -> 1;
+                    default -> -1;
+                };
+                case 3 -> switch (norm) { // LK_C
+                    case "capacitance", "c" -> 0;
+                    case "vinit", "initialvoltage", "uc0" -> 1;
+                    default -> -1;
+                };
+                case 4 -> switch (norm) { // LK_U
+                    case "sourcetype" -> 0;
+                    case "voltage", "amplitude", "amplitudeac", "v", "u", "udc" -> 1;
+                    case "frequency", "freq", "frequenz" -> 2;
+                    case "offset", "dcoffset" -> 3;
+                    case "phase", "phasedeg" -> 4;
+                    default -> -1;
+                };
+                case 5 -> switch (norm) { // LK_I
+                    case "sourcetype" -> 0;
+                    case "current", "amplitude", "amplitudeac", "i", "idc" -> 1;
+                    case "frequency", "freq", "frequenz" -> 2;
+                    case "offset", "dcoffset" -> 3;
+                    case "phase", "phasedeg" -> 4;
+                    default -> -1;
+                };
+                case 6, 10, 28 -> switch (norm) { // LK_D, LK_IGBT, LK_MOSFET
+                    case "uforward", "uf", "vf", "forwardvoltage" -> 1;
+                    case "ron", "rdson", "onresistance" -> typ == 28 || norm.equals("ron") || norm.equals("onresistance") ? 2 : -1;
+                    case "roff", "offresistance" -> 3;
+                    default -> -1;
+                };
+                case 7 -> switch (norm) { // LK_S
+                    case "initialstate" -> 0;
+                    case "ron", "resistance", "onresistance" -> 1;
+                    case "roff", "offresistance" -> 2;
+                    default -> -1;
+                };
+                case 8 -> switch (norm) { // LK_THYR
+                    case "uforward", "uf", "vf", "forwardvoltage" -> 1;
+                    case "ron", "onresistance" -> 2;
+                    case "roff", "offresistance" -> 3;
+                    case "turnoffdelay", "tq" -> 9;
+                    default -> -1;
+                };
+                case 9 -> switch (norm) { // LK_M
+                    case "k", "coupling" -> 0;
+                    default -> -1;
+                };
+                case 23 -> switch (norm) { // LK_TRANS
+                    case "n1" -> 0;
+                    case "n2" -> 1;
+                    case "polarity" -> 2;
+                    default -> -1;
+                };
+                case 33 -> switch (norm) { // LK_BJT
+                    case "betaf" -> 1;
+                    case "betab" -> 2;
+                    case "rbase" -> 3;
+                    case "polarity" -> 4;
+                    default -> -1;
+                };
+                default -> -1;
+            };
         }
 
         /**

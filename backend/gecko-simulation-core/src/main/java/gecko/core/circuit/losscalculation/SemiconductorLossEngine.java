@@ -17,6 +17,7 @@ import gecko.core.circuit.circuitcomponents.CircuitTypCore;
 import gecko.core.circuit.netlist.CircuitNetlist;
 import gecko.core.circuit.parameters.DiodeParameters;
 import gecko.core.simulation.DomainCoupler;
+import gecko.core.simulation.solver.ComponentCurrentCalculator;
 import gecko.core.simulation.solver.SolverConstants;
 
 import java.util.ArrayList;
@@ -298,10 +299,11 @@ public final class SemiconductorLossEngine {
         final int index,
         final CircuitTypCore type
     ) {
-        if (netlist.getLabelResolver() != null) {
-            final String label = netlist.getLabelResolver().getLabel(index);
-            if (label != null && !label.isBlank()) {
-                return label;
+        final String[] elementNames = netlist.getElementNames();
+        if (elementNames != null && index >= 0 && index < elementNames.length) {
+            final String elemName = elementNames[index];
+            if (elemName != null && !elemName.isBlank()) {
+                return elemName;
             }
         }
         return type.name() + "_" + index;
@@ -353,9 +355,8 @@ public final class SemiconductorLossEngine {
         if (parameters == null || parameters.length == 0) {
             return false;
         }
-        final double rD = parameters[0];
-        // Low dynamic resistance indicates conducting state in MNA piecewise-linear model
-        if (rD < SolverConstants.RD_OFF_THRESHOLD) {
+        // Low dynamic resistance relative to rOn/rOff indicates conducting state in MNA piecewise-linear model
+        if (ComponentCurrentCalculator.isConducting(type, parameters)) {
             return true;
         }
         // Fallback: forward diode current with positive voltage

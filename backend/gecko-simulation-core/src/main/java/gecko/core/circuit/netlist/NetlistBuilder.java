@@ -1006,8 +1006,10 @@ public class NetlistBuilder {
                 maxIdx = Math.max(maxIdx, p);
             }
         }
-        Object primary = comp.getParameters().get(CircuitModel.ComponentData.resolveParameterKey(comp.getType()));
-        if (primary instanceof Number) {
+        String primaryKey = CircuitModel.ComponentData.resolveParameterKey(comp.getType());
+        int primarySlot = CircuitModel.ComponentData.resolveSemanticSlot(comp, primaryKey);
+        Object primary = comp.getParameters().get(primaryKey);
+        if (primary instanceof Number && primarySlot <= 0) {
             maxIdx = Math.max(maxIdx, 0);
         }
         if (maxIdx < 0) {
@@ -1024,7 +1026,7 @@ public class NetlistBuilder {
                 paramArray[p] = ((Number) val).doubleValue();
             }
         }
-        if (paramArray[0] == 0.0 && primary instanceof Number) {
+        if (primarySlot <= 0 && paramArray[0] == 0.0 && primary instanceof Number) {
             paramArray[0] = ((Number) primary).doubleValue();
         }
         return paramArray;

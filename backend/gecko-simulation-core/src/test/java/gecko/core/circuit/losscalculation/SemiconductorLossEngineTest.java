@@ -76,12 +76,15 @@ class SemiconductorLossEngineTest {
 
         CircuitNetlist netlist = new CircuitNetlist();
         netlist.initNetlist(types, nodeX, nodeY, vsNr, parameters, 3, 1, 5);
+        netlist.setElementNames(new String[]{"R_GRID", "D_BOOST", "L1", "S1", "V_IN"});
 
         SemiconductorLossEngine engine = new SemiconductorLossEngine().initializeFromNetlist(netlist);
 
         assertEquals(2, engine.getDeviceList().size());
         assertNotNull(engine.getModel(1), "Diode must be indexed");
         assertNotNull(engine.getModel(3), "MOSFET must be indexed");
+        assertEquals("D_BOOST", engine.getModel(1).getName());
+        assertEquals("S1", engine.getModel(3).getName());
         assertEquals(CircuitTypCore.LK_D, engine.getModel(1).getComponentType());
         assertEquals(CircuitTypCore.LK_MOSFET, engine.getModel(3).getComponentType());
     }

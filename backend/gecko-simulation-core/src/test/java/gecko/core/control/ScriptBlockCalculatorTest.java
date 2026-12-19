@@ -264,4 +264,44 @@ class ScriptBlockCalculatorTest {
         assertEquals(-5.0, calc._outputSignal[0][0], 1e-12);
         assertEquals(10.0, calc._outputSignal[1][0], 1e-12);
     }
+
+    @Test
+    void userVariableNamedEDoesNotGetClobberedByEulerConstant() throws Exception {
+        String code = """
+                double e = xIN[0] - xIN[1];
+                double pi = 2.0 * e;
+                yOUT[0] = e;
+                yOUT[1] = Math.E;
+                yOUT[2] = pi;
+                yOUT[3] = Math.PI;
+                return yOUT;
+                """;
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(2, 4, code);
+        calc.setInputSignal(0, new ConstantCalculator(10.0), 0);
+        calc.setInputSignal(1, new ConstantCalculator(3.0), 0);
+        calc.calculateYOUT(1e-6);
+        assertEquals(7.0, calc._outputSignal[0][0], 1e-12);
+        assertEquals(Math.E, calc._outputSignal[1][0], 1e-12);
+        assertEquals(14.0, calc._outputSignal[2][0], 1e-12);
+        assertEquals(Math.PI, calc._outputSignal[3][0], 1e-12);
+    }
+
+    @Test
+    void booleanLiteralsNormalizeToNumericValues() throws Exception {
+        String code = """
+                boolean initialized = false;
+                if (!initialized) {
+                    initialized = true;
+                }
+                yOUT[0] = initialized ? 1.0 : 0.0;
+                yOUT[1] = false;
+                yOUT[2] = true;
+                return yOUT;
+                """;
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(0, 3, code);
+        calc.calculateYOUT(1e-6);
+        assertEquals(1.0, calc._outputSignal[0][0], 1e-12);
+        assertEquals(0.0, calc._outputSignal[1][0], 1e-12);
+        assertEquals(1.0, calc._outputSignal[2][0], 1e-12);
+    }
 }
