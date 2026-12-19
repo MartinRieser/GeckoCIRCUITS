@@ -602,6 +602,7 @@ public class CircuitFileService {
         CircuitModel model;
         final Instant loadedAt;
         final AtomicLong version = new AtomicLong();
+        final java.util.concurrent.atomic.AtomicBoolean aiLocked = new java.util.concurrent.atomic.AtomicBoolean(false);
         /**
          * Monotonic uid allocator. Unlike max+1 allocation this never reuses a
          * uid after the highest-uid component is deleted — a stale reference

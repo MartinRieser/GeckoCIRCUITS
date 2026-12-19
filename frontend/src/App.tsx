@@ -33,7 +33,7 @@ import {
   confirmDialogNative,
   setWindowTitleNative,
 } from './desktop';
-import { getEngineVersion, getRawCircuit } from './api/client';
+import { getAiLock, getEngineVersion, getRawCircuit, setAiLock } from './api/client';
 import { findScopeBlocks, findScriptBlocks, isScopeComponent, isScriptComponent } from './simulation/scopes';
 import { SimConfigModal } from './simulation/SimConfigModal';
 import { SimToolbarStrip } from './simulation/SimToolbarStrip';
@@ -66,6 +66,7 @@ import { SaveAsModal } from './modals/SaveAsModal';
 import { SaveAsExampleModal } from './modals/SaveAsExampleModal';
 import { CalculatorsModal } from './modals/CalculatorsModal';
 import { ReportModal } from './modals/ReportModal';
+import { McpSetupModal } from './modals/McpSetupModal';
 import { captureSchematicSvgSnapshot } from './tools/htmlReport';
 import { addExample } from './model/examplesService';
 import { FileMenu } from './nav/FileMenu';
@@ -188,6 +189,26 @@ export function App() {
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [calculatorsOpen, setCalculatorsOpen] = useState(false);
   const [reportModalOpen, setReportModalOpen] = useState(false);
+  const [mcpSetupOpen, setMcpSetupOpen] = useState(false);
+  const [aiLocked, setAiLockedState] = useState(false);
+
+  useEffect(() => {
+    if (!state.circuitId) {
+      setAiLockedState(false);
+      return;
+    }
+    let cancelled = false;
+    getAiLock(state.circuitId)
+      .then((resp) => {
+        if (!cancelled) setAiLockedState(Boolean(resp.locked));
+      })
+      .catch(() => {
+        if (!cancelled) setAiLockedState(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [state.circuitId]);
   const [selectedScope, setSelectedScope] = useState<string>('all');
   const [splitView, setSplitView] = useState<boolean>(() => {
     try {
@@ -908,7 +929,7 @@ export function App() {
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       // Modals manage their own keybindings; suspend global schematic shortcuts
-      if (simConfigOpen || saveAsOpen || examplesModalOpen || saveAsExampleOpen || calculatorsOpen || reportModalOpen) {
+      if (simConfigOpen || saveAsOpen || examplesModalOpen || saveAsExampleOpen || calculatorsOpen || reportModalOpen || mcpSetupOpen) {
         return;
       }
       if (shortcutsHelpOpen) {
@@ -927,6 +948,20 @@ export function App() {
         e.target instanceof HTMLTextAreaElement ||
         e.target instanceof HTMLSelectElement
       ) {
+        return;
+      }
+
+      if (
+        e.key === 'Escape' &&
+        agentActivity.isActive &&
+        state.circuitId &&
+        !aiLocked &&
+        state.mode === 'idle' &&
+        !state.wireDraft
+      ) {
+        setAiLockedState(true);
+        void setAiLock(state.circuitId, true).catch(() => {});
+        dispatch({ type: 'STATUS', status: 'AI edits paused (Esc). Click Resume AI to allow MCP edits.' });
         return;
       }
 
@@ -1151,7 +1186,7 @@ export function App() {
 
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [actions, bypassedComponents, calculatorsOpen, commandPaletteOpen, dispatch, handleNewCircuit, handleOpenCircuit, handleQuickRun, handleSaveAs, handleSetBypass, reportModalOpen, shortcutsHelpOpen, simConfigOpen, saveAsOpen, examplesModalOpen, saveAsExampleOpen, state.components, state.focusedTerminal, state.ghost, state.mode, state.selection, state.selectedWire, state.wireDraft]);
+  }, [actions, agentActivity.isActive, aiLocked, bypassedComponents, calculatorsOpen, commandPaletteOpen, dispatch, handleNewCircuit, handleOpenCircuit, handleQuickRun, handleSaveAs, handleSetBypass, mcpSetupOpen, reportModalOpen, shortcutsHelpOpen, simConfigOpen, saveAsOpen, examplesModalOpen, saveAsExampleOpen, state.circuitId, state.components, state.focusedTerminal, state.ghost, state.mode, state.selection, state.selectedWire, state.wireDraft]);
 
   const handleSelectExample = async (exampleId: string, customContent?: string, customName?: string) => {
     let content = customContent;
@@ -1273,6 +1308,7 @@ export function App() {
             showEnergyView={showEnergyView}
             onToggleEnergyView={() => setShowEnergyView((p) => !p)}
             onOpenCalculators={() => setCalculatorsOpen(true)}
+            onOpenMcpSetup={() => setMcpSetupOpen(true)}
           />
           <input
             ref={fileInputRef}
@@ -1890,6 +1926,18 @@ export function App() {
             isActive={agentActivity.isActive}
             latestEntry={agentActivity.latestEntry}
             entries={agentActivity.entries}
+            aiLocked={aiLocked}
+            onToggleAiLock={() => {
+              const next = !aiLocked;
+              setAiLockedState(next);
+              if (state.circuitId) {
+                void setAiLock(state.circuitId, next).catch(() => {});
+              }
+              dispatch({
+                type: 'STATUS',
+                status: next ? 'AI edits paused' : 'AI edits resumed',
+              });
+            }}
             onDismiss={agentActivity.dismissPresence}
             onClearLog={agentActivity.clearLog}
             onLocateComponent={(compName) => {
@@ -2421,6 +2469,11 @@ export function App() {
         getSchematicSvg={() =>
           captureSchematicSvgSnapshot(sheetViewportRef.current?.querySelector('svg.sheet'))
         }
+      />
+
+      <McpSetupModal
+        isOpen={mcpSetupOpen}
+        onClose={() => setMcpSetupOpen(false)}
       />
     </div>
   );

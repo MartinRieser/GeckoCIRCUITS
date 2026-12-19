@@ -35,6 +35,8 @@ export interface ViewMenuProps {
   onToggleEnergyView: () => void;
   /** Opens the Power Electronics Design Calculators modal. */
   onOpenCalculators: () => void;
+  /** Opens the Connect AI (MCP) setup modal. */
+  onOpenMcpSetup?: () => void;
 }
 
 /** Top-bar View dropdown menu with full ARIA menu semantics and Escape focus return. */
@@ -52,6 +54,7 @@ export function ViewMenu({
   showEnergyView,
   onToggleEnergyView,
   onOpenCalculators,
+  onOpenMcpSetup,
 }: ViewMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -230,6 +233,21 @@ export function ViewMenu({
             <span className="file-menu-label">Design Calculators...</span>
             <span className="file-menu-shortcut">Ctrl+Shift+C</span>
           </button>
+          {onOpenMcpSetup && (
+            <button
+              type="button"
+              role="menuitem"
+              className="file-menu-item"
+              data-testid="view-open-mcp-setup"
+              onClick={() => {
+                onOpenMcpSetup();
+                setIsOpen(false);
+              }}
+            >
+              <span className="file-menu-icon" />
+              <span className="file-menu-label">Connect AI (MCP)...</span>
+            </button>
+          )}
         </div>
       )}
     </div>

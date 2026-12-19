@@ -1142,3 +1142,33 @@
   color: var(--text);
   cursor: pointer;
 }
+
+.mcp-setup-modal {
+  max-width: 620px;
+  width: 94vw;
+}
+
+.mcp-setup-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mcp-launcher-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mcp-config-pre {
+  margin: 0;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-dark);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-x: auto;
+  white-space: pre;
+}

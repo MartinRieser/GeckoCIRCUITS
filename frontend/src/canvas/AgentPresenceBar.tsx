@@ -19,6 +19,10 @@ export interface AgentPresenceBarProps {
   onClearLog: () => void;
   /** Optional callback to select and center a component from the log. */
   onLocateComponent?: (name: string) => void;
+  /** Whether external MCP edits are currently paused by the user. */
+  aiLocked?: boolean;
+  /** Toggles the human-priority AI edit lock (Pause AI / Resume AI). */
+  onToggleAiLock?: () => void;
 }
 
 /**
@@ -32,6 +36,8 @@ export function AgentPresenceBar({
   onDismiss,
   onClearLog,
   onLocateComponent,
+  aiLocked = false,
+  onToggleAiLock,
 }: AgentPresenceBarProps) {
   const [logOpen, setLogOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement>(null);
@@ -63,17 +69,28 @@ export function AgentPresenceBar({
     };
   }, [logOpen]);
 
-  if (entries.length === 0 || !latestEntry) return null;
+  if (!aiLocked && (entries.length === 0 || !latestEntry)) return null;
 
   return (
     <div ref={wrapRef} className="agent-presence-wrap" data-testid="agent-presence-bar">
-      {isActive ? (
-        <div className="agent-presence-banner" role="status" aria-live="polite">
-          <span className="agent-presence-dot" />
-          <span className="agent-presence-who">AI / External Edit</span>
+      {isActive && latestEntry ? (
+        <div className={`agent-presence-banner${aiLocked ? ' locked' : ''}`} role="status" aria-live="polite">
+          <span className={`agent-presence-dot${aiLocked ? ' locked' : ''}`} />
+          <span className="agent-presence-who">{aiLocked ? 'AI Paused' : 'AI / External Edit'}</span>
           <span className="agent-presence-summary">{latestEntry.summary}</span>
           <span className="agent-presence-version">v{latestEntry.modelVersion}</span>
           <div className="agent-presence-actions">
+            {onToggleAiLock && (
+              <button
+                type="button"
+                className={`agent-presence-btn${aiLocked ? ' locked' : ''}`}
+                data-testid="agent-ai-lock-btn"
+                aria-pressed={aiLocked}
+                onClick={onToggleAiLock}
+              >
+                {aiLocked ? 'Resume AI' : 'Pause AI'}
+              </button>
+            )}
             <button
               type="button"
               className="agent-presence-btn"
@@ -97,17 +114,33 @@ export function AgentPresenceBar({
           </div>
         </div>
       ) : (
-        <button
-          type="button"
-          className="agent-presence-pill"
-          data-testid="agent-activity-reopen"
-          aria-expanded={logOpen}
-          title="Show recent AI / external edits"
-          onClick={() => setLogOpen((p) => !p)}
-        >
-          <span className="agent-presence-dot" />
-          AI Log ({entries.length})
-        </button>
+        <div className="agent-presence-pills">
+          {entries.length > 0 && latestEntry && (
+            <button
+              type="button"
+              className="agent-presence-pill"
+              data-testid="agent-activity-reopen"
+              aria-expanded={logOpen}
+              title="Show recent AI / external edits"
+              onClick={() => setLogOpen((p) => !p)}
+            >
+              <span className={`agent-presence-dot${aiLocked ? ' locked' : ''}`} />
+              AI Log ({entries.length})
+            </button>
+          )}
+          {onToggleAiLock && (
+            <button
+              type="button"
+              className={`agent-presence-pill${aiLocked ? ' locked' : ''}`}
+              data-testid="agent-ai-lock-btn"
+              aria-pressed={aiLocked}
+              title={aiLocked ? 'Resume external MCP edits' : 'Pause external MCP edits'}
+              onClick={onToggleAiLock}
+            >
+              {aiLocked ? 'AI Paused — Resume' : 'Pause AI'}
+            </button>
+          )}
+        </div>
       )}
 
       {logOpen && (

@@ -21,6 +21,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * REST endpoints for editing loaded circuits (P1): component and wire CRUD,
@@ -40,6 +41,24 @@ public class CircuitEditController {
         this.editService = editService;
     }
 
+    @GetMapping("/{circuitId}/ai-lock")
+    @Operation(summary = "Get AI edit lock status",
+            description = "Returns whether external MCP edits are currently paused by the user.")
+    public Map<String, Object> getAiLock(@PathVariable String circuitId) {
+        return Map.of("circuitId", circuitId, "locked", editService.isAiLocked(circuitId));
+    }
+
+    @PutMapping("/{circuitId}/ai-lock")
+    @Operation(summary = "Set AI edit lock status",
+            description = "Pauses or resumes external MCP edits for this circuit.")
+    public Map<String, Object> setAiLock(
+            @PathVariable String circuitId,
+            @RequestBody Map<String, Boolean> body) {
+        boolean locked = Boolean.TRUE.equals(body != null ? body.get("locked") : null);
+        boolean updated = editService.setAiLocked(circuitId, locked);
+        return Map.of("circuitId", circuitId, "locked", updated);
+    }
+
     @PostMapping("/{circuitId}/components")
     @Operation(summary = "Create component",
             description = "Create a component. Coordinates are snapped to the circuit's grid raster; "
@@ -52,7 +71,9 @@ public class CircuitEditController {
     })
     public ResponseEntity<CircuitChangeMessage> createComponent(
             @PathVariable String circuitId,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource,
             @Valid @RequestBody ComponentCreateRequest request) {
+        editService.checkAiLock(circuitId, clientSource);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(editService.createComponent(circuitId, request));
     }
@@ -69,7 +90,9 @@ public class CircuitEditController {
     public CircuitChangeMessage patchComponent(
             @PathVariable String circuitId,
             @PathVariable String name,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource,
             @Valid @RequestBody ComponentPatchRequest request) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.patchComponent(circuitId, name, request);
     }
 
@@ -81,7 +104,9 @@ public class CircuitEditController {
     })
     public CircuitChangeMessage deleteComponent(
             @PathVariable String circuitId,
-            @PathVariable String name) {
+            @PathVariable String name,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.deleteComponent(circuitId, name);
     }
 
@@ -95,7 +120,9 @@ public class CircuitEditController {
     })
     public ResponseEntity<CircuitChangeMessage> createConnection(
             @PathVariable String circuitId,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource,
             @Valid @RequestBody ConnectionCreateRequest request) {
+        editService.checkAiLock(circuitId, clientSource);
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(editService.createConnection(circuitId, request));
     }
@@ -110,7 +137,9 @@ public class CircuitEditController {
     public CircuitChangeMessage patchConnection(
             @PathVariable String circuitId,
             @Parameter(description = "Wire index in the connection list") @PathVariable int index,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource,
             @Valid @RequestBody ConnectionPatchRequest request) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.patchConnection(circuitId, index, request);
     }
 
@@ -122,7 +151,9 @@ public class CircuitEditController {
     })
     public CircuitChangeMessage deleteConnection(
             @PathVariable String circuitId,
-            @PathVariable int index) {
+            @PathVariable int index,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.deleteConnection(circuitId, index);
     }
 
@@ -138,7 +169,9 @@ public class CircuitEditController {
     public CircuitChangeMessage setNodeLabel(
             @PathVariable String circuitId,
             @PathVariable String componentName,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource,
             @Valid @RequestBody NodeLabelRequest request) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.setNodeLabel(circuitId, componentName, request);
     }
 
@@ -149,7 +182,10 @@ public class CircuitEditController {
         @ApiResponse(responseCode = "404", description = "Circuit not found"),
         @ApiResponse(responseCode = "409", description = "Nothing to undo")
     })
-    public CircuitChangeMessage undo(@PathVariable String circuitId) {
+    public CircuitChangeMessage undo(
+            @PathVariable String circuitId,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.undo(circuitId);
     }
 
@@ -160,7 +196,10 @@ public class CircuitEditController {
         @ApiResponse(responseCode = "404", description = "Circuit not found"),
         @ApiResponse(responseCode = "409", description = "Nothing to redo")
     })
-    public CircuitChangeMessage redo(@PathVariable String circuitId) {
+    public CircuitChangeMessage redo(
+            @PathVariable String circuitId,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.redo(circuitId);
     }
 
@@ -185,7 +224,9 @@ public class CircuitEditController {
     })
     public CircuitChangeMessage setGraphRegisters(
             @PathVariable String circuitId,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource,
             @RequestBody List<GraphRegisterDto> registers) {
+        editService.checkAiLock(circuitId, clientSource);
         return editService.setGraphRegisters(circuitId, registers);
     }
 

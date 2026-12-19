@@ -391,6 +391,22 @@ export function redo(circuitId: string): Promise<ChangeMessage> {
   return request(`/circuits/${circuitId}/redo`, { method: 'POST' });
 }
 
+/** Reads whether external MCP edits are paused for the given circuit. */
+export function getAiLock(circuitId: string): Promise<{ circuitId: string; locked: boolean }> {
+  return request(`/circuits/${circuitId}/ai-lock`);
+}
+
+/** Pauses or resumes external MCP edits for the given circuit. */
+export function setAiLock(
+  circuitId: string,
+  locked: boolean,
+): Promise<{ circuitId: string; locked: boolean }> {
+  return request(`/circuits/${circuitId}/ai-lock`, {
+    method: 'PUT',
+    body: JSON.stringify({ locked }),
+  });
+}
+
 /**
  * Exports and downloads the circuit as a .ipes file.
  * Uses native desktop file dialogs when hosted inside Tauri, or browser Blob download otherwise.

@@ -56,6 +56,54 @@ public class CircuitEditService {
         this.circuitFileService = circuitFileService;
     }
 
+    // ========== AI Lock (Human Priority) ==========
+
+    /**
+     * Returns whether external MCP mutations are currently paused for a circuit.
+     *
+     * @param circuitId identifier of the loaded circuit
+     * @return {@code true} if external MCP edits are locked out
+     * @throws ResponseStatusException with HTTP 404 if the circuit does not exist
+     */
+    public boolean isAiLocked(String circuitId) {
+        CircuitState state = requireState(circuitId);
+        return state.aiLocked.get();
+    }
+
+    /**
+     * Pauses or resumes external MCP mutations for a circuit without bumping
+     * {@code modelVersion}, marking the schematic dirty, or emitting a model-edit
+     * WebSocket event (lock state is session metadata, not a circuit edit).
+     *
+     * @param circuitId identifier of the loaded circuit
+     * @param locked    {@code true} to pause external MCP edits, {@code false} to resume
+     * @return the updated lock state
+     * @throws ResponseStatusException with HTTP 404 if the circuit does not exist
+     */
+    public boolean setAiLocked(String circuitId, boolean locked) {
+        CircuitState state = requireState(circuitId);
+        state.aiLocked.set(locked);
+        return locked;
+    }
+
+    /**
+     * Enforces the human-priority AI lock for mutating requests coming from MCP clients.
+     *
+     * @param circuitId    identifier of the loaded circuit
+     * @param clientSource optional {@code X-Gecko-Client} request header value
+     * @throws ResponseStatusException with HTTP 423 LOCKED when locked and source is {@code mcp}
+     */
+    public void checkAiLock(String circuitId, String clientSource) {
+        if (clientSource != null && "mcp".equalsIgnoreCase(clientSource.trim())) {
+            CircuitState state = requireState(circuitId);
+            if (state.aiLocked.get()) {
+                throw new ResponseStatusException(
+                        HttpStatus.LOCKED,
+                        "AI edits are paused by the user (Esc / Pause AI)");
+            }
+        }
+    }
+
     // ========== Components ==========
 
     public CircuitChangeMessage createComponent(String circuitId, ComponentCreateRequest request) {
@@ -1168,7 +1216,11 @@ public class CircuitEditService {
         for (int i = 0; i < defaults.length; i++) {
             comp.setParameter("param" + i, defaults[i]);
         }
-        comp.setParameter(CircuitModel.ComponentData.resolveParameterKey(comp.getType()), defaults[0]);
+        String primaryKey = CircuitModel.ComponentData.resolveParameterKey(comp.getType());
+        int primarySlot = CircuitModel.ComponentData.resolveSemanticSlot(comp, primaryKey);
+        double primaryValue = (primarySlot >= 0 && primarySlot < defaults.length)
+                ? defaults[primarySlot] : defaults[0];
+        comp.setParameter(primaryKey, primaryValue);
     }
 
     private static void applyParameterMap(CircuitModel.ComponentData comp, Map<String, Object> parameters, CircuitModel model) {

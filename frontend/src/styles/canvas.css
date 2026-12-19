@@ -2152,4 +2152,23 @@ circle.junction-dot.net-highlighted {
   vertical-align: middle;
 }
 
+.agent-presence-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.agent-presence-banner.locked,
+.agent-presence-pill.locked,
+.agent-presence-btn.locked {
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.14);
+}
+
+.agent-presence-dot.locked {
+  background: #f59e0b;
+  box-shadow: 0 0 6px rgba(245, 158, 11, 0.75);
+}
+
 
