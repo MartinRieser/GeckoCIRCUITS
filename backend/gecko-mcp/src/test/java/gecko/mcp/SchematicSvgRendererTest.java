@@ -101,6 +101,17 @@ class SchematicSvgRendererTest {
         ));
         assertEquals("SUCCESS", exportRes.get("status"));
         assertTrue(Files.exists(svgOut));
+        assertFalse(exportRes.containsKey("svg"),
+                "gecko_export_schematic_svg must omit raw 'svg' when output_path is provided by default");
+        assertTrue(((Number) exportRes.get("svg_bytes")).intValue() > 500);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> exportWithSvg = (Map<String, Object>) exportTool.handler().apply(Map.of(
+                "circuit_path", circuitPath.toString(),
+                "output_path", svgOut.toString(),
+                "include_svg", true
+        ));
+        assertTrue(exportWithSvg.containsKey("svg"));
 
         GeckoTools.ToolSpec reloadTool = GeckoTools.all().stream()
                 .filter(t -> t.name().equals("gecko_server_reload"))
@@ -248,5 +259,73 @@ class SchematicSvgRendererTest {
         assertTrue(svg.contains("wire-thermal"), "Should render orthogonal thermal wires");
         assertTrue(svg.contains(">CONST<"), "Should render CONST badge on CONSTANT block");
         assertTrue(svg.contains(">GAIN<"), "Should render GAIN badge on GAIN block");
+    }
+
+    @Test
+    void rendersIsolatedFlybackWithPolarityDotsCouplingBadgeAndPng(@TempDir Path tempDir) throws Exception {
+        Path circuitPath = tempDir.resolve("flyback_test.ipes");
+        Map<String, Object> circuitDef = Map.of(
+                "output_path", circuitPath.toString(),
+                "simulation", Map.of("duration", 0.001, "dt", 1e-6, "solver", 0),
+                "components", List.of(
+                        Map.of("name", "V_IN", "type", "DC_VOLTAGE", "nodes", List.of("vin", "0"),
+                                "parameters", Map.of("voltage", 48.0)),
+                        Map.of("name", "Q_PRI", "type", "MOSFET", "nodes", List.of("sw", "0"),
+                                "parameters", Map.of("r_on", 0.04, "r_off", 1e7)),
+                        Map.of("name", "L_PRI", "type", "INDUCTOR", "nodes", List.of("vin", "sw"),
+                                "parameters", Map.of("inductance", 320e-6)),
+                        Map.of("name", "L_SEC", "type", "INDUCTOR", "nodes", List.of("sec_gnd", "sec_ac"),
+                                "parameters", Map.of("inductance", 20e-6)),
+                        Map.of("name", "D_SEC", "type", "DIODE", "nodes", List.of("sec_ac", "vout"),
+                                "parameters", Map.of("u_forward", 0.45, "r_on", 0.015, "r_off", 1e7)),
+                        Map.of("name", "C_OUT", "type", "CAPACITOR", "nodes", List.of("vout", "sec_gnd"),
+                                "parameters", Map.of("capacitance", 220e-6)),
+                        Map.of("name", "R_LOAD", "type", "RESISTOR", "nodes", List.of("vout", "sec_gnd"),
+                                "parameters", Map.of("resistance", 2.88)),
+                        Map.of("name", "R_ISO", "type", "RESISTOR", "nodes", List.of("sec_gnd", "0"),
+                                "parameters", Map.of("resistance", 1e6))
+                ),
+                "coupled_inductors", List.of(
+                        Map.of("name", "K_XFMR", "inductor1", "L_PRI", "inductor2", "L_SEC", "k", 0.995)
+                ),
+                "control", Map.of(
+                        "probes", List.of(
+                                Map.of("name", "VM_OUT", "type", "VOLTMETER", "target_component", "R_LOAD", "signal_name", "u_out")
+                        )
+                )
+        );
+
+        CircuitBuilder.create(circuitDef);
+        Map<String, Object> svgRes = SchematicSvgRenderer.exportSvg(circuitPath, null, "light", 1.0);
+        assertEquals("SUCCESS", svgRes.get("status"));
+        String svg = (String) svgRes.get("svg");
+
+        assertTrue(svg.contains("sec_gnd"), "Should preserve isolated sec_gnd return rail label");
+        assertTrue(svg.contains("k=0.995"), "Should display mutual coupling factor badge on LK_M");
+        assertTrue(svg.contains("cy=\"-12.5\""), "Should render polarity dot near dotted terminal of LK_LKOP2");
+        assertTrue(svg.contains("POWER STAGE"), "Should render power/control separator");
+
+        GeckoTools.RichToolResult pngRes = VisualRenderer.renderSchematicPng(circuitPath, null, "light", 1200, 720);
+        assertEquals("image/png", pngRes.mimeType());
+        assertNotNull(pngRes.base64Data());
+        assertTrue((Integer) pngRes.metadata().get("bytes") > 2000, "PNG should contain substantial rendered schematic");
+    }
+
+    @Test
+    void doesNotDrawFalseJunctionDotWhenForeignNetsCross() {
+        // Two separate nets crossing orthogonally at (12, 10) must not emit any junction-dot circle
+        gecko.core.io.CircuitModel model = new gecko.core.io.CircuitModel();
+        model.setTimeStep(1e-6);
+        model.setSimulationDuration(1e-3);
+        gecko.core.io.CircuitModel.ConnectionData h = new gecko.core.io.CircuitModel.ConnectionData("LK", new int[][]{{8, 10}, {16, 10}});
+        h.setLabel("vin");
+        model.addConnection(h);
+        gecko.core.io.CircuitModel.ConnectionData v = new gecko.core.io.CircuitModel.ConnectionData("LK", new int[][]{{12, 6}, {12, 14}});
+        v.setLabel("clamp");
+        model.addConnection(v);
+
+        String svg = SchematicSvgRenderer.renderToSvg(model, "crossover.ipes", "light", 1.0);
+        assertFalse(svg.contains("class=\"junction-dot\""),
+                "Orthogonal crossover of distinct nets vin and clamp must never render a junction dot");
     }
 }

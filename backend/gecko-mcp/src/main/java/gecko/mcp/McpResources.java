@@ -38,7 +38,8 @@ public final class McpResources {
                 workflowReferenceResource(),
                 multiDomainReferenceResource(),
                 topologiesReferenceResource(),
-                examplesListResource()
+                examplesListResource(),
+                activeSessionResource()
         );
     }
 
@@ -106,6 +107,33 @@ public final class McpResources {
                 ```java
                 double v_safe = (v_total > 50.0) ? v_total : 750.0;
                 double duty = v_target / v_safe;
+                ```
+
+                ## Complete `gecko_create_circuit` JSON Example (2-Phase Interleaved PFC Script Block)
+                In `gecko_create_circuit`, pass the block under `control.script_blocks` using snake_case keys
+                (`static_variables` maps to `<staticVariables>` in `.ipes`, and `code` maps to `<sourceCode>`):
+                ```json
+                "control": {
+                  "probes": [
+                    {"name": "VM_IN", "type": "VOLTMETER", "node_a": "vin_p", "node_b": "vin_n", "signal_name": "v_in"},
+                    {"name": "VM_OUT", "type": "VOLTMETER", "target_component": "R_LOAD", "signal_name": "v_out"},
+                    {"name": "AM_L1", "type": "AMMETER", "target_component": "L1", "signal_name": "i_L1"},
+                    {"name": "AM_L2", "type": "AMMETER", "target_component": "L2", "signal_name": "i_L2"}
+                  ],
+                  "script_blocks": [
+                    {
+                      "name": "CTRL_PFC",
+                      "in_signals": ["v_in", "v_out", "i_L1", "i_L2"],
+                      "out_signals": ["g1", "g2"],
+                      "static_variables": "double v_int = 0.0; double phase = 0.0;",
+                      "code": "double v_rect = abs(xIN[0]); double v_err = 400.0 - xIN[1]; v_int = max(0.0, min(20.0, v_int + 0.8 * v_err * dt)); double i_ref = max(0.0, (0.02 * v_err + v_int) * (v_rect / 325.27)); double v_bus = (xIN[1] > 50.0) ? xIN[1] : 400.0; double d_ff = max(0.0, min(0.95, 1.0 - v_rect / v_bus)); double d1 = max(0.0, min(0.95, d_ff + 0.05 * (i_ref - xIN[2]))); double d2 = max(0.0, min(0.95, d_ff + 0.05 * (i_ref - xIN[3]))); phase += dt * 48000.0; if (phase >= 1.0) phase -= 1.0; double phase2 = phase + 0.5; if (phase2 >= 1.0) phase2 -= 1.0; yOUT[0] = (phase < d1) ? 1.0 : 0.0; yOUT[1] = (phase2 < d2) ? 1.0 : 0.0; return yOUT;"
+                    }
+                  ],
+                  "gates": [
+                    {"name": "G_Q1", "target_switch": "Q1", "in_signal": "g1"},
+                    {"name": "G_Q2", "target_switch": "Q2", "in_signal": "g2"}
+                  ]
+                }
                 ```
                 """;
 
@@ -321,10 +349,147 @@ public final class McpResources {
                 The run logs `Tj_D.1` and evaluates the diode's forward voltage at the junction
                 temperature. See gecko://reference/multi-domain for the full schema.
 
+                ## Cookbook 4: Microcontroller `script_blocks` + Node-Pair Probes (`node_a` / `node_b`)
+
+                Attach a voltmeter either to a component (`target_component`) or across any two net labels
+                (`node_a`/`node_b`, or `nodes: [a, b]` — camelCase `nodeA`/`nodeB` also accepted):
+                ```json
+                "control": {
+                  "probes": [
+                    {"name": "VM_OUT", "type": "VOLTMETER", "target_component": "R_LOAD", "signal_name": "v_out"},
+                    {"name": "VM_DIFF", "type": "VOLTMETER", "node_a": "bus_neg", "node_b": "0", "signal_name": "v_cm"},
+                    {"name": "AM_IN", "type": "AMMETER", "target_component": "R_SENSE", "signal_name": "i_in"}
+                  ],
+                  "script_blocks": [
+                    {
+                      "name": "MCU_PWM",
+                      "in_signals": ["v_out", "i_in"],
+                      "out_signals": ["g1"],
+                      "static_variables": "double phase = 0.0;",
+                      "code": "phase += dt * 48000.0; if (phase >= 1.0) phase -= 1.0; yOUT[0] = (phase < 0.5) ? 1.0 : 0.0; return yOUT;"
+                    }
+                  ],
+                  "gates": [
+                    {"name": "G_Q1", "target_switch": "Q1", "in_signal": "g1"}
+                  ]
+                }
+                ```
+                See `gecko://reference/script-blocks` for full `ScriptBlockCalculator` syntax (`t`, `dt`, `PI`, `xIN[]`, `yOUT[]`, `return yOUT;`).
+
+                ## Cookbook 5: Parameterized Control Blocks (`SPWM_GENERATOR`, `PI_CONTROLLER`, `DEADTIME_GENERATOR`)
+
+                ```json
+                "control": {
+                  "parameterized_blocks": [
+                    {
+                      "type": "PI_CONTROLLER",
+                      "name": "PI_VBUS",
+                      "kp": 0.05,
+                      "ki": 2.0,
+                      "limit_min": 0.0,
+                      "limit_max": 0.95,
+                      "anti_windup": true,
+                      "in_signals": ["v_ref", "v_out"],
+                      "out_signals": ["m_cmd"]
+                    },
+                    {
+                      "type": "SPWM_GENERATOR",
+                      "name": "SPWM_INV",
+                      "carrier_frequency": 20000.0,
+                      "grid_frequency": 50.0,
+                      "modulation_index": 0.85,
+                      "dead_time": 1.0e-6,
+                      "three_phase": true,
+                      "switches": ["Q1", "Q4", "Q3", "Q6", "Q5", "Q2"]
+                    },
+                    {
+                      "type": "DEADTIME_GENERATOR",
+                      "name": "DT_LEG1",
+                      "dead_time": 500.0e-9,
+                      "in_signal": "pwm_raw",
+                      "out_signals": ["g_hi", "g_lo"],
+                      "switches": ["Q_HI", "Q_LO"]
+                    }
+                  ]
+                }
+                ```
+
+                ## Cookbook 6: Conducted EMC / Discrete CISPR-16 LISN & Dual-Stage FFT
+
+                Because `LISN` (type 13) is GUI-only (`headless_executable: false`), model a discrete CISPR-16
+                50 uH / 50 Ohm LISN directly with `L`/`C`/`R`:
+                ```json
+                "components": [
+                  {"name": "V_GRID", "type": "VOLTAGE_SOURCE_AC", "nodes": ["g_ac", "0"], "parameters": {"amplitude": 325.27, "frequency": 50.0}},
+                  {"name": "L_LISN_L", "type": "INDUCTOR", "nodes": ["g_ac", "lisn_l"], "parameters": {"inductance": 50e-6}},
+                  {"name": "C_LISN_L", "type": "CAPACITOR", "nodes": ["lisn_l", "lisn_ml"], "parameters": {"capacitance": 0.1e-6}},
+                  {"name": "R_LISN_L", "type": "RESISTOR", "nodes": ["lisn_ml", "0"], "parameters": {"resistance": 50.0}},
+                  {"name": "R_LINE_SENSE", "type": "RESISTOR", "nodes": ["lisn_l", "eut_l"], "parameters": {"resistance": 0.001}}
+                ]
+                ```
+                - Add a `VOLTMETER` across `R_LISN_L` (`v_lisn_l`) for DM/line noise and a node-pair `VOLTMETER`
+                  between `bus_neg` and `0` (`v_cm`) for common-mode swing.
+                - **Low-frequency harmonics (IEC 61000-3-2)**: run `gecko_fft_analysis` with `duration: 0.12`,
+                  `dt: 2e-6`, `window_start_frac: 0.5`, `standard: "iec61000-3-2"` on `i_grid`.
+                - **High-frequency switching / conducted EMI**: run a short fine-`dt` simulation near mains peak
+                  (e.g. `duration: 0.0005`, `dt: 2e-8`) and call `gecko_fft_analysis` on `i_grid` / `v_lisn_l` / `v_cm`.
+
+                ## Cookbook 7: Bridgeless & Floating-Ground Topologies (Totem-Pole, Dual-Boost, Full-Bridge)
+
+                - **Never tie both AC neutral and DC-bus minus (`bus_neg`) to `"0"`** — doing so shorts the lower rectifier/switch leg.
+                - Keep AC neutral on `"0"` and put a `1 MOhm` reference resistor (`R_REF`) from `bus_neg` to `"0"`
+                  so the MNA matrix stays well-conditioned and `v_cm` (`node_a: "bus_neg", node_b: "0"`) stays physically readable.
+                - For **MOSFET** legs in Totem-Pole PFC or synchronous inverters, set `"u_forward"` (slot 1) to a positive
+                  forward drop (e.g. `0.7` V for Si, `2.5` V for SiC) so the internal anti-parallel body diode freewheels during dead time.
+
+                ## Cookbook 8: Batch Edits, Sweeps (`parameter_overrides`), & Spec Verification
+
+                - Edit an existing `.ipes` atomically with `gecko_apply_edits` (`patch_component`, `add_component`,
+                  `remove_component`, `add_wire`, `remove_wire`, `set_script_code`, `set_sim_settings`).
+                - Run multi-corner / semiconductor trade-offs with `gecko_sweep` using `parameter_overrides`
+                  (no file edits needed; supports `r_on`, `r_off`, `u_forward`, passives, sources, control blocks, and `param<N>`):
+                  ```json
+                  {
+                    "circuit_path": "resources/projects/pfc.ipes",
+                    "duration": 0.10, "dt": 1e-6, "start_time": 0.06,
+                    "signals": ["v_out", "P_loss_total"],
+                    "parameters": {
+                      "R_LOAD.resistance": [320.0, 88.9, 44.4],
+                      "Q1.r_on": [0.025, 0.080]
+                    }
+                  }
+                  ```
+                - Always check `warnings` and `metadata.parameterOverridesUnmatched` for typos in override keys.
+                - Validate pass/fail margins with `gecko_check_specs` and numerical convergence with `gecko_verify_simulation`.
+
+                ## Coupled Inductors & Transformer Polarity
+
+                - Coupling factor `k` in `coupled_inductors` is always positive (`0 < k <= 1.0`).
+                  Negative `k` values are clamped to `0.99`.
+                - `nodes[0]` of each coupled inductor (`L_PRI`, `L_SEC`) is always its **dotted (`•`) terminal**.
+                  - **Forward (in-phase)**: wire both windings with dot at the positive/high node.
+                  - **Flyback (inverting)**: swap the secondary node order so its dot is at the return rail
+                    (e.g. `L_PRI: ["vin", "sw"]`, `L_SEC: ["sec_gnd", "sec_ac"]`).
+                - Name isolated secondary return rails `*_gnd` (e.g. `sec_gnd`, `sec_ret`) and bridge them
+                  to `"0"` with a `1 MΩ` isolation resistor (`R_ISO`) so the MNA matrix stays non-singular
+                  and the auto-layout renders a clean two-domain bottom return rail.
+
                 ## Practical Rules
 
                 - Always label the node '0' (or 'gnd') on one side of every source; every isolated
-                  subcircuit needs exactly one ground.
+                  subcircuit needs a ground reference (or `1 MΩ` bleed resistor to '0').
+                - `AMMETER` measures positive current from `nodes[0] -> nodes[1]`. For unambiguously
+                  positive input current `i_in` on a DC voltage source, place a `1 mΩ` series sense
+                  resistor (`["vin_src", "vin"]`) and attach the ammeter to it.
+                - In script-block digital PWM modulators, duty-cycle resolution is `dt * f_sw`.
+                  Use `dt <= 1 / (500 * f_sw)` (e.g. `dt = 20 ns` at `100 kHz`) to avoid 1% limit-cycle ripple.
+                - Always visually inspect generated schematics and waveforms with
+                  `gecko_render_schematic_png` and `gecko_plot_waveforms_png` before reporting results.
+                - **Conduction vs. Switching Losses**: `P_loss_*` and `P_cond_*` report piecewise-linear conduction
+                  losses (`I^2*r_on + |I|*u_forward`). `P_sw_*` is `0 W` unless datasheet switching-loss lookup curves
+                  are embedded in the `.ipes` file. When comparing topologies at different switching frequencies or
+                  Si vs. SiC/GaN, report simulated conduction losses and add analytical switching-loss estimates
+                  (`E_on`, `E_off`, `Q_rr`) separately.
                 - Give every probe output a `signal_name`; record channels via the `signals` list
                   or let the engine auto-resolve.
                 - Keep wire polylines of different nets disjoint (no shared grid points).
@@ -455,6 +620,34 @@ public final class McpResources {
                 - **Resonant Frequency**: $f_0 = \\frac{1}{2 \\pi \\sqrt{L_r C_r}}$
                 - **Characteristic Impedance**: $Z_0 = \\sqrt{L_r / C_r}$
                 - **ZVS Operation**: Frequency modulated around $f_0$; zero voltage switching achieved via magnetizing current $I_m$ discharging $C_{oss}$ during dead time.
+
+                ## 4. Single-Phase & Multi-Phase Interleaved Boost PFC
+                - **Single-phase CCM boost**: $L = \\frac{V_{dc} \\cdot 0.25}{\\Delta I_L \\cdot f_{sw}}$ (worst-case ripple at $D = 0.5$); keeps $f_{sw}$ below 150 kHz (e.g. 36–48 kHz) when space is abundant to ease CISPR-11/22/32 conducted EMI.
+                - **N-phase interleaving** (phase shift $360^\\circ / N$): effective input ripple frequency is $N \\cdot f_{sw}$ and ripple cancellation factor peaks at $D = k/N$, sharply cutting DM EMI choke size and per-switch RMS current.
+                - **Loss note**: classic diode bridge contributes $2 V_F I_{avg}$ conduction loss; set `u_forward` and `r_on` realistically on `D_B1..4`, `Q*`, and boost diodes `D*`.
+
+                ## 5. Dual-Boost (Semi-Bridgeless) PFC
+                - Replaces two bridge diodes with two boost legs sharing a common DC return via two slow 50 Hz return diodes clamped to AC line/neutral.
+                - Saves one diode drop per half-cycle while keeping the DC bus clamped to mains at 50 Hz — **significantly cleaner CM EMI** than classic floating bridgeless PFC.
+                - **Modeling rule**: keep AC neutral on `'0'`, tie `bus_neg` through the two slow return diodes (plus optional `1 MOhm` bleed resistor), and verify `v_cm` with a `node_a: "bus_neg", node_b: "0"` probe.
+
+                ## 6. Totem-Pole Bridgeless PFC (CCM)
+                - Fast half-bridge leg (SiC MOSFETs) switches at $f_{sw}$ (e.g. 65 kHz); slow 50 Hz leg (Si MOSFETs or diodes) commutes at line zero-crossings. Only two semiconductors conduct at once.
+                - **Modeling rule**: set `u_forward > 0` (e.g. `2.5` V for SiC, `0.7` V for Si) on `MOSFET` devices so anti-parallel body diodes conduct during dead time. Keep AC neutral on `'0'`, float `bus_neg` with a `1 MOhm` reference resistor to `'0'`, and measure `v_cm` across `bus_neg` to `'0'`.
+                - **Controller note**: requires zero-crossing polarity reversal and fast dead-time management (higher MCU cost tier than single/interleaved CCM boost).
+
+                ## 7. Isolated Flyback Converter with RCD Clamp
+                - Author coupled primary/secondary windings with `COUPLED_INDUCTOR` + `coupled_inductors` (`k = 0.98`–`0.99`, always positive).
+                - `nodes[0]` is the **dotted** pin: invert the secondary node order (`L_PRI: ["vin", "sw"]`, `L_SEC: ["sec_gnd", "sec_ac"]`) for flyback energy transfer.
+                - Name the isolated return `sec_gnd` and bridge it to `'0'` with a `1 MOhm` resistor (`R_ISO`).
+
+                ## 8. Single-Phase & 3-Phase Voltage-Source Inverters (VSI)
+                - Use `parameterized_blocks` with `SPWM_GENERATOR` (`three_phase: true`, `dead_time: 1e-6`, `switches: ["Q1", "Q4", "Q3", "Q6", "Q5", "Q2"]`).
+                - Set `MOSFET.u_forward > 0` (or use `IGBT` which includes an anti-parallel diode) for inductive load freewheeling during dead time.
+
+                ## 9. Conducted EMI / Discrete CISPR-16 LISN & LC Filter
+                - `LISN` (type 13) is GUI-only (`headless_executable: false`). Build a discrete 50 uH / 0.1 uF / 50 Ohm LISN using `INDUCTOR`, `CAPACITOR`, and `RESISTOR` (see `gecko://reference/workflow` Cookbook 6).
+                - Measure both DM input current ripple (`i_grid` FFT at $f_{sw}$, $2f_{sw}$, $\\ge 150$ kHz) and CM voltage swing (`v_cm` probe between floating DC rail and `'0'`).
                 """;
 
         return new SyncResourceSpecification(resource, (exchange, req) ->
@@ -494,6 +687,23 @@ public final class McpResources {
                 return textResult(uri, "application/json", text);
             } catch (Exception e) {
                 return textResult(uri, "text/plain", "Error listing examples: " + e.getMessage());
+            }
+        });
+    }
+
+    private static SyncResourceSpecification activeSessionResource() {
+        String uri = "gecko://session/active";
+        McpSchema.Resource resource = McpSchema.Resource.builder(uri, "Active GUI Session")
+                .description("Live discovery snapshot of circuits loaded in a running GeckoCIRCUITS GUI/REST instance, including AI lock state")
+                .mimeType("application/json")
+                .build();
+
+        return new SyncResourceSpecification(resource, (exchange, req) -> {
+            try {
+                Map<String, Object> session = LiveBridgeClient.defaultClient().getActiveSession(null);
+                return textResult(uri, "application/json", JSON.writeValueAsString(session));
+            } catch (Exception e) {
+                return textResult(uri, "text/plain", "Error querying active session: " + e.getMessage());
             }
         });
     }

@@ -192,14 +192,22 @@ def make_runtime(jdk, modules):
          "--compress=zip-6"])
 
 
+def _atomic_copy(src: Path, dst: Path):
+    """Write via a sibling temp file and os.replace so active readers never see truncated jars."""
+    import os
+    tmp = dst.with_name(dst.name + ".tmp")
+    tmp.write_bytes(src.read_bytes())
+    os.replace(tmp, dst)
+
+
 def bundle(jar, version):
     ENGINE_DIR.mkdir(parents=True, exist_ok=True)
     target_jar = ENGINE_DIR / "gecko-rest-api.jar"
     print(f"== Copying {jar.name} -> {target_jar} ==")
-    target_jar.write_bytes(jar.read_bytes())
+    _atomic_copy(jar, target_jar)
     mcp_jar = ENGINE_DIR / "gecko-mcp.jar"
     print(f"== Copying gecko-mcp shaded jar -> {mcp_jar} ==")
-    mcp_jar.write_bytes(build_mcp_jar().read_bytes())
+    _atomic_copy(build_mcp_jar(), mcp_jar)
     # ship the NativeC C/C++ interface header so users can include it in
     # their firmware projects without unpacking the jar
     header_src = (REPO_ROOT / "backend" / "gecko-simulation-core" / "src"

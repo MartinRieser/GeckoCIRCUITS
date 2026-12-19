@@ -70,6 +70,29 @@ public final class SchematicSvgRenderer {
             String theme,
             double scale
     ) throws IOException, CircuitFileParser.CircuitParseException {
+        return exportSvg(ipesPath, outputPath, theme, scale, outputPath == null);
+    }
+
+    /**
+     * Exports a circuit schematic to SVG, optionally suppressing the raw {@code svg} string
+     * in the returned JSON map when {@code outputPath} is written to disk.
+     *
+     * @param ipesPath   source {@code .ipes} file path
+     * @param outputPath optional output {@code .svg} file path
+     * @param theme      visual theme ({@code "light"} or {@code "dark"})
+     * @param scale      canvas scale factor
+     * @param includeSvg whether to include the full SVG markup in the returned map
+     * @return metadata map containing status, paths, counts, {@code svg_bytes}, and optionally {@code svg}
+     * @throws IOException                               if reading or writing fails
+     * @throws CircuitFileParser.CircuitParseException if the {@code .ipes} file is malformed
+     */
+    public static Map<String, Object> exportSvg(
+            Path ipesPath,
+            Path outputPath,
+            String theme,
+            double scale,
+            boolean includeSvg
+    ) throws IOException, CircuitFileParser.CircuitParseException {
         CircuitModel model = new CircuitFileParser().parse(ipesPath.toString());
         String svg = renderToSvg(model, ipesPath.getFileName().toString(), theme, scale);
 
@@ -89,7 +112,10 @@ public final class SchematicSvgRenderer {
         result.put("components_rendered", model.getAllComponents().size());
         result.put("wires_rendered", model.getConnections().size());
         result.put("theme", "dark".equalsIgnoreCase(theme) ? "dark" : "light");
-        result.put("svg", svg);
+        result.put("svg_bytes", svg.getBytes(StandardCharsets.UTF_8).length);
+        if (includeSvg) {
+            result.put("svg", svg);
+        }
         return result;
     }
 
@@ -177,12 +203,13 @@ public final class SchematicSvgRenderer {
         // Domain separator if both Power/Thermal and Control stages exist
         appendDomainSeparator(sb, model, minGy, grid, pad, width, s);
 
-        // 2. Render Connections / Wires (Orthogonalized + True T-Junction detection)
-        Map<String, Integer> dirMaskByPoint = new HashMap<>();
-        recordComponentPinDirections(allComps, dirMaskByPoint);
+        // 2. Render Connections / Wires (Orthogonalized + Per-Net True T-Junction detection)
+        Map<String, Map<String, Integer>> dirMaskByNet = new HashMap<>();
+        recordComponentPinDirections(allComps, dirMaskByNet);
         sb.append("  <g class=\"connections\">\n");
 
         Set<String> renderedBadges = new HashSet<>();
+        int unlabeledIdx = 0;
         for (ConnectionData conn : conns) {
             String domain = conn.getType() != null ? conn.getType().toUpperCase(Locale.ROOT) : "LK";
             String strokeClass = "wire-lk";
@@ -201,34 +228,41 @@ public final class SchematicSvgRenderer {
                 }
                 sb.append("\" />\n");
 
-                // Accumulate unit step direction bitmask for true T-junction detection
-                recordSegmentDirections(orthoPts, dirMaskByPoint);
+                // Accumulate unit step direction bitmask per net so orthogonal crossovers never draw false dots
+                String label = conn.getLabel();
+                String clean = (label != null && !label.isBlank())
+                        ? (label.startsWith("/") ? label.substring(1) : label) : "";
+                String netKey = (!clean.isBlank() && !clean.equalsIgnoreCase("NIX_NIX_NIX"))
+                        ? (domain + ":" + clean) : (domain + ":__u" + (unlabeledIdx++));
+                recordSegmentDirections(orthoPts, dirMaskByNet.computeIfAbsent(netKey, k -> new HashMap<>()));
 
                 // Render Net Label Badge on longest horizontal segment
-                String label = conn.getLabel();
-                if (label != null && !label.isBlank()) {
-                    String clean = label.startsWith("/") ? label.substring(1) : label;
-                    if (!clean.isBlank() && !clean.equalsIgnoreCase("NIX_NIX_NIX")
-                            && renderedBadges.add(domain + ":" + clean)) {
-                        double[] anchor = findBestBadgeAnchor(orthoPts, minGx, minGy, grid, pad, s);
-                        renderNetBadge(sb, clean, anchor[0], anchor[1]);
-                    }
+                if (!clean.isBlank() && !clean.equalsIgnoreCase("NIX_NIX_NIX")
+                        && renderedBadges.add(domain + ":" + clean)) {
+                    double[] anchor = findBestBadgeAnchor(orthoPts, minGx, minGy, grid, pad, s);
+                    renderNetBadge(sb, clean, anchor[0], anchor[1]);
                 }
             }
         }
 
-        // Render junction dots where >= 3 orthogonal wire directions meet
-        for (Map.Entry<String, Integer> e : dirMaskByPoint.entrySet()) {
-            if (Integer.bitCount(e.getValue()) >= 3) {
-                String[] parts = e.getKey().split(",");
-                int gx = Integer.parseInt(parts[0]);
-                int gy = Integer.parseInt(parts[1]);
-                double cx = pad + (gx - minGx) * grid;
-                double cy = pad + (gy - minGy) * grid;
-                sb.append(String.format(Locale.ROOT,
-                        "    <circle class=\"junction-dot\" cx=\"%.1f\" cy=\"%.1f\" r=\"%.1f\" />\n",
-                        cx, cy, 3.6 * s));
+        // Render junction dots where >= 3 orthogonal directions of the SAME net meet
+        Set<String> junctionPoints = new HashSet<>();
+        for (Map<String, Integer> perNet : dirMaskByNet.values()) {
+            for (Map.Entry<String, Integer> e : perNet.entrySet()) {
+                if (Integer.bitCount(e.getValue()) >= 3) {
+                    junctionPoints.add(e.getKey());
+                }
             }
+        }
+        for (String ptKey : junctionPoints) {
+            String[] parts = ptKey.split(",");
+            int gx = Integer.parseInt(parts[0]);
+            int gy = Integer.parseInt(parts[1]);
+            double cx = pad + (gx - minGx) * grid;
+            double cy = pad + (gy - minGy) * grid;
+            sb.append(String.format(Locale.ROOT,
+                    "    <circle class=\"junction-dot\" cx=\"%.1f\" cy=\"%.1f\" r=\"%.1f\" />\n",
+                    cx, cy, 3.6 * s));
         }
         sb.append("  </g>\n");
 
@@ -320,15 +354,33 @@ public final class SchematicSvgRenderer {
         }
     }
 
+    private static void recordPinDirForLabel(
+            Map<String, Map<String, Integer>> dirMaskByNet,
+            String domain, String rawLabel, int px, int py, int dirBit) {
+        if (rawLabel == null || rawLabel.isBlank()) return;
+        String clean = rawLabel.startsWith("/") ? rawLabel.substring(1) : rawLabel;
+        if (clean.isBlank() || clean.equalsIgnoreCase("NIX_NIX_NIX")) return;
+        String netKey = domain + ":" + clean;
+        String ptKey = px + "," + py;
+        dirMaskByNet.computeIfAbsent(netKey, k -> new HashMap<>())
+                .merge(ptKey, dirBit, (a, b) -> a | b);
+    }
+
+    private static String pinLabelAt(String[] labels, int idx) {
+        return (labels != null && idx >= 0 && idx < labels.length) ? labels[idx] : null;
+    }
+
     /**
-     * Records the inward component-lead direction at each LK/THERM pin
-     * so T-junctions where a component lead taps onto a bus or meets two wires
-     * receive a standard schematic junction dot.
+     * Records the inward component-lead direction at each LK/THERM pin keyed by its
+     * net label so T-junctions receive a junction dot only when the pin and wires
+     * share the same net.
      */
-    private static void recordComponentPinDirections(List<ComponentData> comps, Map<String, Integer> dirMaskByPoint) {
+    private static void recordComponentPinDirections(
+            List<ComponentData> comps, Map<String, Map<String, Integer>> dirMaskByNet) {
         for (ComponentData c : comps) {
             String fam = c.getFamily() != null ? c.getFamily().toUpperCase(Locale.ROOT) : "LK";
             if (!"LK".equals(fam) && !"THERM".equals(fam)) continue;
+            String domain = "THERM".equals(fam) ? "THERMAL" : "LK";
             int typ = c.getType();
             if (typ == 9 || typ == 14) continue;
             int[] pos = c.getPosition();
@@ -336,6 +388,8 @@ public final class SchematicSvgRenderer {
             int cx = pos[0];
             int cy = pos[1];
             int orient = c.getOrientation();
+            String[] xLabels = c.getTerminalXLabels();
+            String[] yLabels = c.getTerminalYLabels();
             if (typ == 31 || typ == 32 || typ == 50) {
                 int px = cx;
                 int py = cy;
@@ -353,51 +407,48 @@ public final class SchematicSvgRenderer {
                     py = cy - 2;
                     inwardDir = DIR_SOUTH;
                 }
-                String k = px + "," + py;
-                dirMaskByPoint.put(k, dirMaskByPoint.getOrDefault(k, 0) | inwardDir);
+                recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 0), px, py, inwardDir);
                 continue;
             }
             if (typ == 23) { // Ideal Transformer (4 pins: 2 primary, 2 secondary)
                 if (orient == ORIENT_WEST_EAST || orient == ORIENT_EAST_WEST) {
-                    for (int dy : new int[]{-1, 1}) {
-                        String kL = (cx - 2) + "," + (cy + dy);
-                        String kR = (cx + 2) + "," + (cy + dy);
-                        dirMaskByPoint.put(kL, dirMaskByPoint.getOrDefault(kL, 0) | DIR_EAST);
-                        dirMaskByPoint.put(kR, dirMaskByPoint.getOrDefault(kR, 0) | DIR_WEST);
-                    }
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 0), cx - 2, cy - 1, DIR_EAST);
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 1), cx - 2, cy + 1, DIR_EAST);
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(yLabels, 0), cx + 2, cy - 1, DIR_WEST);
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(yLabels, 1), cx + 2, cy + 1, DIR_WEST);
                 } else {
-                    for (int dx : new int[]{-1, 1}) {
-                        String kT = (cx + dx) + "," + (cy - 2);
-                        String kB = (cx + dx) + "," + (cy + 2);
-                        dirMaskByPoint.put(kT, dirMaskByPoint.getOrDefault(kT, 0) | DIR_SOUTH);
-                        dirMaskByPoint.put(kB, dirMaskByPoint.getOrDefault(kB, 0) | DIR_NORTH);
-                    }
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 0), cx - 1, cy - 2, DIR_SOUTH);
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 1), cx + 1, cy - 2, DIR_SOUTH);
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(yLabels, 0), cx - 1, cy + 2, DIR_NORTH);
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(yLabels, 1), cx + 1, cy + 2, DIR_NORTH);
                 }
                 continue;
             }
-            if (orient == ORIENT_WEST_EAST || orient == ORIENT_EAST_WEST) {
-                // Horizontal: left pin (cx-2, cy) lead goes East (1), right pin (cx+2, cy) lead goes West (2)
-                String kL = (cx - 2) + "," + cy;
-                String kR = (cx + 2) + "," + cy;
-                dirMaskByPoint.put(kL, dirMaskByPoint.getOrDefault(kL, 0) | DIR_EAST);
-                dirMaskByPoint.put(kR, dirMaskByPoint.getOrDefault(kR, 0) | DIR_WEST);
-                if (typ == 33) { // BJT base terminal
-                    int by = orient == ORIENT_WEST_EAST ? cy + 2 : cy - 2;
-                    int bDir = orient == ORIENT_WEST_EAST ? DIR_NORTH : DIR_SOUTH;
-                    String kBase = cx + "," + by;
-                    dirMaskByPoint.put(kBase, dirMaskByPoint.getOrDefault(kBase, 0) | bDir);
+            String lblA = pinLabelAt(xLabels, 0);
+            String lblB = pinLabelAt(yLabels, 0);
+            if (orient == ORIENT_WEST_EAST) {
+                recordPinDirForLabel(dirMaskByNet, domain, lblA, cx - 2, cy, DIR_EAST);
+                recordPinDirForLabel(dirMaskByNet, domain, lblB, cx + 2, cy, DIR_WEST);
+                if (typ == 33) {
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 1), cx, cy + 2, DIR_NORTH);
+                }
+            } else if (orient == ORIENT_EAST_WEST) {
+                recordPinDirForLabel(dirMaskByNet, domain, lblB, cx - 2, cy, DIR_EAST);
+                recordPinDirForLabel(dirMaskByNet, domain, lblA, cx + 2, cy, DIR_WEST);
+                if (typ == 33) {
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 1), cx, cy - 2, DIR_SOUTH);
+                }
+            } else if (orient == ORIENT_SOUTH_NORTH) {
+                recordPinDirForLabel(dirMaskByNet, domain, lblB, cx, cy - 2, DIR_SOUTH);
+                recordPinDirForLabel(dirMaskByNet, domain, lblA, cx, cy + 2, DIR_NORTH);
+                if (typ == 33) {
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 1), cx + 2, cy, DIR_WEST);
                 }
             } else {
-                // Vertical: top pin (cx, cy-2) lead goes South (4), bottom pin (cx, cy+2) lead goes North (8)
-                String kT = cx + "," + (cy - 2);
-                String kB = cx + "," + (cy + 2);
-                dirMaskByPoint.put(kT, dirMaskByPoint.getOrDefault(kT, 0) | DIR_SOUTH);
-                dirMaskByPoint.put(kB, dirMaskByPoint.getOrDefault(kB, 0) | DIR_NORTH);
-                if (typ == 33) { // BJT base terminal
-                    int bx = orient == ORIENT_SOUTH_NORTH ? cx + 2 : cx - 2;
-                    int bDir = orient == ORIENT_SOUTH_NORTH ? DIR_WEST : DIR_EAST;
-                    String kBase = bx + "," + cy;
-                    dirMaskByPoint.put(kBase, dirMaskByPoint.getOrDefault(kBase, 0) | bDir);
+                recordPinDirForLabel(dirMaskByNet, domain, lblA, cx, cy - 2, DIR_SOUTH);
+                recordPinDirForLabel(dirMaskByNet, domain, lblB, cx, cy + 2, DIR_NORTH);
+                if (typ == 33) {
+                    recordPinDirForLabel(dirMaskByNet, domain, pinLabelAt(xLabels, 1), cx - 2, cy, DIR_EAST);
                 }
             }
         }
@@ -605,7 +656,7 @@ public final class SchematicSvgRenderer {
         }
 
         sb.append(String.format(Locale.ROOT,
-                "    <g transform=\"translate(%.1f, %.1f) rotate(%.1f)\">\n", cx, cy, rotDeg));
+                "    <g transform=\"translate(%.1f, %.1f) rotate(%.1f)\">\n", cx, cy, typ == 9 ? 0.0 : rotDeg));
         if ("THERM".equals(family)) {
             renderThermalComponent(sb, comp, s);
         } else {
@@ -616,7 +667,16 @@ public final class SchematicSvgRenderer {
         // Orientation-aware label placement: vertical components place labels to the right
         // of the symbol so text never collides with vertical wire leads.
         boolean isHorizontal = orient == 502 || orient == 504;
-        if (typ == 31 || typ == 32 || typ == 50) {
+        if (typ == 9) {
+            sb.append(String.format(Locale.ROOT,
+                    "    <text class=\"comp-name\" text-anchor=\"middle\" x=\"%.1f\" y=\"%.1f\">%s</text>\n",
+                    cx, cy - 14.0 * s, escapeXml(name)));
+            if (!paramVal.isBlank()) {
+                sb.append(String.format(Locale.ROOT,
+                        "    <text class=\"comp-val\" text-anchor=\"middle\" x=\"%.1f\" y=\"%.1f\">%s</text>\n",
+                        cx, cy + 20.0 * s, escapeXml(paramVal)));
+            }
+        } else if (typ == 31 || typ == 32 || typ == 50) {
             sb.append(String.format(Locale.ROOT,
                     "    <text class=\"comp-name\" text-anchor=\"middle\" x=\"%.1f\" y=\"%.1f\">%s</text>\n",
                     cx, cy + 18.0 * s, escapeXml(name)));
@@ -702,7 +762,7 @@ public final class SchematicSvgRenderer {
                 sb.append(String.format(Locale.ROOT, "      <rect class=\"comp-body\" x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" rx=\"1.5\" />\n",
                         -5.5 * s, -12.0 * s, 11.0 * s, 24.0 * s));
             }
-            case 2, 12, 13 -> { // Inductor (4 smooth coil arches)
+            case 2, 12, 13 -> { // Inductor (4 smooth coil arches + polarity dot for coupled LK_LKOP2)
                 sb.append(String.format(Locale.ROOT, "      <line class=\"comp-lead\" x1=\"0\" y1=\"%.1f\" x2=\"0\" y2=\"%.1f\" />\n", -p, -14.0 * s));
                 sb.append(String.format(Locale.ROOT, "      <line class=\"comp-lead\" x1=\"0\" y1=\"%.1f\" x2=\"0\" y2=\"%.1f\" />\n", 14.0 * s, p));
                 sb.append(String.format(Locale.ROOT,
@@ -712,6 +772,26 @@ public final class SchematicSvgRenderer {
                         4.2 * s, 3.5 * s, 0.0,
                         4.2 * s, 3.5 * s, 7.0 * s,
                         4.2 * s, 3.5 * s, 14.0 * s));
+                if (typ == 12) {
+                    // Dotted polarity marker adjacent to terminal A (nodes[0])
+                    sb.append(String.format(Locale.ROOT,
+                            "      <circle cx=\"%.1f\" cy=\"%.1f\" r=\"%.1f\" fill=\"var(--comp-stroke)\" />\n",
+                            8.5 * s, -12.5 * s, 2.6 * s));
+                }
+            }
+            case 9 -> { // Mutual inductance coupling badge (LK_M: non-electrical)
+                sb.append(String.format(Locale.ROOT,
+                        "      <line class=\"comp-lead\" x1=\"%.1f\" y1=\"%.1f\" x2=\"%.1f\" y2=\"%.1f\" stroke-dasharray=\"3 2\" />\n",
+                        -17.0 * s, -7.0 * s, -17.0 * s, 7.0 * s));
+                sb.append(String.format(Locale.ROOT,
+                        "      <line class=\"comp-lead\" x1=\"%.1f\" y1=\"%.1f\" x2=\"%.1f\" y2=\"%.1f\" stroke-dasharray=\"3 2\" />\n",
+                        17.0 * s, -7.0 * s, 17.0 * s, 7.0 * s));
+                sb.append(String.format(Locale.ROOT,
+                        "      <rect class=\"comp-body\" x=\"%.1f\" y=\"%.1f\" width=\"%.1f\" height=\"%.1f\" rx=\"4\" fill=\"var(--comp-accent)\" />\n",
+                        -14.0 * s, -9.0 * s, 28.0 * s, 18.0 * s));
+                sb.append(String.format(Locale.ROOT,
+                        "      <text font-size=\"9\" font-weight=\"700\" fill=\"var(--text-main)\" text-anchor=\"middle\" x=\"0\" y=\"%.1f\">M</text>\n",
+                        3.2 * s));
             }
             case 3 -> { // Capacitor (parallel plates)
                 sb.append(String.format(Locale.ROOT, "      <line class=\"comp-lead\" x1=\"0\" y1=\"%.1f\" x2=\"0\" y2=\"%.1f\" />\n", -p, -3.5 * s));
@@ -1063,6 +1143,7 @@ public final class SchematicSvgRenderer {
                 yield "";
             }
             case 5 -> raw.length > 1 ? String.format(Locale.ROOT, "%.2fA", raw[1]) : "";
+            case 9 -> raw.length > 0 ? String.format(Locale.ROOT, "k=%.3f", raw[0]) : "";
             case 10, 11 -> {
                 if (raw.length > 2 && raw[1] > 0 && raw[2] > 0) {
                     yield String.format(Locale.ROOT, "%.1fV / %s", raw[1], formatEng(raw[2], "Ω"));

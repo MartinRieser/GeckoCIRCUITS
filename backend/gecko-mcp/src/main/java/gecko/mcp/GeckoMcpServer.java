@@ -7,23 +7,40 @@ import io.modelcontextprotocol.server.transport.StdioServerTransportProvider;
 import io.modelcontextprotocol.spec.McpSchema;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * Stdio MCP server exposing the GeckoCIRCUITS headless engine to LLM clients.
- * Bundled with the desktop app and runnable standalone:
- * <pre>java -jar gecko-mcp.jar</pre>
- * All diagnostics go to stderr; stdout carries only the MCP protocol.
+ * Stdio MCP server exposing the GeckoCIRCUITS headless engine (and optional live
+ * GUI co-design bridge) to LLM clients.
+ * <pre>
+ * java -jar gecko-mcp.jar [mcp|tools|version]
+ * </pre>
+ * All diagnostics go to stderr; stdout carries only the MCP protocol (or CLI output).
  */
 public final class GeckoMcpServer {
 
     private static final String SERVER_NAME = "gecko-circuits";
-    private static final String SERVER_VERSION = "1.0.0";
+    private static final String SERVER_VERSION = "2.0.0";
 
     private GeckoMcpServer() {
     }
 
     public static void main(String[] args) {
+        if (args.length > 0 && !"mcp".equalsIgnoreCase(args[0])) {
+            if ("tools".equalsIgnoreCase(args[0])) {
+                printToolsManifest();
+                return;
+            }
+            if ("version".equalsIgnoreCase(args[0]) || "--version".equalsIgnoreCase(args[0])) {
+                printVersion();
+                return;
+            }
+            System.err.println("Unknown subcommand: " + args[0] + " (expected: mcp | tools | version)");
+            System.exit(2);
+        }
+
         java.io.PrintStream mcpOut = System.out;
         System.setOut(System.err);
 
@@ -31,9 +48,27 @@ public final class GeckoMcpServer {
         var transport = new StdioServerTransportProvider(json, System.in, mcpOut);
         var builder = McpServer.sync(transport)
                 .serverInfo(SERVER_NAME, SERVER_VERSION)
+                .instructions("""
+                        GeckoCIRCUITS Headless Power Electronics Simulation Server.
+                        No access to the GeckoCIRCUITS source code is required.
+                        Start by reading `gecko://reference/workflow` (copy-paste cookbooks) and calling `gecko_catalog`
+                        (authoritative pinouts, parameter names, defaults, and `headless_executable` flags).
+                        Recommended loop: gecko_create_circuit -> gecko_validate_circuit (level='compile') ->
+                        gecko_render_schematic_png (inspect layout) -> gecko_verify_simulation ->
+                        gecko_simulate / gecko_sweep (parameter_overrides) -> gecko_fft_analysis / gecko_measure_metrics ->
+                        gecko_plot_waveforms_png / gecko_export_report.
+                        Key physics & modeling notes:
+                        - Check `headless_executable` in `gecko_catalog` (LISN, OPAMP, motors, RELUCTANCE_COIL are GUI-only; use discrete L/C/R equivalents).
+                        - `MOSFET` conducts bidirectionally when gated ON; set `u_forward > 0` (slot 1) to enable its reverse body diode during dead time.
+                        - `P_loss_*` / `P_cond_*` reflect piecewise-linear conduction losses (`r_on`, `u_forward`). `P_sw_*` uses a generic default switching-energy preset unless custom device loss models are configured — rely on `P_cond_*` and steady-state `P_out / P_in` for conduction-accurate efficiency.
+                        - Native `control.blocks` support both explicit `wires` (auto-routed collision-free or manual `x`/`y`) and label-based `in_signals` matched to `output_label`.
+                        - For digital PWM in `script_blocks`, use `dt <= 1 / (500 * f_sw)`. See `gecko://reference/script-blocks`.
+                        - Every galvanically isolated or floating subcircuit needs a ground `'0'` reference (or `1 MOhm` bleed resistor to `'0'`). Never tie both AC neutral and DC-bus minus to `'0'` in bridgeless PFCs or full-bridge inverters.
+                        """)
                 .capabilities(McpSchema.ServerCapabilities.builder()
                         .tools(true)
                         .resources(true, false)
+                        .prompts(true)
                         .build());
 
         for (GeckoTools.ToolSpec tool : GeckoTools.all()) {
@@ -45,8 +80,49 @@ public final class GeckoMcpServer {
             builder.resources(res);
             System.err.println("[gecko-mcp] registered resource: " + res.resource().uri());
         }
+
+        for (var prompt : McpPrompts.all()) {
+            builder.prompts(prompt);
+            System.err.println("[gecko-mcp] registered prompt: " + prompt.prompt().name());
+        }
+
         builder.build();
         System.err.println("[gecko-mcp] server ready on stdio");
+    }
+
+    /** Builds the structured CLI manifest describing all registered tools, resources, and prompts. */
+    static Map<String, Object> buildToolsManifest() {
+        Map<String, Object> manifest = new LinkedHashMap<>();
+        manifest.put("server", SERVER_NAME);
+        manifest.put("version", SERVER_VERSION);
+        List<Map<String, Object>> tools = GeckoTools.all().stream()
+                .map(t -> Map.<String, Object>of(
+                        "name", t.name(),
+                        "description", t.description(),
+                        "inputSchema", t.inputSchema()))
+                .toList();
+        manifest.put("tool_count", tools.size());
+        manifest.put("tools", tools);
+        manifest.put("resources", McpResources.all().stream().map(r -> r.resource().uri()).toList());
+        manifest.put("prompts", McpPrompts.all().stream().map(p -> p.prompt().name()).toList());
+        return manifest;
+    }
+
+    /** Formats the compact CLI version banner including registered counts. */
+    static String formatVersion() {
+        return SERVER_NAME + " " + SERVER_VERSION
+                + " (tools=" + GeckoTools.all().size()
+                + ", resources=" + McpResources.all().size()
+                + ", prompts=" + McpPrompts.all().size() + ")";
+    }
+
+    private static void printToolsManifest() {
+        JsonMapper mapper = JsonMapper.builder().build();
+        System.out.println(mapper.writeValueAsString(buildToolsManifest()));
+    }
+
+    private static void printVersion() {
+        System.out.println(formatVersion());
     }
 
     private static McpServerFeatures.SyncToolSpecification toSpecification(
@@ -60,12 +136,21 @@ public final class GeckoMcpServer {
                     try {
                         Object result = tool.handler().apply(request.arguments() == null
                                 ? Map.of() : request.arguments());
+                        if (result instanceof GeckoTools.RichToolResult rich) {
+                            return McpSchema.CallToolResult.builder()
+                                    .addTextContent(json.writeValueAsString(rich.metadata()))
+                                    .addContent(McpSchema.ImageContent.builder(rich.base64Data(), rich.mimeType()).build())
+                                    .build();
+                        }
                         return McpSchema.CallToolResult.builder()
                                 .addTextContent(json.writeValueAsString(result))
                                 .build();
-                    } catch (Exception e) {
+                    } catch (Throwable t) {
+                        System.err.println("[gecko-mcp] tool error in " + tool.name() + ":");
+                        t.printStackTrace(System.err);
+                        String msg = t.getClass().getSimpleName() + ": " + String.valueOf(t.getMessage());
                         return McpSchema.CallToolResult.builder()
-                                .addTextContent(String.valueOf(e.getMessage()))
+                                .addTextContent(msg)
                                 .isError(true)
                                 .build();
                     }

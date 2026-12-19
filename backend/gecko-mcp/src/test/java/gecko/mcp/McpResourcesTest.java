@@ -17,7 +17,7 @@ class McpResourcesTest {
     @Test
     void allResourcesHaveValidMetadataAndUris() {
         List<SyncResourceSpecification> specs = McpResources.all();
-        assertEquals(7, specs.size(), "Should expose 7 MCP resources");
+        assertEquals(8, specs.size(), "Should expose 8 MCP resources");
         for (SyncResourceSpecification spec : specs) {
             McpSchema.Resource res = spec.resource();
             assertNotNull(res.uri());
@@ -81,6 +81,11 @@ class McpResourcesTest {
         McpSchema.TextResourceContents content = (McpSchema.TextResourceContents) result.contents().get(0);
         assertEquals("text/markdown", content.mimeType());
         assertTrue(content.text().contains("Workflow") || content.text().contains("workflow") || content.text().contains("simulation"));
+        assertTrue(content.text().contains("script_blocks"));
+        assertTrue(content.text().contains("node_a"));
+        assertTrue(content.text().contains("LISN"));
+        assertTrue(content.text().contains("u_forward"));
+        assertTrue(content.text().contains("P_sw_"));
     }
 
     @Test
@@ -99,6 +104,9 @@ class McpResourcesTest {
         McpSchema.TextResourceContents content = (McpSchema.TextResourceContents) result.contents().get(0);
         assertEquals("text/markdown", content.mimeType());
         assertTrue(content.text().contains("Buck") || content.text().contains("PFC") || content.text().contains("LLC"));
+        assertTrue(content.text().contains("Totem-Pole"));
+        assertTrue(content.text().contains("Dual-Boost"));
+        assertTrue(content.text().contains("Flyback"));
     }
 
     @Test
