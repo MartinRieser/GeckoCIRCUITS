@@ -469,6 +469,46 @@ class RunOptionsTest {
                 "Expected SCRIPT_DIVIDE_BY_ZERO warning, got: " + rDiv0.warnings());
     }
 
+    @Test
+    void runOptions_switchingLossesConfigDisableCustomAndValidation() throws Exception {
+        Path circuit = writeSemiconductorCircuit();
+        try {
+            // Default run reports default_estimate metadata
+            RunOptions.RunResult defRun = RunOptions.run(circuit, Map.of(
+                    "duration", 0.0005, "dt", DT,
+                    "signals", List.of("P_cond_total", "P_sw_total")));
+            assertEquals("default_estimate", defRun.metadata().get("switchingLossMode"));
+
+            // Disable switching losses globally
+            Map<String, Object> offArgs = Map.of(
+                    "duration", 0.0005, "dt", DT,
+                    "signals", List.of("P_cond_total", "P_sw_total"),
+                    "switching_losses", Map.of("enabled", false));
+            RunOptions.RunResult offRun = RunOptions.run(circuit, offArgs);
+            assertEquals("configured", offRun.metadata().get("switchingLossMode"));
+            SimulationService.ParsedCsv offCsv = SimulationService.simulateToCsv(circuit, offArgs);
+            double pSwOff = offCsv.columns().get("P_sw_total").stream().mapToDouble(Double::doubleValue).max().orElse(-1.0);
+            double pCondOff = offCsv.columns().get("P_cond_total").stream().mapToDouble(Double::doubleValue).max().orElse(0.0);
+            assertEquals(0.0, pSwOff, 1e-12);
+            assertTrue(pCondOff > 0.5, "Conduction loss must remain positive when P_sw is disabled");
+
+            // Unknown device name produces warning
+            RunOptions.RunResult unkRun = RunOptions.run(circuit, Map.of(
+                    "duration", 0.0005, "dt", DT,
+                    "signals", List.of("P_cond_total"),
+                    "switching_losses", Map.of("NO_SUCH_SW", Map.of("e_on_j", 1e-4, "e_off_j", 5e-5))));
+            assertTrue(unkRun.warnings().stream().anyMatch(w -> w.contains("SWITCHING_LOSS_UNKNOWN_DEVICE")),
+                    "Expected SWITCHING_LOSS_UNKNOWN_DEVICE warning, got: " + unkRun.warnings());
+
+            // Negative energy is rejected fast
+            assertThrows(IllegalArgumentException.class, () -> RunOptions.run(circuit, Map.of(
+                    "duration", 0.0005, "dt", DT,
+                    "switching_losses", Map.of("Q1", Map.of("e_on_j", -1e-4)))));
+        } finally {
+            Files.deleteIfExists(circuit);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static double extractAvg(Map<String, Object> row, String signal) {
         Map<String, Object> metrics = (Map<String, Object>) row.get("metrics");

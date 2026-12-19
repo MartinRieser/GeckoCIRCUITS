@@ -41,6 +41,7 @@ import gecko.core.control.calculators.ScriptDebugSnapshot;
 import gecko.core.circuit.losscalculation.SemiconductorDeviceLossModel;
 import gecko.core.magnetic.MagneticNetworkSolver;
 import gecko.core.circuit.losscalculation.SemiconductorLossEngine;
+import gecko.core.circuit.losscalculation.SwitchingLossConfig;
 import gecko.core.simulation.solver.sparse.SparseMatrixSolver;
 import gecko.core.thermal.TemperatureDependentDiode;
 import gecko.core.thermal.TemperatureDependentResistor;
@@ -279,6 +280,7 @@ public class HeadlessSimulationEngine {
 
         // Initialize semiconductor loss engine
         lossEngine = new SemiconductorLossEngine().initializeFromNetlist(circuitNetlist);
+        applySwitchingLossConfigs(config, lossEngine, circuitNetlist);
 
         // Electro-thermal couplings (opt-in): thermal networks, loss-to-heat
         // flow mapping and temperature feedback
@@ -762,6 +764,8 @@ public class HeadlessSimulationEngine {
                 .metadata("totalConductionLoss", lossEngine != null ? lossEngine.getTotalConductionLosses() : 0.0)
                 .metadata("totalSwitchingLoss", lossEngine != null ? lossEngine.getTotalSwitchingLosses() : 0.0)
                 .metadata("totalLossEnergy", lossEngine != null ? lossEngine.getCumulativeEnergy() : 0.0)
+                .metadata("switchingLossMode",
+                        config.getSwitchingLossConfigs().isEmpty() ? "default_estimate" : "configured")
                 .metadata("maxJunctionTemperature",
                         thermalCouplings.isEmpty() ? 0.0 : maxJunctionTemperature)
                 .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux);
@@ -770,6 +774,41 @@ public class HeadlessSimulationEngine {
                     List.copyOf(lastOverrideResult.unmatchedPaths()));
         }
         return resultBuilder.build();
+    }
+
+    private static void applySwitchingLossConfigs(
+            SimulationConfig config,
+            SemiconductorLossEngine lossEngine,
+            CircuitNetlist netlist
+    ) {
+        List<SwitchingLossConfig> configs = config.getSwitchingLossConfigs();
+        if (configs.isEmpty() || lossEngine == null) {
+            return;
+        }
+        // Apply wildcard entries first so specific device entries can override them.
+        for (SwitchingLossConfig cfg : configs) {
+            if (SwitchingLossConfig.WILDCARD.equals(cfg.deviceName())) {
+                for (SemiconductorDeviceLossModel model : lossEngine.getDeviceList()) {
+                    model.configureScaledEnergySwitching(
+                            cfg.eOnJ(), cfg.eOffJ(), cfg.iRefA(), cfg.vRefV(), cfg.tempCoeff());
+                }
+            }
+        }
+        for (SwitchingLossConfig cfg : configs) {
+            if (SwitchingLossConfig.WILDCARD.equals(cfg.deviceName())) {
+                continue;
+            }
+            SemiconductorDeviceLossModel model = lossEngine.getModel(cfg.deviceName());
+            if (model == null) {
+                if (netlist != null) {
+                    netlist.addBuildWarning("SWITCHING_LOSS_UNKNOWN_DEVICE: Device '" + cfg.deviceName()
+                            + "' not found among semiconductors in netlist");
+                }
+                continue;
+            }
+            model.configureScaledEnergySwitching(
+                    cfg.eOnJ(), cfg.eOffJ(), cfg.iRefA(), cfg.vRefV(), cfg.tempCoeff());
+        }
     }
 
 

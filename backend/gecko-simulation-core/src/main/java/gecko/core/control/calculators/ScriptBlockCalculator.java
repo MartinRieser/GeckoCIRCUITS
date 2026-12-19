@@ -34,10 +34,16 @@ import java.util.regex.Pattern;
  *       {@code cbrt}, {@code abs}, {@code exp}, {@code log}, {@code log10}, {@code pow},
  *       {@code min}, {@code max}, {@code floor}, {@code ceil}, {@code round}, {@code signum}</li>
  *   <li>Conditionals: {@code if (cond) { ... } else { ... }} and ternary {@code ? :}</li>
+ *   <li>Loops: {@code for (init; cond; update) { ... }}, {@code while (cond) { ... }},
+ *       {@code break;}, and {@code continue;} (guarded by a 10,000-iteration safety cap)</li>
+ *   <li>1D numeric arrays: {@code double[] arr = {1.0, 2.0, 3.0};},
+ *       {@code double[] buf = new double[N];}, and indexed read/write {@code arr[i]}
+ *       (persisted across simulation steps)</li>
  *   <li>Persistent state variables across simulation steps</li>
  *   <li>Classic Java block normalization: {@code Math.} prefixes, type declarations
- *       ({@code double x = ...; double buf[] = new double[N];}), and {@code return;}
- *       statements are tolerated</li>
+ *       ({@code double x = ...;}), compound assignments ({@code +=}, {@code -=},
+ *       {@code *=}, {@code /=}), increment/decrement ({@code i++}, {@code i--}),
+ *       and {@code return;} statements are tolerated</li>
  * </ul>
  *
  * <p>Deliberate deviations from real Java semantics (this is an interpreter shim,
@@ -46,9 +52,9 @@ import java.util.regex.Pattern;
  *   <li>{@code ==} / {@code !=} compare numerically with a 1e-12 tolerance</li>
  *   <li>Division and modulo by zero yield 0 instead of Infinity/NaN and log a
  *       warning once per simulation run (see {@code hasWarnedDivideByZero()})</li>
- *   <li>No loops, no method definitions; user array declarations collapse to scalars
- *       (element indexing works only for xIN/yOUT)</li>
+ *   <li>No method definitions; 2D array declarations collapse to scalars</li>
  *   <li>Unknown function names evaluate to 0</li>
+ *   <li>Loops are capped at 10,000 iterations per execution to prevent hangs</li>
  * </ul>
  *
  * <p>Code that cannot be compiled keeps the block's outputs at their initial value;
@@ -74,11 +80,16 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     /** Guards {@link #stateVariables} against concurrent watch queries from REST threads. */
     private final Object stateLock = new Object();
 
+    private static final int MAX_LOOP_ITERATIONS = 10_000;
+    private static final int MAX_ARRAY_SIZE = 10_000;
+
     private List<Statement> compiledStatements = new ArrayList<>();
     private List<Statement> compiledInitStatements = new ArrayList<>();
     private final Map<String, Double> stateVariables = new HashMap<>();
+    private final Map<String, double[]> stateArrays = new HashMap<>();
     private boolean hasLoggedError = false;
     private boolean hasWarnedDivideByZero = false;
+    private boolean hasWarnedLoopCap = false;
     private String compileError = null;
 
     /** Name of the owning component (debug/reporting identity), set by the calculator builder. */
@@ -143,9 +154,11 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     public void initializeAtSimulationStart(double deltaT) {
         synchronized (stateLock) {
             stateVariables.clear();
+            stateArrays.clear();
         }
         hasLoggedError = false;
         hasWarnedDivideByZero = false;
+        hasWarnedLoopCap = false;
         lastDeltaT = deltaT;
 
         ExecutionContext ctx = new ExecutionContext(getSimulationTime(), deltaT);
@@ -153,9 +166,12 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         // refer to the step code's source lines the breakpoints anchor to
         ctx.debugEnabled = false;
         executeStatements(compiledInitStatements, ctx);
-        // Persist variables initialized in init block
+        // Persist variables and arrays initialized in init block
         synchronized (stateLock) {
             stateVariables.putAll(ctx.variables);
+            for (Map.Entry<String, double[]> entry : ctx.arrays.entrySet()) {
+                stateArrays.put(entry.getKey(), entry.getValue().clone());
+            }
         }
     }
 
@@ -169,6 +185,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             hasWarnedDivideByZero = true;
             LOGGER.warn("Script block evaluated a division or modulo by zero (result forced to 0) -- source: {}",
                     abbreviateSource(rawSourceCode));
+        }
+    }
+
+    void warnLoopCap() {
+        if (!hasWarnedLoopCap) {
+            hasWarnedLoopCap = true;
+            LOGGER.warn("Script block loop exceeded {} iterations and was terminated -- source: {}",
+                    MAX_LOOP_ITERATIONS, abbreviateSource(rawSourceCode));
         }
     }
 
@@ -190,6 +214,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         // Load persistent state
         synchronized (stateLock) {
             ctx.variables.putAll(stateVariables);
+            for (Map.Entry<String, double[]> entry : stateArrays.entrySet()) {
+                ctx.arrays.put(entry.getKey(), entry.getValue().clone());
+            }
         }
 
         try {
@@ -200,12 +227,18 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 _outputSignal[i][0] = ctx.outputs[i];
             }
 
-            // Update persistent variables (excluding inputs/outputs/time)
+            // Update persistent variables and arrays (excluding inputs/outputs/time)
             synchronized (stateLock) {
                 for (Map.Entry<String, Double> entry : ctx.variables.entrySet()) {
                     String key = entry.getKey();
                     if (!isReservedKeyword(key)) {
                         stateVariables.put(key, entry.getValue());
+                    }
+                }
+                for (Map.Entry<String, double[]> entry : ctx.arrays.entrySet()) {
+                    String key = entry.getKey();
+                    if (!isReservedKeyword(key)) {
+                        stateArrays.put(key, entry.getValue().clone());
                     }
                 }
             }
@@ -342,25 +375,41 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         cleaned = replaceAllKeepLines(cleaned,
                 Pattern.compile("(\\[\\s*\\]\\s*)+([a-zA-Z_])"), match -> match.group(2));
 
-        // Desugar compound assignments: `x += y;` -> `x = x + (y);`, etc.
+        // Desugar increment/decrement: `i++` / `++i` -> `i = i + 1`, `i--` / `--i` -> `i = i - 1`
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\+=\\s*([^;]+);"),
-                match -> match.group(1) + " = " + match.group(1) + " + (" + match.group(2) + ");");
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\+\\+"),
+                match -> match.group(1) + " = " + match.group(1) + " + 1");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*-=\\s*([^;]+);"),
-                match -> match.group(1) + " = " + match.group(1) + " - (" + match.group(2) + ");");
+                Pattern.compile("\\+\\+\\s*([a-zA-Z_][a-zA-Z0-9_]*)\\b"),
+                match -> match.group(1) + " = " + match.group(1) + " + 1");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\*=\\s*([^;]+);"),
-                match -> match.group(1) + " = " + match.group(1) + " * (" + match.group(2) + ");");
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*--"),
+                match -> match.group(1) + " = " + match.group(1) + " - 1");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*/=\\s*([^;]+);"),
-                match -> match.group(1) + " = " + match.group(1) + " / (" + match.group(2) + ");");
+                Pattern.compile("--\\s*([a-zA-Z_][a-zA-Z0-9_]*)\\b"),
+                match -> match.group(1) + " = " + match.group(1) + " - 1");
 
-        // Neutralize `new <type>[...]` array allocations. Initializer expressions
-        // become 0 (`double buf[] = new double[4];` -> `double buf[] = 0;`) and
-        // standalone allocation statements vanish (`new double[4];` -> `;`).
+        // Desugar compound assignments for scalar and indexed targets (works before `;` or `)`)
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("=\\s*new\\s+[a-zA-Z0-9_]+\\s*(?:\\s*\\[[^\\]]*\\])+"), match -> "= 0");
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*\\+=\\s*([^;)]+)"),
+                match -> match.group(1) + " = " + match.group(1) + " + (" + match.group(2) + ")");
+        cleaned = replaceAllKeepLines(cleaned,
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*-=\\s*([^;)]+)"),
+                match -> match.group(1) + " = " + match.group(1) + " - (" + match.group(2) + ")");
+        cleaned = replaceAllKeepLines(cleaned,
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*\\*=\\s*([^;)]+)"),
+                match -> match.group(1) + " = " + match.group(1) + " * (" + match.group(2) + ")");
+        cleaned = replaceAllKeepLines(cleaned,
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*/=\\s*([^;)]+)"),
+                match -> match.group(1) + " = " + match.group(1) + " / (" + match.group(2) + ")");
+
+        // Rewrite 1D `= new <type>[size]` to `= __new_array(size)`.
+        // Keep 2D+ array allocations neutralized to `= 0` for legacy compatibility.
+        cleaned = replaceAllKeepLines(cleaned,
+                Pattern.compile("=\\s*new\\s+[a-zA-Z0-9_]+\\s*(?:\\s*\\[[^\\]]*\\]){2,}"), match -> "= 0");
+        cleaned = replaceAllKeepLines(cleaned,
+                Pattern.compile("=\\s*new\\s+[a-zA-Z0-9_]+\\s*\\[([^\\]]+)\\]"),
+                match -> "= __new_array(" + match.group(1) + ")");
         cleaned = replaceAllKeepLines(cleaned,
                 Pattern.compile("\\bnew\\s+[a-zA-Z0-9_]+\\s*(?:\\s*\\[[^\\]]*\\])+\\s*;"), match -> ";");
 
@@ -371,9 +420,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*(?:\\[\\s*\\]\\s*)+(?==)"),
                 match -> match.group(1) + " ");
 
-        // Normalize array literal assignments like "= {{...}};" or "= {...};" to "= 0;"
+        // Keep 1D array literal assignments (`= { e0, e1, ... };`), only neutralizing 2D+ (`= {{...}};`).
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("=\\s*\\{.*?\\}\\s*;", Pattern.DOTALL), match -> "= 0;");
+                Pattern.compile("=\\s*\\{\\s*\\{.*?\\}\\s*\\}\\s*;", Pattern.DOTALL), match -> "= 0;");
+
+        // Normalize `arr.length` -> `__arrlen(arr)` for loop bounds
+        cleaned = replaceAllKeepLines(cleaned,
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\.\\s*length\\b"),
+                match -> "__arrlen(" + match.group(1) + ")");
 
         // Replace top-level commas (outside parentheses, brackets, braces) with semicolons
         StringBuilder splitComma = new StringBuilder();
@@ -440,6 +494,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final double[] inputs;
         final double[] outputs;
         final Map<String, Double> variables = new HashMap<>();
+        final Map<String, double[]> arrays = new HashMap<>();
+        boolean breakRequested;
+        boolean continueRequested;
         ScriptDebugHook hook;
         boolean debugEnabled;
 
@@ -497,6 +554,45 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             variables.put(name, val);
         }
 
+        void setArray(String name, double[] values) {
+            arrays.put(name, values != null ? values : new double[0]);
+        }
+
+        double getArrayElement(String name, int idx) {
+            double[] arr = arrays.get(name);
+            if (arr != null && idx >= 0 && idx < arr.length) {
+                return arr[idx];
+            }
+            return 0.0;
+        }
+
+        void setArrayElement(String name, int idx, double val) {
+            if (idx < 0 || idx >= MAX_ARRAY_SIZE) {
+                return;
+            }
+            double[] arr = arrays.get(name);
+            if (arr == null) {
+                arr = new double[idx + 1];
+                arrays.put(name, arr);
+            } else if (idx >= arr.length) {
+                arr = java.util.Arrays.copyOf(arr, idx + 1);
+                arrays.put(name, arr);
+            }
+            arr[idx] = val;
+        }
+
+        int getArrayLength(String name) {
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (lower.equals("xin") || lower.equals("in")) {
+                return inputs.length;
+            }
+            if (lower.equals("yout") || lower.equals("y")) {
+                return outputs.length;
+            }
+            double[] arr = arrays.get(name);
+            return arr != null ? arr.length : 0;
+        }
+
         double getInput(int index) {
             return (index >= 0 && index < inputs.length) ? inputs[index] : 0.0;
         }
@@ -513,6 +609,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         void warnDivideByZero() {
             ScriptBlockCalculator.this.warnDivideByZero();
+        }
+
+        void warnLoopCap() {
+            ScriptBlockCalculator.this.warnLoopCap();
         }
 
         @Override
@@ -567,6 +667,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
      */
     private void executeStatements(List<Statement> statements, ExecutionContext ctx) {
         for (Statement stmt : statements) {
+            if (ctx.breakRequested || ctx.continueRequested) {
+                return;
+            }
             ctx.beforeStatement(stmt);
             stmt.execute(ctx);
         }
@@ -622,6 +725,8 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     if (idx >= 0 && idx < ctx.inputs.length) {
                         ctx.inputs[idx] = val;
                     }
+                } else {
+                    ctx.setArrayElement(varName, idx, val);
                 }
             } else {
                 if (isOutputArray) {
@@ -655,11 +760,190 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         public void execute(ExecutionContext ctx) {
             List<Statement> branch = condition.eval(ctx) != 0.0 ? thenBranch : elseBranch;
             for (Statement statement : branch) {
+                if (ctx.breakRequested || ctx.continueRequested) {
+                    return;
+                }
                 // Route through the context so branch statements also hit
                 // breakpoints on their own lines
                 ctx.beforeStatement(statement);
                 statement.execute(ctx);
             }
+        }
+    }
+
+    private static class ArrayLiteralAssignmentStatement implements Statement {
+        final String varName;
+        final List<Expr> elements;
+        final int line;
+
+        ArrayLiteralAssignmentStatement(String varName, List<Expr> elements, int line) {
+            this.varName = varName;
+            this.elements = elements;
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            double[] values = new double[elements.size()];
+            for (int i = 0; i < elements.size(); i++) {
+                values[i] = elements.get(i).eval(ctx);
+            }
+            ctx.setArray(varName, values);
+        }
+    }
+
+    private static class ArrayAllocStatement implements Statement {
+        final String varName;
+        final Expr sizeExpr;
+        final int line;
+
+        ArrayAllocStatement(String varName, Expr sizeExpr, int line) {
+            this.varName = varName;
+            this.sizeExpr = sizeExpr;
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            int size = (int) Math.round(sizeExpr.eval(ctx));
+            size = Math.max(0, Math.min(size, MAX_ARRAY_SIZE));
+            ctx.setArray(varName, new double[size]);
+        }
+    }
+
+    private static class ForStatement implements Statement {
+        final Statement init;
+        final Expr condition;
+        final Statement update;
+        final List<Statement> body;
+        final int line;
+
+        ForStatement(Statement init, Expr condition, Statement update, List<Statement> body, int line) {
+            this.init = init;
+            this.condition = condition;
+            this.update = update;
+            this.body = body;
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            if (init != null) {
+                init.execute(ctx);
+            }
+            int iterations = 0;
+            while (condition == null || condition.eval(ctx) != 0.0) {
+                if (++iterations > MAX_LOOP_ITERATIONS) {
+                    ctx.warnLoopCap();
+                    break;
+                }
+                for (Statement stmt : body) {
+                    if (ctx.breakRequested || ctx.continueRequested) {
+                        break;
+                    }
+                    ctx.beforeStatement(stmt);
+                    stmt.execute(ctx);
+                }
+                if (ctx.breakRequested) {
+                    ctx.breakRequested = false;
+                    break;
+                }
+                ctx.continueRequested = false;
+                if (update != null) {
+                    update.execute(ctx);
+                }
+            }
+        }
+    }
+
+    private static class WhileStatement implements Statement {
+        final Expr condition;
+        final List<Statement> body;
+        final int line;
+
+        WhileStatement(Expr condition, List<Statement> body, int line) {
+            this.condition = condition;
+            this.body = body;
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            int iterations = 0;
+            while (condition.eval(ctx) != 0.0) {
+                if (++iterations > MAX_LOOP_ITERATIONS) {
+                    ctx.warnLoopCap();
+                    break;
+                }
+                for (Statement stmt : body) {
+                    if (ctx.breakRequested || ctx.continueRequested) {
+                        break;
+                    }
+                    ctx.beforeStatement(stmt);
+                    stmt.execute(ctx);
+                }
+                if (ctx.breakRequested) {
+                    ctx.breakRequested = false;
+                    break;
+                }
+                ctx.continueRequested = false;
+            }
+        }
+    }
+
+    private static class BreakStatement implements Statement {
+        final int line;
+
+        BreakStatement(int line) {
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            ctx.breakRequested = true;
+        }
+    }
+
+    private static class ContinueStatement implements Statement {
+        final int line;
+
+        ContinueStatement(int line) {
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            ctx.continueRequested = true;
         }
     }
 
@@ -734,7 +1018,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             if (lower.equals("yout") || lower.equals("y")) {
                 return ctx.getOutput(idx);
             }
-            return 0.0;
+            return ctx.getArrayElement(name, idx);
         }
     }
 
@@ -749,6 +1033,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         @Override
         public double eval(ExecutionContext ctx) {
+            if (funcName.equals("__arrlen") && !args.isEmpty() && args.get(0) instanceof VariableExpr ve) {
+                return ctx.getArrayLength(ve.name);
+            }
             double a0 = !args.isEmpty() ? args.get(0).eval(ctx) : 0.0;
             double a1 = args.size() > 1 ? args.get(1).eval(ctx) : 0.0;
 
@@ -896,7 +1183,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private enum TokenType {
         NUMBER, IDENTIFIER, OPERATOR, LPAREN, RPAREN, LBRACKET, RBRACKET,
-        LBRACE, RBRACE, COMMA, SEMICOLON, QUESTION, COLON, IF, ELSE, EOF
+        LBRACE, RBRACE, COMMA, SEMICOLON, QUESTION, COLON, IF, ELSE, FOR, WHILE, BREAK, CONTINUE, EOF
     }
 
     private static class Token {
@@ -973,6 +1260,18 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 }
                 if (id.equals("else")) {
                     return new Token(TokenType.ELSE, id, 0.0, tokenLine);
+                }
+                if (id.equals("for")) {
+                    return new Token(TokenType.FOR, id, 0.0, tokenLine);
+                }
+                if (id.equals("while")) {
+                    return new Token(TokenType.WHILE, id, 0.0, tokenLine);
+                }
+                if (id.equals("break")) {
+                    return new Token(TokenType.BREAK, id, 0.0, tokenLine);
+                }
+                if (id.equals("continue")) {
+                    return new Token(TokenType.CONTINUE, id, 0.0, tokenLine);
                 }
                 return new Token(TokenType.IDENTIFIER, id, 0.0, tokenLine);
             }
@@ -1066,6 +1365,26 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             if (peek().type == TokenType.IF) {
                 return parseIfStatement(statementLine);
             }
+            if (peek().type == TokenType.FOR) {
+                return parseForStatement(statementLine);
+            }
+            if (peek().type == TokenType.WHILE) {
+                return parseWhileStatement(statementLine);
+            }
+            if (peek().type == TokenType.BREAK) {
+                consume(TokenType.BREAK);
+                if (peek().type == TokenType.SEMICOLON) {
+                    consume();
+                }
+                return new BreakStatement(statementLine);
+            }
+            if (peek().type == TokenType.CONTINUE) {
+                consume(TokenType.CONTINUE);
+                if (peek().type == TokenType.SEMICOLON) {
+                    consume();
+                }
+                return new ContinueStatement(statementLine);
+            }
 
             // Check for comma-separated identifier declarations (e.g. "alpha, beta, d, q, theta;")
             if (peek().type == TokenType.IDENTIFIER && peek(1).type == TokenType.COMMA) {
@@ -1080,19 +1399,11 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
             // Check if it's an assignment:
             if (isAssignment()) {
-                Token id = consume();
-                Expr indexExpr = null;
-                if (peek().type == TokenType.LBRACKET) {
-                    consume(TokenType.LBRACKET);
-                    indexExpr = parseExpression();
-                    consume(TokenType.RBRACKET);
-                }
-                consume(); // '='
-                Expr value = parseExpression();
+                Statement stmt = parseAssignmentNoSemi();
                 if (peek().type == TokenType.SEMICOLON) {
                     consume();
                 }
-                return new AssignmentStatement(id.text, indexExpr, value, id.line);
+                return stmt;
             }
 
             // General expression statement
@@ -1101,6 +1412,73 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 consume();
             }
             return new ExpressionStatement(expr, statementLine);
+        }
+
+        private Statement parseAssignmentNoSemi() {
+            Token id = consume();
+            Expr indexExpr = null;
+            if (peek().type == TokenType.LBRACKET) {
+                consume(TokenType.LBRACKET);
+                indexExpr = parseExpression();
+                consume(TokenType.RBRACKET);
+            }
+            consume(); // '='
+            if (indexExpr == null && peek().type == TokenType.LBRACE) {
+                consume(TokenType.LBRACE);
+                List<Expr> elements = new ArrayList<>();
+                if (peek().type != TokenType.RBRACE) {
+                    elements.add(parseExpression());
+                    while (peek().type == TokenType.COMMA) {
+                        consume(TokenType.COMMA);
+                        if (peek().type == TokenType.RBRACE) {
+                            break;
+                        }
+                        elements.add(parseExpression());
+                    }
+                }
+                consume(TokenType.RBRACE);
+                return new ArrayLiteralAssignmentStatement(id.text, elements, id.line);
+            }
+            if (indexExpr == null && peek().type == TokenType.IDENTIFIER && "__new_array".equals(peek().text)) {
+                consume(TokenType.IDENTIFIER);
+                consume(TokenType.LPAREN);
+                Expr sizeExpr = parseExpression();
+                consume(TokenType.RPAREN);
+                return new ArrayAllocStatement(id.text, sizeExpr, id.line);
+            }
+            Expr value = parseExpression();
+            return new AssignmentStatement(id.text, indexExpr, value, id.line);
+        }
+
+        private Statement parseForStatement(int statementLine) {
+            consume(TokenType.FOR);
+            consume(TokenType.LPAREN);
+            Statement init = null;
+            if (peek().type != TokenType.SEMICOLON) {
+                init = isAssignment() ? parseAssignmentNoSemi() : new ExpressionStatement(parseExpression(), statementLine);
+            }
+            consume(TokenType.SEMICOLON);
+            Expr cond = null;
+            if (peek().type != TokenType.SEMICOLON) {
+                cond = parseExpression();
+            }
+            consume(TokenType.SEMICOLON);
+            Statement update = null;
+            if (peek().type != TokenType.RPAREN) {
+                update = isAssignment() ? parseAssignmentNoSemi() : new ExpressionStatement(parseExpression(), statementLine);
+            }
+            consume(TokenType.RPAREN);
+            List<Statement> body = parseBlockOrStatement();
+            return new ForStatement(init, cond, update, body, statementLine);
+        }
+
+        private Statement parseWhileStatement(int statementLine) {
+            consume(TokenType.WHILE);
+            consume(TokenType.LPAREN);
+            Expr cond = parseExpression();
+            consume(TokenType.RPAREN);
+            List<Statement> body = parseBlockOrStatement();
+            return new WhileStatement(cond, body, statementLine);
         }
 
         private boolean isAssignment() {

@@ -304,4 +304,85 @@ class ScriptBlockCalculatorTest {
         assertEquals(0.0, calc._outputSignal[1][0], 1e-12);
         assertEquals(1.0, calc._outputSignal[2][0], 1e-12);
     }
+
+    @Test
+    void forLoopWithArrayLiteralDrivesMultiPhaseOutputs() throws Exception {
+        String code = """
+                double[] refs = { 0.8, -0.2, 0.5 };
+                double tri = 0.0;
+                for (int i = 0; i < refs.length; i++) {
+                    double s1 = (refs[i] > tri) ? 1.0 : 0.0;
+                    yOUT[2 * i] = s1;
+                    yOUT[2 * i + 1] = 1.0 - s1;
+                }
+                return yOUT;
+                """;
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(0, 6, code);
+        assertTrue(calc.isCompiled(), "Compile error: " + calc.getCompileError());
+        calc.calculateYOUT(1e-6);
+        assertEquals(1.0, calc._outputSignal[0][0], 1e-12);
+        assertEquals(0.0, calc._outputSignal[1][0], 1e-12);
+        assertEquals(0.0, calc._outputSignal[2][0], 1e-12);
+        assertEquals(1.0, calc._outputSignal[3][0], 1e-12);
+        assertEquals(1.0, calc._outputSignal[4][0], 1e-12);
+        assertEquals(0.0, calc._outputSignal[5][0], 1e-12);
+    }
+
+    @Test
+    void newArrayAllocationPersistsAcrossSteps() throws Exception {
+        String vars = "double[] buf = new double[4];\nint idx = 0;";
+        String code = """
+                buf[idx] = u1;
+                idx = (idx + 1) % 4;
+                double sum = 0.0;
+                for (int i = 0; i < buf.length; i++) {
+                    sum += buf[i];
+                }
+                yOUT[0] = sum;
+                return yOUT;
+                """;
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(1, 1, code, "", vars);
+        assertTrue(calc.isCompiled(), "Compile error: " + calc.getCompileError());
+        ConstantCalculator in = new ConstantCalculator(2.5);
+        calc.setInputSignal(0, in, 0);
+        calc.initializeAtSimulationStart(1e-6);
+        calc.calculateYOUT(1e-6);
+        assertEquals(2.5, calc._outputSignal[0][0], 1e-12);
+        calc.calculateYOUT(1e-6);
+        assertEquals(5.0, calc._outputSignal[0][0], 1e-12);
+        calc.calculateYOUT(1e-6);
+        assertEquals(7.5, calc._outputSignal[0][0], 1e-12);
+        calc.calculateYOUT(1e-6);
+        assertEquals(10.0, calc._outputSignal[0][0], 1e-12);
+    }
+
+    @Test
+    void whileLoopBreakContinueAndIterationCap() throws Exception {
+        String code = """
+                int i = 0;
+                double sum = 0.0;
+                while (i < 10) {
+                    i++;
+                    if (i % 2 == 0) {
+                        continue;
+                    }
+                    if (i > 7) {
+                        break;
+                    }
+                    sum += i;
+                }
+                yOUT[0] = sum;
+                return yOUT;
+                """;
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(0, 1, code);
+        assertTrue(calc.isCompiled(), "Compile error: " + calc.getCompileError());
+        calc.calculateYOUT(1e-6);
+        assertEquals(16.0, calc._outputSignal[0][0], 1e-12); // 1 + 3 + 5 + 7
+
+        ScriptBlockCalculator inf = new ScriptBlockCalculator(0, 1,
+                "int k = 0; while (true) { k++; } yOUT[0] = k; return yOUT;");
+        assertTrue(inf.isCompiled(), "Compile error: " + inf.getCompileError());
+        inf.calculateYOUT(1e-6);
+        assertEquals(10_000.0, inf._outputSignal[0][0], 1e-12);
+    }
 }

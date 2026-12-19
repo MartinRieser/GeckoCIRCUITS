@@ -241,7 +241,10 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 
 ### Semiconductor Loss Channels (`P_cond_*` vs `P_sw_*`)
 - `P_cond_*` reports piecewise-linear conduction loss (`I^2 * r_on + |I| * u_forward`), matching electrical `P_in - P_out`.
-- By default, `P_sw_*` reports a generic scaled-energy estimate (`E_on = E_off = 1 mJ` at `I_ref = 10 A`, `V_ref = 600 V`), and `P_loss_* = P_cond_* + P_sw_*`. Use `P_cond_*` when balancing against electrical `P_in - P_out`, and supply calibrated datasheet curves for high-frequency switching-loss trade-offs.
+- By default, `P_sw_*` reports a generic scaled-energy estimate (`E_on = E_off = 1 mJ` at `I_ref = 10 A`, `V_ref = 600 V`), `P_loss_* = P_cond_* + P_sw_*`, and result metadata reports `switchingLossMode: "default_estimate"`.
+- Pass `switching_losses` on `gecko_simulate` / metrics / waveform tools to configure calibrated datasheet switching energies per device (or `"*"` wildcard) and switch `switchingLossMode` to `"configured"`:
+  - Disable switching losses globally: `{"enabled": false}` (sets `P_sw_* = 0` while keeping `P_cond_*`).
+  - Per-device energies: `{"Q1": {"e_on_j": 120e-6, "e_off_j": 60e-6, "i_ref": 10.0, "v_ref": 400.0, "temp_coeff": 0.0}}` (aliases: `e_on`, `e_off`, `i_ref_a`, `v_ref_v`). Unknown device names emit `SWITCHING_LOSS_UNKNOWN_DEVICE`.
 
 ### FFT Windowing & Harmonics
 - When `gecko_fft_analysis` downsamples, it applies boxcar bin-averaging and emits `aliasing_warning` along with `source_nyquist_hz` and `raw_sample_count`.
@@ -261,7 +264,7 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 
 ## Scripting Reference
 
-See the `gecko://reference/script-blocks` resource — it is the authoritative manual for the `ScriptBlockCalculator` language (input/output arrays `xIN[]`/`yOUT[]`, simulation variables `t`/`dt`, persistent `static_variables`, math functions, and divide-guard/windup safety rules).
+See the `gecko://reference/script-blocks` resource — it is the authoritative manual for the `ScriptBlockCalculator` language (input/output arrays `xIN[]`/`yOUT[]`, simulation variables `t`/`dt`, persistent `static_variables`, `for`/`while`/`break`/`continue` loops with a 10,000-iteration safety cap, 1D arrays `double[] a = {...};` / `new double[N]` with `.length`, math functions, and divide-guard/windup safety rules).
 
 ## Security & Concurrency
 

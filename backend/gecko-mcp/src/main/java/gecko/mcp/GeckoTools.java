@@ -440,6 +440,10 @@ final class GeckoTools {
                         Map.of("adaptive", objectOf("Adaptive step size control: "
                                 + "{enabled, relative_tolerance, min_step, max_step}", null)),
                         Map.of("semiconductor_model", str("classic_pwl (default) | shockley_nr")),
+                        Map.of("switching_losses", objectOf("Per-device scaled switching losses: "
+                                + "{\"enabled\": false} to disable P_sw_*, or "
+                                + "{\"Q1\": {e_on_j, e_off_j, i_ref, v_ref, temp_coeff}, \"*\": {...}} "
+                                + "(defaults to generic 1 mJ @ 10 A / 600 V estimate when omitted)", null)),
                         Map.of("data_logging_interval", num("Log every Nth step (default 1)")),
                         Map.of("thermal", objectOf("Electro-thermal domain: {ambient_temperature, couplings: "
                                 + "[{device, kind: resistor|diode, model: {kind: foster|cauer, r_th: [], tau: [] or c_th: []}, "
@@ -476,6 +480,7 @@ final class GeckoTools {
                 Map.of("adaptive", objectOf("Adaptive step size control: "
                         + "{enabled, relative_tolerance, min_step, max_step}", null)),
                 Map.of("semiconductor_model", str("classic_pwl (default) | shockley_nr")),
+                Map.of("switching_losses", objectOf("Per-device scaled switching losses (see gecko_simulate)", null)),
                 Map.of("thermal", objectOf("Electro-thermal domain configuration (see gecko_simulate)", null)),
                 Map.of("magnetic", objectOf("Magnetic reluctance domain configuration (see gecko_simulate)", null)));
     }

@@ -16,6 +16,7 @@ package gecko.mcp;
 import gecko.core.allg.SolverType;
 import gecko.core.circuit.losscalculation.SemiconductorDeviceLossModel;
 import gecko.core.circuit.losscalculation.SemiconductorLossEngine;
+import gecko.core.circuit.losscalculation.SwitchingLossConfig;
 import gecko.core.circuit.netlist.CircuitNetlist;
 import gecko.core.circuit.netlist.NetlistBuilder;
 import gecko.core.control.ControlCalculatorBuilder;
@@ -238,8 +239,31 @@ final class RunOptions {
         applyMatrixSolver(builder, args);
         applyAdaptive(builder, args);
         applySemiconductorModel(builder, args);
+        applySwitchingLosses(builder, args);
         applyThermal(builder, args);
         applyMagnetic(builder, args);
+    }
+
+    private static void applySwitchingLosses(SimulationConfig.Builder builder, Map<String, Object> args) {
+        if (!(args.get("switching_losses") instanceof Map<?, ?> swLosses) || swLosses.isEmpty()) {
+            return;
+        }
+        if (Boolean.FALSE.equals(swLosses.get("enabled"))) {
+            builder.switchingLossConfig(SwitchingLossConfig.disabled(SwitchingLossConfig.WILDCARD));
+        }
+        for (Map.Entry<?, ?> entry : swLosses.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            if ("enabled".equals(key)) {
+                continue;
+            }
+            Map<?, ?> spec = asMap(entry.getValue(), "switching_losses." + key);
+            double eOn = optionalDouble(spec, "e_on_j", optionalDouble(spec, "e_on", 0.0));
+            double eOff = optionalDouble(spec, "e_off_j", optionalDouble(spec, "e_off", 0.0));
+            double iRef = optionalDouble(spec, "i_ref", optionalDouble(spec, "i_ref_a", 10.0));
+            double vRef = optionalDouble(spec, "v_ref", optionalDouble(spec, "v_ref_v", 600.0));
+            double tempCoeff = optionalDouble(spec, "temp_coeff", 0.0);
+            builder.switchingLossConfig(new SwitchingLossConfig(key, eOn, eOff, iRef, vRef, tempCoeff));
+        }
     }
 
     private static void applyParameterOverrides(SimulationConfig.Builder builder, Map<String, Object> args) {

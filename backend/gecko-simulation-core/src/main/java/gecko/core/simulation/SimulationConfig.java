@@ -16,6 +16,7 @@ package gecko.core.simulation;
 import gecko.core.allg.SolverSettingsCore;
 import gecko.core.allg.SolverType;
 import gecko.core.io.CircuitModel;
+import gecko.core.circuit.losscalculation.SwitchingLossConfig;
 import gecko.core.magnetic.MagneticNetworkSolver;
 import gecko.core.thermal.ThermalCoupling;
 
@@ -55,6 +56,7 @@ public final class SimulationConfig {
     private final List<ThermalCoupling> thermalCouplings;
     private final boolean magneticDomainEnabled;
     private final List<MagneticNetworkSolver> magneticNetworks;
+    private final List<SwitchingLossConfig> switchingLossConfigs;
 
     private SimulationConfig(Builder builder) {
         this.solverSettings = builder.solverSettings.copy();
@@ -75,6 +77,7 @@ public final class SimulationConfig {
         this.thermalCouplings = List.copyOf(builder.thermalCouplings);
         this.magneticDomainEnabled = builder.magneticDomainEnabled;
         this.magneticNetworks = List.copyOf(builder.magneticNetworks);
+        this.switchingLossConfigs = List.copyOf(builder.switchingLossConfigs);
     }
 
     /**
@@ -248,6 +251,16 @@ public final class SimulationConfig {
     }
 
     /**
+     * Gets the configured per-device (or wildcard) switching loss energy models.
+     * When empty, {@code SemiconductorLossEngine} uses its neutral default scaled-energy estimate.
+     *
+     * @return immutable list of switching loss configs
+     */
+    public List<SwitchingLossConfig> getSwitchingLossConfigs() {
+        return switchingLossConfigs;
+    }
+
+    /**
      * Creates a new builder for SimulationConfig.
      *
      * @return new builder instance
@@ -278,6 +291,7 @@ public final class SimulationConfig {
         private final List<ThermalCoupling> thermalCouplings = new ArrayList<>();
         private boolean magneticDomainEnabled;
         private final List<MagneticNetworkSolver> magneticNetworks = new ArrayList<>();
+        private final List<SwitchingLossConfig> switchingLossConfigs = new ArrayList<>();
 
         private Builder() {
         }
@@ -565,6 +579,35 @@ public final class SimulationConfig {
                 throw new IllegalArgumentException("Magnetic network must not be null");
             }
             this.magneticNetworks.add(network);
+            return this;
+        }
+
+        /**
+         * Adds a per-device or wildcard ({@link SwitchingLossConfig#WILDCARD}) switching loss configuration.
+         *
+         * @param config switching loss config
+         * @return this builder
+         */
+        public Builder switchingLossConfig(SwitchingLossConfig config) {
+            if (config == null) {
+                throw new IllegalArgumentException("Switching loss config must not be null");
+            }
+            this.switchingLossConfigs.add(config);
+            return this;
+        }
+
+        /**
+         * Adds multiple per-device or wildcard switching loss configurations.
+         *
+         * @param configs list of switching loss configs
+         * @return this builder
+         */
+        public Builder switchingLossConfigs(List<SwitchingLossConfig> configs) {
+            if (configs != null) {
+                for (SwitchingLossConfig cfg : configs) {
+                    switchingLossConfig(cfg);
+                }
+            }
             return this;
         }
 
