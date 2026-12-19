@@ -17,7 +17,7 @@ For high-level system architecture and build commands, see the [Architecture Gui
 |--------|-------|---------|
 | `backend/gecko-simulation-core/` | Java 25 | GUI-free MNA simulation engine, stampers, calculators, `.ipes` I/O, DRC, NativeC FFM |
 | `backend/gecko-rest-api/` | Spring Boot 4.1.1 | HTTP REST, SSE, STOMP WebSocket API, and embedded static frontend |
-| `backend/gecko-mcp/` | Java 25, MCP SDK | Stdio JSON-RPC 2.0 MCP server (16 tools) and vector SVG schematic exporter |
+| `backend/gecko-mcp/` | Java 25, MCP SDK | Stdio JSON-RPC 2.0 MCP server (28 tools, 8 resources, 6 prompts), SPICE import, SVG/PNG/report export, and live GUI bridge |
 | `frontend/` | React 19, TypeScript, Vite | Schematic canvas, oscilloscope plots, FFT, loss analysis, circuit DRC UI |
 | `desktop/` | Rust, Tauri 2 | Native desktop wrapper managing the bundled `jlink` runtime and OS file hooks |
 | `geckopy/` | Python 3 | High-level Python SDK over `gecko-mcp.jar` |

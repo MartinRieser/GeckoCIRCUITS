@@ -35,10 +35,10 @@ GeckoCIRCUITS is an open-source multi-domain power electronics simulator (electr
 GeckoCIRCUITS/
 ├── pom.xml                          # Maven multi-module reactor
 ├── backend/
-│   ├── gecko-simulation-core/       # 196 Java classes: MNA engine, .ipes I/O, DRC, NativeC, calculators
-│   ├── gecko-rest-api/              # 59 Java classes: Spring Boot 4.1.1 REST, SSE, STOMP WebSocket, embedded UI
-│   └── gecko-mcp/                   # 18 Java classes: stdio MCP JSON-RPC 2.0 server (16 tools) + SVG exporter
-├── frontend/                        # 50 TS/TSX files: React 19 schematic editor, scope plots, FFT, loss view
+│   ├── gecko-simulation-core/       # 197 Java classes: MNA engine, .ipes I/O, DRC, NativeC, calculators
+│   ├── gecko-rest-api/              # 60 Java classes: Spring Boot 4.1.1 REST, SSE, STOMP WebSocket, embedded UI
+│   └── gecko-mcp/                   # 28 Java classes: stdio MCP JSON-RPC 2.0 server (28 tools) + SVG/PNG exporter
+├── frontend/                        # 82 TS/TSX files: React 19 schematic editor, scope plots, FFT, loss view
 ├── desktop/                         # 10 Rust files: Tauri 2 desktop shell (`gecko-desktop`) + `gecko-engine` crate
 ├── geckopy/                         # Python SDK wrapping gecko-mcp (`Circuit`, `SimulationResult`, `Metrics`)
 ├── examples/                        # Bundled quick-open example circuits + manifest.json
@@ -98,7 +98,7 @@ Served under servlet context path `/gecko` on port `8080` by default (see [REST 
 
 ### 4.3 MCP Server & Python SDK (`backend/gecko-mcp`, `geckopy/`)
 
-`gecko-mcp.jar` runs headless in-process simulations over MCP JSON-RPC 2.0 stdio with 16 tools covering circuit creation (`pfc`, `llc`, generic netlists), DRC validation, component/script patching, simulation metrics/waveforms, PFC tuning, SVG schematic export, and engine reset. `geckopy/` provides a Python API (`Circuit`, `SimulationResult`, `Metrics`, `Waveforms`) over `gecko-mcp.jar`. See [MCP Interface](mcp.md).
+`gecko-mcp.jar` runs headless in-process simulations over MCP JSON-RPC 2.0 stdio with 28 tools (plus 8 resources and 6 prompts) covering circuit creation (`pfc`, `llc`, generic netlists), atomic batch edits, DRC validation, SPICE/LTspice import, component/script patching, simulation metrics/waveforms, configurable switching losses, parallel sweeps, FFT/Bode analysis, solver verification, PFC tuning, SVG/PNG/report export, live GUI co-editing, and engine reset. `geckopy/` provides a Python API (`Circuit`, `SimulationResult`, `Metrics`, `Waveforms`) over `gecko-mcp.jar`. See [MCP Interface](mcp.md).
 
 ---
 

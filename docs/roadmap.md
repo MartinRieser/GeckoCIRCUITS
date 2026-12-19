@@ -13,7 +13,7 @@ Strategic roadmap for GeckoCIRCUITS — completed modern platform milestones and
 3. **Modern React Editor & Tauri 2 Desktop App (`frontend/`, `desktop/`)**
    - Full React/TypeScript schematic editor with multi-graph oscilloscope registers, measurement cursors, 2D zoom/pan, FFT spectrum analysis, thermal/loss views, and native Tauri 2 desktop installers bundling a `jlink` JDK 25 runtime (Windows NSIS/MSI, macOS DMG, Linux DEB/RPM/AppImage).
 4. **AI / Python Automation Platform (`backend/gecko-mcp`, `geckopy/`)**
-   - Native stdio MCP server exposing 16 tools (including DRC pre-flight validation, programmatic planar circuit synthesis, multi-domain metrics, and headless IEC 60617 SVG schematic export) plus the `geckopy` Python SDK.
+   - Native stdio MCP server exposing 28 tools, 8 resources, and 6 prompts (including DRC pre-flight validation, programmatic planar circuit synthesis, atomic batch edits, SPICE/LTspice import, parallel sweeps, FFT/Bode analysis, solver verification, configurable switching losses, multi-domain metrics, live GUI co-editing, and headless IEC 60617 SVG/PNG/report export) plus the `geckopy` Python SDK.
 5. **Classic Swing UI Retirement**
    - Archived legacy Swing GUI (`classic-v1.0-final` git tag), dropped legacy desktop/RMI dependencies, and streamlined Maven reactor & CI workflows to build exclusively the modern stack.
 
@@ -31,8 +31,8 @@ See [Post-v1.0 Strategic Roadmap](plans/post-v1-roadmap.md) for active tracking 
 
 ## Future Directions (Backlog)
 
-- **SPICE / PLECS Interoperability**: Importing LTspice (`.asc`) and PLECS (`.plecs`) schematics into `.ipes` models and the React editor.
-- **Advanced Simulation Capabilities**: Adaptive time-step control, non-linear saturable magnetic core models, and small-signal loop-gain / Bode extraction.
+- **PLECS Interoperability**: Importing PLECS (`.plecs`) schematics into `.ipes` models and the React editor (SPICE `.cir`/`.sp` and LTspice `.asc` import are implemented via `gecko_import_spice`).
+- **Advanced Simulation Capabilities**: Expanded nonlinear core libraries and multi-objective automated tuning (adaptive time-step control, saturating inductors, and small-signal Bode sweep extraction are implemented).
 - **Multi-Objective Optimization & Compliance**: Automated Pareto sweeps over efficiency, thermal rise, and magnetic sizing plus EMI pre-compliance reporting.
 
 ---

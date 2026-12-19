@@ -69,7 +69,7 @@ GeckoCIRCUITS/
 ├── backend/
 │   ├── gecko-simulation-core/   # GUI-free Java 25 MNA solver, stampers, calculators, .ipes I/O, DRC
 │   ├── gecko-rest-api/          # Spring Boot 4.1.1 REST/SSE/WebSocket API + embedded frontend assets
-│   └── gecko-mcp/               # Stdio MCP JSON-RPC 2.0 server (16 tools) + vector SVG exporter
+│   └── gecko-mcp/               # Stdio MCP JSON-RPC 2.0 server (28 tools) + SVG/PNG exporter
 ├── frontend/                    # React + TypeScript schematic editor, scopes, FFT, loss panels
 ├── desktop/                     # Tauri 2 Rust desktop shell (`gecko-engine` & `gecko-desktop`)
 ├── geckopy/                     # Python SDK wrapping `gecko-mcp`

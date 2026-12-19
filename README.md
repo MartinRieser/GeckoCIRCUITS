@@ -26,15 +26,15 @@ Run simulations with one keystroke (`F5` or the toolbar button) and immediately 
 
 ## Key Features
 
-- **Multi-domain simulation** -- electrical + thermal + EMI in a single environment
-- **Fast simulation engine** -- optimized for power electronics (MNA-based solvers: Backward Euler, Trapezoidal, Gear-Shichman)
-- **Visual circuit editor** -- drag-and-drop schematic capture with built-in multi-channel oscilloscope
+- **Multi-domain simulation** -- electrical + thermal + magnetic (reluctance networks, windings, nonlinear cores) + EMI in a single environment
+- **Fast simulation engine** -- MNA-based solvers (Backward Euler, Trapezoidal, Gear-Shichman) with auto dense/sparse linear solvers, adaptive step control, and piecewise-linear + Shockley Newton-Raphson semiconductor models
+- **Visual circuit editor** -- drag-and-drop schematic capture, live DRC diagnostics drawer, built-in multi-channel oscilloscope (FFT, statistics, power & losses), interactive MCP Setup modal, and live AI edit lock
 - **64+ control blocks** -- PI/PID, integrators, limiters, lookup tables, state machines, and more
 - **Firmware-in-the-loop (NativeC)** -- run real C/C++ microcontroller firmware directly in the simulation
-- **Thermal analysis** -- junction temperature, loss calculation, heatsink design
-- **EMI filter design** -- common-mode/differential-mode filter analysis
-- **Scriptable** -- built-in `SCRIPT` blocks (`ScriptBlockCalculator`), C/C++ firmware (`NativeC`), REST API, and Python SDK (`geckopy`)
-- **Model Context Protocol (MCP) Server** -- 16 tools for autonomous AI/LLM circuit synthesis, DRC validation with live script compilation, simulation, SVG schematic generation, and power electronics analytics (Google Antigravity, Claude, Cursor, Copilot)
+- **Thermal & loss analysis** -- junction temperature, Foster/Cauer networks, heatsink design, and configurable per-device switching losses
+- **EMI filter design** -- common-mode/differential-mode filter analysis and IEC 61000-3-2 harmonic checks
+- **Scriptable** -- built-in `SCRIPT` blocks (`ScriptBlockCalculator` with `for`/`while` loops, 1D arrays, persistent state, and compile/divide-by-zero diagnostics), C/C++ firmware (`NativeC`), REST API, and Python SDK (`geckopy`)
+- **Model Context Protocol (MCP) Server** -- **28 tools, 8 resources, and 6 prompts** for autonomous AI/LLM circuit synthesis, atomic batch edits, DRC with live script compilation, SPICE/LTspice import, SVG/PNG rendering, Markdown reports, parallel sweeps, FFT/Bode analysis, solver verification, configurable switching losses, and live GUI co-editing
 - **Cross-platform** -- runs on Windows, Linux, and macOS
 
 ## Quick Start
@@ -53,15 +53,15 @@ microcontroller code in the simulation.
 
 ### AI & LLM Integration (MCP Server)
 
-GeckoCIRCUITS provides a native [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server enabling LLMs to autonomously design, validate, simulate, and optimize power electronics circuits without opening a GUI or reading simulator source code:
+GeckoCIRCUITS provides a native [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server (**28 tools, 8 resources, and 6 prompts**) enabling LLMs to autonomously design, validate, simulate, visualize, and optimize power electronics circuits — headlessly or co-editing live with the GUI:
 
-- **Universal Circuit Authoring (`gecko_create_circuit`)**: Synthesizes complete `.ipes` circuit models from JSON netlists (power topologies, control blocks, MCU scripts, and collision-free layout).
-- **Deep Design Rule Validation (`gecko_validate_circuit`)**: Inspects terminal connectivity, floating subnets, and performs **in-memory compilation** of digital microcontroller script blocks (`ScriptBlockCalculator`), providing line-level syntax diagnostics.
-- **In-Memory Analytics (`gecko_measure_metrics`)**: Evaluates real-time power electronics figures of merit (efficiency $\eta$, power factor $\text{PF}$, THD, DC average, and peak-to-peak ripple $\Delta V_{pp}$) directly from simulation runs without downloading massive waveform files.
-- **Parametric Model Generators**: Instant turnkey generation of active PFC (`gecko_setup_pfc_project`) and resonant LLC converters (`gecko_setup_llc_project`).
-- **Autonomous Tuning**: Sweep and optimize PI loops and parameters with `gecko_tune_pfc` and `gecko_patch_component`.
+- **Authoring & Import**: `gecko_create_circuit` (power/control/thermal/magnetic synthesis with collision-free routing and auto-gated `SCRIPT` switches), `gecko_apply_edits` (atomic batch edits), and `gecko_import_spice` (SPICE/LTspice import).
+- **Validation & Verification**: `gecko_validate_circuit` (connectivity, passive DRC checks, and in-memory `ScriptBlockCalculator` compilation) and `gecko_verify_simulation` (timestep and solver cross-checks).
+- **Analytics, Losses & Control**: `gecko_measure_metrics` (efficiency $\eta$, PF, THD, ripple, crest factor), `gecko_fft_analysis` (boxcar anti-aliasing, auto single-cycle window fallback, IEC 61000-3-2 limits), `gecko_bode_sweep` (detrended stepped-sine with `settling_time`), `gecko_check_specs`, and configurable per-device `switching_losses` (`{"enabled": false}` or datasheet $E_{on}/E_{off}$).
+- **Sweeps, Visuals & Reports**: `gecko_sweep` (parallel parameter sweeps), `gecko_export_schematic_svg`, `gecko_render_schematic_png`, `gecko_plot_waveforms_png`, and `gecko_export_report`.
+- **Live GUI Bridge & Generators**: `gecko_live_list_circuits` / `gecko_live_edit` for live co-editing with AI edit lock, plus turnkey generators `gecko_setup_pfc_project`, `gecko_setup_llc_project`, and `gecko_tune_pfc`.
 
-Connect your LLM agent (e.g. Google Antigravity, Claude Desktop, Cursor) using `scripts/desktop/launch-mcp.py` or the bundled desktop launcher. See the [full MCP Guide](docs/mcp.md) for tool documentation, JSON schemas, and client configuration.
+Connect your LLM agent (e.g., Google Antigravity, Claude Desktop, Cursor) using the built-in **MCP Setup** modal in the GUI, `scripts/desktop/launch-mcp.py`, or the bundled desktop launcher. See the [full MCP Guide](docs/mcp.md) for tool documentation, JSON schemas, and client configuration.
 
 ### Platform Launcher Scripts
 
@@ -135,13 +135,14 @@ GeckoCIRCUITS uses **Logback** (Spring Boot) for the REST API server and **Apach
 
 ```
 GeckoCIRCUITS
-├── Simulation Engine (MNA matrix, LU decomposition, 3 solver types)
+├── Simulation Engine (MNA matrix, auto dense/sparse, adaptive step, BE/TRZ/GS)
 ├── Circuit Components (R, L, C, diodes, MOSFETs, IGBTs, transformers, ...)
-├── Control Blocks (64+ calculators: PI, PID, integrator, gain, limiter, ...)
-├── Thermal Domain (loss models, thermal networks, heatsink simulation)
-├── EMI Domain (CISPR filters, CM/DM analysis)
-├── Visualization (oscilloscope, FFT, THD, RMS analysis)
-└── Integration (REST API, WebSocket streaming, MCP server, Python SDK)
+├── Control Blocks (64+ calculators: PI, PID, integrator, SCRIPT with loops/arrays, ...)
+├── Thermal Domain (loss models, Foster/Cauer networks, configurable switching losses)
+├── Magnetic Domain (reluctance networks, windings, nonlinear cores)
+├── EMI Domain (CISPR filters, CM/DM analysis, IEC 61000-3-2)
+├── Visualization (oscilloscope, FFT, Bode, THD, RMS, SVG/PNG export)
+└── Integration (REST API, WebSocket streaming, MCP server: 28 tools + live GUI bridge, Python SDK)
 ```
 
 ## Documentation
