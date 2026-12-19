@@ -1589,9 +1589,9 @@ export function ScopeViewTab({
                         onMouseLeave={() => setHoveredSignal(null)}
                       >
                         <span style={{ color, fontWeight: 700 }}>{name}</span>
-                        <span>Vpp: <strong className="dso-measure-tile-val">{formatSignificant(st.pkpk, unit, digits)}</strong></span>
-                        <span>Vrms: <strong className="dso-measure-tile-val">{formatSignificant(st.rms, unit, digits)}</strong></span>
-                        <span>Mean: <strong className="dso-measure-tile-val">{formatSignificant(st.mean, unit, digits)}</strong></span>
+                        <span>{unit === 'V' ? 'Vpp' : unit === 'A' ? 'Ipp' : 'Pk-Pk'}: <strong className="dso-measure-tile-val">{formatSignificant(st.pkpk, unit, digits)}</strong></span>
+                        <span>{unit === 'V' ? 'Vrms' : unit === 'A' ? 'Irms' : 'RMS'}: <strong className="dso-measure-tile-val">{formatSignificant(st.rms, unit, digits)}</strong></span>
+                        <span>Mean: <strong className="dso-measure-tile-val">{formatSignificant(st.pkpk > 0 && Math.abs(st.mean) < st.pkpk * 1e-11 ? 0 : st.mean, unit, digits)}</strong></span>
                       </div>
                     );
                   })}

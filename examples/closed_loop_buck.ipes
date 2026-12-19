@@ -266,22 +266,18 @@ boxHeight 28
 Voltage-mode closed-loop DC-DC converter featuring an embedded microcontroller **PI controller script block** regulating output voltage to **12.0 V DC**.
 
 ### Control Loop Architecture
-- **Reference Target**: Desired voltage $V_{ref} = 12.0\text{ V}$.
+- **Reference Target**: Desired voltage V_ref = 12.0 V.
 - **Feedback Sensor**: `VOLT_OUT` samples output capacitor voltage.
-- **Microcontroller Script (CTRL_MCU)**:
-  - Calculates error $e(t) = V_{ref} - v_{meas}(t)$.
-  - Executes discrete proportional-integral regulator: $u(t) = K_p \cdot e(t) + K_i \int e \, dt$.
+- **Microcontroller Script (`CTRL_MCU`)**:
+  - Calculates error e(t) = V_ref − v_meas(t).
+  - Executes discrete PI regulator: u(t) = K_p·e(t) + K_i·∫e dt.
   - Generates PWM duty cycle clamped between 5% and 85%.
-- **Gate Driver (GATE.1)**: Drives power MOSFET switch `S.1` at 50 kHz.
+- **Gate Driver (`GATE.1`)**: Drives power switch `S.1` at 50 kHz.
 
-### Oscilloscope Verification (Osci 1)
-- Shows fast closed-loop step tracking with minimal overshoot and zero steady-state error.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Regulated DC output voltage (+12.0 V) (Graph 1).
-- **v_out_scope**: Feedback sensor signal to microcontroller (Graph 1).
+### Observed Waveforms (Buck PI Waveforms)
+- **V(out), v_out_scope**: Regulated 12.0 V DC output (with startup overshoot settling to zero steady-state error) and feedback signal (Graph 1).
 - **I(L.1)**: Continuous filter inductor ripple current (Graph 2).
-- **pwm**: Embedded PI controller 50 kHz PWM gate drive (Graph 2).
+- **pwm**: Embedded PI controller 50 kHz PWM gate drive (Graph 3).
 <\markdownText>
 <\ElementSPECIAL>
 
@@ -294,10 +290,10 @@ dataContainerSignals[] /V(out)/v_out_scope/I(L.1)/pwm
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
-numGraphs 2
+name Buck PI Waveforms
+numGraphs 3
 signals V(out),v_out_scope,I(L.1),pwm
-signalGraphs V(out):1,v_out_scope:1,I(L.1):2,pwm:2
+signalGraphs V(out):1,v_out_scope:1,I(L.1):2,pwm:3
 hiddenSignals 
 yScaleMode auto
 cursorsEnabled false

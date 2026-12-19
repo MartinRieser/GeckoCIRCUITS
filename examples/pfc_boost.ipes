@@ -480,15 +480,16 @@ boxHeight 30
 Power Factor Correction circuit shaping AC line current into a clean sinusoid in-phase with grid voltage.
 
 ### Architecture & Control Loops
-- **Diode Bridge & Boost Stage**: Full-wave bridge rectifier feeding an $800\text{ µH}$ boost inductor switched at 50 kHz.
+- **Diode Bridge & Boost Stage**: Full-wave bridge rectifier feeding an 800 µH boost inductor switched at 50 kHz.
 - **Two-Loop Cascaded Controller**:
-  1. **Outer Voltage Loop**: Slow PI controller maintaining $50\text{ V DC}$ output across bulk capacitor.
-  2. **Inner Current Loop**: Fast controller forcing inductor current to track rectified grid voltage shape $|\sin(\omega t)|$.
-- **Result**: Unity power factor ($	ext{PF} > 0.99$) with minimal harmonic distortion (THD).
+  1. **Outer Voltage Loop**: Slow PI controller maintaining 50 V DC output across bulk capacitor.
+  2. **Inner Current Loop**: Fast controller forcing inductor current to track rectified grid voltage shape |sin(ωt)|.
+- **Result**: Unity power factor (PF > 0.99) with low harmonic distortion (THD).
 
-### Waveforms in Oscilloscope (Osci 1)
-- **CH1 (v_dc_meas, V(ac1|ac2))**: Regulated 50 V DC bus voltage and 50 Hz AC grid voltage.
-- **CH2 (i_l, pwm)**: High-frequency boost inductor current tracking sinusoidal envelope and PWM gate drive.
+### Observed Waveforms (PFC Waveforms)
+- **v_dc_meas, V(ac1|ac2)**: Regulated 50 V DC bus voltage and 50 Hz AC grid voltage (Graph 1).
+- **i_l**: High-frequency boost inductor current tracking rectified sinusoidal envelope (Graph 2).
+- **pwm**: 50 kHz gate drive signal (Graph 3).
 <\markdownText>
 <\ElementSPECIAL>
 
@@ -501,10 +502,10 @@ dataContainerSignals[] /v_dc_meas/V(ac1|ac2)/i_l/pwm
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
-numGraphs 2
+name PFC Waveforms
+numGraphs 3
 signals v_dc_meas,V(ac1|ac2),i_l,pwm
-signalGraphs v_dc_meas:1,V(ac1|ac2):1,i_l:2,pwm:2
+signalGraphs v_dc_meas:1,V(ac1|ac2):1,i_l:2,pwm:3
 hiddenSignals 
 yScaleMode auto
 cursorsEnabled false

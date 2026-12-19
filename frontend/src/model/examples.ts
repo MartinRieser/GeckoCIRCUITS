@@ -14,8 +14,7 @@ export interface CircuitExample {
 
 export { BLANK_CIRCUIT_IPES } from './blankCircuit';
 
-export const BUCK_CONVERTER_IPES = `
-verbindungCONTROL (0)
+export const BUCK_CONVERTER_IPES = `verbindungCONTROL (0)
 <Verbindung>
 label NIX_NIX_NIX
 x[] 8 12 
@@ -729,28 +728,23 @@ boxHeight 30
 <markdownText>
 # DC-DC Buck Converter with Sampled Control (50V to 10V)
 
-Synchronous-equivalent step-down buck converter stepping **50 V DC** down to **10 V DC** with discrete 2 kHz sampled feedback and feedforward compensation.
+Step-down buck converter regulating **50 V DC** down to **10 V DC** with discrete 2 kHz sampled feedback and feedforward compensation.
 
 ### Power Stage & Filter Architecture
 - **Input Supply**: 50 V DC nominal supply with 5 V / 50 Hz AC line ripple.
 - **Switching Stage**: 20 kHz PWM gate control driving main switch \`SW1\`.
-- **Inductor L1**: $200\\text{ µH}$ energy storage choke.
-- **Output Capacitor C1**: $100\\text{ µF}$ smoothing capacitor with $2.0\\text{ }\\Omega$ resistive load (5 A nominal).
+- **Inductor & Capacitor**: L1 = 200 µH choke, C1 = 100 µF filter, R = 2.0 Ω load (5 A nominal).
 
 ### Discrete Sampled Control Loop
-1. **Feedback ADC**: \`SH_ADC\` samples load voltage at 2 kHz ($T_s = 0.5\\text{ ms}$).
-2. **Regulation**: \`SUB_ERR\` subtracts from \`V_REF\` (10 V) into \`PI_REG\` controller.
-3. **Feedforward**: \`DIV_FF\` computes $D_{ff} = V_{ref} / V_{in}$ from sampled input \`SH_VIN\`.
+1. **Feedback ADC**: \`SH_ADC\` samples load voltage at 2 kHz (T_s = 0.5 ms).
+2. **Regulation**: \`SUB_ERR\` subtracts from \`V_REF\` (10 V) into \`PI_REG\`.
+3. **Feedforward**: \`DIV_FF\` computes D_ff = V_ref / V_in from sampled input \`SH_VIN\`.
 4. **Modulation**: \`ADD_FF\` sums feedforward and PI trim into 20 kHz carrier \`CMP\`.
 
-### Monitored Waveforms (Oscilloscope / Osci 1)
-- **CH1 (v_sw, v_out, v_in)**: Switching node voltage, regulated 10 V output, and ripple-bearing input bus.
-- **CH2 (duty)**: Real-time control duty cycle demonstrating line disturbance rejection.
-
-### Observed Waveforms (Oscilloscope)
-- **V(sw_node)**: High-speed pulsed switching node voltage (+50 V / 0 V) (Graph 1).
+### Observed Waveforms (Buck Waveforms)
+- **V(sw_node)**: Pulsed switching node voltage (+50 V / 0 V) (Graph 1).
 - **V(out)**: Regulated DC output voltage (+10 V target) (Graph 1).
-- **V(in_tot)**: DC bus input voltage with AC ripple (Graph 1).
+- **V(in_tot)**: DC bus input voltage with 50 Hz AC ripple (Graph 1).
 - **duty**: Real-time closed-loop duty ratio from feedforward PI controller (Graph 2).
 <\\markdownText>
 
@@ -805,7 +799,7 @@ dataContainerSignals[] /V(sw_node)/V(out)/V(in_tot)/duty
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Buck Waveforms
 numGraphs 2
 signals V(sw_node),V(out),V(in_tot),duty
 signalGraphs V(sw_node):1,V(out):1,V(in_tot):1,duty:2
@@ -815,11 +809,9 @@ cursorsEnabled false
 <\\graphRegister>
 <\\graphRegisters>
 
-=======================
-`;
+=======================`;
 
-export const BOOST_CONVERTER_IPES = `
-verbindungLeistungskreisANZAHL 8
+export const BOOST_CONVERTER_IPES = `verbindungLeistungskreisANZAHL 8
 verbindungLK (0)
 <Verbindung>
 label in
@@ -1086,24 +1078,18 @@ boxHeight 28
 <markdownText>
 # DC-DC Boost Converter (Step-Up)
 
-Step-up converter boosting **12 V DC** input to **24 V DC** output at a nominal duty ratio $D = 0.50$.
+Step-up boost converter raising **12 V DC** input to **24 V DC** output at D = 0.50.
 
-### Circuit Architecture
-- **Energy Storage L.1**: $200\\text{ µH}$ inductor stores magnetic energy during switch ON interval.
-- **Switch S.1**: 50 kHz switching with 50% duty ratio.
-- **Diode D.1**: Fast freewheeling diode delivers inductor energy into the load when S.1 turns OFF.
-- **Output Capacitor C.1**: $100\\text{ µF}$ reservoir filter maintaining steady 24 V DC.
-- **Load R_load**: $10.0\\text{ }\\Omega$ ($2.4\\text{ A}$ nominal load).
+### Circuit Topology
+- **Inductor (\`L_boost\`)**: Stores energy while \`S_boost\` conducts, then boosts voltage to the output.
+- **Switch (\`S_boost\`)**: Controlled switching element driven at D = 0.50.
+- **Diode (\`D_boost\`)**: Fast recovery diode blocking reverse discharge from output capacitor.
+- **Output Capacitor (\`C_out\`)**: Filters switching ripple across the load.
 
-### Monitored Waveforms (Oscilloscope / Osci 1)
-- **CH1 (v_in)**: 12.0 V DC input voltage.
-- **CH2 (v_out)**: Stepped-up 24.0 V DC output voltage.
-- **CH3 (i_L)**: Inductor charging/discharging triangular current ripple.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Boosted DC output voltage (24 V) across reservoir capacitor (Graph 1).
-- **V(in)**: Input DC supply voltage (12 V) (Graph 1).
-- **I(L_boost)**: Triangular boost inductor ripple current (Graph 2).
+### Observed Waveforms (Boost Waveforms)
+- **V(out)**: Regulated step-up DC output voltage (~24 V) (Graph 1).
+- **V(in)**: 12 V DC input supply (Graph 1).
+- **I(L_boost)**: Boost inductor current ripple (Graph 2).
 <\\markdownText>
 <\\ElementSPECIAL>
 
@@ -1116,7 +1102,7 @@ dataContainerSignals[] /V(out)/V(in)/I(L_boost)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Boost Waveforms
 numGraphs 2
 signals V(out),V(in),I(L_boost)
 signalGraphs V(out):1,V(in):1,I(L_boost):2
@@ -1124,11 +1110,9 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const RECTIFIER_CIRCUIT_IPES = `
-verbindungLK (0)
+export const RECTIFIER_CIRCUIT_IPES = `verbindungLK (0)
 <Verbindung>
 label ac1
 x[] 6 7 8 9 10 11 12 13 14 
@@ -1408,22 +1392,17 @@ boxHeight 28.0
 <markdownText>
 # Diode Bridge Rectifier (AC to DC)
 
-Full-wave Graetz diode bridge converting **50 Hz AC mains** into a smoothed **DC bus voltage**.
+Full-wave Graetz diode bridge converting **50 Hz AC** into a smoothed **DC bus voltage**.
 
 ### Operating Principles
-- **AC Mains (V_ac)**: 230 V rms (325 V peak), 50 Hz sinusoidal source.
-- **Bridge Diodes (D.1–D.4)**: Alternating pairs conduct during positive and negative AC half-cycles.
-- **Filter Capacitor C.1**: $470\\text{ µF}$ reservoir smoothing the 100 Hz rectified voltage ripple.
-- **Load Resistor R_load**: $50\\text{ }\\Omega$ DC load drawing ~6 A nominal.
+- **AC Source (\`V_ac\`)**: 24 Vrms (34 V peak), 50 Hz sinusoidal source.
+- **Bridge Diodes (\`D1\`–\`D4\`)**: Alternating pairs conduct during positive and negative half-cycles.
+- **Filter Capacitor (\`C_filter\`)**: 470 µF reservoir smoothing the 100 Hz rectified ripple.
+- **Load Resistor (\`R_load\`)**: 50 Ω DC load drawing ~0.5 A mean (~0.68 A peak).
 
-### Monitored Waveforms (Oscilloscope / Osci 1)
-- **CH1 (v_ac)**: 50 Hz sinusoidal AC mains voltage.
-- **CH2 (v_dc)**: Smoothed DC bus voltage with ripple $\\Delta V_{dc} \\approx \\frac{I_{load}}{2 f C}$.
-- **CH3 (i_load)**: Continuous DC output current through \`R_load\`.
-
-### Observed Waveforms (Oscilloscope)
-- **V(dc_plus)**: Rectified and smoothed DC bus voltage across reservoir capacitor (Graph 1).
-- **V(ac1|ac2)**: AC line sinusoidal input voltage (Graph 1).
+### Observed Waveforms (Rectifier Waveforms)
+- **V(dc_plus)**: Smoothed DC bus voltage with ripple ΔV_dc ≈ I_load / (2·f·C) (Graph 1).
+- **V(ac1|ac2)**: 50 Hz sinusoidal AC input voltage (Graph 1).
 - **I(R_load)**: Continuous resistive DC load current (Graph 2).
 <\\markdownText>
 
@@ -1477,7 +1456,7 @@ dataContainerSignals[] /V(dc_plus)/V(ac1|ac2)/I(R_load)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Rectifier Waveforms
 numGraphs 2
 signals V(dc_plus),V(ac1|ac2),I(R_load)
 signalGraphs V(dc_plus):1,V(ac1|ac2):1,I(R_load):2
@@ -1487,11 +1466,9 @@ cursorsEnabled false
 <\\graphRegister>
 <\\graphRegisters>
 
-=======================
-`;
+=======================`;
 
-export const THREE_SCOPES_RLC_IPES = `
-verbindungLeistungskreisANZAHL 4
+export const THREE_SCOPES_RLC_IPES = `verbindungLeistungskreisANZAHL 4
 verbindungLK (0)
 <Verbindung>
 label V_in
@@ -1612,24 +1589,20 @@ idStringDialog NOTE.1
 boxWidth 36
 boxHeight 28
 <markdownText>
-# Multi-Instrument RLC Circuit (Osci 1 & Osci 2)
+# Multi-Instrument RLC Circuit
 
 Demonstrates multiple oscilloscope view registers monitoring complementary sections of a second-order series RLC resonator.
 
 ### Circuit Topology
-- **Step Source (V_in)**: Step voltage from 0 V to 10 V at $t = 0$.
-- **Series Resistor R.1**: $2.0\\text{ }\\Omega$ damping resistance.
-- **Series Inductor L.1**: $1.0\\text{ mH}$ energy storage.
-- **Capacitor C.1**: $10\\text{ µF}$ resonator capacitance.
-- Characteristic resonant frequency: $\\omega_0 = \\frac{1}{\\sqrt{LC}} \\approx 10\\text{ krad/s}$ ($f_0 \\approx 1.59\\text{ kHz}$).
+- **Step Source (\`V_step\`)**: Step voltage from 0 V to 24 V at t = 0.
+- **Series Resistor (\`R1\`)**: 2.0 Ω damping resistance.
+- **Series Inductor (\`L1\`)**: 1.0 mH energy storage.
+- **Capacitor (\`C1\`)**: 10 µF resonator capacitance.
+- Characteristic resonant frequency: ω_0 = 1/√(L·C) ≈ 10 krad/s (f_0 ≈ 1.59 kHz).
 
-### Instrument Assignments
-- **Osci 1 (In/Out)**: Global input step (\`v_in\`) vs output capacitor voltage (\`v_out\`).
-- **Osci 2 (Component Voltages)**: Differential component voltages (\`v_R1\`, \`v_L1\`, \`v_C1\`) confirming Kirchhoff's Voltage Law: $V_{in}(t) = v_R(t) + v_L(t) + v_C(t)$.
-
-### Observed Waveforms (Oscilloscope)
-- **Osci 1 (Step Response)**: Output ringing \`V(V_out)\` and \`V(V_in)\` (Graph 1), resonant current \`I(L1)\` (Graph 2).
-- **Osci 2 (Component Voltages)**: Resistor \`V(R1)\` (Graph 1), inductor \`V(L1)\` (Graph 2), capacitor \`V(C1)\` (Graph 3).
+### Observed Waveforms
+- **Step Response**: Output ringing \`V(V_out)\` and step \`V(V_in)\` (Graph 1), resonant current \`I(L1)\` (Graph 2).
+- **Component Voltages**: Resistor \`V(R1)\` (Graph 1), inductor \`V(L1)\` (Graph 2), capacitor \`V(C1)\` (Graph 3).
 <\\markdownText>
 <\\ElementSPECIAL>
 
@@ -1660,11 +1633,9 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const RLC_CIRCUIT_IPES = `
-verbindungLeistungskreisANZAHL 4
+export const RLC_CIRCUIT_IPES = `verbindungLeistungskreisANZAHL 4
 verbindungLK (0)
 <Verbindung>
 label in
@@ -1791,20 +1762,13 @@ Second-order series RLC resonator demonstrating underdamped transient step respo
 
 ### Parameters & Resonance
 - **Step Input**: 24 V DC step excitation.
-- **Resistor R.1**: 2.0 Ω series damping.
-- **Inductor L.1**: 1.0 mH series inductance.
-- **Capacitor C.1**: 10 µF tank capacitance.
-- **Damping Factor**: $\\zeta = \\frac{R}{2}\\sqrt{\\frac{C}{L}} \\approx 0.10$ (strongly underdamped).
-- **Ringing Frequency**: $f_d \\approx 1.58\\text{ kHz}$.
+- **Components**: \`R1\` = 2.0 Ω, \`L1\` = 1.0 mH, \`C1\` = 10 µF.
+- **Damping Factor**: ζ = (R/2)·√(C/L) ≈ 0.10 (strongly underdamped).
+- **Ringing Frequency**: f_d ≈ 1.58 kHz.
 
-### Signals Tracked in Oscilloscope (Osci 1)
-- **CH1 (v_in)**: 24 V step stimulus.
-- **CH2 (v_out)**: Underdamped ringing voltage across \`C.1\` with ~73% overshoot.
-- **CH3 (i_L)**: Resonant tank current flowing through \`L.1\`.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Underdamped oscillatory ringing step response across C1 (Graph 1).
-- **V(in)**: Input step voltage excitation (Graph 1).
+### Observed Waveforms (RLC Waveforms)
+- **V(out)**: Underdamped oscillatory ringing step response across \`C1\` (~73% overshoot) (Graph 1).
+- **V(in)**: 24 V input step voltage excitation (Graph 1).
 - **I(L1)**: Resonant series inductor current (Graph 2).
 <\\markdownText>
 <\\ElementSPECIAL>
@@ -1818,7 +1782,7 @@ dataContainerSignals[] /V(out)/V(in)/I(L1)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name RLC Waveforms
 numGraphs 2
 signals V(out),V(in),I(L1)
 signalGraphs V(out):1,V(in):1,I(L1):2
@@ -1826,11 +1790,9 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const RC_FILTER_IPES = `
-verbindungLeistungskreisANZAHL 3
+export const RC_FILTER_IPES = `verbindungLeistungskreisANZAHL 3
 verbindungLK (0)
 <Verbindung>
 label in
@@ -1953,7 +1915,7 @@ dataContainerSignals[] /V(out)/V(in)/I(C1)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name RC Waveforms
 numGraphs 2
 signals V(out),V(in),I(C1)
 signalGraphs V(out):1,V(in):1,I(C1):2
@@ -1961,12 +1923,10 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
 
-export const SYNC_BUCK_IPES = `
-verbindungLeistungskreisANZAHL 4
+export const SYNC_BUCK_IPES = `verbindungLeistungskreisANZAHL 4
 verbindungLK (0)
 <Verbindung>
 label in
@@ -2267,23 +2227,18 @@ boxHeight 28
 <markdownText>
 # Synchronous Buck Converter (50 kHz)
 
-High-efficiency step-down converter using an active low-side MOSFET switch instead of a freewheeling diode.
+High-efficiency step-down converter using an active low-side switch instead of a freewheeling diode.
 
 ### Circuit Topology
 - **Input (V_in)**: 24 V DC bus.
-- **High-Side Switch (S_hi)**: Driven at 50 kHz ($D = 0.48$).
-- **Low-Side Switch (S_lo)**: Complementary active freewheeling ($1 - D = 0.48$ with dead-band).
-- **Body Diodes (D_hi, D_lo)**: Prevent shoot-through and handle dead-time commutation.
-- **Output Filter**: $L_1 = 100\\text{ µH}$, $C_1 = 47\\text{ µF}$, $R_{load} = 5.0\\text{ }\\Omega$.
+- **High-Side Switch (\`S_hi\`)**: Driven at 50 kHz (D = 0.48).
+- **Low-Side Switch (\`S_lo\`)**: Complementary active freewheeling (with dead-band).
+- **Body Diode (\`D_body\`)**: Handles dead-time commutation.
+- **Output Filter**: L = 100 µH, C = 47 µF, R_load = 5.0 Ω.
 
-### Signals in Oscilloscope (Osci 1)
-- **CH1 (v_out)**: Regulated ~11.5 V DC output voltage.
-- **CH2 (v_sw)**: Switch node square wave switching between 0 V and 24 V.
-- **CH3 (i_L)**: Inductor current ripple through $L_1$.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Low-ripple smoothed DC output voltage (5.0 V) (Graph 1).
-- **V(sw_node)**: 50 kHz complementary MOSFET switching node waveform (Graph 1).
+### Observed Waveforms (Sync Buck Waveforms)
+- **V(out)**: Low-ripple smoothed DC output voltage (~11.8 V) (Graph 1).
+- **V(sw_node)**: 50 kHz complementary switching node waveform (Graph 1).
 - **I(L.1)**: Filter inductor ripple current (Graph 2).
 <\\markdownText>
 <\\ElementSPECIAL>
@@ -2297,7 +2252,7 @@ dataContainerSignals[] /V(out)/V(sw_node)/I(L.1)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Sync Buck Waveforms
 numGraphs 2
 signals V(out),V(sw_node),I(L.1)
 signalGraphs V(out):1,V(sw_node):1,I(L.1):2
@@ -2305,11 +2260,9 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const BUCK_BOOST_IPES = `
-verbindungLeistungskreisANZAHL 4
+export const BUCK_BOOST_IPES = `verbindungLeistungskreisANZAHL 4
 verbindungLK (0)
 <Verbindung>
 label in
@@ -2540,23 +2493,17 @@ boxHeight 28
 <markdownText>
 # Inverting Buck-Boost Converter (-16V)
 
-Non-isolated inverting DC-DC topology producing negative output from positive **24 V DC** input at $D = 0.40$.
+Non-isolated inverting DC-DC topology producing negative output from positive **24 V DC** input at D = 0.40.
 
 ### Circuit Dynamics
-- **Switch Interval ($D \\cdot T$)**: Main switch \`S.1\` conducts; inductor \`L.1\` charges from +24 V rail while diode \`D.1\` is reverse-biased.
-- **Discharge Interval ($(1-D) T$)**: Diode \`D.1\` becomes forward-biased, discharging \`L.1\` into \`C.1\` and \`R_load\` with reversed polarity.
-- **Filter (L.1, C.1)**: $L_1 = 200\\text{ µH}$, $C_1 = 100\\text{ µF}$.
-- **Load R_load**: $10.0\\text{ }\\Omega$ carrying $-1.6\\text{ A}$ load current.
+- **Switch Interval (D·T)**: Main switch \`S.1\` conducts; inductor \`L.1\` charges from +24 V rail while diode \`D.1\` is reverse-biased.
+- **Discharge Interval ((1−D)·T)**: \`S.1\` turns off; inductor reverses polarity and discharges through \`D.1\`, pulling output capacitor negative.
+- **Steady-State Transfer**: V_out = −V_in · D / (1 − D) ≈ −16.0 V.
 
-### Monitored Waveforms (Oscilloscope / Osci 1)
-- **CH1 (v_in)**: +24.0 V input rail.
-- **CH2 (v_out)**: Inverted -16.0 V steady-state output.
-- **CH3 (i_L)**: Inductor triangular energy ramp.
-
-### Observed Waveforms (Oscilloscope)
-- **V(v_neg)**: Inverted negative DC output voltage (-16 V) across output capacitor (Graph 1).
-- **V(in)**: Input DC supply voltage (24 V) (Graph 1).
-- **I(L.1)**: Triangular energy storage inductor current (Graph 2).
+### Observed Waveforms (Buck-Boost Waveforms)
+- **V(v_neg)**: Inverted negative DC output voltage (~−15.2 V under load) (Graph 1).
+- **V(in)**: 24 V DC input supply (Graph 1).
+- **I(L.1)**: Inductor charging/discharging current ripple (Graph 2).
 <\\markdownText>
 <\\ElementSPECIAL>
 
@@ -2569,7 +2516,7 @@ dataContainerSignals[] /V(v_neg)/V(in)/I(L.1)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Buck-Boost Waveforms
 numGraphs 2
 signals V(v_neg),V(in),I(L.1)
 signalGraphs V(v_neg):1,V(in):1,I(L.1):2
@@ -2577,11 +2524,9 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const INVERTER_IPES = `
-verbindungLeistungskreisANZAHL 8
+export const INVERTER_IPES = `verbindungLeistungskreisANZAHL 8
 verbindungLK (0)
 <Verbindung>
 label dc_pos
@@ -3067,18 +3012,18 @@ boxHeight 28
 <markdownText>
 # Single-Phase H-Bridge Inverter (50 Hz)
 
-Full-bridge DC-AC inverter converting **40 V DC** into **50 Hz sinusoidal AC** across a second-order LC low-pass filter.
+Full-bridge DC-AC inverter converting **40 V DC** into a **50 Hz bipolar square wave** filtered by a second-order LC low-pass filter.
 
 ### Topology & Switching
-- **H-Bridge (S.1–S.4)**: Four controlled switches in bridge legs A and B.
-- **Modulation**: Complementary 50 Hz square waves driving diagonal pairs (S.1+S.4 vs S.2+S.3).
-- **LC Filter**: $L = 1.0\\text{ mH}$, $C = 20\\text{ µF}$ with corner frequency $f_c \\approx 1.1\\text{ kHz}$.
-- **AC Load**: $10.0\\text{ }\\Omega$ resistive load.
+- **H-Bridge (\`S.1\`–\`S.4\`)**: Four controlled switches in bridge legs A and B.
+- **Modulation**: Complementary 50 Hz square waves driving diagonal pairs (\`S.1\`+\`S.4\` vs \`S.2\`+\`S.3\`).
+- **LC Filter**: L = 1.0 mH, C = 20 µF (f_c ≈ 1.1 kHz); rings lightly at switching edges.
+- **AC Load**: 10.0 Ω resistive load.
 
-### Observed Waveforms (Oscilloscope)
-- **V(load_p|out_b)**: Filtered 50 Hz AC sinusoidal load voltage (Graph 1).
-- **V(out_a|out_b)**: Unfiltered two-level switching voltage (+40 V / -40 V) between bridge legs (Graph 1).
-- **I(L_filter)**: Sinusoidal filter inductor current (Graph 2).
+### Observed Waveforms (Inverter Waveforms)
+- **V(load_p|out_b)**: LC-filtered 50 Hz AC load voltage (square wave with damped ringing) (Graph 1).
+- **V(out_a|out_b)**: Unfiltered two-level switching voltage (+40 V / −40 V) between bridge legs (Graph 1).
+- **I(L_filter)**: Filter inductor current (Graph 2).
 <\\markdownText>
 <\\ElementSPECIAL>
 
@@ -3091,7 +3036,7 @@ dataContainerSignals[] /V(load_p|out_b)/V(out_a|out_b)/I(L_filter)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Inverter Waveforms
 numGraphs 2
 signals V(load_p|out_b),V(out_a|out_b),I(L_filter)
 signalGraphs V(load_p|out_b):1,V(out_a|out_b):1,I(L_filter):2
@@ -3099,11 +3044,9 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const FLYBACK_IPES = `
-verbindungLeistungskreisANZAHL 5
+export const FLYBACK_IPES = `verbindungLeistungskreisANZAHL 5
 verbindungLK (0)
 <Verbindung>
 label in
@@ -3364,22 +3307,18 @@ boxHeight 28
 <markdownText>
 # Flyback Isolated DC-DC Converter
 
-Galvanically isolated buck-boost topology using magnetically coupled inductors ($k = 0.999$).
+Galvanically isolated DC-DC converter using magnetically coupled inductors (\`L_p\`, \`L_s\`, k = 0.999) for energy transfer.
 
-### Topology & Operation
-- **Primary Switch S.1**: High-side 50 kHz switch charging primary magnetizing inductance $L_p = 250\\text{ µH}$.
-- **Coupled Inductor K.1**: Magnetic coupling ($k = 0.999$) between $L_p$ and secondary $L_s = 250\\text{ µH}$ ($1:1$ turns ratio).
-- **Secondary Diode D.1**: Conduction occurs only when primary switch S.1 turns OFF, dumping stored magnetic flux into output capacitor $C_1 = 100\\text{ µF}$.
-- **Load R_load**: $10.0\\text{ }\\Omega$ isolated load.
+### Circuit Topology
+- **Coupled Inductor (\`K_coupler\`)**: Magnetically couples primary \`L_p\` and secondary \`L_s\` windings.
+- **Primary Switch (\`S.1\`)**: Charges primary magnetizing inductance during on-time.
+- **Secondary Diode (\`D_sec\`)**: Conducts during off-time to deliver energy to the isolated output.
+- **Output Capacitor (\`C_out\`)**: Smooths secondary DC output voltage.
 
-### Recorded Signals in Oscilloscope (Osci 1)
-- **CH1 (v_out)**: Isolated DC output voltage.
-- **CH2 (v_sw)**: Primary switch drain node displaying flyback inductive voltage spike.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Isolated secondary DC output voltage (+15 V) (Graph 1).
-- **V(p_sw)**: Primary MOSFET drain-source voltage showing flyback spike and plateau (Graph 1).
-- **I(L_p)**: Primary transformer winding magnetizing current (Graph 2).
+### Observed Waveforms (Flyback Waveforms)
+- **V(out)**: Isolated secondary DC output voltage (~15 V) (Graph 1).
+- **V(p_sw)**: Primary switch node voltage showing flyback spike and plateau (Graph 1).
+- **I(L_p)**: Primary winding magnetizing current (Graph 2).
 <\\markdownText>
 <\\ElementSPECIAL>
 
@@ -3392,7 +3331,7 @@ dataContainerSignals[] /V(out)/V(p_sw)/I(L_p)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Flyback Waveforms
 numGraphs 2
 signals V(out),V(p_sw),I(L_p)
 signalGraphs V(out):1,V(p_sw):1,I(L_p):2
@@ -3400,11 +3339,9 @@ hiddenSignals
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const CLOSED_LOOP_BUCK_IPES = `
-verbindungLeistungskreisANZAHL 4
+export const CLOSED_LOOP_BUCK_IPES = `verbindungLeistungskreisANZAHL 4
 verbindungLK (0)
 <Verbindung>
 label in
@@ -3672,22 +3609,18 @@ boxHeight 28
 Voltage-mode closed-loop DC-DC converter featuring an embedded microcontroller **PI controller script block** regulating output voltage to **12.0 V DC**.
 
 ### Control Loop Architecture
-- **Reference Target**: Desired voltage $V_{ref} = 12.0\\text{ V}$.
+- **Reference Target**: Desired voltage V_ref = 12.0 V.
 - **Feedback Sensor**: \`VOLT_OUT\` samples output capacitor voltage.
-- **Microcontroller Script (CTRL_MCU)**:
-  - Calculates error $e(t) = V_{ref} - v_{meas}(t)$.
-  - Executes discrete proportional-integral regulator: $u(t) = K_p \\cdot e(t) + K_i \\int e \\, dt$.
+- **Microcontroller Script (\`CTRL_MCU\`)**:
+  - Calculates error e(t) = V_ref − v_meas(t).
+  - Executes discrete PI regulator: u(t) = K_p·e(t) + K_i·∫e dt.
   - Generates PWM duty cycle clamped between 5% and 85%.
-- **Gate Driver (GATE.1)**: Drives power MOSFET switch \`S.1\` at 50 kHz.
+- **Gate Driver (\`GATE.1\`)**: Drives power switch \`S.1\` at 50 kHz.
 
-### Oscilloscope Verification (Osci 1)
-- Shows fast closed-loop step tracking with minimal overshoot and zero steady-state error.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Regulated DC output voltage (+12.0 V) (Graph 1).
-- **v_out_scope**: Feedback sensor signal to microcontroller (Graph 1).
+### Observed Waveforms (Buck PI Waveforms)
+- **V(out), v_out_scope**: Regulated 12.0 V DC output (with startup overshoot settling to zero steady-state error) and feedback signal (Graph 1).
 - **I(L.1)**: Continuous filter inductor ripple current (Graph 2).
-- **pwm**: Embedded PI controller 50 kHz PWM gate drive (Graph 2).
+- **pwm**: Embedded PI controller 50 kHz PWM gate drive (Graph 3).
 <\\markdownText>
 <\\ElementSPECIAL>
 
@@ -3700,19 +3633,17 @@ dataContainerSignals[] /V(out)/v_out_scope/I(L.1)/pwm
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
-numGraphs 2
+name Buck PI Waveforms
+numGraphs 3
 signals V(out),v_out_scope,I(L.1),pwm
-signalGraphs V(out):1,v_out_scope:1,I(L.1):2,pwm:2
+signalGraphs V(out):1,v_out_scope:1,I(L.1):2,pwm:3
 hiddenSignals 
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const PFC_BOOST_IPES = `
-verbindungLeistungskreisANZAHL 10
+export const PFC_BOOST_IPES = `verbindungLeistungskreisANZAHL 10
 verbindungLK (0)
 <Verbindung>
 label ac1
@@ -4194,15 +4125,16 @@ boxHeight 30
 Power Factor Correction circuit shaping AC line current into a clean sinusoid in-phase with grid voltage.
 
 ### Architecture & Control Loops
-- **Diode Bridge & Boost Stage**: Full-wave bridge rectifier feeding an $800\\text{ µH}$ boost inductor switched at 50 kHz.
+- **Diode Bridge & Boost Stage**: Full-wave bridge rectifier feeding an 800 µH boost inductor switched at 50 kHz.
 - **Two-Loop Cascaded Controller**:
-  1. **Outer Voltage Loop**: Slow PI controller maintaining $50\\text{ V DC}$ output across bulk capacitor.
-  2. **Inner Current Loop**: Fast controller forcing inductor current to track rectified grid voltage shape $|\\sin(\\omega t)|$.
-- **Result**: Unity power factor ($	ext{PF} > 0.99$) with minimal harmonic distortion (THD).
+  1. **Outer Voltage Loop**: Slow PI controller maintaining 50 V DC output across bulk capacitor.
+  2. **Inner Current Loop**: Fast controller forcing inductor current to track rectified grid voltage shape |sin(ωt)|.
+- **Result**: Unity power factor (PF > 0.99) with low harmonic distortion (THD).
 
-### Waveforms in Oscilloscope (Osci 1)
-- **CH1 (v_dc_meas, V(ac1|ac2))**: Regulated 50 V DC bus voltage and 50 Hz AC grid voltage.
-- **CH2 (i_l, pwm)**: High-frequency boost inductor current tracking sinusoidal envelope and PWM gate drive.
+### Observed Waveforms (PFC Waveforms)
+- **v_dc_meas, V(ac1|ac2)**: Regulated 50 V DC bus voltage and 50 Hz AC grid voltage (Graph 1).
+- **i_l**: High-frequency boost inductor current tracking rectified sinusoidal envelope (Graph 2).
+- **pwm**: 50 kHz gate drive signal (Graph 3).
 <\\markdownText>
 <\\ElementSPECIAL>
 
@@ -4215,19 +4147,17 @@ dataContainerSignals[] /v_dc_meas/V(ac1|ac2)/i_l/pwm
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
-numGraphs 2
+name PFC Waveforms
+numGraphs 3
 signals v_dc_meas,V(ac1|ac2),i_l,pwm
-signalGraphs v_dc_meas:1,V(ac1|ac2):1,i_l:2,pwm:2
+signalGraphs v_dc_meas:1,V(ac1|ac2):1,i_l:2,pwm:3
 hiddenSignals 
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
-<\\graphRegisters>
-`;
+<\\graphRegisters>`;
 
-export const SPWM_INVERTER_DEADTIME_IPES = `
-verbindungLK (0)
+export const SPWM_INVERTER_DEADTIME_IPES = `verbindungLK (0)
 <Verbindung>
 label dc_pos
 x[] 6 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 
@@ -4975,14 +4905,14 @@ Sinusoidal PWM (SPWM) full-bridge inverter converting **40 V DC** into **50 Hz A
 
 ### Control Pipeline Architecture
 1. **Reference & Feedback**: \`V_REF\` generates a 50 Hz sinusoidal reference (20 V pk). \`VOLT_AC\` samples load voltage.
-2. **Error & Regulation**: \`CTRL_SUB\` computes error $(v_{ref} - v_{meas})$, fed to \`CTRL_PI\` ($K_p=0.45, T_i=2\\text{ ms}$) and \`CTRL_LIM\` clamped to $[-1, 1]$.
+2. **Error & Regulation**: \`CTRL_SUB\` computes error (v_ref − v_meas), fed to \`CTRL_PI\` (K_p = 0.45, T_i = 2 ms) and \`CTRL_LIM\` clamped to [−1, 1].
 3. **Modulation**: \`CTRL_CMP\` compares modulation signal with 10 kHz triangle carrier \`V_CARRIER\`.
-4. **Shoot-Through Protection**: \`CTRL_DEADTIME\` inserts **1.0 µs dead-time** between complementary gate drives (\`gate_hi\` and \`gate_lo\`).
+4. **Shoot-Through Protection**: \`CTRL_DT\` inserts **1.0 µs dead-time** between complementary gate drives (\`gate_hi\` and \`gate_lo\`).
 
-### Key Waveforms in Oscilloscope (Osci 1)
-- **CH1 (v_ref, v_meas)**: 50 Hz reference wave and filtered AC output voltage.
-- **CH2 (v_err)**: Dynamic regulation error.
-- **CH3 (gate_hi / gate_lo)**: Non-overlapping gate drives preventing DC bus cross-conduction.
+### Observed Waveforms (SPWM Waveforms)
+- **v_ref, v_meas**: 50 Hz reference wave and filtered AC output voltage (Graph 1).
+- **v_err**: Dynamic regulation error (Graph 2).
+- **gate_hi, gate_lo**: Non-overlapping gate drives preventing DC bus cross-conduction (Graph 3).
 <\\markdownText>
 
 <\\ElementSPECIAL>
@@ -5035,18 +4965,17 @@ dataContainerSignals[] /v_ref/v_meas/v_err/gate_hi/gate_lo
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name SPWM Waveforms
 numGraphs 3
 signals v_ref,v_meas,v_err,gate_hi,gate_lo
-signalGraphs v_ref:1,v_meas:1,v_err:2,gate_hi:3,gate_lo:3,dc_pos:1
+signalGraphs v_ref:1,v_meas:1,v_err:2,gate_hi:3,gate_lo:3
 hiddenSignals 
 yScaleMode auto
 cursorsEnabled false
 <\\graphRegister>
 <\\graphRegisters>
 
-=======================
-`;
+=======================`;
 
 export const EXAMPLES: CircuitExample[] = [
   {
@@ -5102,7 +5031,7 @@ export const EXAMPLES: CircuitExample[] = [
     id: 'inverter',
     name: 'Single-Phase H-Bridge Inverter (50 Hz)',
     category: 'Power Electronics',
-    description: 'Full-bridge DC-AC inverter converting 40V DC bus into 50 Hz sinusoidal AC.',
+    description: 'Full-bridge DC-AC inverter converting 40V DC bus into LC-filtered 50 Hz AC square wave.',
     content: INVERTER_IPES,
   },
   {

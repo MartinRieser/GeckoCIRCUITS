@@ -88,4 +88,20 @@ describe('SchematicNoteCard', () => {
     expect(subTexts).toContain('p');
     expect(subTexts).toContain('i');
   });
+
+  it('renders inline code inside bold spans without literal backticks', () => {
+    const { container } = render(
+      <SchematicNoteCard
+        name="NOTE.1"
+        text={'- **Microcontroller Script (`CTRL_MCU`)**: drives `GATE.1`'}
+        width={400}
+        height={200}
+        selected={false}
+      />,
+    );
+
+    expect(container.textContent).not.toContain('`');
+    expect(container.querySelector('strong code.note-inline-code')?.textContent).toBe('CTRL_MCU');
+    expect(screen.getByText('GATE.1')).toBeDefined();
+  });
 });

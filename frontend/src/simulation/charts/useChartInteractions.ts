@@ -51,11 +51,12 @@ export function clientToSvgCoords(
  */
 export function inferSignalUnit(name: string): string {
   const lower = name.toLowerCase();
+  if (lower.startsWith('phi')) return 'Wb';
+  if (/^(pwm|phase|pulse|pos|duty|gate|err|ctrl|clk|en)(?:$|[^a-z])/.test(lower)) return '';
   if (lower.startsWith('v') || lower.startsWith('u') || lower.includes('_v') || lower.includes('volt')) return 'V';
   if (lower.startsWith('i') || lower.includes('_i') || lower.includes('curr') || lower.startsWith('amp')) return 'A';
   if (lower.startsWith('p') || lower.includes('watt') || lower.includes('power')) return 'W';
   if (lower.startsWith('temp') || lower.includes('th_') || lower.endsWith('_c') || lower.startsWith('tj')) return '°C';
-  if (lower.startsWith('phi')) return 'Wb';
   return '';
 }
 

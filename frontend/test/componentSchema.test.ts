@@ -123,10 +123,10 @@ describe('componentSchema', () => {
   describe('formatEngineeringValue', () => {
     it('formats values with appropriate SI prefix', () => {
       expect(formatEngineeringValue(10000)).toBe('10 k');
-      expect(formatEngineeringValue(10000, 'Ω')).toBe('10 k Ω');
+      expect(formatEngineeringValue(10000, 'Ω')).toBe('10 kΩ');
       expect(formatEngineeringValue(0.001)).toBe('1 m');
-      expect(formatEngineeringValue(0.00001, 'F')).toBe('10 µ F');
-      expect(formatEngineeringValue(0.0000001, 'F')).toBe('100 n F');
+      expect(formatEngineeringValue(0.00001, 'F')).toBe('10 µF');
+      expect(formatEngineeringValue(0.0000001, 'F')).toBe('100 nF');
       expect(formatEngineeringValue(24, 'V')).toBe('24 V');
       expect(formatEngineeringValue(0)).toBe('0');
     });
@@ -136,6 +136,13 @@ describe('componentSchema', () => {
       expect(formatEngineeringValue(0.98)).toBe('0.98');
       expect(formatEngineeringValue(0.4)).toBe('0.4');
       expect(formatEngineeringValue(0.05)).toBe('50 m');
+    });
+
+    it('rolls over decade boundaries without emitting 1000 of a smaller prefix', () => {
+      expect(formatEngineeringValue(0.0009999, 's')).toBe('999.9 µs');
+      expect(formatEngineeringValue(0.0009999999, 's')).toBe('1 ms');
+      expect(formatEngineeringValue(999.9999, 'V')).toBe('1 kV');
+      expect(formatEngineeringValue(999999.9999, 'Hz')).toBe('1 MHz');
     });
   });
 

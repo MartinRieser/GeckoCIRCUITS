@@ -125,20 +125,13 @@ Second-order series RLC resonator demonstrating underdamped transient step respo
 
 ### Parameters & Resonance
 - **Step Input**: 24 V DC step excitation.
-- **Resistor R.1**: 2.0 Ω series damping.
-- **Inductor L.1**: 1.0 mH series inductance.
-- **Capacitor C.1**: 10 µF tank capacitance.
-- **Damping Factor**: $\zeta = \frac{R}{2}\sqrt{\frac{C}{L}} \approx 0.10$ (strongly underdamped).
-- **Ringing Frequency**: $f_d \approx 1.58\text{ kHz}$.
+- **Components**: `R1` = 2.0 Ω, `L1` = 1.0 mH, `C1` = 10 µF.
+- **Damping Factor**: ζ = (R/2)·√(C/L) ≈ 0.10 (strongly underdamped).
+- **Ringing Frequency**: f_d ≈ 1.58 kHz.
 
-### Signals Tracked in Oscilloscope (Osci 1)
-- **CH1 (v_in)**: 24 V step stimulus.
-- **CH2 (v_out)**: Underdamped ringing voltage across `C.1` with ~73% overshoot.
-- **CH3 (i_L)**: Resonant tank current flowing through `L.1`.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Underdamped oscillatory ringing step response across C1 (Graph 1).
-- **V(in)**: Input step voltage excitation (Graph 1).
+### Observed Waveforms (RLC Waveforms)
+- **V(out)**: Underdamped oscillatory ringing step response across `C1` (~73% overshoot) (Graph 1).
+- **V(in)**: 24 V input step voltage excitation (Graph 1).
 - **I(L1)**: Resonant series inductor current (Graph 2).
 <\markdownText>
 <\ElementSPECIAL>
@@ -152,7 +145,7 @@ dataContainerSignals[] /V(out)/V(in)/I(L1)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name RLC Waveforms
 numGraphs 2
 signals V(out),V(in),I(L1)
 signalGraphs V(out):1,V(in):1,I(L1):2

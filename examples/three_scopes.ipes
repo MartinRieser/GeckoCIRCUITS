@@ -119,24 +119,20 @@ idStringDialog NOTE.1
 boxWidth 36
 boxHeight 28
 <markdownText>
-# Multi-Instrument RLC Circuit (Osci 1 & Osci 2)
+# Multi-Instrument RLC Circuit
 
 Demonstrates multiple oscilloscope view registers monitoring complementary sections of a second-order series RLC resonator.
 
 ### Circuit Topology
-- **Step Source (V_in)**: Step voltage from 0 V to 10 V at $t = 0$.
-- **Series Resistor R.1**: $2.0\text{ }\Omega$ damping resistance.
-- **Series Inductor L.1**: $1.0\text{ mH}$ energy storage.
-- **Capacitor C.1**: $10\text{ µF}$ resonator capacitance.
-- Characteristic resonant frequency: $\omega_0 = \frac{1}{\sqrt{LC}} \approx 10\text{ krad/s}$ ($f_0 \approx 1.59\text{ kHz}$).
+- **Step Source (`V_step`)**: Step voltage from 0 V to 24 V at t = 0.
+- **Series Resistor (`R1`)**: 2.0 Ω damping resistance.
+- **Series Inductor (`L1`)**: 1.0 mH energy storage.
+- **Capacitor (`C1`)**: 10 µF resonator capacitance.
+- Characteristic resonant frequency: ω_0 = 1/√(L·C) ≈ 10 krad/s (f_0 ≈ 1.59 kHz).
 
-### Instrument Assignments
-- **Osci 1 (In/Out)**: Global input step (`v_in`) vs output capacitor voltage (`v_out`).
-- **Osci 2 (Component Voltages)**: Differential component voltages (`v_R1`, `v_L1`, `v_C1`) confirming Kirchhoff's Voltage Law: $V_{in}(t) = v_R(t) + v_L(t) + v_C(t)$.
-
-### Observed Waveforms (Oscilloscope)
-- **Osci 1 (Step Response)**: Output ringing `V(V_out)` and `V(V_in)` (Graph 1), resonant current `I(L1)` (Graph 2).
-- **Osci 2 (Component Voltages)**: Resistor `V(R1)` (Graph 1), inductor `V(L1)` (Graph 2), capacitor `V(C1)` (Graph 3).
+### Observed Waveforms
+- **Step Response**: Output ringing `V(V_out)` and step `V(V_in)` (Graph 1), resonant current `I(L1)` (Graph 2).
+- **Component Voltages**: Resistor `V(R1)` (Graph 1), inductor `V(L1)` (Graph 2), capacitor `V(C1)` (Graph 3).
 <\markdownText>
 <\ElementSPECIAL>
 

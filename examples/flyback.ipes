@@ -259,22 +259,18 @@ boxHeight 28
 <markdownText>
 # Flyback Isolated DC-DC Converter
 
-Galvanically isolated buck-boost topology using magnetically coupled inductors ($k = 0.999$).
+Galvanically isolated DC-DC converter using magnetically coupled inductors (`L_p`, `L_s`, k = 0.999) for energy transfer.
 
-### Topology & Operation
-- **Primary Switch S.1**: High-side 50 kHz switch charging primary magnetizing inductance $L_p = 250\text{ µH}$.
-- **Coupled Inductor K.1**: Magnetic coupling ($k = 0.999$) between $L_p$ and secondary $L_s = 250\text{ µH}$ ($1:1$ turns ratio).
-- **Secondary Diode D.1**: Conduction occurs only when primary switch S.1 turns OFF, dumping stored magnetic flux into output capacitor $C_1 = 100\text{ µF}$.
-- **Load R_load**: $10.0\text{ }\Omega$ isolated load.
+### Circuit Topology
+- **Coupled Inductor (`K_coupler`)**: Magnetically couples primary `L_p` and secondary `L_s` windings.
+- **Primary Switch (`S.1`)**: Charges primary magnetizing inductance during on-time.
+- **Secondary Diode (`D_sec`)**: Conducts during off-time to deliver energy to the isolated output.
+- **Output Capacitor (`C_out`)**: Smooths secondary DC output voltage.
 
-### Recorded Signals in Oscilloscope (Osci 1)
-- **CH1 (v_out)**: Isolated DC output voltage.
-- **CH2 (v_sw)**: Primary switch drain node displaying flyback inductive voltage spike.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Isolated secondary DC output voltage (+15 V) (Graph 1).
-- **V(p_sw)**: Primary MOSFET drain-source voltage showing flyback spike and plateau (Graph 1).
-- **I(L_p)**: Primary transformer winding magnetizing current (Graph 2).
+### Observed Waveforms (Flyback Waveforms)
+- **V(out)**: Isolated secondary DC output voltage (~15 V) (Graph 1).
+- **V(p_sw)**: Primary switch node voltage showing flyback spike and plateau (Graph 1).
+- **I(L_p)**: Primary winding magnetizing current (Graph 2).
 <\markdownText>
 <\ElementSPECIAL>
 
@@ -287,7 +283,7 @@ dataContainerSignals[] /V(out)/V(p_sw)/I(L_p)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Flyback Waveforms
 numGraphs 2
 signals V(out),V(p_sw),I(L_p)
 signalGraphs V(out):1,V(p_sw):1,I(L_p):2

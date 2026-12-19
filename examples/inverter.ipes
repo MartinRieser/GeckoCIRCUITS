@@ -484,18 +484,18 @@ boxHeight 28
 <markdownText>
 # Single-Phase H-Bridge Inverter (50 Hz)
 
-Full-bridge DC-AC inverter converting **40 V DC** into **50 Hz sinusoidal AC** across a second-order LC low-pass filter.
+Full-bridge DC-AC inverter converting **40 V DC** into a **50 Hz bipolar square wave** filtered by a second-order LC low-pass filter.
 
 ### Topology & Switching
-- **H-Bridge (S.1–S.4)**: Four controlled switches in bridge legs A and B.
-- **Modulation**: Complementary 50 Hz square waves driving diagonal pairs (S.1+S.4 vs S.2+S.3).
-- **LC Filter**: $L = 1.0\text{ mH}$, $C = 20\text{ µF}$ with corner frequency $f_c \approx 1.1\text{ kHz}$.
-- **AC Load**: $10.0\text{ }\Omega$ resistive load.
+- **H-Bridge (`S.1`–`S.4`)**: Four controlled switches in bridge legs A and B.
+- **Modulation**: Complementary 50 Hz square waves driving diagonal pairs (`S.1`+`S.4` vs `S.2`+`S.3`).
+- **LC Filter**: L = 1.0 mH, C = 20 µF (f_c ≈ 1.1 kHz); rings lightly at switching edges.
+- **AC Load**: 10.0 Ω resistive load.
 
-### Observed Waveforms (Oscilloscope)
-- **V(load_p|out_b)**: Filtered 50 Hz AC sinusoidal load voltage (Graph 1).
-- **V(out_a|out_b)**: Unfiltered two-level switching voltage (+40 V / -40 V) between bridge legs (Graph 1).
-- **I(L_filter)**: Sinusoidal filter inductor current (Graph 2).
+### Observed Waveforms (Inverter Waveforms)
+- **V(load_p|out_b)**: LC-filtered 50 Hz AC load voltage (square wave with damped ringing) (Graph 1).
+- **V(out_a|out_b)**: Unfiltered two-level switching voltage (+40 V / −40 V) between bridge legs (Graph 1).
+- **I(L_filter)**: Filter inductor current (Graph 2).
 <\markdownText>
 <\ElementSPECIAL>
 
@@ -508,7 +508,7 @@ dataContainerSignals[] /V(load_p|out_b)/V(out_a|out_b)/I(L_filter)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Inverter Waveforms
 numGraphs 2
 signals V(load_p|out_b),V(out_a|out_b),I(L_filter)
 signalGraphs V(load_p|out_b):1,V(out_a|out_b):1,I(L_filter):2

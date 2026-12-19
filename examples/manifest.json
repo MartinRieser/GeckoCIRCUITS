@@ -44,7 +44,7 @@
   "id" : "inverter",
   "name" : "Single-Phase H-Bridge Inverter (50 Hz)",
   "category" : "Power Electronics",
-  "description" : "Full-bridge DC-AC inverter converting 40V DC bus into 50 Hz sinusoidal AC.",
+  "description" : "Full-bridge DC-AC inverter converting 40V DC bus into LC-filtered 50 Hz AC square wave.",
   "filename" : "inverter.ipes"
 }, {
   "id" : "pfc-boost",

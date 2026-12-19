@@ -746,14 +746,14 @@ Sinusoidal PWM (SPWM) full-bridge inverter converting **40 V DC** into **50 Hz A
 
 ### Control Pipeline Architecture
 1. **Reference & Feedback**: `V_REF` generates a 50 Hz sinusoidal reference (20 V pk). `VOLT_AC` samples load voltage.
-2. **Error & Regulation**: `CTRL_SUB` computes error $(v_{ref} - v_{meas})$, fed to `CTRL_PI` ($K_p=0.45, T_i=2\text{ ms}$) and `CTRL_LIM` clamped to $[-1, 1]$.
+2. **Error & Regulation**: `CTRL_SUB` computes error (v_ref − v_meas), fed to `CTRL_PI` (K_p = 0.45, T_i = 2 ms) and `CTRL_LIM` clamped to [−1, 1].
 3. **Modulation**: `CTRL_CMP` compares modulation signal with 10 kHz triangle carrier `V_CARRIER`.
-4. **Shoot-Through Protection**: `CTRL_DEADTIME` inserts **1.0 µs dead-time** between complementary gate drives (`gate_hi` and `gate_lo`).
+4. **Shoot-Through Protection**: `CTRL_DT` inserts **1.0 µs dead-time** between complementary gate drives (`gate_hi` and `gate_lo`).
 
-### Key Waveforms in Oscilloscope (Osci 1)
-- **CH1 (v_ref, v_meas)**: 50 Hz reference wave and filtered AC output voltage.
-- **CH2 (v_err)**: Dynamic regulation error.
-- **CH3 (gate_hi / gate_lo)**: Non-overlapping gate drives preventing DC bus cross-conduction.
+### Observed Waveforms (SPWM Waveforms)
+- **v_ref, v_meas**: 50 Hz reference wave and filtered AC output voltage (Graph 1).
+- **v_err**: Dynamic regulation error (Graph 2).
+- **gate_hi, gate_lo**: Non-overlapping gate drives preventing DC bus cross-conduction (Graph 3).
 <\markdownText>
 
 <\ElementSPECIAL>
@@ -806,10 +806,10 @@ dataContainerSignals[] /v_ref/v_meas/v_err/gate_hi/gate_lo
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name SPWM Waveforms
 numGraphs 3
 signals v_ref,v_meas,v_err,gate_hi,gate_lo
-signalGraphs v_ref:1,v_meas:1,v_err:2,gate_hi:3,gate_lo:3,dc_pos:1
+signalGraphs v_ref:1,v_meas:1,v_err:2,gate_hi:3,gate_lo:3
 hiddenSignals 
 yScaleMode auto
 cursorsEnabled false

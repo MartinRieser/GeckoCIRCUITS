@@ -712,28 +712,23 @@ boxHeight 30
 <markdownText>
 # DC-DC Buck Converter with Sampled Control (50V to 10V)
 
-Synchronous-equivalent step-down buck converter stepping **50 V DC** down to **10 V DC** with discrete 2 kHz sampled feedback and feedforward compensation.
+Step-down buck converter regulating **50 V DC** down to **10 V DC** with discrete 2 kHz sampled feedback and feedforward compensation.
 
 ### Power Stage & Filter Architecture
 - **Input Supply**: 50 V DC nominal supply with 5 V / 50 Hz AC line ripple.
 - **Switching Stage**: 20 kHz PWM gate control driving main switch `SW1`.
-- **Inductor L1**: $200\text{ µH}$ energy storage choke.
-- **Output Capacitor C1**: $100\text{ µF}$ smoothing capacitor with $2.0\text{ }\Omega$ resistive load (5 A nominal).
+- **Inductor & Capacitor**: L1 = 200 µH choke, C1 = 100 µF filter, R = 2.0 Ω load (5 A nominal).
 
 ### Discrete Sampled Control Loop
-1. **Feedback ADC**: `SH_ADC` samples load voltage at 2 kHz ($T_s = 0.5\text{ ms}$).
-2. **Regulation**: `SUB_ERR` subtracts from `V_REF` (10 V) into `PI_REG` controller.
-3. **Feedforward**: `DIV_FF` computes $D_{ff} = V_{ref} / V_{in}$ from sampled input `SH_VIN`.
+1. **Feedback ADC**: `SH_ADC` samples load voltage at 2 kHz (T_s = 0.5 ms).
+2. **Regulation**: `SUB_ERR` subtracts from `V_REF` (10 V) into `PI_REG`.
+3. **Feedforward**: `DIV_FF` computes D_ff = V_ref / V_in from sampled input `SH_VIN`.
 4. **Modulation**: `ADD_FF` sums feedforward and PI trim into 20 kHz carrier `CMP`.
 
-### Monitored Waveforms (Oscilloscope / Osci 1)
-- **CH1 (v_sw, v_out, v_in)**: Switching node voltage, regulated 10 V output, and ripple-bearing input bus.
-- **CH2 (duty)**: Real-time control duty cycle demonstrating line disturbance rejection.
-
-### Observed Waveforms (Oscilloscope)
-- **V(sw_node)**: High-speed pulsed switching node voltage (+50 V / 0 V) (Graph 1).
+### Observed Waveforms (Buck Waveforms)
+- **V(sw_node)**: Pulsed switching node voltage (+50 V / 0 V) (Graph 1).
 - **V(out)**: Regulated DC output voltage (+10 V target) (Graph 1).
-- **V(in_tot)**: DC bus input voltage with AC ripple (Graph 1).
+- **V(in_tot)**: DC bus input voltage with 50 Hz AC ripple (Graph 1).
 - **duty**: Real-time closed-loop duty ratio from feedforward PI controller (Graph 2).
 <\markdownText>
 
@@ -788,7 +783,7 @@ dataContainerSignals[] /V(sw_node)/V(out)/V(in_tot)/duty
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Buck Waveforms
 numGraphs 2
 signals V(sw_node),V(out),V(in_tot),duty
 signalGraphs V(sw_node):1,V(out):1,V(in_tot):1,duty:2

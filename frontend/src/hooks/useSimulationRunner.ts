@@ -75,7 +75,10 @@ export function useSimulationRunner(params: {
     stopPolling();
     stopStream();
     if (currentSimIdRef.current) {
-      void api.cancelSimulation(currentSimIdRef.current).catch(() => {});
+      const status = simStatusRef.current;
+      if (status === 'PENDING' || status === 'RUNNING' || status === 'PAUSED') {
+        void api.cancelSimulation(currentSimIdRef.current).catch(() => {});
+      }
       currentSimIdRef.current = null;
     }
     setSimStatus(null);

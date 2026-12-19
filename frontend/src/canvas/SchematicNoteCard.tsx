@@ -167,7 +167,7 @@ function parseInlineMarkdown(text: string): React.ReactNode[] {
     ) {
       elements.push(
         <strong key={match.index} className="note-strong">
-          {token.slice(2, -2)}
+          {parseInlineMarkdown(token.slice(2, -2))}
         </strong>,
       );
     } else if (token.startsWith('*') && token.endsWith('*')) {

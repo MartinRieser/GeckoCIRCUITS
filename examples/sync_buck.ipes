@@ -299,23 +299,18 @@ boxHeight 28
 <markdownText>
 # Synchronous Buck Converter (50 kHz)
 
-High-efficiency step-down converter using an active low-side MOSFET switch instead of a freewheeling diode.
+High-efficiency step-down converter using an active low-side switch instead of a freewheeling diode.
 
 ### Circuit Topology
 - **Input (V_in)**: 24 V DC bus.
-- **High-Side Switch (S_hi)**: Driven at 50 kHz ($D = 0.48$).
-- **Low-Side Switch (S_lo)**: Complementary active freewheeling ($1 - D = 0.48$ with dead-band).
-- **Body Diodes (D_hi, D_lo)**: Prevent shoot-through and handle dead-time commutation.
-- **Output Filter**: $L_1 = 100\text{ µH}$, $C_1 = 47\text{ µF}$, $R_{load} = 5.0\text{ }\Omega$.
+- **High-Side Switch (`S_hi`)**: Driven at 50 kHz (D = 0.48).
+- **Low-Side Switch (`S_lo`)**: Complementary active freewheeling (with dead-band).
+- **Body Diode (`D_body`)**: Handles dead-time commutation.
+- **Output Filter**: L = 100 µH, C = 47 µF, R_load = 5.0 Ω.
 
-### Signals in Oscilloscope (Osci 1)
-- **CH1 (v_out)**: Regulated ~11.5 V DC output voltage.
-- **CH2 (v_sw)**: Switch node square wave switching between 0 V and 24 V.
-- **CH3 (i_L)**: Inductor current ripple through $L_1$.
-
-### Observed Waveforms (Oscilloscope)
-- **V(out)**: Low-ripple smoothed DC output voltage (5.0 V) (Graph 1).
-- **V(sw_node)**: 50 kHz complementary MOSFET switching node waveform (Graph 1).
+### Observed Waveforms (Sync Buck Waveforms)
+- **V(out)**: Low-ripple smoothed DC output voltage (~11.8 V) (Graph 1).
+- **V(sw_node)**: 50 kHz complementary switching node waveform (Graph 1).
 - **I(L.1)**: Filter inductor ripple current (Graph 2).
 <\markdownText>
 <\ElementSPECIAL>
@@ -329,7 +324,7 @@ dataContainerSignals[] /V(out)/V(sw_node)/I(L.1)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Sync Buck Waveforms
 numGraphs 2
 signals V(out),V(sw_node),I(L.1)
 signalGraphs V(out):1,V(sw_node):1,I(L.1):2

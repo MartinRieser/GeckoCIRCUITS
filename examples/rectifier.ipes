@@ -278,22 +278,17 @@ boxHeight 28.0
 <markdownText>
 # Diode Bridge Rectifier (AC to DC)
 
-Full-wave Graetz diode bridge converting **50 Hz AC mains** into a smoothed **DC bus voltage**.
+Full-wave Graetz diode bridge converting **50 Hz AC** into a smoothed **DC bus voltage**.
 
 ### Operating Principles
-- **AC Mains (V_ac)**: 230 V rms (325 V peak), 50 Hz sinusoidal source.
-- **Bridge Diodes (D.1–D.4)**: Alternating pairs conduct during positive and negative AC half-cycles.
-- **Filter Capacitor C.1**: $470\text{ µF}$ reservoir smoothing the 100 Hz rectified voltage ripple.
-- **Load Resistor R_load**: $50\text{ }\Omega$ DC load drawing ~6 A nominal.
+- **AC Source (`V_ac`)**: 24 Vrms (34 V peak), 50 Hz sinusoidal source.
+- **Bridge Diodes (`D1`–`D4`)**: Alternating pairs conduct during positive and negative half-cycles.
+- **Filter Capacitor (`C_filter`)**: 470 µF reservoir smoothing the 100 Hz rectified ripple.
+- **Load Resistor (`R_load`)**: 50 Ω DC load drawing ~0.5 A mean (~0.68 A peak).
 
-### Monitored Waveforms (Oscilloscope / Osci 1)
-- **CH1 (v_ac)**: 50 Hz sinusoidal AC mains voltage.
-- **CH2 (v_dc)**: Smoothed DC bus voltage with ripple $\Delta V_{dc} \approx \frac{I_{load}}{2 f C}$.
-- **CH3 (i_load)**: Continuous DC output current through `R_load`.
-
-### Observed Waveforms (Oscilloscope)
-- **V(dc_plus)**: Rectified and smoothed DC bus voltage across reservoir capacitor (Graph 1).
-- **V(ac1|ac2)**: AC line sinusoidal input voltage (Graph 1).
+### Observed Waveforms (Rectifier Waveforms)
+- **V(dc_plus)**: Smoothed DC bus voltage with ripple ΔV_dc ≈ I_load / (2·f·C) (Graph 1).
+- **V(ac1|ac2)**: 50 Hz sinusoidal AC input voltage (Graph 1).
 - **I(R_load)**: Continuous resistive DC load current (Graph 2).
 <\markdownText>
 
@@ -347,7 +342,7 @@ dataContainerSignals[] /V(dc_plus)/V(ac1|ac2)/I(R_load)
 count 1
 <graphRegister>
 id osci_1
-name Osci 1
+name Rectifier Waveforms
 numGraphs 2
 signals V(dc_plus),V(ac1|ac2),I(R_load)
 signalGraphs V(dc_plus):1,V(ac1|ac2):1,I(R_load):2

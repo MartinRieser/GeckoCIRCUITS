@@ -2813,14 +2813,14 @@ export function formatEngineeringValue(value: number, unit = ''): string {
   const abs = Math.abs(value);
   const sign = value < 0 ? '−' : '';
 
-  if (abs >= 1e9) {
-    return `${sign}${roundDec(abs / 1e9, 3)} G${unit ? ' ' + unit : ''}`;
+  if (abs >= 1e9 || roundDec(abs / 1e6, 3) >= 1000) {
+    return `${sign}${roundDec(abs / 1e9, 3)} G${unit}`;
   }
-  if (abs >= 1e6) {
-    return `${sign}${roundDec(abs / 1e6, 3)} M${unit ? ' ' + unit : ''}`;
+  if (abs >= 1e6 || roundDec(abs / 1e3, 3) >= 1000) {
+    return `${sign}${roundDec(abs / 1e6, 3)} M${unit}`;
   }
-  if (abs >= 1e3) {
-    return `${sign}${roundDec(abs / 1e3, 3)} k${unit ? ' ' + unit : ''}`;
+  if (abs >= 1e3 || roundDec(abs, 3) >= 1000) {
+    return `${sign}${roundDec(abs / 1e3, 3)} k${unit}`;
   }
   if (abs >= 1) {
     return `${sign}${roundDec(abs, 3)}${unit ? ' ' + unit : ''}`;
@@ -2830,17 +2830,17 @@ export function formatEngineeringValue(value: number, unit = ''): string {
   if (abs >= 0.1) {
     return `${sign}${roundDec(abs, 3)}${unit ? ' ' + unit : ''}`;
   }
-  if (abs >= 1e-3) {
-    return `${sign}${roundDec(abs * 1e3, 3)} m${unit ? ' ' + unit : ''}`;
+  if (abs >= 1e-3 || roundDec(abs * 1e6, 3) >= 1000) {
+    return `${sign}${roundDec(abs * 1e3, 3)} m${unit}`;
   }
-  if (abs >= 1e-6) {
-    return `${sign}${roundDec(abs * 1e6, 3)} µ${unit ? ' ' + unit : ''}`;
+  if (abs >= 1e-6 || roundDec(abs * 1e9, 3) >= 1000) {
+    return `${sign}${roundDec(abs * 1e6, 3)} µ${unit}`;
   }
-  if (abs >= 1e-9) {
-    return `${sign}${roundDec(abs * 1e9, 3)} n${unit ? ' ' + unit : ''}`;
+  if (abs >= 1e-9 || roundDec(abs * 1e12, 3) >= 1000) {
+    return `${sign}${roundDec(abs * 1e9, 3)} n${unit}`;
   }
   if (abs >= 1e-12) {
-    return `${sign}${roundDec(abs * 1e12, 3)} p${unit ? ' ' + unit : ''}`;
+    return `${sign}${roundDec(abs * 1e12, 3)} p${unit}`;
   }
 
   return `${sign}${value.toExponential(2)}${unit ? ' ' + unit : ''}`;
