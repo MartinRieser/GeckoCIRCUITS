@@ -267,11 +267,17 @@ public final class ComponentCatalog {
         register(new ComponentDef(
                 "LISN", "LISN (Line Impedance Stabilization Network)", "POWER_LK", 13, "LISN",
                 List.of("line_in", "eut_out"),
-                List.of(),
-                "GUI-only LISN block (no headless MNA stamper yet). For headless conducted EMC simulations, "
-                        + "build a discrete CISPR-16 LISN from INDUCTOR (50 uH), CAPACITOR (0.1 uF coupling / 1 uF line decoupling), "
-                        + "and RESISTOR (50 Ohm measurement port). See gecko://reference/workflow Cookbook 6.",
-                1, false
+                List.of(
+                        new ParameterDef("preset", "number", "", 0.0, 0, "Preset: 0=CISPR 16-1-2 (50 uH/50 Ohm), 1=CISPR 25 (5 uH/50 Ohm), 2=MIL-STD-461, 3=Custom"),
+                        new ParameterDef("l_line", "number", "H", 50e-6, 1, "Series line inductance (used when preset=3)"),
+                        new ParameterDef("c_meas", "number", "F", 0.1e-6, 2, "Measurement coupling capacitance (used when preset=3)"),
+                        new ParameterDef("r_meas", "number", "Ohm", 50.0, 3, "Measurement port termination resistance (used when preset=3)"),
+                        new ParameterDef("c_line", "number", "F", 1e-6, 4, "Supply decoupling capacitance (used when preset=3)"),
+                        new ParameterDef("r_damp", "number", "Ohm", 5.0, 5, "Supply damping resistance (used when preset=3)")
+                ),
+                "Line Impedance Stabilization Network expanded into L_line, C_meas, R_meas, C_line, R_damp. "
+                        + "Exposes conducted-emission measurement port as signal '<name>_meas'.",
+                1, true
         ));
 
         register(new ComponentDef(
@@ -331,13 +337,16 @@ public final class ComponentCatalog {
                 List.of(
                         new ParameterDef("r_in", "number", "Ohm", 90000.0, 0, "Differential input resistance in Ohms"),
                         new ParameterDef("r_out", "number", "Ohm", 0.12, 1, "Output series resistance in Ohms"),
-                        new ParameterDef("f_corner", "number", "Hz", 1e5, 4, "Open loop dominant pole corner frequency in Hertz"),
+                        new ParameterDef("f_corner", "number", "Hz", 1e5, 4, "Open loop dominant pole corner frequency in Hertz (0 = wideband)"),
                         new ParameterDef("gain_dc", "number", "V/V", 10000.0, 5, "Differential open-loop DC voltage gain"),
+                        new ParameterDef("slew_rate", "number", "V/s", 0.0, 6, "Maximum output slew rate dV/dt in V/s (0 = unlimited)"),
                         new ParameterDef("u_max", "number", "V", 12.0, 7, "Positive saturation output rail voltage limit"),
                         new ParameterDef("u_min", "number", "V", -12.0, 8, "Negative saturation output rail voltage limit")
                 ),
-                "GUI-only macro-model operational amplifier (no headless MNA stamper yet). For headless control loops, use native CONTROL blocks (PI, GAIN, SUB, LIMIT, PT1, COMPARATOR) or SCRIPT_BLOCK.",
-                2, false
+                "Macro-model operational amplifier with differential input resistance rIN, output resistance rOUT, "
+                        + "open-loop DC gain Av, optional single-pole roll-off fp (with post-pole anti-windup), "
+                        + "optional slew-rate limit, and rail clamping [U_min, U_max].",
+                2, true
         ));
 
         register(new ComponentDef(
@@ -354,10 +363,13 @@ public final class ComponentCatalog {
                 List.of("p", "n"),
                 List.of(
                         new ParameterDef("inductance", "number", "H", 1e-3, 0, "Winding inductance in Henrys"),
-                        new ParameterDef("i_init", "number", "A", 0.0, 1, "Initial winding current in Amperes")
+                        new ParameterDef("i_init", "number", "A", 0.0, 1, "Initial winding current in Amperes"),
+                        new ParameterDef("turns", "number", "turns", 10.0, 2, "Winding turns N for coupled reluctance core (Θ = N·i, v = N·dΦ/dt)")
                 ),
-                "GUI-only reluctance-coupled coil (no headless MNA stamper yet). For headless magnetic coupling, use INDUCTOR bound by name via the per-run 'magnetic' config or NONLINEAR_INDUCTOR with 'saturation_table'.",
-                1, false
+                "Inductor winding that acts as a standalone inductor or auto-couples into a referenced REL_RELUCTANCE/NONLIN_REL core "
+                        + "(target core in parameterString[0] or coupledReferenceID), exposing flux channel 'Phi_<name>'. "
+                        + "Multiple windings referencing the same core share one magnetic loop with dynamic mutual-EMF coupling (M_ij = N_i*N_j*P_diff).",
+                1, true
         ));
 
         register(new ComponentDef(
@@ -415,9 +427,13 @@ public final class ComponentCatalog {
                 "NONLINEAR_RELUCTANCE", "Nonlinear Saturating Reluctance", "POWER_LK", 52, "RmNL",
                 List.of("p", "n"),
                 List.of(
-                        new ParameterDef("reluctance", "number", "1/H", 1.0, 0, "Nominal small-signal magnetic reluctance in inverse Henrys")
+                        new ParameterDef("reluctance", "number", "1/H", 1.0, 0, "Unsaturated small-signal magnetic reluctance Rm0 in inverse Henrys"),
+                        new ParameterDef("phi_sat", "number", "Wb", 1e-2, 1, "Asymptotic saturation flux magnitude in Webers (0 = linear)"),
+                        new ParameterDef("curve_kind", "number", "", 0.0, 2, "Saturation curve: 0=Froelich, 1=Tanh, 2=Arctangent, 3=Piecewise-Linear"),
+                        new ParameterDef("mu_r_sat", "number", "", 1000.0, 3, "Saturated permeability ratio P0/Psat for piecewise-linear curve")
                 ),
-                "Magnetic reluctance element with current/flux-dependent nonlinear B-H saturation characteristic."
+                "Nonlinear saturating magnetic reluctance converged by Newton-Raphson tangent permeance iterations.",
+                1, true
         ));
 
         // ====================================================================
@@ -1020,11 +1036,14 @@ public final class ComponentCatalog {
         ));
 
         register(new ComponentDef(
-                "TH_AMBIENT", "Ambient Zero Reference", "THERM", 48, "TREF",
-                List.of("p", "n"),
-                List.of(),
-                "Passive ambient zero-reference block (classic TREF): both pins belong to one net which "
-                        + "acts as the 0-degree reference of the thermal network, like a ground symbol.",
+                "TH_AMBIENT", "Ambient Temperature Reference", "THERM", 48, "Tamb",
+                List.of("p"),
+                List.of(
+                        new ParameterDef("source_type", "number", "", 401.0, 0, "Source mode (401 = fixed ambient temperature)"),
+                        new ParameterDef("ambient_temp", "number", "°C", 25.0, 1, "Ambient temperature boundary condition in °C (classic TREF uses 0.0)")
+                ),
+                "Ambient temperature boundary reference pinned relative to thermal ground (0 °C). "
+                        + "Backward-compatible with classic TREF zero-reference blocks.",
                 1, true
         ));
 
@@ -1032,12 +1051,15 @@ public final class ComponentCatalog {
                 "TH_PvCHIP", "Thermal Power Loss Chip", "THERM", 41, "Pv",
                 List.of("p", "n"),
                 List.of(
-                        new ParameterDef("loss_factor", "number", "", 1.0, 0, "Loss scaling factor (default 1.0)")
+                        new ParameterDef("source_type", "number", "", 401.0, 0, "Mode: 401 = constant loss (W), 403 = coupled electrical component"),
+                        new ParameterDef("power", "number", "W", 10.0, 1, "Constant heat power injection in Watts (used when source_type = 401)"),
+                        new ParameterDef("temp_coeff", "number", "1/K | V/K", 0.0, 2, "Closed-loop thermal feedback: alpha [1/K] for R(T)=R0*(1+alpha*dT) on R/S/MOSFET, or kT [V/K] for Vf(T)=Vf0-kT*dT on D/IGBT/THYR (0 = disabled)"),
+                        new ParameterDef("ref_temp", "number", "°C", 25.0, 3, "Reference temperature T0 [°C] for nominal R0 / Vf0")
                 ),
-                "Power loss chip coupling a power switch (target switch in parameterString[0]) into a thermal node. "
-                        + "Not stamped in headless schematic runs: use explicit TH_FLOW/heat_flow or the runtime 'thermal' "
-                        + "configuration on gecko_simulate for closed-loop electro-thermal simulation.",
-                1, false
+                "Power loss heat-flow source injecting either a constant power loss (mode 401) or live "
+                        + "dissipated power from a coupled semiconductor/resistor (mode 403, target in parameterString[0] or coupledReferenceID), "
+                        + "with optional closed-loop electro-thermal feedback via temp_coeff and ref_temp.",
+                1, true
         ));
 
         register(new ComponentDef(
@@ -1053,9 +1075,11 @@ public final class ComponentCatalog {
                 List.of("chip", "heatsink"),
                 List.of(
                         new ParameterDef("r_th", "number", "K/W", 1.0, 0, "Module thermal resistance in Kelvin per Watt"),
-                        new ParameterDef("c_th", "number", "J/K", 1.0, 1, "Module heat capacity in Joules per Kelvin")
+                        new ParameterDef("c_th", "number", "J/K", 1.0, 1, "Module heat capacity in Joules per Kelvin"),
+                        new ParameterDef("t_init", "number", "°C", 25.0, 2, "Initial junction/chip temperature in °C")
                 ),
-                "Module housing thermal model: Rth/Cth pair between chip and heatsink."
+                "Module housing thermal model expanded into a Cauer RC stage (Rth chip-to-heatsink, Cth chip-to-ground).",
+                1, true
         ));
 
         register(new ComponentDef(

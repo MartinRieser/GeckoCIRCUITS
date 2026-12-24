@@ -129,6 +129,9 @@ stamper.stampMatrixA(a, nodeX, nodeY, nodeZ, params, dt);
 | `IGBTStamper` | IGBT | Switch + saturation voltage |
 | `ThyristorStamper` | Thyristor | Latching switch model |
 | `IdealSwitchStamper` | Ideal switch | Zero/infinite impedance |
+| `NonlinearReluctanceStamper` | Nonlinear saturating reluctance (`NONLIN_REL`, type 52) | Newton-Raphson tangent permeance (`1/P_diff`) + companion flux offset |
+
+`StamperRegistry.createDefault()` also maps `TH_AMBIENT` (48) to `VoltageSourceStamper`, `TH_PvCHIP` (41) to `CurrentSourceStamper`, and `REL_INDUCTOR` (25) to `InductorStamper`. Macro-expanded components (`TH_MODUL` [42], `LK_OPV1` [22], `LK_LISN` [13], `LK_BJT` [33], `LK_TRANS` [23]) are expanded into primitive MNA branches in `NetlistBuilder`.
 
 ---
 

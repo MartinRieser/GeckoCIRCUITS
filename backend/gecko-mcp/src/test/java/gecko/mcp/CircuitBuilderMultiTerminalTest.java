@@ -109,6 +109,47 @@ class CircuitBuilderMultiTerminalTest {
     }
 
     @Test
+    void buildsAndValidatesMultiDomainComponents() throws IOException {
+        Path output = build("non_motor.ipes", Map.of(
+                "simulation", Map.of("duration", 1e-3, "dt", 1e-5),
+                "components", List.of(
+                        Map.of("name", "V_IN", "type", "DC_VOLTAGE",
+                                "nodes", List.of("line", "0"), "parameters", Map.of("voltage", 12.0)),
+                        Map.of("name", "LISN1", "type", "LISN",
+                                "nodes", List.of("line", "eut"), "parameters", Map.of("preset", 0.0)),
+                        Map.of("name", "R_LOAD", "type", "RESISTOR",
+                                "nodes", List.of("eut", "0"), "parameters", Map.of("resistance", 12.0)),
+                        Map.of("name", "OP1", "type", "OPAMP",
+                                "nodes", List.of("eut", "op_out", "op_out")),
+                        Map.of("name", "R_OP", "type", "RESISTOR",
+                                "nodes", List.of("op_out", "0"), "parameters", Map.of("resistance", 10000.0)),
+                        Map.of("name", "LREL1", "type", "RELUCTANCE_COIL",
+                                "nodes", List.of("eut", "rrel"), "parameters", Map.of("inductance", 1e-3, "turns", 20.0)),
+                        Map.of("name", "R_REL", "type", "RESISTOR",
+                                "nodes", List.of("rrel", "0"), "parameters", Map.of("resistance", 10.0)),
+                        Map.of("name", "MMF1", "type", "MMF_SOURCE",
+                                "nodes", List.of("m1", "0"), "parameters", Map.of("value", 20.0)),
+                        Map.of("name", "RM_NL", "type", "NONLINEAR_RELUCTANCE",
+                                "nodes", List.of("m1", "0"),
+                                "parameters", Map.of("reluctance", 1000.0, "phi_sat", 0.015, "curve_kind", 1.0))),
+                "thermal_components", List.of(
+                        Map.of("name", "TH_GND", "type", "TH_GLOBAL_TERMINAL", "nodes", List.of("0")),
+                        Map.of("name", "PV1", "type", "TH_PvCHIP",
+                                "nodes", List.of("0", "Tj"),
+                                "parameters", Map.of("source_type", 401.0, "power", 10.0)),
+                        Map.of("name", "MOD1", "type", "TH_MODUL",
+                                "nodes", List.of("Tj", "Tamb"),
+                                "parameters", Map.of("r_th", 2.0, "c_th", 0.01, "t_init", 25.0)),
+                        Map.of("name", "TAMB1", "type", "TH_AMBIENT",
+                                "nodes", List.of("Tamb"),
+                                "parameters", Map.of("source_type", 401.0, "ambient_temp", 25.0)))));
+
+        Map<String, Object> report = CircuitValidator.validate(output);
+        assertEquals(Boolean.TRUE, report.get("valid"),
+                () -> "newly enabled components should pass compile validation: " + report.get("diagnostics"));
+    }
+
+    @Test
     void parametersRawOverridesPresetSlots() throws IOException {
         Map<String, Object> def = new java.util.LinkedHashMap<>(pmsmCircuit());
         def.put("components", List.of(

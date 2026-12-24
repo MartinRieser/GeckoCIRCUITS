@@ -320,8 +320,8 @@ public enum CircuitTypCore {
      * @return true if this type requires voltage source handling
      */
     public boolean requiresVoltageSourceHandling() {
-        return this == LK_U || this == LK_LKOP2 || this == LK_TRANS ||
-               this == REL_MMF || this == TH_TEMP;
+        return this == LK_U || this == LK_LKOP2 || this == REL_INDUCTOR || this == LK_TRANS ||
+               this == REL_MMF || this == TH_TEMP || this == TH_AMBIENT;
     }
 
     /**
@@ -334,7 +334,7 @@ public enum CircuitTypCore {
     public boolean isBranchComponent() {
         return switch (this) {
             case LK_M, REL_TERMINAL, LK_GLOBAL_TERMINAL, REL_GLOBAL_TERMINAL,
-                 TH_TERMINAL, TH_GLOBAL_TERMINAL, LK_TERMINAL, TH_PvCHIP, TH_MODUL -> false;
+                 TH_TERMINAL, TH_GLOBAL_TERMINAL, LK_TERMINAL -> false;
             default -> true;
         };
     }
@@ -346,7 +346,7 @@ public enum CircuitTypCore {
      * @return true if this component undergoes subcircuit macro-expansion
      */
     public boolean isSubcircuitExpansionTarget() {
-        return this == LK_BJT || this == LK_TRANS;
+        return this == LK_BJT || this == LK_TRANS || this == TH_MODUL || this == LK_OPV1 || this == LK_LISN;
     }
 
     /**

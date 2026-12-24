@@ -676,20 +676,38 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     },
   },
 
-  // LISN — Line Impedance Stabilization Network (not yet stamped by the core engine)
+  // LISN — Line Impedance Stabilization Network (expanded into EMC network)
   13: {
     type: 13,
     family: 'LK',
     name: 'LK_LISN',
     displayName: 'LISN',
     category: 'passives',
-    description: 'Line Impedance Stabilization Network for conducted EMC measurements (not yet simulated by the web engine)',
-    disabled: true,
+    description: 'Line Impedance Stabilization Network for conducted EMC measurements (exposes <name>_meas probe signal)',
     defaultPrefix: 'LISN',
-    parameters: [],
+    parameters: [
+      {
+        index: 0,
+        key: 'param0',
+        label: 'Standard Preset',
+        description: 'Conducted-EMC impedance standard or custom network values',
+        defaultValue: 0,
+        options: [
+          { label: 'CISPR 16-1-2 / V-AMN (50 µH / 50 Ω)', value: 0, hint: 'Mains EMC 150 kHz – 30 MHz (L=50 µH, Cmeas=0.1 µF, Rmeas=50 Ω).' },
+          { label: 'CISPR 25 Automotive (5 µH / 50 Ω)', value: 1, hint: 'Automotive DC EMC (L=5 µH, Cmeas=0.1 µF, Rmeas=50 Ω).' },
+          { label: 'MIL-STD-461 (50 µH / 0.25 µF)', value: 2, hint: 'Defense/aerospace EMC (L=50 µH, Cmeas=0.25 µF, Rmeas=50 Ω).' },
+          { label: 'Custom', value: 3, hint: 'Manually specify L_line, C_meas, R_meas, C_line, and R_damp.' },
+        ],
+      },
+      { index: 1, key: 'param1', label: 'Line Inductance (L_line)', description: 'Series line RF-choke inductance', defaultValue: 50e-6, unit: 'H', min: 1e-9, visibleWhen: { key: 'param0', values: [3] } },
+      { index: 2, key: 'param2', label: 'Measurement Cap (C_meas)', description: 'Coupling capacitor to the 50 Ω measurement port', defaultValue: 0.1e-6, unit: 'F', min: 1e-12, visibleWhen: { key: 'param0', values: [3] } },
+      { index: 3, key: 'param3', label: 'Measurement Load (R_meas)', description: 'EMI receiver termination resistance', defaultValue: 50, unit: 'Ω', min: 1e-3, visibleWhen: { key: 'param0', values: [3] } },
+      { index: 4, key: 'param4', label: 'Decoupling Cap (C_line)', description: 'Supply-side RF decoupling capacitor', defaultValue: 1e-6, unit: 'F', min: 1e-12, visibleWhen: { key: 'param0', values: [3] } },
+      { index: 5, key: 'param5', label: 'Damping Resistor (R_damp)', description: 'Supply-side damping resistor', defaultValue: 5, unit: 'Ω', min: 1e-4, visibleWhen: { key: 'param0', values: [3] } },
+    ],
     terminals: {
-      input: [{ label: '1', description: 'Line Input' }],
-      output: [{ label: '2', description: 'Equipment Under Test' }],
+      input: [{ label: 'Line', description: 'Supply / Line Input' }],
+      output: [{ label: 'DUT', description: 'Equipment Under Test Output' }],
     },
   },
 
@@ -816,26 +834,29 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     },
   },
 
-  // Operational amplifier (OPV1) — not yet stamped by the core engine
+  // Operational amplifier (OPV1) — expanded into macro-model with rail clamping
   22: {
     type: 22,
     family: 'LK',
     name: 'LK_OPV1',
     displayName: 'Op-Amp',
     category: 'machines',
-    description: 'Macro-model operational amplifier with input/output impedance & limits (not yet simulated by the web engine)',
-    disabled: true,
+    description: 'Macro-model operational amplifier with input/output impedance, dominant pole, and rail clamping',
     defaultPrefix: 'OP',
     parameters: [
-      { index: 0, key: 'param0', label: 'Input Resistance (rIN)', description: 'Differential input resistance in Ohms', defaultValue: 90000, unit: 'Ω' },
-      { index: 1, key: 'param1', label: 'Output Resistance (rOUT)', description: 'Output series resistance in Ohms', defaultValue: 0.12, unit: 'Ω' },
-      { index: 4, key: 'param4', label: 'Corner Frequency (fp)', description: 'Open loop dominant pole frequency parameter', defaultValue: 1e5, unit: 'Hz' },
-      { index: 5, key: 'param5', label: 'Open-Loop DC Gain (Av)', description: 'Differential open-loop DC voltage gain', defaultValue: 10000, unit: 'V/V' },
+      { index: 0, key: 'param0', label: 'Input Resistance (rIN)', description: 'Differential input resistance in Ohms', defaultValue: 90000, unit: 'Ω', min: 1 },
+      { index: 1, key: 'param1', label: 'Output Resistance (rOUT)', description: 'Output series resistance in Ohms', defaultValue: 0.12, unit: 'Ω', min: 1e-4 },
+      { index: 4, key: 'param4', label: 'Corner Frequency (fp)', description: 'Open-loop dominant pole frequency (0 = wideband)', defaultValue: 1e5, unit: 'Hz', min: 0 },
+      { index: 5, key: 'param5', label: 'Open-Loop DC Gain (Av)', description: 'Differential open-loop DC voltage gain', defaultValue: 10000, unit: 'V/V', min: 1 },
+      { index: 6, key: 'param6', label: 'Slew Rate (SR)', description: 'Maximum output rate of change dV/dt (0 = unlimited)', defaultValue: 0, unit: 'V/s', min: 0 },
       { index: 7, key: 'param7', label: 'Max Output Voltage (U_max)', description: 'Positive saturation output rail limit', defaultValue: 12.0, unit: 'V' },
       { index: 8, key: 'param8', label: 'Min Output Voltage (U_min)', description: 'Negative saturation output rail limit', defaultValue: -12.0, unit: 'V' },
     ],
     terminals: {
-      input: [{ label: '+', description: 'Non-Inverting Input' }],
+      input: [
+        { label: '+', description: 'Non-Inverting Input (+)' },
+        { label: '−', description: 'Inverting Input (−)' },
+      ],
       output: [{ label: 'out', description: 'Amplifier Output' }],
     },
   },
@@ -892,19 +913,19 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     },
   },
 
-  // Reluctance network coil (REL_INDUCTOR) — not yet stamped by the core engine
+  // Reluctance network coil (REL_INDUCTOR)
   25: {
     type: 25,
     family: 'LK',
     name: 'REL_INDUCTOR',
     displayName: 'Reluctance Coil',
     category: 'transformers',
-    description: 'Inductor winding coupled into the reluctance network (not yet simulated by the web engine)',
+    description: 'Inductor winding coupled into a magnetic reluctance core (exposes Phi_<name> flux channel when coupled)',
     defaultPrefix: 'Lrel',
-    disabled: true,
     parameters: [
       { index: 0, key: 'param0', label: 'Inductance (L)', description: 'Winding inductance in Henrys', defaultValue: 1e-3, unit: 'H', min: 1e-12 },
       { index: 1, key: 'param1', label: 'Initial Current (iL0)', description: 'Initial winding current in Amperes', defaultValue: 0, unit: 'A' },
+      { index: 2, key: 'param2', label: 'Winding Turns (N)', description: 'Turns count for coupled reluctance core (Θ = N·i, v = N·dΦ/dt)', defaultValue: 10, unit: 'turns', min: 1 },
     ],
     terminals: {
       input: [{ label: '1', description: 'Coil Terminal 1' }],
@@ -1083,42 +1104,79 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     },
   },
 
-  // Thermal chip loss (TH_PvCHIP) — not yet stamped by the core engine
+  // Thermal chip loss (TH_PvCHIP)
   41: {
     type: 41,
     family: 'THERM',
     name: 'TH_PvCHIP',
     displayName: 'Thermal Chip (Pv)',
     category: 'thermal',
-    description: 'Chip-level power loss injection of a semiconductor module (not yet simulated by the web engine)',
-    disabled: true,
+    description: 'Injects either a constant heat loss (W) or live dissipated power from a coupled semiconductor or resistor',
     defaultPrefix: 'Pv',
     parameters: [
-      { index: 0, key: 'param0', label: 'Chip Power Loss (Pv)', description: 'Dissipated chip power in Watts', defaultValue: 10.0, unit: 'W', min: 0 },
+      {
+        index: 0,
+        key: 'param0',
+        label: 'Loss Source Mode',
+        description: 'Choose fixed power loss or live coupling to an electrical component',
+        defaultValue: 401,
+        options: [
+          { label: 'Constant Power Loss (W)', value: 401, hint: 'Injects the fixed heat power specified below.' },
+          { label: 'Coupled to Electrical Component', value: 403, hint: 'Automatically tracks real-time losses from a linked switch, diode, or resistor.' },
+        ],
+      },
+      {
+        index: 1,
+        key: 'param1',
+        label: 'Chip Power Loss (Pv)',
+        description: 'Constant dissipated chip power in Watts',
+        defaultValue: 10.0,
+        unit: 'W',
+        min: 0,
+        visibleWhen: { key: 'param0', values: [401] },
+      },
+      {
+        index: 2,
+        key: 'param2',
+        label: 'Temp Coefficient (α / kT)',
+        description: 'Closed-loop electro-thermal feedback: α [1/K] for R(T)=R0·(1+α·ΔT) on resistors/switches/MOSFETs, or kT [V/K] for Vf(T)=Vf0−kT·ΔT on diodes/IGBTs/thyristors (0 disables feedback)',
+        defaultValue: 0.0,
+        unit: '1/K | V/K',
+        visibleWhen: { key: 'param0', values: [403] },
+      },
+      {
+        index: 3,
+        key: 'param3',
+        label: 'Reference Temperature (T0)',
+        description: 'Reference temperature where nominal R0 / Vf0 is specified',
+        defaultValue: 25.0,
+        unit: '°C',
+        visibleWhen: { key: 'param0', values: [403] },
+      },
     ],
     terminals: {
-      input: [{ label: '1', description: 'Thermal Node 1' }],
-      output: [{ label: '2', description: 'Thermal Node 2' }],
+      input: [{ label: '1', description: 'Heat Flow Return' }],
+      output: [{ label: '2', description: 'Heat Flow Entry (to Junction)' }],
     },
   },
 
-  // Thermal module (TH_MODUL) — not yet stamped by the core engine
+  // Thermal module (TH_MODUL) — expanded into Cauer Rth/Cth stage
   42: {
     type: 42,
     family: 'THERM',
     name: 'TH_MODUL',
     displayName: 'Thermal Module',
     category: 'thermal',
-    description: 'Module housing thermal model: Rth/Cth pair between chip and heatsink (not yet simulated by the web engine)',
-    disabled: true,
+    description: 'Module housing thermal model expanded into a Cauer RC stage (Rth chip-to-heatsink, Cth chip-to-ground)',
     defaultPrefix: 'MOD',
     parameters: [
-      { index: 0, key: 'param0', label: 'Thermal Resistance (Rth)', description: 'Module thermal resistance in Kelvin per Watt', defaultValue: 1.0, unit: 'K/W', min: 1e-6 },
-      { index: 1, key: 'param1', label: 'Thermal Capacitance (Cth)', description: 'Module heat capacity in Joules per Kelvin', defaultValue: 1.0, unit: 'J/K', min: 1e-6 },
+      { index: 0, key: 'param0', label: 'Thermal Resistance (Rth)', description: 'Chip-to-heatsink thermal resistance in Kelvin per Watt', defaultValue: 1.0, unit: 'K/W', min: 1e-6 },
+      { index: 1, key: 'param1', label: 'Thermal Capacitance (Cth)', description: 'Chip heat capacity to thermal reference in Joules per Kelvin', defaultValue: 1.0, unit: 'J/K', min: 1e-6 },
+      { index: 2, key: 'param2', label: 'Initial Temperature (T0)', description: 'Initial chip/junction temperature at t = 0', defaultValue: 25.0, unit: '°C' },
     ],
     terminals: {
-      input: [{ label: '1', description: 'Chip Side' }],
-      output: [{ label: '2', description: 'Heatsink Side' }],
+      input: [{ label: '1', description: 'Chip / Junction Side' }],
+      output: [{ label: '2', description: 'Heatsink / Case Side' }],
     },
   },
 
@@ -1220,23 +1278,31 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     },
   },
 
-  // Ambient temperature (TH_AMBIENT) — not yet stamped by the core engine
+  // Ambient temperature (TH_AMBIENT)
   48: {
     type: 48,
     family: 'THERM',
     name: 'TH_AMBIENT',
     displayName: 'Ambient Temperature',
     category: 'thermal',
-    description: 'Ambient environment temperature boundary reference (not yet simulated by the web engine)',
-    disabled: true,
+    description: 'Ambient environment temperature boundary reference relative to thermal ground (0 °C)',
     defaultPrefix: 'Tamb',
     parameters: [
-      { index: 0, key: 'param0', label: 'Source Type', description: 'Ambient temperature type (401 = constant)', defaultValue: 401, unit: '' },
-      { index: 1, key: 'param1', label: 'Ambient Temp (Tamb)', description: 'Ambient environment temperature in °C or K', defaultValue: 25.0, unit: '°C' },
+      {
+        index: 0,
+        key: 'param0',
+        label: 'Reference Mode',
+        description: 'Fixed ambient temperature boundary condition',
+        defaultValue: 401,
+        options: [
+          { label: 'Fixed Ambient Temperature (°C)', value: 401, hint: 'Pins this thermal node to the temperature specified below.' },
+        ],
+      },
+      { index: 1, key: 'param1', label: 'Ambient Temp (Tamb)', description: 'Ambient environment temperature in °C', defaultValue: 25.0, unit: '°C' },
     ],
     terminals: {
-      input: [{ label: '1', description: 'Ambient Reference' }],
-      output: [{ label: '1', description: 'Ambient Reference' }],
+      input: [{ label: 'T', description: 'Ambient Temperature Node' }],
+      output: [],
     },
   },
 
@@ -1261,18 +1327,40 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     },
   },
 
-  // Non-linear reluctance (NONLIN_REL) — not yet stamped by the core engine
+  // Non-linear reluctance (NONLIN_REL)
   52: {
     type: 52,
     family: 'LK',
     name: 'NONLIN_REL',
     displayName: 'Non-linear Reluctance',
     category: 'transformers',
-    description: 'Reluctance element with non-linear B-H characteristic (not yet simulated by the web engine)',
+    description: 'Reluctance element with non-linear B-H saturation characteristic (Newton-Raphson solver)',
     defaultPrefix: 'RmNL',
-    disabled: true,
     parameters: [
-      { index: 0, key: 'param0', label: 'Nominal Reluctance (Rm)', description: 'Reluctance at the linear operating point', defaultValue: 1.0, unit: '1/H', min: 1e-9 },
+      { index: 0, key: 'param0', label: 'Unsaturated Reluctance (Rm0)', description: 'Small-signal reluctance at F = 0 (Permeance P0 = 1 / Rm0)', defaultValue: 100.0, unit: '1/H', min: 1e-9 },
+      { index: 1, key: 'param1', label: 'Saturation Flux (Φ_sat)', description: 'Asymptotic core saturation flux magnitude (0 = purely linear)', defaultValue: 1e-2, unit: 'Wb', min: 0 },
+      {
+        index: 2,
+        key: 'param2',
+        label: 'Saturation Curve',
+        description: 'Analytical B-H saturation model family',
+        defaultValue: 0,
+        options: [
+          { label: 'Froelich', value: 0, hint: 'Φ = P0·F / (1 + P0·|F|/Φ_sat)' },
+          { label: 'Hyperbolic Tangent (tanh)', value: 1, hint: 'Φ = Φ_sat · tanh(P0·F / Φ_sat)' },
+          { label: 'Arctangent', value: 2, hint: 'Φ = (2·Φ_sat/π) · atan(π·P0·F / (2·Φ_sat))' },
+          { label: 'Piecewise-Linear', value: 3, hint: 'Linear slope P0 up to knee Φ_sat, then P0 / μ_r_sat' },
+        ],
+      },
+      {
+        index: 3,
+        key: 'param3',
+        label: 'Saturated Permeability Ratio (μ_r_sat)',
+        description: 'Ratio P0 / P_sat beyond the saturation knee',
+        defaultValue: 1000,
+        min: 1.01,
+        visibleWhen: { key: 'param2', values: [3] },
+      },
     ],
     terminals: {
       input: [{ label: '1', description: 'Reluctance Terminal 1' }],
@@ -2949,17 +3037,44 @@ export function getMutualCouplingUids(
 
 const NON_BRANCH_COMPONENT_TYPES = new Set<number>([
   LkComponentType.MUTUAL_INDUCTANCE, // 9: K_coupler (magnetic coupling coefficient, not a branch)
-  13, // LISN (unsimulated placeholder)
   14, 15, 16, 17, 18, 20, 21, 51, // Motors (multi-port / unsimulated in 2-terminal MNA)
-  22, // OpAmp (unsimulated placeholder)
-  25, 52, // Reluctance coil / non-linear reluctance
   29, 30, // Subcircuit terminals
   LkComponentType.GLOBAL_TERMINAL, // 31: GND / global terminal
   32, // Reluctance global terminal
-  41, 42, 48, 49, 50, // Thermal non-branch / terminals
+  49, 50, // Thermal non-branch / terminals
   ControlComponentType.LEGACY_JAVA_FUNCTION, // 61
   SpecialComponentType.TEXTBOX, // 2001
 ]);
+
+/** Returns true when the component is a reluctance-coupled coil (`REL_INDUCTOR`, type 25). */
+export function isReluctanceCoil(component: { type?: number; family?: string } | null | undefined): boolean {
+  return !!component && component.type === LkComponentType.REL_INDUCTOR && component.family !== 'CONTROL';
+}
+
+/** Returns true when the component is a nonlinear saturating reluctance (`NONLIN_REL`, type 52). */
+export function isNonlinearReluctance(component: { type?: number; family?: string } | null | undefined): boolean {
+  return !!component && component.type === LkComponentType.NONLINEAR_RELUCTANCE && component.family !== 'CONTROL';
+}
+
+/** Returns true when the component is a Line Impedance Stabilization Network (`LK_LISN`, type 13). */
+export function isLisnComponent(component: { type?: number; family?: string } | null | undefined): boolean {
+  return !!component && component.type === LkComponentType.LISN && component.family !== 'CONTROL';
+}
+
+/** Returns true when the component is an operational amplifier macro-model (`LK_OPV1`, type 22). */
+export function isOpAmpComponent(component: { type?: number; family?: string } | null | undefined): boolean {
+  return !!component && component.type === LkComponentType.OPAMP && component.family !== 'CONTROL';
+}
+
+/** Returns true when the component is a thermal power loss chip (`TH_PvCHIP`, type 41). */
+export function isThermalLossChip(component: { type?: number; family?: string } | null | undefined): boolean {
+  return !!component && component.type === LkComponentType.THERMAL_PV_CHIP && component.family === 'THERM';
+}
+
+/** Returns true when the component is a thermal Cauer module (`TH_MODUL`, type 42). */
+export function isThermalModule(component: { type?: number; family?: string } | null | undefined): boolean {
+  return !!component && component.type === LkComponentType.THERMAL_MODULE && component.family === 'THERM';
+}
 
 /**
  * Returns true if the component is an electrical power circuit branch element (resistor, inductor,

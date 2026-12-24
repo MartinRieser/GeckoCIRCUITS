@@ -26,7 +26,7 @@ Run simulations with one keystroke (`F5` or the toolbar button) and immediately 
 
 ## Key Features
 
-- **Multi-domain simulation** -- electrical + thermal + magnetic (reluctance networks, windings, nonlinear cores) + EMI in a single environment
+- **Multi-domain simulation** -- electrical + closed-loop thermal (`TH_AMBIENT`, `TH_PvCHIP`, `TH_MODUL`, Foster/Cauer) + magnetic (shared-core `REL_INDUCTOR` mutual-EMF coupling, `NONLIN_REL` Froelich/Tanh/Arctan/PWL saturation) + analog (`LK_OPV1` op-amp macro-model with slew-rate limit) + conducted EMI (`LK_LISN` CISPR 16-1-2 / CISPR 25 / MIL-STD-461 & CISPR-16 `dBµV` FFT) in a single environment
 - **Fast simulation engine** -- MNA-based solvers (Backward Euler, Trapezoidal, Gear-Shichman) with auto dense/sparse linear solvers, adaptive step control, and piecewise-linear + Shockley Newton-Raphson semiconductor models
 - **Visual circuit editor** -- drag-and-drop schematic capture, live DRC diagnostics drawer, built-in multi-channel oscilloscope (FFT, statistics, power & losses), interactive MCP Setup modal, and live AI edit lock
 - **64+ control blocks** -- PI/PID, integrators, limiters, lookup tables, state machines, and more
@@ -76,7 +76,7 @@ editor in a standalone app window:
 
 ## Examples
 
-The `resources/` directory contains ready-to-simulate circuits:
+The [`examples/`](examples/README.md) directory ships **31 curated quick-open circuits** accessible from **File > Open Example...** — including buck/boost/flyback/LLC converters, coupled electro-thermal stacks, conducted-EMC LISN benches, multi-op-amp analog filters, nonlinear magnetics, and full multi-domain showcases. Additional educational circuits live in `resources/`:
 
 | Example | Description | Location |
 |---------|-------------|----------|
@@ -136,11 +136,11 @@ GeckoCIRCUITS uses **Logback** (Spring Boot) for the REST API server and **Apach
 ```
 GeckoCIRCUITS
 ├── Simulation Engine (MNA matrix, auto dense/sparse, adaptive step, BE/TRZ/GS)
-├── Circuit Components (R, L, C, diodes, MOSFETs, IGBTs, transformers, ...)
+├── Circuit Components (R, L, C, diodes, MOSFETs, IGBTs, transformers, op-amps, LISN, ...)
 ├── Control Blocks (64+ calculators: PI, PID, integrator, SCRIPT with loops/arrays, ...)
-├── Thermal Domain (loss models, Foster/Cauer networks, configurable switching losses)
-├── Magnetic Domain (reluctance networks, windings, nonlinear cores)
-├── EMI Domain (CISPR filters, CM/DM analysis, IEC 61000-3-2)
+├── Thermal Domain (loss models, TH_AMBIENT, TH_PvCHIP, TH_MODUL, Foster/Cauer networks)
+├── Magnetic Domain (reluctance networks, REL_INDUCTOR windings, NONLIN_REL 4-curve cores)
+├── EMI Domain (native LK_LISN CISPR/MIL-STD presets, CM/DM analysis, IEC 61000-3-2)
 ├── Visualization (oscilloscope, FFT, Bode, THD, RMS, SVG/PNG export)
 └── Integration (REST API, WebSocket streaming, MCP server: 28 tools + live GUI bridge, Python SDK)
 ```

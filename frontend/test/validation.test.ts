@@ -456,4 +456,20 @@ describe('buildCircuitDiagnostics & getComponentDiagnosticWarning', () => {
     expect(nativeDiag?.quickFix?.action).toBe('attach-native-library');
     expect(nativeDiag?.quickFix?.componentName).toBe('CNATC.1');
   });
+
+  it('recognizes all 7 thermal, analog, EMC, and nonlinear-magnetics components as supported and thermal sources as valid', () => {
+    const components = [
+      comp({ name: 'LISN.1', type: LkComponentType.LISN }),
+      comp({ name: 'OP.1', type: LkComponentType.OPAMP }),
+      comp({ name: 'Lrel.1', type: LkComponentType.REL_INDUCTOR }),
+      comp({ name: 'RmNL.1', type: LkComponentType.NONLINEAR_RELUCTANCE }),
+      comp({ name: 'Pv.1', type: LkComponentType.THERMAL_PV_CHIP, family: 'THERM' }),
+      comp({ name: 'MOD.1', type: LkComponentType.THERMAL_MODULE, family: 'THERM' }),
+      comp({ name: 'Tamb.1', type: LkComponentType.THERMAL_AMBIENT, family: 'THERM' }),
+    ];
+
+    const warnings = validateCircuitForSimulation(components, []);
+    expect(warnings.some((w) => /not yet simulated/i.test(w))).toBe(false);
+    expect(warnings.some((w) => /No source found/i.test(w))).toBe(false);
+  });
 });

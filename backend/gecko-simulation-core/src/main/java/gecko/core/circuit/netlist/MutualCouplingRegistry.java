@@ -46,7 +46,7 @@ public class MutualCouplingRegistry {
         private final double couplingCoefficient;
         private final double inductance1;
         private final double inductance2;
-        private final double mutualInductance;
+        private double mutualInductance;
 
         /**
          * Creates a coupling between two inductors.
@@ -74,6 +74,14 @@ public class MutualCouplingRegistry {
         public double getInductance1() { return inductance1; }
         public double getInductance2() { return inductance2; }
         public double getMutualInductance() { return mutualInductance; }
+
+        /**
+         * Updates the mutual inductance value dynamically (e.g. for saturable
+         * shared-core {@code REL_INDUCTOR} windings where {@code M_ij = N_i * N_j * P_diff}).
+         */
+        public void setMutualInductance(double mutualInductance) {
+            this.mutualInductance = mutualInductance;
+        }
 
         /**
          * Checks if this coupling involves a specific inductor.

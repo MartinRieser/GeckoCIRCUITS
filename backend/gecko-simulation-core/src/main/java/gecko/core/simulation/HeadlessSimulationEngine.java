@@ -160,6 +160,9 @@ public class HeadlessSimulationEngine {
     // Electro-thermal couplings resolved from the configuration
     private final List<ThermalCouplingRuntime> thermalCouplings = new ArrayList<>();
 
+    // Schematic TH_PvCHIP loss-injection bindings resolved from coupledReferenceID / parameterStrings
+    private final List<SchematicPvBinding> schematicPvBindings = new ArrayList<>();
+
     /** Highest junction temperature over all thermal couplings of the current run [C]. */
     private double maxJunctionTemperature;
 
@@ -286,9 +289,13 @@ public class HeadlessSimulationEngine {
         // flow mapping and temperature feedback
         initializeThermalDomain(config, circuitModel, settings.getSolverType());
 
+        // Schematic TH_PvCHIP coupled loss sources (auto-wired from model metadata)
+        initializeSchematicPvBindings(circuitModel);
+
         // Magnetic couplings (opt-in): winding-current pickup, reluctance
         // networks and differential-inductance feedback
         initializeMagneticDomain(config, circuitModel);
+        initializeSchematicMagneticBindings(circuitModel, settings.getSolverType());
 
         // Re-initialize matrix solver with real netlist dimensions
         if (circuitNetlist.getElementCount() > 0) {
@@ -545,6 +552,7 @@ public class HeadlessSimulationEngine {
             while (!accepted) {
                 // Real MNA solver: build and solve circuit matrices
                 if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
+                    prepareSlewRateClamps(circuitNetlist, matrixSolver, attemptDt);
                     matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
                     matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
                     matrixSolver.solve();
@@ -571,7 +579,11 @@ public class HeadlessSimulationEngine {
                             diodesConverged = nrController.updateDiodeStamps(
                                     matrixSolver.getP(), circuitNetlist);
                         }
-                        converged = !statesChanged && diodesConverged;
+                        boolean opAmpClampsChanged = errorCounter <= 20
+                                && updateClampedVcvsStates(circuitNetlist, matrixSolver.getP());
+                        boolean nonlinRelChanged = errorCounter <= 40
+                                && updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP());
+                        converged = !statesChanged && diodesConverged && !opAmpClampsChanged && !nonlinRelChanged;
                         if (converged) {
                             break;
                         }
@@ -618,6 +630,9 @@ public class HeadlessSimulationEngine {
                 // Shift history for next time step
                 matrixSolver.updateNodePotentials(attemptDt, currentTime);
 
+                // Post-pole anti-windup: cap cPole capacitor history to [uMin, uMax] while railed
+                clampSaturatedOpAmpPoles(circuitNetlist, matrixSolver);
+
                 // Store results back into netlist
                 circuitNetlist.storeResults(matrixSolver.getP(), matrixSolver.getIALT());
 
@@ -628,6 +643,11 @@ public class HeadlessSimulationEngine {
                 if (lossEngine != null) {
                     lossEngine.calculateStep(circuitNetlist, domainCoupler, attemptDt, currentTime,
                             config.getAmbientTemperature());
+                }
+
+                // Update schematic TH_PvCHIP coupled heat-flow sources from live device losses
+                if (!schematicPvBindings.isEmpty()) {
+                    stepSchematicPvBindings();
                 }
 
                 // Closed electro-thermal loop: losses -> heat flows -> thermal
@@ -985,6 +1005,544 @@ public class HeadlessSimulationEngine {
     }
 
     /**
+     * Resolves schematic {@code TH_PvCHIP} elements that are coupled to an electrical
+     * component (via {@code coupledReferenceID} or {@code parameterStrings[0]}).
+     */
+    private void initializeSchematicPvBindings(final CircuitModel model) {
+        schematicPvBindings.clear();
+        if (model == null || circuitNetlist == null || circuitNetlist.getElementCount() == 0) {
+            return;
+        }
+        final List<CircuitModel.ComponentData> candidates = new ArrayList<>();
+        candidates.addAll(model.getThermalComponents());
+        candidates.addAll(model.getCircuitComponents());
+
+        for (final CircuitModel.ComponentData comp : candidates) {
+            if (comp.getType() != CircuitTypCore.TH_PvCHIP.getTypeNumber()) {
+                continue;
+            }
+            final int pvIdx = findNetlistElementIndex(comp.getUniqueObjectIdentifier(), comp.getName());
+            if (pvIdx < 0) {
+                continue;
+            }
+            // If explicitly configured as constant DC loss (401), do not overwrite with coupling
+            final double[] pvParams = circuitNetlist.getParameter(pvIdx);
+            final int mode = (pvParams != null && pvParams.length > 0) ? (int) pvParams[0] : 0;
+            if (mode == gecko.core.circuit.SourceType.QUELLE_DC
+                    || mode == gecko.core.circuit.SourceType.QUELLE_DC_NEW) {
+                continue;
+            }
+
+            final long targetUid = comp.getCoupledReferenceID();
+            final String targetName = stripLeadingSlash(firstParameterString(comp));
+            if (targetUid == 0 && targetName == null) {
+                continue;
+            }
+
+            final int targetIdx = findNetlistElementIndex(targetUid, targetName);
+            if (targetIdx < 0) {
+                continue;
+            }
+            final boolean isSemi = lossEngine != null && lossEngine.getModel(targetIdx) != null;
+            final double tempCoeff = readMergedParam(comp, 2, 0.0);
+            final double refTemp = readMergedParam(comp, 3, 25.0);
+
+            final CircuitTypCore targetType = circuitNetlist.getType(targetIdx);
+            final double[] tp = circuitNetlist.getParameter(targetIdx);
+            double nominalR = 0.0;
+            double nominalVf = 0.0;
+            int onRSlot = -1;
+            boolean isResistor = false;
+            boolean isDiode = false;
+            if (targetType == CircuitTypCore.LK_R && tp != null && tp.length > ResistorParameters.INDEX_RESISTANCE) {
+                nominalR = tp[ResistorParameters.INDEX_RESISTANCE];
+                isResistor = true;
+            } else if (targetType == CircuitTypCore.LK_S && tp != null && tp.length > 1) {
+                nominalR = tp[1];
+                onRSlot = 1;
+            } else if (targetType == CircuitTypCore.LK_MOSFET && tp != null && tp.length > 2) {
+                nominalR = tp[2];
+                onRSlot = 2;
+            } else if ((targetType == CircuitTypCore.LK_D
+                    || targetType == CircuitTypCore.LK_THYR
+                    || targetType == CircuitTypCore.LK_IGBT)
+                    && tp != null && tp.length > DiodeParameters.INDEX_FORWARD_VOLTAGE) {
+                nominalVf = tp[DiodeParameters.INDEX_FORWARD_VOLTAGE];
+                isDiode = true;
+            }
+
+            schematicPvBindings.add(new SchematicPvBinding(
+                    pvIdx, targetIdx, isSemi, tempCoeff, refTemp,
+                    nominalR, nominalVf, onRSlot, isResistor, isDiode));
+        }
+    }
+
+    private static double readMergedParam(final CircuitModel.ComponentData comp,
+                                          final int index,
+                                          final double fallback) {
+        final var paramMap = comp.getParameters();
+        if (paramMap != null) {
+            final Object val = paramMap.get("param" + index);
+            if (val instanceof Number n && Double.isFinite(n.doubleValue())) {
+                return n.doubleValue();
+            }
+        }
+        final double[] raw = comp.getRawParameters();
+        if (raw != null && index < raw.length && Double.isFinite(raw[index])) {
+            return raw[index];
+        }
+        return fallback;
+    }
+
+    private static String firstParameterString(final CircuitModel.ComponentData comp) {
+        final String[] ps = comp.getParameterStrings();
+        if (ps == null || ps.length == 0 || ps[0] == null) {
+            return null;
+        }
+        return ps[0];
+    }
+
+    private static String stripLeadingSlash(final String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.startsWith("/")) {
+            trimmed = trimmed.substring(1).trim();
+        }
+        if (trimmed.isEmpty() || "0".equals(trimmed)
+                || "NIX_NIX_NIX".equalsIgnoreCase(trimmed)) {
+            return null;
+        }
+        return trimmed;
+    }
+
+    private int findNetlistElementIndex(final long uid, final String name) {
+        if (uid != 0) {
+            final int byUid = circuitNetlist.indexOfUid(uid);
+            if (byUid >= 0) {
+                return byUid;
+            }
+        }
+        if (name != null && !name.isBlank()) {
+            return circuitNetlist.indexOfElementName(name);
+        }
+        return -1;
+    }
+
+    /**
+     * Pushes live device power losses into all bound schematic {@code TH_PvCHIP} elements.
+     */
+    private void stepSchematicPvBindings() {
+        final double[] pVec = matrixSolver.getP();
+        for (final SchematicPvBinding binding : schematicPvBindings) {
+            double powerW = 0.0;
+            if (binding.semiconductor && lossEngine != null) {
+                final var model = lossEngine.getModel(binding.targetElementIdx);
+                if (model != null) {
+                    powerW = model.getTotalLoss();
+                }
+            } else {
+                final CircuitTypCore targetType = circuitNetlist.getType(binding.targetElementIdx);
+                final double[] tp = circuitNetlist.getParameter(binding.targetElementIdx);
+                if (targetType == CircuitTypCore.LK_R) {
+                    final double r = (tp != null && tp.length > ResistorParameters.INDEX_RESISTANCE)
+                            ? tp[ResistorParameters.INDEX_RESISTANCE] : 0.0;
+                    if (Double.isFinite(r) && r > 0.0) {
+                        final int nx = circuitNetlist.getNodeX(binding.targetElementIdx);
+                        final int ny = circuitNetlist.getNodeY(binding.targetElementIdx);
+                        final double vX = (nx > 0 && nx < pVec.length) ? pVec[nx] : 0.0;
+                        final double vY = (ny > 0 && ny < pVec.length) ? pVec[ny] : 0.0;
+                        final double dv = vX - vY;
+                        powerW = (dv * dv) / r;
+                    }
+                } else if (targetType == CircuitTypCore.LK_S
+                        || targetType == CircuitTypCore.LK_MOSFET
+                        || targetType == CircuitTypCore.LK_D
+                        || targetType == CircuitTypCore.LK_THYR
+                        || targetType == CircuitTypCore.LK_IGBT) {
+                    if (tp != null && tp.length > DiodeParameters.INDEX_CURRENT) {
+                        final double i = tp[DiodeParameters.INDEX_CURRENT];
+                        double v;
+                        if (tp.length > DiodeParameters.INDEX_VOLTAGE
+                                && Double.isFinite(tp[DiodeParameters.INDEX_VOLTAGE])) {
+                            v = tp[DiodeParameters.INDEX_VOLTAGE];
+                        } else {
+                            final int nx = circuitNetlist.getNodeX(binding.targetElementIdx);
+                            final int ny = circuitNetlist.getNodeY(binding.targetElementIdx);
+                            final double vX = (nx > 0 && nx < pVec.length) ? pVec[nx] : 0.0;
+                            final double vY = (ny > 0 && ny < pVec.length) ? pVec[ny] : 0.0;
+                            v = vX - vY;
+                        }
+                        if (Double.isFinite(v) && Double.isFinite(i)) {
+                            powerW = Math.max(0.0, v * i);
+                        }
+                    }
+                }
+            }
+            if (!Double.isFinite(powerW) || powerW < 0.0) {
+                powerW = 0.0;
+            }
+            final double[] pvParams = circuitNetlist.getParameter(binding.pvElementIdx);
+            if (pvParams != null
+                    && pvParams.length > gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                pvParams[gecko.core.circuit.parameters.SourceParameters.INDEX_SOURCE_TYPE] =
+                        gecko.core.circuit.SourceType.QUELLE_SIGNALGESTEUERT_NEW;
+                pvParams[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = powerW;
+            }
+
+            // Closed-loop electro-thermal feedback when param2 (tempCoeff) != 0
+            if (binding.tempCoeff != 0.0) {
+                final int pnx = circuitNetlist.getNodeX(binding.pvElementIdx);
+                final int pny = circuitNetlist.getNodeY(binding.pvElementIdx);
+                final int tjNode = pny > 0 ? pny : pnx;
+                if (tjNode > 0 && tjNode < pVec.length && Double.isFinite(pVec[tjNode])) {
+                    final double dT = pVec[tjNode] - binding.refTemp;
+                    final double[] tp = circuitNetlist.getParameter(binding.targetElementIdx);
+                    if (tp != null) {
+                        if (binding.isResistor && tp.length > ResistorParameters.INDEX_RESISTANCE
+                                && binding.nominalResistance > 0.0) {
+                            tp[ResistorParameters.INDEX_RESISTANCE] = Math.max(
+                                    1e-12, binding.nominalResistance * (1.0 + binding.tempCoeff * dT));
+                        } else if (binding.isDiode && tp.length > DiodeParameters.INDEX_FORWARD_VOLTAGE) {
+                            tp[DiodeParameters.INDEX_FORWARD_VOLTAGE] = Math.max(
+                                    0.0, binding.nominalForwardVoltage - binding.tempCoeff * dT);
+                        } else if (binding.onResistanceSlot >= 0
+                                && tp.length > binding.onResistanceSlot
+                                && binding.nominalResistance > 0.0) {
+                            final double oldROn = tp[binding.onResistanceSlot];
+                            final double newROn = Math.max(
+                                    1e-12, binding.nominalResistance * (1.0 + binding.tempCoeff * dT));
+                            tp[binding.onResistanceSlot] = newROn;
+                            if (tp.length > 0
+                                    && Math.abs(tp[0] - oldROn) <= 1e-6 * Math.max(1.0, Math.abs(oldROn))) {
+                                tp[0] = newROn;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private record SchematicPvBinding(
+            int pvElementIdx,
+            int targetElementIdx,
+            boolean semiconductor,
+            double tempCoeff,
+            double refTemp,
+            double nominalResistance,
+            double nominalForwardVoltage,
+            int onResistanceSlot,
+            boolean isResistor,
+            boolean isDiode) {
+    }
+
+    /**
+     * Updates rail-clamping state ({@link gecko.core.circuit.parameters.SourceParameters#INDEX_CLAMP_STATE}:
+     * -1 = U_min, 0 = linear, +1 = U_max) for op-amp VCVS stages marked with
+     * {@link gecko.core.circuit.parameters.SourceParameters#INDEX_CLAMP_ENABLED} {@code == 1.0}.
+     */
+    private static boolean updateClampedVcvsStates(final CircuitNetlist netlist, final double[] pVec) {
+        if (netlist == null || pVec == null) {
+            return false;
+        }
+        boolean changed = false;
+        for (final CircuitNetlist.VcvsCoupling vc : netlist.getVcvsCouplings()) {
+            final double[] srcParams = netlist.getParameter(vc.sourceElement());
+            if (srcParams == null
+                    || srcParams.length <= gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_ENABLED
+                    || srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_ENABLED] != 1.0) {
+                continue;
+            }
+            final int mx = netlist.getNodeX(vc.measuredElement());
+            final int my = netlist.getNodeY(vc.measuredElement());
+            final double vMx = (mx > 0 && mx < pVec.length) ? pVec[mx] : 0.0;
+            final double vMy = (my > 0 && my < pVec.length) ? pVec[my] : 0.0;
+            final double vCmd = vc.gain() * (vMx - vMy);
+            final double uMin = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_MIN];
+            final double uMax = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_MAX];
+            final double prev = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_STATE];
+            final double next;
+            if (vCmd > uMax) {
+                // Transition through linear mode (0.0) when jumping across rails so an
+                // input that returned to the linear band locks onto the implicit solution.
+                next = (prev == -1.0) ? 0.0 : 1.0;
+            } else if (vCmd < uMin) {
+                next = (prev == 1.0) ? 0.0 : -1.0;
+            } else {
+                next = 0.0;
+            }
+            if (next != prev) {
+                srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_STATE] = next;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Narrows per-step VCVS clamp rails to {@code [vPrev - SR*dt, vPrev + SR*dt]}
+     * intersected with the static supply rails for op-amps with explicit slew rate.
+     */
+    private static void prepareSlewRateClamps(final CircuitNetlist netlist,
+                                              final MnaSolver solver,
+                                              final double dt) {
+        if (netlist == null || !(solver instanceof gecko.core.simulation.solver.MatrixSolver ms)) {
+            return;
+        }
+        final double[] pAlt = ms.getPALT();
+        if (pAlt == null) {
+            return;
+        }
+        for (final CircuitNetlist.VcvsCoupling vc : netlist.getVcvsCouplings()) {
+            final int srcIdx = vc.sourceElement();
+            final double[] srcParams = netlist.getParameter(srcIdx);
+            if (srcParams == null
+                    || srcParams.length <= gecko.core.circuit.parameters.SourceParameters.INDEX_RAIL_MAX
+                    || srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_ENABLED] != 1.0) {
+                continue;
+            }
+            final double slewRate = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_SLEW_RATE];
+            if (!(slewRate > 0.0) || !Double.isFinite(slewRate)) {
+                continue;
+            }
+            final int sx = netlist.getNodeX(srcIdx);
+            final int sy = netlist.getNodeY(srcIdx);
+            final double vPrevX = (sx > 0 && sx < pAlt.length) ? pAlt[sx] : 0.0;
+            final double vPrevY = (sy > 0 && sy < pAlt.length) ? pAlt[sy] : 0.0;
+            final double vPrev = vPrevX - vPrevY;
+            final double railMin = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_RAIL_MIN];
+            final double railMax = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_RAIL_MAX];
+            final double maxDelta = slewRate * dt;
+            srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_MIN] =
+                    Math.max(railMin, vPrev - maxDelta);
+            srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_MAX] =
+                    Math.min(railMax, vPrev + maxDelta);
+        }
+    }
+
+    /**
+     * Clamps the dominant-pole capacitor history voltage to {@code [uMin, uMax]} relative
+     * to {@code nRef} while a coupled op-amp output stage is rail-clamped, preventing
+     * integrator windup without limiting linear high-frequency gain before the pole.
+     */
+    private static void clampSaturatedOpAmpPoles(final CircuitNetlist netlist,
+                                                 final MnaSolver solver) {
+        if (netlist == null || !(solver instanceof gecko.core.simulation.solver.MatrixSolver ms)) {
+            return;
+        }
+        for (final CircuitNetlist.VcvsCoupling vc : netlist.getVcvsCouplings()) {
+            final double[] srcParams = netlist.getParameter(vc.sourceElement());
+            if (srcParams == null
+                    || srcParams.length <= gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_ENABLED
+                    || srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_ENABLED] != 1.0
+                    || srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_STATE] == 0.0) {
+                continue;
+            }
+            final int measIdx = vc.measuredElement();
+            if (netlist.getType(measIdx) == CircuitTypCore.LK_C) {
+                final int nPole = netlist.getNodeX(measIdx);
+                final int nRef = netlist.getNodeY(measIdx);
+                final double uMin = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_MIN];
+                final double uMax = srcParams[gecko.core.circuit.parameters.SourceParameters.INDEX_CLAMP_MAX];
+                ms.clampNodeHistory(nPole, nRef, uMin, uMax);
+            }
+        }
+    }
+
+    /**
+     * Newton-Raphson tangent permeance and companion flux update for schematic
+     * {@code NONLIN_REL} (type 52) elements.
+     */
+    private static boolean updateNonlinearReluctanceStates(final CircuitNetlist netlist, final double[] pVec) {
+        if (netlist == null || pVec == null) {
+            return false;
+        }
+        boolean changed = false;
+        final int count = netlist.getElementCount();
+        for (int i = 0; i < count; i++) {
+            if (netlist.getType(i) != CircuitTypCore.NONLIN_REL) {
+                continue;
+            }
+            final double[] params = netlist.getParameter(i);
+            if (params == null
+                    || params.length <= gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_LAST_MMF) {
+                continue;
+            }
+            final gecko.core.magnetic.NonlinearReluctance model =
+                    gecko.core.circuit.parameters.NonlinearReluctanceParameters.createModel(params);
+            if (model == null) {
+                continue;
+            }
+
+            final int nx = netlist.getNodeX(i);
+            final int ny = netlist.getNodeY(i);
+            final double vX = (nx > 0 && nx < pVec.length) ? pVec[nx] : 0.0;
+            final double vY = (ny > 0 && ny < pVec.length) ? pVec[ny] : 0.0;
+            final double fDrop = vX - vY;
+            final double prevF = params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_LAST_MMF];
+            final double phi = model.flux(fDrop);
+            final double pDiff = model.differentialPermeance(fDrop);
+            final double newReff = 1.0 / pDiff;
+            final double newIcomp = phi - pDiff * fDrop;
+
+            final double prevReff = params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_EFF_RELUCTANCE];
+            final double prevIcomp = params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_COMPANION_FLUX];
+            final boolean fConv = Math.abs(fDrop - prevF) <= 1e-9 + 1e-9 * Math.abs(fDrop);
+            final boolean rConv = Math.abs(newReff - prevReff) <= 1e-9 * Math.max(1.0, Math.abs(newReff));
+            final boolean iConv = Math.abs(newIcomp - prevIcomp) <= 1e-12 + 1e-9 * Math.abs(phi);
+            if (!fConv || !rConv || !iConv) {
+                params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_EFF_RELUCTANCE] = newReff;
+                params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_COMPANION_FLUX] = newIcomp;
+                params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_LAST_MMF] = fDrop;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    /**
+     * Auto-couples schematic {@code REL_INDUCTOR} (type 25) windings that reference
+     * a {@code REL_RELUCTANCE} (24) or {@code NONLIN_REL} (52) core component via
+     * {@code coupledReferenceID} or {@code parameterStrings[0]}. Multiple windings
+     * referencing the same core share a single {@link MagneticNetworkSolver} connected
+     * in series around the magnetic loop ({@code F_core = sum(N_k * i_k)}).
+     */
+    private void initializeSchematicMagneticBindings(final CircuitModel model,
+                                                     final gecko.core.allg.SolverType solverType) {
+        if (model == null || circuitNetlist == null || circuitNetlist.getElementCount() == 0) {
+            return;
+        }
+        final Map<CircuitModel.ComponentData, List<WindingBindingSpec>> byCore =
+                new java.util.LinkedHashMap<>();
+        for (final CircuitModel.ComponentData comp : model.getCircuitComponents()) {
+            if (comp.getType() != CircuitTypCore.REL_INDUCTOR.getTypeNumber()) {
+                continue;
+            }
+            final long targetUid = comp.getCoupledReferenceID();
+            final String targetName = stripLeadingSlash(firstParameterString(comp));
+            if (targetUid == 0 && targetName == null) {
+                continue;
+            }
+            CircuitModel.ComponentData coreComp = null;
+            for (final CircuitModel.ComponentData cand : model.getCircuitComponents()) {
+                if (cand.getType() != CircuitTypCore.REL_RELUCTANCE.getTypeNumber()
+                        && cand.getType() != CircuitTypCore.NONLIN_REL.getTypeNumber()) {
+                    continue;
+                }
+                if ((targetUid != 0 && cand.getUniqueObjectIdentifier() == targetUid)
+                        || (targetName != null && targetName.equals(cand.getName()))) {
+                    coreComp = cand;
+                    break;
+                }
+            }
+            if (coreComp == null) {
+                continue;
+            }
+            final int elemIdx = findNetlistElementIndex(comp.getUniqueObjectIdentifier(), comp.getName());
+            if (elemIdx < 0) {
+                continue;
+            }
+            final double[] wp = circuitNetlist.getParameter(elemIdx);
+            final int turns = (wp != null && wp.length > 2 && Double.isFinite(wp[2]) && wp[2] >= 1.0)
+                    ? (int) Math.round(wp[2]) : 10;
+            byCore.computeIfAbsent(coreComp, ignored -> new ArrayList<>())
+                    .add(new WindingBindingSpec(comp.getName(), turns, elemIdx));
+        }
+
+        for (final Map.Entry<CircuitModel.ComponentData, List<WindingBindingSpec>> entry : byCore.entrySet()) {
+            final CircuitModel.ComponentData coreComp = entry.getKey();
+            final List<WindingBindingSpec> bindings = entry.getValue();
+            final int coreElemIdx = findNetlistElementIndex(coreComp.getUniqueObjectIdentifier(), coreComp.getName());
+            final double[] cp = coreElemIdx >= 0
+                    ? circuitNetlist.getParameter(coreElemIdx)
+                    : mergeCoreParameters(coreComp);
+            final double rm0 = (cp != null
+                    && cp.length > gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0
+                    && Double.isFinite(cp[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0])
+                    && cp[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0] > 0.0)
+                    ? cp[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0]
+                    : gecko.core.circuit.parameters.NonlinearReluctanceParameters.DEFAULT_RM0;
+
+            final MagneticNetworkSolver solver = new MagneticNetworkSolver(solverType);
+            final MagneticRuntime runtime = new MagneticRuntime(solver);
+            final double pDiff0 = 1.0 / rm0;
+            final boolean hasMutual = bindings.size() >= 2;
+            for (int k = 0; k < bindings.size(); k++) {
+                final WindingBindingSpec spec = bindings.get(k);
+                final gecko.core.magnetic.MagneticNode nodeA = gecko.core.magnetic.MagneticNode.of(k + 1);
+                final gecko.core.magnetic.MagneticNode nodeB = (k == 0)
+                        ? gecko.core.magnetic.MagneticNode.REFERENCE
+                        : gecko.core.magnetic.MagneticNode.of(k);
+                solver.addWinding(new gecko.core.magnetic.MagneticWinding(
+                        spec.name, spec.turns, nodeA, nodeB));
+                runtime.windingBindings.put(spec.name, new int[]{spec.elemIdx});
+                final double rawL = spec.turns * (double) spec.turns * pDiff0;
+                final double lInit = hasMutual ? rawL * (1.0 + SHARED_CORE_LEAKAGE_FRACTION) : rawL;
+                final double[] wp = circuitNetlist.getParameter(spec.elemIdx);
+                if (wp != null && wp.length > InductorParameters.INDEX_INDUCTANCE) {
+                    wp[InductorParameters.INDEX_INDUCTANCE] = lInit;
+                }
+                if (wp != null && wp.length > InductorParameters.INDEX_EFFECTIVE_L) {
+                    wp[InductorParameters.INDEX_EFFECTIVE_L] = lInit;
+                }
+            }
+
+            if (bindings.size() >= 2) {
+                for (int i = 0; i < bindings.size(); i++) {
+                    for (int j = i + 1; j < bindings.size(); j++) {
+                        final WindingBindingSpec wi = bindings.get(i);
+                        final WindingBindingSpec wj = bindings.get(j);
+                        final double l1 = wi.turns * (double) wi.turns * pDiff0 * (1.0 + SHARED_CORE_LEAKAGE_FRACTION);
+                        final double l2 = wj.turns * (double) wj.turns * pDiff0 * (1.0 + SHARED_CORE_LEAKAGE_FRACTION);
+                        final double m = wi.turns * (double) wj.turns * pDiff0;
+                        final var coupling = circuitNetlist.registerDynamicMutualCoupling(
+                                wi.elemIdx, wj.elemIdx, m, l1, l2);
+                        runtime.mutualBindings.add(new MutualBinding(wi.name, wj.name, wi.turns, wj.turns, coupling));
+                    }
+                }
+            }
+
+            final gecko.core.magnetic.MagneticNode coreTop = gecko.core.magnetic.MagneticNode.of(bindings.size());
+            final gecko.core.magnetic.NonlinearReluctance nlModel =
+                    coreComp.getType() == CircuitTypCore.NONLIN_REL.getTypeNumber()
+                            ? gecko.core.circuit.parameters.NonlinearReluctanceParameters.createModel(cp)
+                            : null;
+            if (nlModel != null) {
+                solver.addNonlinearReluctance(coreComp.getName(),
+                        coreTop,
+                        gecko.core.magnetic.MagneticNode.REFERENCE,
+                        nlModel);
+            } else {
+                solver.addReluctance(coreComp.getName(),
+                        coreTop,
+                        gecko.core.magnetic.MagneticNode.REFERENCE,
+                        gecko.core.magnetic.ReluctanceBranch.ofReluctance(rm0));
+            }
+            magneticRuntimes.add(runtime);
+        }
+    }
+
+    private record WindingBindingSpec(String name, int turns, int elemIdx) {
+    }
+
+    private static double[] mergeCoreParameters(final CircuitModel.ComponentData coreComp) {
+        final double[] raw = coreComp.getRawParameters();
+        final double[] out = raw != null ? Arrays.copyOf(raw, Math.max(raw.length, 4)) : new double[4];
+        final var paramMap = coreComp.getParameters();
+        if (paramMap != null) {
+            for (int i = 0; i < 4; i++) {
+                final Object val = paramMap.get("param" + i);
+                if (val instanceof Number n && Double.isFinite(n.doubleValue())) {
+                    out[i] = n.doubleValue();
+                }
+            }
+        }
+        return out;
+    }
+
+    /**
      * Runtime binding of one configured thermal coupling: the thermal network
      * solver, the coupled netlist element, its loss engine device and the
      * temperature feedback model.
@@ -1066,7 +1624,8 @@ public class HeadlessSimulationEngine {
                     throw new IllegalArgumentException("Magnetic winding '" + windingName
                             + "' has no electrical component");
                 }
-                if (circuitNetlist.getType(elementIndex) != CircuitTypCore.LK_L) {
+                if (circuitNetlist.getType(elementIndex) != CircuitTypCore.LK_L
+                        && circuitNetlist.getType(elementIndex) != CircuitTypCore.REL_INDUCTOR) {
                     throw new IllegalArgumentException("Magnetic winding '" + windingName
                             + "' must bind to an LK_L inductor, got "
                             + circuitNetlist.getType(elementIndex));
@@ -1107,14 +1666,33 @@ public class HeadlessSimulationEngine {
         }
         for (final MagneticRuntime runtime : magneticRuntimes) {
             for (final Map.Entry<String, int[]> binding : runtime.windingBindings.entrySet()) {
-                final double differentialInductance =
+                final double rawLDiff =
                         runtime.solver.getWindingDifferentialInductance(binding.getKey());
+                final double lSelf = runtime.mutualBindings.isEmpty()
+                        ? rawLDiff
+                        : rawLDiff * (1.0 + SHARED_CORE_LEAKAGE_FRACTION);
                 circuitNetlist.getParameter(binding.getValue()[0])
-                        [InductorParameters.INDEX_INDUCTANCE] = differentialInductance;
+                        [InductorParameters.INDEX_INDUCTANCE] = lSelf;
                 peakFlux = Math.max(peakFlux,
                         Math.abs(runtime.solver.getWindingFlux(binding.getKey())));
             }
+            for (final MutualBinding mb : runtime.mutualBindings) {
+                final double lDiffI = runtime.solver.getWindingDifferentialInductance(mb.windingA);
+                final double pDiff = (mb.turnsA > 0) ? lDiffI / (mb.turnsA * (double) mb.turnsA) : 0.0;
+                mb.coupling.setMutualInductance(mb.turnsA * (double) mb.turnsB * pDiff);
+            }
         }
+    }
+
+    /** Small leakage fraction so shared-core inductance matrix remains strictly positive definite. */
+    private static final double SHARED_CORE_LEAKAGE_FRACTION = 1e-3;
+
+    private record MutualBinding(
+            String windingA,
+            String windingB,
+            int turnsA,
+            int turnsB,
+            gecko.core.circuit.netlist.MutualCouplingRegistry.Coupling coupling) {
     }
 
     /**
@@ -1124,6 +1702,7 @@ public class HeadlessSimulationEngine {
     private static final class MagneticRuntime {
         private final MagneticNetworkSolver solver;
         private final Map<String, int[]> windingBindings = new HashMap<>();
+        private final List<MutualBinding> mutualBindings = new ArrayList<>();
 
         MagneticRuntime(final MagneticNetworkSolver solver) {
             this.solver = solver;

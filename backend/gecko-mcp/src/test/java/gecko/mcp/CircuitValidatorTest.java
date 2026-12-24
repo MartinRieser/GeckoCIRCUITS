@@ -910,7 +910,7 @@ class CircuitValidatorTest {
     }
 
     @Test
-    void warnsOnGuiOnlyLisnComponentWhileStayingValid() {
+    void warnsOnGuiOnlyMotorComponentWhileStayingValid() {
         String ipes = """
                 ElementLKAnzahl 3
                 c (0)
@@ -926,9 +926,9 @@ class CircuitValidatorTest {
                 <ElementLK>
                 labelAnfangsKnoten[] /vin
                 labelEndKnoten[] /eut
-                typ 13
+                typ 15
                 uniqueObjectIdentifier 102
-                idStringDialog LISN1
+                idStringDialog M1
                 parameter[]
                 <\\ElementLK>
                 c (2)
@@ -941,15 +941,15 @@ class CircuitValidatorTest {
                 parameter[] 50.0
                 <\\ElementLK>
                 """;
-        Map<String, Object> result = CircuitValidator.validateContent(ipes, "test_lisn_warn");
+        Map<String, Object> result = CircuitValidator.validateContent(ipes, "test_motor_warn");
         assertTrue((Boolean) result.get("valid"), "Warning should not mark circuit invalid");
         @SuppressWarnings("unchecked")
         List<Map<String, String>> diags = (List<Map<String, String>>) result.get("diagnostics");
         assertTrue(diags.stream().anyMatch(d ->
                         "WARNING".equals(d.get("level"))
                                 && "NON_EXECUTABLE_HEADLESS".equals(d.get("rule"))
-                                && "LISN1".equals(d.get("component"))),
-                "Expected NON_EXECUTABLE_HEADLESS warning for LISN1, got: " + diags);
+                                && "M1".equals(d.get("component"))),
+                "Expected NON_EXECUTABLE_HEADLESS warning for M1, got: " + diags);
     }
 
     @Test

@@ -2,9 +2,11 @@ package gecko.rest.service;
 
 import gecko.core.datacontainer.DataContainerSimple;
 import gecko.core.signal.CharacteristicsCalculator;
+import gecko.core.signal.Cispr16Fft;
 import gecko.core.signal.FourierGUIless;
 import gecko.core.GeckoInvalidArgumentException;
 import gecko.rest.model.analysis.CharacteristicsResponse;
+import gecko.rest.model.analysis.Cispr16Response;
 import gecko.rest.model.analysis.FourierResponse;
 import gecko.rest.model.analysis.SignalAnalysisRequest;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -242,6 +244,69 @@ public class AnalysisService {
             throw new ResponseStatusException(
                 HttpStatus.INTERNAL_SERVER_ERROR,
                 "Analysis failed: " + e.getMessage(),
+                e
+            );
+        }
+    }
+
+    /**
+     * Compute CISPR-16 conducted-EMI FFT spectrum (RMS volts and dBµV).
+     *
+     * <p>Accepts either raw {@code data} or a {@code simulationId} + {@code signalName}
+     * reference; {@code sampleRate > 0} is required in both cases.</p>
+     *
+     * @param request Analysis request with raw data or simulation signal reference and sampleRate
+     * @param useBlackman Whether to apply the Blackman window before FFT
+     * @return Cispr16Response with frequencies, RMS magnitudes [V], and levels [dBµV]
+     * @throws ResponseStatusException on invalid request or calculation error
+     */
+    public Cispr16Response computeCispr16(SignalAnalysisRequest request, boolean useBlackman) {
+        try {
+            double[] data = resolveData(request);
+            if (data == null || data.length < 8) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Insufficient data points for CISPR-16 FFT (minimum 8 required)"
+                );
+            }
+            Double sampleRate = request.getSampleRate();
+            if (sampleRate == null || sampleRate <= 0) {
+                throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Valid sampleRate > 0 is required for CISPR-16 FFT analysis"
+                );
+            }
+
+            DataContainerSimple container = buildContainer(data, sampleRate);
+            Cispr16Fft fft = new Cispr16Fft(container, useBlackman);
+            int bins = fft._magnitudes.length;
+            double[] frequencies = new double[bins];
+            double[] magnitudesVolts = new double[bins];
+            double[] magnitudesDbuv = new double[bins];
+            for (int k = 0; k < bins; k++) {
+                double f = k * fft.baseFrequency;
+                double mag = Double.isFinite(fft._magnitudes[k]) ? Math.max(0.0, fft._magnitudes[k]) : 0.0;
+                frequencies[k] = Double.isFinite(f) ? f : 0.0;
+                magnitudesVolts[k] = mag;
+                magnitudesDbuv[k] = 20.0 * Math.log10(Math.max(mag, 1e-12) * 1e6);
+            }
+
+            return new Cispr16Response(
+                request.getSignalName(),
+                useBlackman,
+                fft.baseFrequency,
+                fft._resampledN,
+                frequencies,
+                magnitudesVolts,
+                magnitudesDbuv
+            );
+        } catch (ResponseStatusException e) {
+            throw e;
+        } catch (Exception e) {
+            logger.error("Unexpected error in computeCispr16", e);
+            throw new ResponseStatusException(
+                HttpStatus.INTERNAL_SERVER_ERROR,
+                "CISPR-16 FFT analysis failed: " + e.getMessage(),
                 e
             );
         }

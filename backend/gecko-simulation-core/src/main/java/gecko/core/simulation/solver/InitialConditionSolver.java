@@ -143,17 +143,20 @@ public class InitialConditionSolver {
                     pALT[nodeX] = u0;
                     pALT[nodeY] = 0.0;
                 }
-            } else if (type == CircuitTypCore.REL_MMF || type == CircuitTypCore.TH_TEMP) {
+            } else if (type == CircuitTypCore.REL_MMF || type == CircuitTypCore.TH_TEMP || type == CircuitTypCore.TH_AMBIENT) {
                 // MMF/Temperature source: restore potentials
                 // param[8] = voltage at X node, param[9] = voltage at Y node
                 if (nodeX < pALT.length) pALT[nodeX] = stateSlot(params, SourceParameters.INDEX_SAVED_VX);
                 if (nodeY < pALT.length) pALT[nodeY] = stateSlot(params, SourceParameters.INDEX_SAVED_VY);
-            } else if (type == CircuitTypCore.LK_LKOP2) {
-                // Coupled inductor: restore source current in potential vector
-                // param[2] = source current
+            } else if (type == CircuitTypCore.LK_LKOP2 || type == CircuitTypCore.REL_INDUCTOR) {
+                // Coupled / reluctance inductor: restore branch current in potential vector
                 int voltageSourceNumber = netlist.getVoltageSourceNumber(i);
                 if (voltageSourceNumber > 0 && netlist.getNodeMax() + voltageSourceNumber < pALT.length) {
-                    pALT[netlist.getNodeMax() + voltageSourceNumber] = stateSlot(params, InductorParameters.INDEX_SAVED_CURRENT);
+                    double i0 = (params.length > InductorParameters.INDEX_INITIAL_CURRENT
+                            && Double.isFinite(params[InductorParameters.INDEX_INITIAL_CURRENT]))
+                            ? params[InductorParameters.INDEX_INITIAL_CURRENT]
+                            : stateSlot(params, InductorParameters.INDEX_SAVED_CURRENT);
+                    pALT[netlist.getNodeMax() + voltageSourceNumber] = i0;
                 }
             }
         }
@@ -199,7 +202,7 @@ public class InitialConditionSolver {
             if (type == CircuitTypCore.LK_C || type == CircuitTypCore.TH_CTH) {
                 // Capacitor: restore initial current
                 iALT[i] = stateSlot(params, CapacitorParameters.INDEX_SAVED_CURRENT);
-            } else if (type == CircuitTypCore.LK_L || type == CircuitTypCore.NONLIN_REL) {
+            } else if (type == CircuitTypCore.LK_L || type == CircuitTypCore.REL_INDUCTOR) {
                 // Inductor: dialog initial current is in param[1], saved current in param[2]
                 double i0 = (params.length > InductorParameters.INDEX_INITIAL_CURRENT && Double.isFinite(params[InductorParameters.INDEX_INITIAL_CURRENT]))
                         ? params[InductorParameters.INDEX_INITIAL_CURRENT] : stateSlot(params, InductorParameters.INDEX_SAVED_CURRENT);
@@ -217,7 +220,7 @@ public class InitialConditionSolver {
                 if (iALTALTALT != null && i < iALTALTALT.length) {
                     iALTALTALT[i] = i0;
                 }
-            } else if (type == CircuitTypCore.LK_I || type == CircuitTypCore.TH_FLOW) {
+            } else if (type == CircuitTypCore.LK_I || type == CircuitTypCore.TH_FLOW || type == CircuitTypCore.TH_PvCHIP) {
                 // Current source: restore initial current
                 double i0 = (params.length > SourceParameters.INDEX_VALUE_DC && Double.isFinite(params[SourceParameters.INDEX_VALUE_DC]))
                         ? params[SourceParameters.INDEX_VALUE_DC] : stateSlot(params, SourceParameters.INDEX_SAVED_CURRENT);

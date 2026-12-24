@@ -338,13 +338,30 @@ public class CircuitNetlist implements INetList {
             // (linear element, fac = 1 - factor/C = 0); [10] history starts 0
             out[6] = out[0];
             out[7] = out[0];
-        } else if (type == CircuitTypCore.LK_L || type == CircuitTypCore.LK_LKOP2) {
+        } else if (type == CircuitTypCore.LK_L || type == CircuitTypCore.LK_LKOP2
+                || type == CircuitTypCore.REL_INDUCTOR) {
             if (out[0] <= 0.0) {
-                out[0] = type == CircuitTypCore.LK_LKOP2 ? 1.0e-3 : 3.0e-4;
+                out[0] = (type == CircuitTypCore.LK_LKOP2 || type == CircuitTypCore.REL_INDUCTOR) ? 1.0e-3 : 3.0e-4;
             }
-            if (type == CircuitTypCore.LK_LKOP2 && out[10] <= 0.0) {
+            if (type == CircuitTypCore.REL_INDUCTOR && out[2] <= 0.0) {
+                out[2] = 10.0; // default turns N
+            }
+            if ((type == CircuitTypCore.LK_LKOP2 || type == CircuitTypCore.REL_INDUCTOR) && out[10] <= 0.0) {
                 out[10] = out[0];
             }
+        } else if (type == CircuitTypCore.NONLIN_REL) {
+            if (out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0] <= 0.0) {
+                out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0] =
+                        gecko.core.circuit.parameters.NonlinearReluctanceParameters.DEFAULT_RM0;
+            }
+            if (out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_MU_R_SAT] <= 1.0) {
+                out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_MU_R_SAT] =
+                        gecko.core.circuit.parameters.NonlinearReluctanceParameters.DEFAULT_MU_R_SAT;
+            }
+            out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_EFF_RELUCTANCE] =
+                    out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0];
+            out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_COMPANION_FLUX] = 0.0;
+            out[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_LAST_MMF] = 0.0;
         } else if (type == CircuitTypCore.LK_R || type == CircuitTypCore.TH_RTH
                 || type == CircuitTypCore.REL_RELUCTANCE) {
             if (rawLen == 0) {
@@ -378,6 +395,30 @@ public class CircuitNetlist implements INetList {
             }
             if (out[0] <= 0.0) {
                 out[0] = out[2];
+            }
+        } else if (type == CircuitTypCore.TH_AMBIENT) {
+            if (rawLen == 0) {
+                out[0] = gecko.core.circuit.SourceType.QUELLE_DC_NEW;
+                out[1] = 25.0;
+            } else if (out[0] == 0.0 || (out[0] > 0.0 && out[0] < 1.0)) {
+                // Classic BuckBoost_thermal.ipes stores [1.0E-9, 0.0, 0.0] for TREF (0 °C ref)
+                out[0] = gecko.core.circuit.SourceType.QUELLE_DC_NEW;
+            }
+        } else if (type == CircuitTypCore.TH_PvCHIP) {
+            if (rawLen == 0) {
+                // Classic coupled loss chip: populated by HeadlessSimulationEngine from linked device
+                out[0] = gecko.core.circuit.SourceType.QUELLE_SIGNALGESTEUERT_NEW;
+                out[1] = 0.0;
+            } else if (rawLen == 1
+                    && out[0] != gecko.core.circuit.SourceType.QUELLE_DC
+                    && out[0] != gecko.core.circuit.SourceType.QUELLE_DC_NEW
+                    && out[0] != gecko.core.circuit.SourceType.QUELLE_SIGNALGESTEUERT
+                    && out[0] != gecko.core.circuit.SourceType.QUELLE_SIGNALGESTEUERT_NEW) {
+                // Single-value constant loss shorthand in Watts
+                out[1] = out[0];
+                out[0] = gecko.core.circuit.SourceType.QUELLE_DC_NEW;
+            } else if (out[0] == 0.0) {
+                out[0] = gecko.core.circuit.SourceType.QUELLE_DC_NEW;
             }
         } else if (type == CircuitTypCore.LK_U || type == CircuitTypCore.LK_I
                 || type == CircuitTypCore.TH_FLOW || type == CircuitTypCore.TH_TEMP
@@ -549,6 +590,34 @@ public class CircuitNetlist implements INetList {
         // Delegate to registry
         return couplingRegistry.registerCoupling(inductor1Index, inductor2Index,
                                                  couplingCoefficient, inductance1, inductance2);
+    }
+
+    /**
+     * Registers a dynamic mutual inductance coupling (e.g. shared-core
+     * {@code REL_INDUCTOR} windings) whose mutual inductance {@code M_ij}
+     * can be updated at runtime each step.
+     */
+    public MutualCouplingRegistry.Coupling registerDynamicMutualCoupling(
+            int inductor1Index,
+            int inductor2Index,
+            double mutualInductance,
+            double inductance1,
+            double inductance2) {
+        if (inductor1Index < 0 || inductor1Index >= elementCount) {
+            throw new IndexOutOfBoundsException(
+                String.format("Inductor1 index %d out of range [0, %d)", inductor1Index, elementCount));
+        }
+        if (inductor2Index < 0 || inductor2Index >= elementCount) {
+            throw new IndexOutOfBoundsException(
+                String.format("Inductor2 index %d out of range [0, %d)", inductor2Index, elementCount));
+        }
+        double k = (inductance1 > 0.0 && inductance2 > 0.0)
+                ? Math.max(-1.0, Math.min(1.0, mutualInductance / Math.sqrt(inductance1 * inductance2)))
+                : 0.0;
+        MutualCouplingRegistry.Coupling coupling = couplingRegistry.registerCoupling(
+                inductor1Index, inductor2Index, k, inductance1, inductance2);
+        coupling.setMutualInductance(mutualInductance);
+        return coupling;
     }
 
     /**

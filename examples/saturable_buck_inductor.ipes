@@ -1,0 +1,318 @@
+verbindungLeistungskreisANZAHL 6
+verbindungLK (0)
+<Verbindung>
+label in
+x[] 6 7 8 9 10 
+y[] 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label sw
+x[] 14 15 16 17 18 19 20 21 22 
+y[] 6 6 6 6 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label v_out
+x[] 26 27 28 29 30 31 32 33 34 35 36 
+y[] 6 6 6 6 6 6 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (3)
+<Verbindung>
+label 0
+x[] 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 
+y[] 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 10 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (4)
+<Verbindung>
+label mag_n
+x[] 28 29 30 31 32 33 34 
+y[] 15 15 15 15 15 15 15 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (5)
+<Verbindung>
+label 0
+x[] 28 29 30 31 32 33 34 
+y[] 19 19 19 19 19 19 19 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungControlANZAHL 1
+verbindungCONTROL (0)
+<Verbindung>
+label pwm_g
+x[] 8 9 10 
+y[] 17 17 17 
+enabled true
+connectorType 1
+<\Verbindung>
+
+elementANZAHL 10
+
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /in
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 6
+y 8
+parameter[] 401.0 48.0 50.0 0.000000E+00 0.000000E+00 0.5 0.000000E+00 48.0 0.000000E+00 -48.0 0.000000E+00 1.0 1.797693E+308 0.000000E+00 0.000000E+00
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog V_in
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /in
+labelEndKnoten[] /sw
+enabledShorted 1
+typ 7
+uniqueObjectIdentifier 1002
+x 12
+y 6
+parameter[] 1.000000E+07 0.08 1.000000E+07 0.000000E+00 0.000000E+00 0.000000E+00 2.000000E-05 1.000000E-05 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 1.0
+parameterString[] /GATE.1/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog M.1
+coupledReferenceID[] 2002
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[] /sw
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 1003
+x 18
+y 8
+parameter[] 0.04 0.7 0.04 1.000000E+07 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 1.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 501
+idStringDialog D.1
+<\ElementLK>
+
+e (3)
+<ElementLK>
+labelAnfangsKnoten[] /sw
+labelEndKnoten[] /v_out
+enabledShorted 1
+typ 25
+uniqueObjectIdentifier 1004
+x 24
+y 6
+parameter[] 0.0004 7.0 20.0
+parameterString[] /Rm_core/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog L_sat
+coupledReferenceID[] 1008
+<\ElementLK>
+
+e (4)
+<ElementLK>
+labelAnfangsKnoten[] /v_out
+labelEndKnoten[] /0
+enabledShorted 1
+typ 3
+uniqueObjectIdentifier 1005
+x 30
+y 8
+parameter[] 0.0001 23.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog C_out
+<\ElementLK>
+
+e (5)
+<ElementLK>
+labelAnfangsKnoten[] /v_out
+labelEndKnoten[] /0
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1006
+x 36
+y 8
+parameter[] 3.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog R_load
+<\ElementLK>
+
+e (6)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[]
+enabledShorted 1
+typ 31
+uniqueObjectIdentifier 1007
+x 6
+y 12
+parameter[] 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX
+orientierung 503
+idStringDialog GND.1
+<\ElementLK>
+
+e (7)
+<ElementLK>
+labelAnfangsKnoten[] /mag_n
+labelEndKnoten[] /0
+enabledShorted 1
+typ 52
+uniqueObjectIdentifier 1008
+x 28
+y 17
+parameter[] 1000000.0 0.00016 2.0 1000.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog Rm_core
+<\ElementLK>
+
+e (8)
+<ElementLK>
+labelAnfangsKnoten[] /mag_n
+labelEndKnoten[] /0
+enabledShorted 1
+typ 24
+uniqueObjectIdentifier 1009
+x 34
+y 17
+parameter[] 1000000.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog Rm_ref
+<\ElementLK>
+
+e (9)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[]
+enabledShorted 1
+typ 31
+uniqueObjectIdentifier 1010
+x 28
+y 21
+parameter[] 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX
+orientierung 503
+idStringDialog GND.2
+<\ElementLK>
+
+controlANZAHL 2
+c (0)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /pwm_g
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 2001
+x 6
+y 17
+parameter[] 404.0 1.0 20000.0 0.000000E+00 0.000000E+00 0.5 0.000000E+00 0.000000E+00
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog PWM.1
+<detail>
+typQuelle 404
+anteilDC 0.0
+amplitudeAC 1.0
+frequenz 20000.0
+tastverhaeltnis 0.5
+phase 0.0
+datnamXY not_defined
+externalDataFileHashValue 0
+<\detail>
+<\ElementCONTROL>
+
+c (1)
+<ElementCONTROL>
+labelAnfangsKnoten[] /pwm_g
+labelEndKnoten[]
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 2002
+x 12
+y 17
+parameter[] 0.000000E+00
+parameterString[] /M.1/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog GATE.1
+coupledReferenceID[] 1002
+copyCoupledReferenceID[] 1002
+<\ElementCONTROL>
+
+sp (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 9001
+x 40
+y 4
+parameter[] 
+orientierung 501
+idStringDialog NOTE.1
+boxWidth 40
+boxHeight 24
+<markdownText>
+# Buck Converter with Saturable Inductor
+
+**48 V -> 23 V** buck converter (20 kHz, ~7.7 A load) using a **REL_INDUCTOR** coupled to an arctangent **NONLIN_REL** core.
+
+### Magnetic Core
+- **L_sat**: `N = 20` turns, `L0 = 400 µH`.
+- **Rm_core (Arctan)**: `Rm0 = 1.0 MA/Wb`, `Phi_sat = 160 µWb` (`I_knee ≈ 8.0 A`).
+- Watch the characteristic **shark-fin** current peak as the inductor approaches saturation on each switching cycle.
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.008
+dt 1.0E-06
+solverType 0
+FileVersion 1
+dataContainerSignals[] /V(v_out)/I(L_sat)/Phi_L_sat
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name Saturable Buck Inductor
+numGraphs 3
+signals V(v_out),I(L_sat),Phi_L_sat
+signalGraphs V(v_out):1,I(L_sat):2,Phi_L_sat:3
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

@@ -15,6 +15,24 @@ import {
   CLOSED_LOOP_BUCK_IPES,
   PFC_BOOST_IPES,
   SPWM_INVERTER_DEADTIME_IPES,
+  BUCK_LISN_THERMAL_IPES,
+  OPAMP_ACTIVE_FILTER_LIMITER_IPES,
+  SATURABLE_CHOKE_RELUCTANCE_IPES,
+  SYNC_BUCK_DUAL_THERMAL_IPES,
+  HBRIDGE_INVERTER_THERMAL_IPES,
+  BOOST_THERMAL_CASCADE_IPES,
+  AUTOMOTIVE_CISPR25_BOOST_EMC_IPES,
+  AEROSPACE_MIL461_BUCKBOOST_EMC_IPES,
+  DUAL_LISN_EMI_FILTER_BENCH_IPES,
+  OPAMP_INSTRUMENTATION_AMP_IPES,
+  OPAMP_SALLEN_KEY_BUTTERWORTH_IPES,
+  OPAMP_STATE_VARIABLE_FILTER_IPES,
+  OPAMP_PRECISION_RECTIFIER_IPES,
+  NONLIN_REL_FOUR_CURVES_IPES,
+  SATURABLE_BUCK_INDUCTOR_IPES,
+  THREE_LIMB_ECORE_RELUCTANCE_IPES,
+  EMC_SATURABLE_BUCK_THERMAL_IPES,
+  ALL_DOMAINS_SMART_BUCK_BENCH_IPES,
 } from '../src/model/examples';
 import { findPlacementConflict } from '../src/model/geometry';
 import { extractAvailableSignals } from '../src/model/componentSchema';
@@ -45,6 +63,17 @@ function parseComponentsFromIpes(content: string): EditorComponent[] {
     const ori = parseInt(/orientierung\s+(\d+)/.exec(block)?.[1] || '503', 10);
     comps.push({ name, position: [x, y], orientation: ori, type: typ, family: 'CONTROL', parameters: {}, inputLabels: [], outputLabels: [] });
   }
+
+  const thermRe = /<ElementTHERM>([\s\S]*?)<\\ElementTHERM>/g;
+  while ((match = thermRe.exec(content)) !== null) {
+    const block = match[1];
+    const name = /idStringDialog\s+(\S+)/.exec(block)?.[1] || '';
+    const x = parseInt(/x\s+(\d+)/.exec(block)?.[1] || '0', 10);
+    const y = parseInt(/y\s+(\d+)/.exec(block)?.[1] || '0', 10);
+    const typ = parseInt(/typ\s+(\d+)/.exec(block)?.[1] || '0', 10);
+    const ori = parseInt(/orientierung\s+(\d+)/.exec(block)?.[1] || '503', 10);
+    comps.push({ name, position: [x, y], orientation: ori, type: typ, family: 'THERM', parameters: {}, inputLabels: [], outputLabels: [] });
+  }
   return comps;
 }
 
@@ -70,6 +99,24 @@ describe('Circuit Examples (.ipes templates)', () => {
       CLOSED_LOOP_BUCK_IPES,
       PFC_BOOST_IPES,
       SPWM_INVERTER_DEADTIME_IPES,
+      BUCK_LISN_THERMAL_IPES,
+      OPAMP_ACTIVE_FILTER_LIMITER_IPES,
+      SATURABLE_CHOKE_RELUCTANCE_IPES,
+      SYNC_BUCK_DUAL_THERMAL_IPES,
+      HBRIDGE_INVERTER_THERMAL_IPES,
+      BOOST_THERMAL_CASCADE_IPES,
+      AUTOMOTIVE_CISPR25_BOOST_EMC_IPES,
+      AEROSPACE_MIL461_BUCKBOOST_EMC_IPES,
+      DUAL_LISN_EMI_FILTER_BENCH_IPES,
+      OPAMP_INSTRUMENTATION_AMP_IPES,
+      OPAMP_SALLEN_KEY_BUTTERWORTH_IPES,
+      OPAMP_STATE_VARIABLE_FILTER_IPES,
+      OPAMP_PRECISION_RECTIFIER_IPES,
+      NONLIN_REL_FOUR_CURVES_IPES,
+      SATURABLE_BUCK_INDUCTOR_IPES,
+      THREE_LIMB_ECORE_RELUCTANCE_IPES,
+      EMC_SATURABLE_BUCK_THERMAL_IPES,
+      ALL_DOMAINS_SMART_BUCK_BENCH_IPES,
     ];
 
     for (const t of templates) {
@@ -81,7 +128,7 @@ describe('Circuit Examples (.ipes templates)', () => {
   });
 
   it('provides a catalog of curated educational examples in EXAMPLES registry', () => {
-    expect(EXAMPLES.length).toBe(13);
+    expect(EXAMPLES.length).toBe(31);
 
     const ids = new Set<string>();
     for (const eg of EXAMPLES) {

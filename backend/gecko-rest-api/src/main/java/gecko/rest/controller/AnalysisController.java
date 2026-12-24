@@ -1,6 +1,7 @@
 package gecko.rest.controller;
 
 import gecko.rest.model.analysis.CharacteristicsResponse;
+import gecko.rest.model.analysis.Cispr16Response;
 import gecko.rest.model.analysis.FourierResponse;
 import gecko.rest.model.analysis.SignalAnalysisRequest;
 import gecko.rest.service.AnalysisService;
@@ -110,6 +111,44 @@ public class AnalysisController {
             @RequestBody SignalAnalysisRequest request,
             @RequestParam(defaultValue = "10") int harmonics) {
         FourierResponse response = analysisService.computeFourier(request, harmonics);
+        return ResponseEntity.ok(response);
+    }
+
+    /**
+     * CISPR-16 conducted-EMI FFT spectrum computation.
+     *
+     * @param request Analysis request with raw data or simulation signal reference (sampleRate &gt; 0 required)
+     * @param useBlackman Apply Blackman window before FFT (default false)
+     * @return Cispr16Response with frequency bins, RMS volts, and dBµV levels
+     */
+    @PostMapping("/cispr16")
+    @Operation(
+        summary = "CISPR-16 conducted-EMI FFT",
+        description = "Compute RMS voltage and dBµV spectrum using Cispr16Fft with optional Blackman windowing (requires sampleRate > 0)"
+    )
+    @ApiResponses(value = {
+        @ApiResponse(
+            responseCode = "200",
+            description = "CISPR-16 FFT analysis completed",
+            content = @Content(schema = @Schema(implementation = Cispr16Response.class))
+        ),
+        @ApiResponse(
+            responseCode = "400",
+            description = "Invalid request or insufficient data"
+        ),
+        @ApiResponse(
+            responseCode = "404",
+            description = "Simulation or signal not found"
+        ),
+        @ApiResponse(
+            responseCode = "500",
+            description = "Calculation error"
+        )
+    })
+    public ResponseEntity<Cispr16Response> computeCispr16(
+            @RequestBody SignalAnalysisRequest request,
+            @RequestParam(defaultValue = "false") boolean useBlackman) {
+        Cispr16Response response = analysisService.computeCispr16(request, useBlackman);
         return ResponseEntity.ok(response);
     }
 

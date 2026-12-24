@@ -436,6 +436,7 @@ export async function downloadIpes(circuitId: string, filename: string): Promise
 // ========== Analysis Endpoints ==========
 
 export interface FourierRequest {
+  signalName?: string;
   data: number[];
   sampleRate: number;
   startTime?: number;
@@ -463,6 +464,26 @@ export interface FourierResult {
  */
 export function computeFourier(req: FourierRequest, harmonics: number): Promise<FourierResult> {
   return request(`/analysis/fourier?harmonics=${harmonics}`, {
+    method: 'POST',
+    body: JSON.stringify(req),
+  });
+}
+
+export interface Cispr16Result {
+  signalName: string;
+  useBlackman: boolean;
+  baseFrequency: number;
+  sampleCount: number;
+  frequencies: number[];
+  magnitudesVolts: number[];
+  magnitudesDbuv: number[];
+}
+
+/**
+ * Computes CISPR-16 conducted-EMI FFT spectrum (RMS volts and dBµV).
+ */
+export function computeCispr16(req: FourierRequest, useBlackman = false): Promise<Cispr16Result> {
+  return request(`/analysis/cispr16?useBlackman=${useBlackman}`, {
     method: 'POST',
     body: JSON.stringify(req),
   });

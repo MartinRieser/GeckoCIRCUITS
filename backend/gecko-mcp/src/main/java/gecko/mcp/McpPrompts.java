@@ -172,7 +172,7 @@ public final class McpPrompts {
             String text = String.format(
                     "Analyze harmonics and EMI filtering for signal '%s' in '%s'. "
                             + "1) Run gecko_fft_analysis with standard='iec61000-3-2' over steady-state mains cycles. "
-                            + "2) For conducted EMI above 150 kHz, add a discrete CISPR-16 LISN (50 uH + 0.1 uF + 50 Ohm — note LISN typ 13 is GUI-only) and a node_a/node_b common-mode voltage probe (see gecko://reference/workflow Cookbook 6). "
+                            + "2) For conducted EMI above 150 kHz, add a native LISN (type 13, preset 0=CISPR 16-1-2, 1=CISPR 25, 2=MIL-STD-461 — exposing '<name>_meas') and a node_a/node_b common-mode voltage probe (see gecko://reference/workflow Cookbook 6). "
                             + "3) Identify failing harmonic orders, THD %%, and switching-frequency peaks. "
                             + "4) Insert or tune an LC/EMI filter stage with gecko_apply_edits. "
                             + "5) Re-run gecko_fft_analysis and gecko_bode_sweep to confirm attenuation.",
@@ -200,7 +200,7 @@ public final class McpPrompts {
                     "Run a comparative PFC topology study from %s W to %s W (mains %s Vrms, bus %s Vdc, priority: %s). "
                             + "1) Read gecko://reference/workflow, gecko://reference/topologies, and gecko_catalog. "
                             + "2) Author 5 distinct topologies (e.g., 1-ph CCM boost, 2-ph interleaved, 3-ph interleaved, dual-boost semi-bridgeless, totem-pole bridgeless) "
-                            + "with discrete CISPR-16 LISN (50 uH + 0.1 uF + 50 Ohm), node_a/node_b CM voltage probes, and MOSFET u_forward > 0 where body-diode freewheeling applies. "
+                            + "with a native CISPR-16 LISN (type 13, preset=0), node_a/node_b CM voltage probes, and MOSFET u_forward > 0 where body-diode freewheeling applies. "
                             + "3) Validate each with gecko_validate_circuit (level='compile') and export schematics with gecko_render_schematic_png. "
                             + "4) Verify numerical convergence with gecko_verify_simulation, then run gecko_sweep across min, mid, and max load resistances (using parameter_overrides). "
                             + "5) Run dual-stage gecko_fft_analysis (50 Hz IEC 61000-3-2 + short fine-dt switching-ripple burst near mains peak) and gecko_measure_metrics. "

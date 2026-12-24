@@ -15,7 +15,7 @@ import { LkComponentType } from '../src/model/constants';
 interface ParsedComponent {
   name: string;
   type: number;
-  family: 'LK' | 'CONTROL';
+  family: 'LK' | 'CONTROL' | 'THERM';
   position: number[];
   orientation: number;
   inputLabels: string[];
@@ -27,7 +27,7 @@ interface ParsedComponent {
 
 interface ParsedWire {
   label: string;
-  type: 'LK' | 'CONTROL';
+  type: 'LK' | 'CONTROL' | 'THERM';
   points: number[][];
 }
 
@@ -42,7 +42,7 @@ function parseLabels(line: string | undefined): string[] {
 function parseIpes(content: string): { components: ParsedComponent[]; wires: ParsedWire[] } {
   const components: ParsedComponent[] = [];
 
-  const parseElement = (block: string, family: 'LK' | 'CONTROL') => {
+  const parseElement = (block: string, family: 'LK' | 'CONTROL' | 'THERM') => {
     const name = /idStringDialog\s+(\S+)/.exec(block)?.[1] ?? '';
     const x = parseInt(/(^|\n)x\s+(-?\d+)/.exec(block)?.[2] ?? '0', 10);
     const y = parseInt(/(^|\n)y\s+(-?\d+)/.exec(block)?.[2] ?? '0', 10);
@@ -69,12 +69,16 @@ function parseIpes(content: string): { components: ParsedComponent[]; wires: Par
   for (const m of content.matchAll(/<ElementCONTROL>([\s\S]*?)<\\ElementCONTROL>/g)) {
     parseElement(m[1], 'CONTROL');
   }
+  for (const m of content.matchAll(/<ElementTHERM>([\s\S]*?)<\\ElementTHERM>/g)) {
+    parseElement(m[1], 'THERM');
+  }
 
   const wires: ParsedWire[] = [];
   const wireRe =
-    /verbindung(LK|CONTROL)\s*\(\d+\)\s*\n<Verbindung>\n([\s\S]*?)<\\Verbindung>/g;
+    /verbindung(LK|CONTROL|THERM)\s*\(\d+\)\s*\n<Verbindung>\n([\s\S]*?)<\\Verbindung>/g;
   for (const m of content.matchAll(wireRe)) {
-    const type = m[1] === 'LK' ? 'LK' : 'CONTROL';
+    const type: 'LK' | 'CONTROL' | 'THERM' =
+      m[1] === 'LK' ? 'LK' : m[1] === 'THERM' ? 'THERM' : 'CONTROL';
     const block = m[2];
     const label = (/label\s+(\S+)/.exec(block)?.[1] ?? '').trim();
     const xs = (/x\[\]([^\n]*)/.exec(block)?.[1] ?? '').trim().split(/\s+/).filter(Boolean).map(Number);
@@ -259,7 +263,7 @@ describe('Example wire connectivity (no visually broken schematics)', () => {
         } else if (isCtrlProbe) {
           // probes: name to the left of the symbol
           nameRects.push({ text: c.name, x0: cx - 1.3 - 6 / dpix - w, x1: cx - 1.3 - 6 / dpix, y0: cy - 8 / dpix, y1: cy + 8 / dpix });
-        } else if (c.family === 'LK' && isHorizontal) {
+        } else if ((c.family === 'LK' || c.family === 'THERM') && isHorizontal) {
           // horizontal two-ports: name centred above the symbol
           const yMid = cy - 1.3 - 5 / dpix;
           nameRects.push({ text: c.name, x0: cx - w / 2, x1: cx + w / 2, y0: yMid - 8 / dpix, y1: yMid + 2 / dpix });

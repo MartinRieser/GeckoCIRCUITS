@@ -1,0 +1,459 @@
+verbindungLeistungskreisANZAHL 15
+verbindungLK (0)
+<Verbindung>
+label bat
+x[] 6 6 6 7 8 9 10 
+y[] 8 7 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label eut_in
+x[] 14 15 16 17 18 
+y[] 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label eut_in
+x[] 16 16 16 
+y[] 6 7 8 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (3)
+<Verbindung>
+label bus_f
+x[] 22 23 24 25 26 27 28 29 30 
+y[] 6 6 6 6 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (4)
+<Verbindung>
+label bus_f
+x[] 24 24 24 
+y[] 6 7 8 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (5)
+<Verbindung>
+label sw
+x[] 34 35 36 37 38 
+y[] 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (6)
+<Verbindung>
+label sw
+x[] 36 36 36 
+y[] 6 7 8 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (7)
+<Verbindung>
+label v_out
+x[] 42 43 44 45 46 47 48 48 48 
+y[] 6 6 6 6 6 6 6 7 8 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (8)
+<Verbindung>
+label v_out
+x[] 44 44 44 
+y[] 6 7 8 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (9)
+<Verbindung>
+label 0
+x[] 6 6 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 
+y[] 12 13 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 14 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (10)
+<Verbindung>
+label 0
+x[] 16 16 16 
+y[] 12 13 14 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (11)
+<Verbindung>
+label 0
+x[] 24 24 24 
+y[] 12 13 14 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (12)
+<Verbindung>
+label 0
+x[] 36 36 36 
+y[] 12 13 14 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (13)
+<Verbindung>
+label 0
+x[] 44 44 44 
+y[] 12 13 14 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (14)
+<Verbindung>
+label 0
+x[] 48 48 48 
+y[] 12 13 14 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungControlANZAHL 1
+verbindungCONTROL (0)
+<Verbindung>
+label pwm_g
+x[] 30 31 32 
+y[] 19 19 19 
+enabled true
+connectorType 1
+<\Verbindung>
+
+elementANZAHL 13
+
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /bat
+labelEndKnoten[] /eut_in
+enabledShorted 1
+typ 13
+uniqueObjectIdentifier 1002
+x 12
+y 6
+parameter[] 1.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog LISN.1
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /eut_in
+labelEndKnoten[] /0
+enabledShorted 1
+typ 3
+uniqueObjectIdentifier 1003
+x 16
+y 10
+parameter[] 4.700000E-06 12.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog C_emi1
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /eut_in
+labelEndKnoten[] /bus_f
+enabledShorted 1
+typ 2
+uniqueObjectIdentifier 1004
+x 20
+y 6
+parameter[] 1.000000E-05 4.5
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog L_emi
+<\ElementLK>
+
+e (3)
+<ElementLK>
+labelAnfangsKnoten[] /bus_f
+labelEndKnoten[] /0
+enabledShorted 1
+typ 3
+uniqueObjectIdentifier 1005
+x 24
+y 10
+parameter[] 2.200000E-05 12.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog C_emi2
+<\ElementLK>
+
+e (4)
+<ElementLK>
+labelAnfangsKnoten[] /bus_f
+labelEndKnoten[] /sw
+enabledShorted 1
+typ 2
+uniqueObjectIdentifier 1008
+x 32
+y 6
+parameter[] 0.0001 4.5
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog L_boost
+<\ElementLK>
+
+e (5)
+<ElementLK>
+labelAnfangsKnoten[] /sw
+labelEndKnoten[] /0
+enabledShorted 1
+typ 7
+uniqueObjectIdentifier 1009
+x 36
+y 10
+parameter[] 1.000000E+07 0.05 1.000000E+07 0.000000E+00 0.000000E+00 0.000000E+00 2.000000E-05 1.000000E-05 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 1.0
+parameterString[] /GATE.1/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog M.1
+coupledReferenceID[] 2002
+<Verluste>
+verlustTyp 1
+rON 0.05
+uf 0.0
+kON 2e-05
+kOFF 1e-05
+uSWnorm 48.0
+Cosser 0.0
+datnamGemesseneVerluste not_defined
+lossFileHashValue 0
+<\Verluste>
+<\ElementLK>
+
+e (6)
+<ElementLK>
+labelAnfangsKnoten[] /sw
+labelEndKnoten[] /v_out
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 1010
+x 40
+y 6
+parameter[] 0.04 0.6 0.04 1.000000E+07 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 0.000000E+00 1.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog D.1
+<\ElementLK>
+
+e (7)
+<ElementLK>
+labelAnfangsKnoten[] /v_out
+labelEndKnoten[] /0
+enabledShorted 1
+typ 3
+uniqueObjectIdentifier 1011
+x 44
+y 10
+parameter[] 0.0001 23.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog C_out
+<\ElementLK>
+
+e (8)
+<ElementLK>
+labelAnfangsKnoten[] /v_out
+labelEndKnoten[] /0
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1012
+x 48
+y 10
+parameter[] 10.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog R_load
+<\ElementLK>
+
+e (9)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[]
+enabledShorted 1
+typ 31
+uniqueObjectIdentifier 1013
+x 6
+y 16
+parameter[] 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX
+orientierung 503
+idStringDialog GND.1
+<\ElementLK>
+
+e (10)
+<ElementLK>
+labelAnfangsKnoten[] /bat
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 6
+y 10
+parameter[] 401.0 12.0 50.0 0.000000E+00 0.000000E+00 0.5 0.000000E+00 12.0 0.000000E+00 -12.0 0.000000E+00 1.0 1.797693E+308 0.000000E+00 0.000000E+00
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog V_bat
+<\ElementLK>
+
+e (11)
+<ElementLK>
+labelAnfangsKnoten[] /bus_f
+labelEndKnoten[] /dmp
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1006
+x 28
+y 8
+parameter[] 1.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog R_d
+<\ElementLK>
+
+e (12)
+<ElementLK>
+labelAnfangsKnoten[] /dmp
+labelEndKnoten[] /0
+enabledShorted 1
+typ 3
+uniqueObjectIdentifier 1007
+x 28
+y 12
+parameter[] 2.200000E-05 12.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog C_d
+<\ElementLK>
+
+controlANZAHL 2
+c (0)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /pwm_g
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 2001
+x 28
+y 19
+parameter[] 404.0 1.0 50000.0 0.000000E+00 0.000000E+00 0.5 0.000000E+00 0.000000E+00
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog PWM.1
+<detail>
+typQuelle 404
+anteilDC 0.0
+amplitudeAC 1.0
+frequenz 50000.0
+tastverhaeltnis 0.5
+phase 0.0
+datnamXY not_defined
+externalDataFileHashValue 0
+<\detail>
+<\ElementCONTROL>
+
+c (1)
+<ElementCONTROL>
+labelAnfangsKnoten[] /pwm_g
+labelEndKnoten[]
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 2002
+x 34
+y 19
+parameter[] 0.000000E+00
+parameterString[] /M.1/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog GATE.1
+coupledReferenceID[] 1009
+copyCoupledReferenceID[] 1009
+<\ElementCONTROL>
+
+sp (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 9001
+x 52
+y 4
+parameter[] 
+orientierung 501
+idStringDialog NOTE.1
+boxWidth 40
+boxHeight 26
+<markdownText>
+# Automotive CISPR-25 Boost + Pi Filter
+
+**12 V -> 24 V** automotive boost converter (50 kHz) tested through a **CISPR-25 LISN** (`5 µH / 50 Ω`) with a damped LC Pi input filter.
+
+### EMC Input Stage
+- **LISN.1 (preset 1)**: CISPR-25 automotive impedance network exposing `LISN.1_meas`.
+- **Damped Pi Filter**: `C_emi1 = 4.7 µF`, `L_emi = 10 µH`, `C_emi2 = 22 µF`, plus `R_d (1 Ω) + C_d (22 µF)` damping leg.
+
+### Boost Stage
+- `L_boost = 100 µH`, `M.1 (50 kHz, D=0.5)`, `D.1`, `C_out = 100 µF`, `R_load = 10 Ω`.
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.01
+dt 5.0E-07
+solverType 0
+FileVersion 1
+dataContainerSignals[] /V(v_out)/V(eut_in)/LISN.1_meas/I(L_boost)
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name CISPR-25 Conducted EMI
+numGraphs 3
+signals V(v_out),V(eut_in),LISN.1_meas,I(L_boost)
+signalGraphs V(v_out):1,V(eut_in):1,LISN.1_meas:2,I(L_boost):3
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

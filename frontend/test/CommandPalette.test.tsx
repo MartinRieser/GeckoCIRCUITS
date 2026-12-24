@@ -194,10 +194,9 @@ describe('CommandPalette & getMatchScore', () => {
       );
 
       expect(screen.getByText('Resistor')).not.toBeNull();
-      expect(screen.queryByText('LISN')).toBeNull();
       expect(screen.queryByText('PMSM Motor')).toBeNull();
-      expect(screen.queryByText('Op-Amp')).toBeNull();
-      expect(screen.queryByText('Thermal Chip (Pv)')).toBeNull();
+      expect(screen.queryByText('DC Motor (Excited)')).toBeNull();
+      expect(screen.queryByText('Induction Motor (Cage)')).toBeNull();
     });
   });
 });

@@ -1,0 +1,397 @@
+verbindungLeistungskreisANZAHL 15
+verbindungLK (0)
+<Verbindung>
+label v_in
+x[] 6 7 8 9 10 10 10 10 10 10 10 
+y[] 7 7 7 7 7 8 9 10 11 12 13 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label v_sig
+x[] 6 6 6 
+y[] 11 12 13 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label 0
+x[] 6 6 6 
+y[] 17 18 19 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (3)
+<Verbindung>
+label 0
+x[] 16 17 18 
+y[] 11 11 11 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (4)
+<Verbindung>
+label v_inv1
+x[] 14 15 16 17 18 
+y[] 13 13 13 13 13 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (5)
+<Verbindung>
+label v_inv1
+x[] 14 14 14 14 14 14 14 14 15 16 17 18 
+y[] 13 12 11 10 9 8 7 6 6 6 6 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (6)
+<Verbindung>
+label v_inv1
+x[] 14 14 14 14 14 15 16 17 18 
+y[] 6 5 4 3 2 2 2 2 2 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (7)
+<Verbindung>
+label v_filt
+x[] 22 23 24 25 26 27 28 29 30 
+y[] 12 12 12 12 12 12 12 12 12 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (8)
+<Verbindung>
+label v_filt
+x[] 22 23 24 25 25 25 25 25 25 25 
+y[] 6 6 6 6 7 8 9 10 11 12 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (9)
+<Verbindung>
+label v_filt
+x[] 22 23 24 25 25 25 25 25 
+y[] 2 2 2 2 3 4 5 6 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (10)
+<Verbindung>
+label v_fb2
+x[] 30 29 28 28 28 28 28 
+y[] 14 14 14 15 16 17 18 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (11)
+<Verbindung>
+label v_fb2
+x[] 28 29 30 
+y[] 18 18 18 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (12)
+<Verbindung>
+label v_clip
+x[] 34 35 36 37 38 38 38 38 
+y[] 13 13 13 13 13 14 15 16 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (13)
+<Verbindung>
+label v_clip
+x[] 34 35 36 36 36 36 36 36 
+y[] 18 18 18 17 16 15 14 13 
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (14)
+<Verbindung>
+label 0
+x[] 28 29 30 31 32 33 34 35 36 37 38 38 38 
+y[] 22 22 22 22 22 22 22 22 22 22 22 21 20 
+enabled true
+connectorType 0
+<\Verbindung>
+
+elementANZAHL 13
+
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /v_sig
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 6
+y 15
+parameter[] 402.0 1.0 100.0 0.0 0.0 0.5 0.0 1.0 0.0 -1.0 0.0 1.0 1.7976931348623157E308 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog U_sig
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /v_in
+labelEndKnoten[] /v_sig
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1002
+x 6
+y 9
+parameter[] 402.0 0.6 20000.0 0.0 0.0 0.5 0.0 0.6 0.0 -0.6 0.0 1.0 1.7976931348623157E308 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog U_noise
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[] 
+enabledShorted 1
+typ 31
+uniqueObjectIdentifier 1003
+x 6
+y 21
+parameter[] 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX
+orientierung 503
+idStringDialog GND.1
+<\ElementLK>
+
+e (3)
+<ElementLK>
+labelAnfangsKnoten[] /v_in
+labelEndKnoten[] /v_inv1
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1004
+x 12
+y 13
+parameter[] 10000.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_in
+<\ElementLK>
+
+e (4)
+<ElementLK>
+labelAnfangsKnoten[] /0/v_inv1
+labelEndKnoten[] /v_filt/0
+enabledShorted 1
+typ 22
+uniqueObjectIdentifier 1005
+x 20
+y 12
+parameter[] 1.0E8 50.0 0.0 0.0 100.0 100000.0 0.0 15.0 -15.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog OP.1
+<\ElementLK>
+
+e (5)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[] 
+enabledShorted 1
+typ 31
+uniqueObjectIdentifier 1006
+x 16
+y 9
+parameter[] 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX
+orientierung 501
+idStringDialog GND.2
+<\ElementLK>
+
+e (6)
+<ElementLK>
+labelAnfangsKnoten[] /v_inv1
+labelEndKnoten[] /v_filt
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1007
+x 20
+y 6
+parameter[] 20000.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_f1
+<\ElementLK>
+
+e (7)
+<ElementLK>
+labelAnfangsKnoten[] /v_inv1
+labelEndKnoten[] /v_filt
+enabledShorted 1
+typ 3
+uniqueObjectIdentifier 1008
+x 20
+y 2
+parameter[] 1.5E-8 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog C_f1
+<\ElementLK>
+
+e (8)
+<ElementLK>
+labelAnfangsKnoten[] /v_filt/v_fb2
+labelEndKnoten[] /v_clip/0
+enabledShorted 1
+typ 22
+uniqueObjectIdentifier 1009
+x 32
+y 13
+parameter[] 1.0E8 50.0 0.0 0.0 100.0 100000.0 0.0 5.0 -5.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog OP.2
+<\ElementLK>
+
+e (9)
+<ElementLK>
+labelAnfangsKnoten[] /v_fb2
+labelEndKnoten[] /v_clip
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1010
+x 32
+y 18
+parameter[] 30000.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_f2
+<\ElementLK>
+
+e (10)
+<ElementLK>
+labelAnfangsKnoten[] /v_fb2
+labelEndKnoten[] /0
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1011
+x 28
+y 20
+parameter[] 10000.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog R_g2
+<\ElementLK>
+
+e (11)
+<ElementLK>
+labelAnfangsKnoten[] /v_clip
+labelEndKnoten[] /0
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1012
+x 38
+y 18
+parameter[] 10000.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog R_load
+<\ElementLK>
+
+e (12)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[] 
+enabledShorted 1
+typ 31
+uniqueObjectIdentifier 1013
+x 28
+y 24
+parameter[] 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX
+orientierung 503
+idStringDialog GND.3
+<\ElementLK>
+
+sp (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] 
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 9001
+x 42
+y 2
+parameter[] 
+orientierung 501
+idStringDialog NOTE.1
+boxWidth 40
+boxHeight 26
+<markdownText>
+# Two-Stage Op-Amp Active Filter & Limiter
+
+Cascaded analog signal-conditioning chain using two **LK_OPV1** operational amplifier macro-models.
+
+### Input Signal
+- **U_sig**: 100 Hz, 1.0 Vpk desired sine wave.
+- **U_noise**: 20 kHz, 0.6 Vpk high-frequency ripple in series.
+
+### Stage 1: Inverting Active Low-Pass Filter (`OP.1`)
+- **R_in = 10 kΩ**, **R_f1 = 20 kΩ**, **C_f1 = 15 nF** (±15 V rails).
+- DC gain **-2.0**, cutoff **fc = 530 Hz**, attenuating 20 kHz noise by **>31 dB**.
+
+### Stage 2: Non-Inverting Precision Limiter (`OP.2`)
+- **R_g2 = 10 kΩ**, **R_f2 = 30 kΩ** (gain **+4.0**, **±5.0 V** rails).
+- Amplifies the clean 100 Hz sine and clamps peaks squarely at **±5.0 V** into `R_load` (10 kΩ).
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.03
+dt 2.0E-6
+solverType 0
+FileVersion 1
+dataContainerSignals[] /V(v_in)/V(v_filt)/V(v_clip)/I(R_load)
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name Active Filter & Limiter
+numGraphs 3
+signals V(v_in),V(v_filt),V(v_clip)
+signalGraphs V(v_in):1,V(v_filt):2,V(v_clip):3
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

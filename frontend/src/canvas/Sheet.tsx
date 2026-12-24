@@ -4509,6 +4509,15 @@ export function Sheet({
               <span>Losses</span>
               <strong>{formatEngineeringValue(overlayData.energyLedger.totalLossW, 'W')}</strong>
             </div>
+            {overlayData.energyLedger.thermalChipCount > 0 &&
+              overlayData.energyLedger.thermalInjectedW !== null && (
+                <div>
+                  <span>Thermal Heat</span>
+                  <strong data-testid="energy-ledger-thermal-heat">
+                    {formatEngineeringValue(overlayData.energyLedger.thermalInjectedW, 'W')}
+                  </strong>
+                </div>
+              )}
             {overlayData.energyLedger.efficiencyPct !== null && (
               <div
                 title={
@@ -4531,7 +4540,7 @@ export function Sheet({
           </div>
           {overlayData.energyLedger.entries.length > 0 && (
             <div className="energy-ledger-list">
-              {overlayData.energyLedger.entries.slice(0, 8).map((entry) => (
+              {overlayData.energyLedger.entries.map((entry) => (
                 <div key={entry.name} className={`energy-ledger-row ${entry.kind}`}>
                   <span>{entry.name}</span>
                   <span>{formatEngineeringValue(entry.powerW, 'W')}</span>

@@ -840,12 +840,44 @@ Response:
 0.7071067811865476
 ```
 
+**CISPR-16 Conducted-EMI FFT**
+
+Compute RMS voltage and `dBµV` spectrum using `Cispr16Fft` with optional Blackman windowing (`sampleRate > 0` required).
+
+```bash
+POST /gecko/api/v1/analysis/cispr16?useBlackman=false
+Content-Type: application/json
+```
+
+```json
+{
+  "signalName": "LISN.1_meas",
+  "data": [0.0, 0.01, -0.01, ...],
+  "sampleRate": 10000000.0
+}
+```
+
+Response (`Cispr16Response`):
+
+```json
+{
+  "signalName": "LISN.1_meas",
+  "useBlackman": false,
+  "baseFrequency": 1000.0,
+  "sampleCount": 1024,
+  "frequencies": [0.0, 1000.0, 2000.0, ...],
+  "magnitudesVolts": [0.0, 0.001, 0.005, ...],
+  "magnitudesDbuv": [0.0, 60.0, 73.98, ...]
+}
+```
+
 **Analysis Endpoint Table**
 
 | Endpoint | Method | Purpose | Returns |
 |----------|--------|---------|---------|
 | `/gecko/api/v1/analysis/characteristics` | POST | 9 waveform metrics (RMS, THD, ripple, etc.) | CharacteristicsResult |
 | `/gecko/api/v1/analysis/fourier` | POST | Harmonic decomposition with amplitude & phase | FourierResult |
+| `/gecko/api/v1/analysis/cispr16` | POST | CISPR-16 conducted-EMI RMS & dBµV FFT (`useBlackman`) | Cispr16Response |
 | `/gecko/api/v1/analysis/rms` | POST | RMS calculation | number |
 
 Live in: **v2.19.0+**

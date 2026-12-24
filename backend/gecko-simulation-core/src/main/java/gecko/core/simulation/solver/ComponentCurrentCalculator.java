@@ -147,7 +147,25 @@ public class ComponentCurrentCalculator {
 
             switch (componentType) {
 
-                case LK_R, REL_RELUCTANCE, TH_RTH, TH_AMBIENT -> {
+                case NONLIN_REL -> {
+                    double fDrop = p[nodeX] - p[nodeY];
+                    double rm0 = (parameters.length > gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0
+                            && Double.isFinite(parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0])
+                            && parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0] > 0.0)
+                            ? parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0]
+                            : gecko.core.circuit.parameters.NonlinearReluctanceParameters.DEFAULT_RM0;
+                    gecko.core.magnetic.NonlinearReluctance model =
+                            gecko.core.circuit.parameters.NonlinearReluctanceParameters.createModel(parameters);
+                    double flux = model != null
+                            ? model.flux(fDrop)
+                            : fDrop / Math.max(rm0, gecko.core.circuit.parameters.NonlinearReluctanceParameters.MIN_RELUCTANCE);
+                    iALT[elementIdx] = flux;
+                    if (parameters.length > gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_SAVED_FLUX) {
+                        parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_SAVED_FLUX] = flux;
+                    }
+                }
+
+                case LK_R, REL_RELUCTANCE, TH_RTH -> {
                     double resistance = parameters[ResistorParameters.INDEX_RESISTANCE];
                     if (resistance < FAST_NULL_R) {
                         resistance = FAST_NULL_R;
@@ -203,7 +221,7 @@ public class ComponentCurrentCalculator {
                     }
                 }
 
-                case LK_L, NONLIN_REL -> {
+                case LK_L -> {
                     double inductance = parameters[InductorParameters.INDEX_INDUCTANCE];
                     double voltage = p[nodeX] - p[nodeY];
 
@@ -255,7 +273,7 @@ public class ComponentCurrentCalculator {
                     parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] += nonLinearCorrectionCurrent;
                 }
 
-                case LK_I, TH_FLOW -> {
+                case LK_I, TH_FLOW, TH_PvCHIP -> {
                     int sourceType = (int) parameters[SourceParameters.INDEX_SOURCE_TYPE];
                     switch (sourceType) {
                         case SourceType.QUELLE_DC_NEW, SourceType.QUELLE_DC,
@@ -289,7 +307,7 @@ public class ComponentCurrentCalculator {
                     }
                 }
 
-                case LK_U, REL_MMF, TH_TEMP, LK_TRANS -> {
+                case LK_U, REL_MMF, TH_TEMP, TH_AMBIENT, LK_TRANS -> {
                     int voltageSourceNumber = netlist.getVoltageSourceNumber(elementIdx);
                     int voltageSourceIdx = netlist.getNodeMax() + voltageSourceNumber;
                     if (voltageSourceNumber >= 0 && voltageSourceIdx >= 0 && voltageSourceIdx < p.length
@@ -370,7 +388,7 @@ public class ComponentCurrentCalculator {
                     }
                 }
 
-                case LK_LKOP2 -> {
+                case LK_LKOP2, REL_INDUCTOR -> {
                     int voltageSourceNumber = netlist.getVoltageSourceNumber(elementIdx);
                     int voltageSourceIdx = netlist.getNodeMax() + voltageSourceNumber;
                     parameters[InductorParameters.INDEX_INITIAL_CURRENT] = p[voltageSourceIdx];
@@ -390,7 +408,8 @@ public class ComponentCurrentCalculator {
             if (parameters.length > 1) {
                 int currentSlot = switch (componentType) {
                     case LK_S, LK_MOSFET, LK_D, LK_THYR, LK_IGBT -> DiodeParameters.INDEX_CURRENT;
-                    case LK_U, REL_MMF, TH_TEMP, LK_TRANS -> SourceParameters.INDEX_SAVED_CURRENT;
+                    case LK_U, REL_MMF, TH_TEMP, TH_AMBIENT, LK_TRANS -> SourceParameters.INDEX_SAVED_CURRENT;
+                    case NONLIN_REL -> gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_SAVED_FLUX;
                     default -> ResistorParameters.INDEX_CURRENT;
                 };
                 iCurrent[elementIdx] = parameters[Math.min(currentSlot, parameters.length - 1)];

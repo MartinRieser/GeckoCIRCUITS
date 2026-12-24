@@ -220,4 +220,69 @@ describe('Post-Simulation Schematic Readout Overlay & Energy View', () => {
     fireEvent.click(screen.getByTestId('canvas-toggle-energy-btn'));
     expect(screen.getByTestId('energy-transient-badge').textContent).toBe('transient');
   });
+
+  it('classifies transformer/reluctance coil as reactive, magnetic core as magnetic, and sorts source/load first', () => {
+    const components = [
+      { name: 'D1', type: 6, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'D2', type: 6, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'TR1', type: 23, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'Lrel1', type: 25, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'LISN1', type: 13, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'OP1', type: 22, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'Rm1', type: 24, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'RmNL1', type: 52, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'MMF1', type: 26, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'R_load', type: 1, family: 'LK', position: [0, 0], orientation: 502, parameters: { param0: 10 }, inputLabels: [], outputLabels: [] },
+      { name: 'U_grid', type: 4, family: 'LK', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+    ] as Parameters<typeof computeSchematicOverlay>[0];
+    const results: Record<string, number[]> = {
+      time: [0, 1e-3],
+      'V(D1)': [1, 1], 'I(D1)': [1.5, 1.5],
+      'V(D2)': [1, 1], 'I(D2)': [2.0, 2.0],
+      'V(TR1)': [10, 10], 'I(TR1)': [5, 5],
+      'V(Lrel1)': [5, 5], 'I(Lrel1)': [2, 2],
+      'V(LISN1)': [0.2, 0.2], 'I(LISN1)': [3, 3],
+      'V(OP1)': [5, 5], 'I(OP1)': [0.05, 0.05],
+      'V(Rm1)': [10, 10], 'I(Rm1)': [0.01, 0.01],
+      'V(RmNL1)': [12, 12], 'I(RmNL1)': [0.01, 0.01],
+      'V(MMF1)': [22, 22], 'I(MMF1)': [0.01, 0.01],
+      'I(R_load)': [3, 3], // 90 W load
+      'V(U_grid)': [100, 100], 'I(U_grid)': [-1, -1], // 100 W source
+    };
+
+    const overlay = computeSchematicOverlay(components, [], results);
+    const byName = new Map(overlay.energyLedger.entries.map((e) => [e.name, e.kind]));
+    expect(byName.get('TR1')).toBe('reactive');
+    expect(byName.get('Lrel1')).toBe('reactive');
+    expect(byName.get('LISN1')).toBe('reactive');
+    expect(byName.get('OP1')).toBe('auxiliary');
+    expect(byName.get('Rm1')).toBe('magnetic');
+    expect(byName.get('RmNL1')).toBe('magnetic');
+    expect(byName.get('MMF1')).toBe('magnetic');
+    // Losses include ONLY D1 (1.5 W) + D2 (2.0 W) = 3.5 W
+    expect(overlay.energyLedger.totalLossW).toBeCloseTo(3.5, 6);
+    // Source and load always appear at the very top
+    expect(overlay.energyLedger.entries[0].name).toBe('U_grid');
+    expect(overlay.energyLedger.entries[1].name).toBe('R_load');
+    expect(overlay.energyLedger.entries[2].name).toBe('D2');
+    expect(overlay.energyLedger.thermalChipCount).toBe(0);
+    expect(overlay.energyLedger.thermalInjectedW).toBeNull();
+  });
+
+  it('aggregates coupled TH_PvCHIP heat power into the Energy View ledger', () => {
+    const components = [
+      { name: 'Pv.1', type: 41, family: 'THERM', position: [0, 0], orientation: 502, parameters: {}, inputLabels: [], outputLabels: [] },
+      { name: 'Pv.2', type: 41, family: 'THERM', position: [0, 4], orientation: 502, parameters: { coupledComponent: 'D.1' }, inputLabels: [], outputLabels: [] },
+      { name: 'Pv.3', type: 41, family: 'THERM', position: [0, 8], orientation: 502, parameters: { coupledComponent: 'M.1' }, inputLabels: [], outputLabels: [] },
+    ] as Parameters<typeof computeSchematicOverlay>[0];
+    const results: Record<string, number[]> = {
+      time: [0, 1e-3],
+      'I(Pv.1)': [3.5, 4.5],
+      'Ploss_D.1': [2.0, 2.0],
+      'P_loss_M.1': [1.5, 2.5],
+    };
+    const overlay = computeSchematicOverlay(components, [], results);
+    expect(overlay.energyLedger.thermalChipCount).toBe(3);
+    expect(overlay.energyLedger.thermalInjectedW).toBeCloseTo(8.0, 6);
+  });
 });

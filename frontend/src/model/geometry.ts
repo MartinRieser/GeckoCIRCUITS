@@ -304,6 +304,18 @@ function terminalPositionsWithPinMode(
     };
   }
 
+  // Op-Amp (classic LK_OPV1=22): non-inverting (+), inverting (−), and output (out)
+  // matching ComponentTerminals.java and classic OpAmp.ipes pin offsets.
+  if (component.type === 22 && family !== 'CONTROL') {
+    return {
+      input: [
+        classicPinOffset(center, component.orientation, 1, 2),
+        classicPinOffset(center, component.orientation, -1, 2),
+      ],
+      output: [classicPinOffset(center, component.orientation, 0, -2)],
+    };
+  }
+
   // BJT (classic LK_BJT): collector at the two-port input, base sticking out
   // sideways at (-2, 0), emitter at the two-port output.
   if (component.type === LkComponentType.BJT && family !== 'CONTROL') {
@@ -324,11 +336,13 @@ function terminalPositionsWithPinMode(
     };
   }
 
-  // Global Net / Ground Terminal (classic LK_GLOBAL_TERMINAL=31, REL_GLOBAL_TERMINAL=32, TH_GLOBAL_TERMINAL=50): single terminal pin at the stem end
+  // Global Net / Ground Terminal (classic LK_GLOBAL_TERMINAL=31, REL_GLOBAL_TERMINAL=32, TH_GLOBAL_TERMINAL=50)
+  // and TH_AMBIENT (48): single terminal pin at the stem end
   if (
     (component.type === LkComponentType.GLOBAL_TERMINAL ||
       component.type === 31 ||
       component.type === 32 ||
+      component.type === 48 ||
       component.type === 50) &&
     family !== 'CONTROL'
   ) {

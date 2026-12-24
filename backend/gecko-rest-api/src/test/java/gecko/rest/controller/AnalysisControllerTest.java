@@ -1,6 +1,7 @@
 package gecko.rest.controller;
 
 import gecko.rest.model.analysis.CharacteristicsResponse;
+import gecko.rest.model.analysis.Cispr16Response;
 import gecko.rest.model.analysis.FourierResponse;
 import gecko.rest.service.AnalysisService;
 import org.junit.jupiter.api.Test;
@@ -12,7 +13,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.context.annotation.Import;
 
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
@@ -346,5 +350,59 @@ class AnalysisControllerTest {
                     """))
                 .andExpect(status().isOk())
                 .andExpect(content().string("1.414"));
+    }
+
+    @Test
+    void testComputeCispr16_success_returnsSpectrumAndBlackmanFlag() throws Exception {
+        Cispr16Response mockResp = new Cispr16Response(
+                "LISN.1_meas",
+                true,
+                1000.0,
+                1024,
+                new double[]{0.0, 150_000.0},
+                new double[]{0.0, 0.7071},
+                new double[]{-120.0, 116.99}
+        );
+        when(analysisService.computeCispr16(any(), anyBoolean())).thenReturn(mockResp);
+
+        mockMvc.perform(post("/api/v1/analysis/cispr16?useBlackman=true")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "signalName": "LISN.1_meas",
+                        "data": [0, 1, 0, -1, 0, 1, 0, -1],
+                        "sampleRate": 1024000.0
+                    }
+                    """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.signalName").value("LISN.1_meas"))
+                .andExpect(jsonPath("$.useBlackman").value(true))
+                .andExpect(jsonPath("$.baseFrequency").value(1000.0))
+                .andExpect(jsonPath("$.sampleCount").value(1024))
+                .andExpect(jsonPath("$.frequencies[1]").value(150_000.0))
+                .andExpect(jsonPath("$.magnitudesVolts[1]").value(0.7071))
+                .andExpect(jsonPath("$.magnitudesDbuv[1]").value(116.99));
+        verify(analysisService).computeCispr16(any(), eq(true));
+    }
+
+    @Test
+    void testComputeCispr16_defaultBlackmanFalse() throws Exception {
+        Cispr16Response mockResp = new Cispr16Response(
+                "LISN.1_meas", false, 500.0, 16,
+                new double[]{0.0, 500.0}, new double[]{0.0, 0.5}, new double[]{-120.0, 113.98});
+        when(analysisService.computeCispr16(any(), anyBoolean())).thenReturn(mockResp);
+
+        mockMvc.perform(post("/api/v1/analysis/cispr16")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {
+                        "signalName": "LISN.1_meas",
+                        "data": [0, 1, 0, -1, 0, 1, 0, -1],
+                        "sampleRate": 16000.0
+                    }
+                    """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.useBlackman").value(false));
+        verify(analysisService).computeCispr16(any(), eq(false));
     }
 }

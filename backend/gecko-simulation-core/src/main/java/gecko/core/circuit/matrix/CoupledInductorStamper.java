@@ -18,7 +18,8 @@ import gecko.core.circuit.parameters.InductorParameters;
 import gecko.core.simulation.solver.SolverConstants;
 
 /**
- * Matrix stamper implementation for coupled inductors ({@code LK_LKOP2}).
+ * Matrix stamper implementation for coupled inductors ({@code LK_LKOP2}) and
+ * reluctance-network windings ({@code REL_INDUCTOR}).
  *
  * <p>A coupled inductor branch is formulated in MNA with a dedicated branch through-current
  * variable {@code nodeZ}, producing KCL contributions at terminals X and Y, and a branch

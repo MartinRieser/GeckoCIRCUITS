@@ -162,7 +162,7 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 | `design-llc` | Half-bridge LLC generation, frequency/load sweep, waveform inspection, and report export. |
 | `thermal-audit` | Loss/junction-temperature audit against safe thermal margins. |
 | `debug-convergence` | Compile check, `dt` vs `dt/2` and `BE` vs `TRZ` verification, and visual debugging. |
-| `emi-filter-design` | IEC 61000-3-2 harmonic check, discrete CISPR-16 LISN + CM probe guidance, LC filter editing, and Bode attenuation verification. |
+| `emi-filter-design` | IEC 61000-3-2 harmonic check, native `LISN` (type 13, CISPR 16-1-2 / CISPR 25 / MIL-STD-461) + CM probe guidance, LC filter editing, and Bode attenuation verification. |
 | `compare-pfc-topologies` | End-to-end 5-topology PFC benchmark across load corners, BOM/MCU cost, dual-stage FFT/EMC, and conduction + analytical switching losses. |
 
 ---

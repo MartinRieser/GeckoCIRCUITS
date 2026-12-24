@@ -34,6 +34,12 @@ import {
   isParameterVisible,
   resolveParameterDef,
   isTextboxComponent,
+  isReluctanceCoil,
+  isNonlinearReluctance,
+  isLisnComponent,
+  isOpAmpComponent,
+  isThermalLossChip,
+  isThermalModule,
   isCircuitPowerComponent,
   supportsComponentBypass,
   type ParameterDef,
@@ -187,6 +193,12 @@ export function PropertiesPanel({
   const isVoltmeter = isVoltmeterComponent(component);
   const isCoupler = isMutualCoupler(component);
   const isScope = component ? isScopeComponent(component) : false;
+  const isRelCoil = isReluctanceCoil(component);
+  const isNonlinRel = isNonlinearReluctance(component);
+  const isLisn = isLisnComponent(component);
+  const isOpAmp = isOpAmpComponent(component);
+  const isThermalPv = isThermalLossChip(component);
+  const isThermalMod = isThermalModule(component);
   const isCircuitPower = isCircuitPowerComponent(component);
 
   const activeReg = useMemo(() => {
@@ -608,6 +620,234 @@ export function PropertiesPanel({
                 <span>Direct switching (no gate driver block attached)</span>
               </div>
             )}
+          </div>
+        )}
+
+        {/* Reluctance Coil (REL_INDUCTOR) Coupled Magnetic Core Selector */}
+        {isRelCoil && (
+          <div className="prop-section coupling-section" data-testid="rel-coil-coupling">
+            <div className="prop-section-title">
+              <span>Coupled Magnetic Core</span>
+            </div>
+            <div className="prop-row">
+              <select
+                className="prop-select"
+                value={coupledTarget || ''}
+                onChange={(e) => onSetParameter(component.name, 'coupledComponent', e.target.value)}
+              >
+                <option value="">-- Standalone Inductor --</option>
+                {(allComponents || [])
+                  .filter((c) => (c.type === 24 || c.type === 52) && c.family !== 'CONTROL')
+                  .map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
+          </div>
+        )}
+
+        {/* Non-linear Reluctance (NONLIN_REL) Core Presets & Live Permeance / Knee MMF */}
+        {isNonlinRel && (() => {
+          const rm0 = Number(component.parameters?.param0 ?? 100);
+          const phiSat = Number(component.parameters?.param1 ?? 1e-2);
+          const p0 = Number.isFinite(rm0) && rm0 > 0 ? 1 / rm0 : null;
+          const fKnee = Number.isFinite(rm0) && Number.isFinite(phiSat) && rm0 > 0 && phiSat > 0 ? rm0 * phiSat : null;
+          const presets = [
+            { label: 'Ferrite N87', rm0: 1e5, phiSat: 5e-4, curve: 1 },
+            { label: 'Silicon Steel', rm0: 1e4, phiSat: 1.5e-2, curve: 0 },
+            { label: 'Powder Core', rm0: 5e5, phiSat: 1e-3, curve: 2 },
+            { label: 'Linear Ref', rm0: 100, phiSat: 0, curve: 0 },
+          ];
+          return (
+            <div className="prop-section coupling-section" data-testid="nonlin-rel-presets">
+              <div className="prop-section-title">
+                <span>Core Presets</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {presets.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    onClick={() => {
+                      onSetParameter(component.name, 'param0', p.rm0);
+                      onSetParameter(component.name, 'param1', p.phiSat);
+                      onSetParameter(component.name, 'param2', p.curve);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 11, opacity: 0.85, marginTop: 6 }}>
+                {p0 !== null ? `P0 = ${formatEngineeringValue(p0, 'H')}` : ''}
+                {fKnee !== null ? ` · F_knee = ${formatEngineeringValue(fKnee, 'A')}` : ' · Linear mode'}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* LISN (LK_LISN) Standard Preset Summary & Measurement Port */}
+        {isLisn && (() => {
+          const presetIdx = Number(component.parameters?.param0 ?? 0);
+          const presetMap: Record<number, { label: string; l: number; cm: number; rm: number; cl: number; rd: number }> = {
+            0: { label: 'CISPR 16-1-2', l: 50e-6, cm: 0.1e-6, rm: 50, cl: 1e-6, rd: 5 },
+            1: { label: 'CISPR 25', l: 5e-6, cm: 0.1e-6, rm: 50, cl: 1e-6, rd: 1 },
+            2: { label: 'MIL-STD-461', l: 50e-6, cm: 0.25e-6, rm: 50, cl: 8e-6, rd: 0.01 },
+          };
+          const active = presetMap[presetIdx];
+          return (
+            <div className="prop-section coupling-section" data-testid="lisn-summary">
+              <div className="prop-section-title">
+                <span>EMC Measurement Port</span>
+                <code style={{ fontSize: 11 }}>{component.name}_meas</code>
+              </div>
+              {active && (
+                <div style={{ fontSize: 11, opacity: 0.85, lineHeight: 1.5 }}>
+                  {active.label}: L={formatEngineeringValue(active.l, 'H')}, Cmeas={formatEngineeringValue(active.cm, 'F')}, Rmeas={formatEngineeringValue(active.rm, 'Ω')}, Cline={formatEngineeringValue(active.cl, 'F')}, Rdamp={formatEngineeringValue(active.rd, 'Ω')}
+                </div>
+              )}
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                {Object.entries(presetMap).map(([k, p]) => (
+                  <button
+                    key={k}
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    onClick={() => {
+                      onSetParameter(component.name, 'param0', Number(k));
+                      onSetParameter(component.name, 'param1', p.l);
+                      onSetParameter(component.name, 'param2', p.cm);
+                      onSetParameter(component.name, 'param3', p.rm);
+                      onSetParameter(component.name, 'param4', p.cl);
+                      onSetParameter(component.name, 'param5', p.rd);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Op-Amp (LK_OPV1) Quick Presets & Rail Validation */}
+        {isOpAmp && (() => {
+          const uMax = Number(component.parameters?.param7 ?? 12.0);
+          const uMin = Number(component.parameters?.param8 ?? -12.0);
+          const invalidRails = Number.isFinite(uMax) && Number.isFinite(uMin) && uMax <= uMin;
+          const presets = [
+            { label: 'Ideal-ish', rIn: 1e7, rOut: 0.01, fp: 0, av: 1e5, sr: 0, uMax: 15, uMin: -15 },
+            { label: 'LM741', rIn: 2e6, rOut: 75, fp: 5, av: 2e5, sr: 5e5, uMax: 12, uMin: -12 },
+            { label: 'TL072', rIn: 1e12, rOut: 100, fp: 30, av: 1e5, sr: 1.3e7, uMax: 15, uMin: -15 },
+            { label: 'R2R 5V', rIn: 1e9, rOut: 1, fp: 1e4, av: 1e5, sr: 1e7, uMax: 5, uMin: 0 },
+          ];
+          return (
+            <div className="prop-section coupling-section" data-testid="opamp-presets">
+              <div className="prop-section-title">
+                <span>Op-Amp Presets</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {presets.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    onClick={() => {
+                      onSetParameter(component.name, 'param0', p.rIn);
+                      onSetParameter(component.name, 'param1', p.rOut);
+                      onSetParameter(component.name, 'param4', p.fp);
+                      onSetParameter(component.name, 'param5', p.av);
+                      onSetParameter(component.name, 'param6', p.sr);
+                      onSetParameter(component.name, 'param7', p.uMax);
+                      onSetParameter(component.name, 'param8', p.uMin);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              {invalidRails && (
+                <div style={{ color: '#f87171', fontSize: 11, marginTop: 4 }}>
+                  Warning: U_max must be greater than U_min.
+                </div>
+              )}
+            </div>
+          );
+        })()}
+
+        {/* Thermal Module (TH_MODUL) Quick Presets & Live Time Constant */}
+        {isThermalMod && (() => {
+          const rth = Number(component.parameters?.param0 ?? 1.0);
+          const cth = Number(component.parameters?.param1 ?? 1.0);
+          const tau = Number.isFinite(rth) && Number.isFinite(cth) && rth > 0 && cth > 0 ? rth * cth : null;
+          const presets = [
+            { label: 'TO-220', rth: 1.5, cth: 0.05 },
+            { label: 'TO-247', rth: 0.8, cth: 0.12 },
+            { label: 'IGBT Mod', rth: 0.35, cth: 0.25 },
+            { label: 'SiC Mod', rth: 0.25, cth: 0.08 },
+          ];
+          return (
+            <div className="prop-section coupling-section" data-testid="thermal-module-presets">
+              <div className="prop-section-title">
+                <span>Package Presets</span>
+                {tau !== null && (
+                  <span style={{ fontSize: 11, opacity: 0.8 }}>
+                    τ = {formatEngineeringValue(tau, 's')}
+                  </span>
+                )}
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+                {presets.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    onClick={() => {
+                      onSetParameter(component.name, 'param0', p.rth);
+                      onSetParameter(component.name, 'param1', p.cth);
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Thermal Loss Chip (TH_PvCHIP) Electrical Coupling Target */}
+        {isThermalPv && Number(component.parameters?.param0 ?? 401) === 403 && (
+          <div className="prop-section coupling-section" data-testid="thermal-pv-coupling">
+            <div className="prop-section-title">
+              <span>Loss Source Component</span>
+            </div>
+            <div className="prop-row">
+              <select
+                className="prop-select"
+                value={coupledTarget || ''}
+                onChange={(e) => onSetParameter(component.name, 'coupledComponent', e.target.value)}
+              >
+                <option value="">-- Select Electrical Component --</option>
+                {(allComponents || [])
+                  .filter(
+                    (c) =>
+                      (isCircuitPowerComponent(c) &&
+                        [1, 6, 7, 8, 10, 28, 33].includes(c.type)) ||
+                      c.name === coupledTarget,
+                  )
+                  .map((c) => (
+                    <option key={c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+              </select>
+            </div>
           </div>
         )}
 

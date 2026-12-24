@@ -111,6 +111,141 @@ ASSERTIONS = {
         ("gate_hi", 0.1, lambda x: max(x), 0.9, 1.1, "gate_hi switching"),
         ("gate_lo", 0.1, lambda x: max(x), 0.9, 1.1, "gate_lo switching"),
     ],
+    # 48 V -> ~23 V buck converter with CISPR 16-1-2 LISN and coupled dual-chip Cauer thermal network
+    "buck-lisn-thermal": [
+        ("V(v_out)", 0.3, _mean, 21.0, 24.5, "buck steady-state mean ~23 V"),
+        ("V(eut_in)", 0.3, _mean, 45.0, 50.0, "LISN EUT bus ~48 V DC"),
+        ("LISN.1_meas", 0.3, _pp, 0.05, 15.0, "conducted EMI ripple at 50 Ohm port"),
+        ("T_amb", 0.2, _mean, 24.5, 25.5, "ambient pinned to 25 C"),
+        ("T_sink", 0.2, _mean, 27.0, 65.0, "shared heatsink rises above ambient"),
+        ("Tj_M1", 0.2, _mean, 29.0, 110.0, "MOSFET junction rises above sink"),
+        ("Tj_D1", 0.2, _mean, 29.0, 110.0, "diode junction rises above sink"),
+    ],
+    # Two-stage op-amp active low-pass filter (fc=530 Hz, Av=-2) + +/-5 V precision limiter
+    "opamp-active-filter-limiter": [
+        ("V(v_in)", 0.5, _pp, 2.8, 3.4, "composite 100 Hz + 20 kHz input ~3.2 Vpp"),
+        ("V(v_filt)", 0.5, _pp, 3.6, 4.3, "filtered inverted 100 Hz ~3.93 Vpp"),
+        ("V(v_clip)", 0.5, lambda x: max(x), 4.9, 5.1, "positive rail clamp at +5.0 V"),
+        ("V(v_clip)", 0.5, lambda x: min(x), -5.1, -4.9, "negative rail clamp at -5.0 V"),
+    ],
+    # Saturable choke (REL_INDUCTOR + tanh NONLIN_REL) & series air-gap reluctance divider
+    "saturable-choke-reluctance": [
+        ("V(v_ac)", 0.5, _pp, 93.0, 99.0, "AC excitation ~96 Vpp (48 Vpk sine)"),
+        ("I(Lrel.1)", 0.5, _pp, 6.0, 26.0, "peaky saturated choke current"),
+        ("Phi_Lrel.1", 0.5, _pp, 0.0032, 0.0042, "core flux flattens near +/-2.0 mWb"),
+        ("V(mmf_core)", 0.5, _pp, 320.0, 385.0, "majority of 400 A-turns drops on core"),
+        ("I(Rm_sat)", 0.5, _pp, 0.0036, 0.0042, "reluctance divider flux saturates near +/-2.0 mWb"),
+    ],
+    # 48 V -> 12 V 50 kHz sync buck with dual-MOSFET thermal tree + TIMs to 40 C
+    "sync-buck-dual-thermal": [
+        ("V(v_out)", 0.3, _mean, 10.0, 14.5, "regulated ~12 V output"),
+        ("T_amb", 0.2, _mean, 39.5, 40.5, "ambient pinned to 40 C"),
+        ("T_sink", 0.2, _mean, 42.0, 95.0, "heatsink rises above 40 C ambient"),
+        ("Tj_hi", 0.2, _mean, 44.0, 140.0, "high-side MOSFET junction heats above sink"),
+        ("Tj_lo", 0.2, _mean, 43.0, 140.0, "low-side MOSFET junction heats above sink"),
+    ],
+    # 48 V H-bridge 50 Hz inverter with 4-switch thermal stack at 30 C ambient
+    "hbridge-inverter-thermal": [
+        ("V(out_a|out_b)", 0.5, _pp, 85.0, 102.0, "switched bridge swing ~96 Vpp"),
+        ("V(load_p|out_b)", 0.5, _pp, 60.0, 115.0, "LC-filtered AC load swing"),
+        ("T_amb", 0.25, _mean, 29.5, 30.5, "ambient pinned to 30 C"),
+        ("T_plate", 0.25, _mean, 32.0, 95.0, "cold-plate rises above ambient"),
+        ("Tj_legA", 0.25, _mean, 34.0, 140.0, "leg A junction rises above cold-plate"),
+        ("Tj_legB", 0.25, _mean, 34.0, 140.0, "leg B junction rises above cold-plate"),
+    ],
+    # 24 V -> 48 V boost with 4-stage die->pkg->heatsink->35 C Cauer thermal cascade
+    "boost-thermal-cascade": [
+        ("V(v_out)", 0.3, _mean, 42.0, 50.0, "boost steady-state ~46 V"),
+        ("T_amb", 0.2, _mean, 34.5, 35.5, "ambient pinned to 35 C"),
+        ("T_sink", 0.2, _mean, 37.5, 95.0, "heatsink rises above ambient"),
+        ("T_pkgM", 0.2, _mean, 39.0, 120.0, "package rises above heatsink"),
+        ("Tj_M1", 0.2, _mean, 41.0, 150.0, "MOSFET junction hottest node"),
+        ("Tj_D1", 0.2, _mean, 39.0, 150.0, "diode junction rises above sink"),
+    ],
+    # Automotive 12 V -> 24 V boost with CISPR-25 LISN (5 uH / 50 Ohm) and Pi filter
+    "automotive-cispr25-boost-emc": [
+        ("V(v_out)", 0.4, _mean, 20.0, 26.0, "boost steady-state ~23 V"),
+        ("V(eut_in)", 0.4, _mean, 11.0, 13.0, "12 V automotive battery bus"),
+        ("LISN.1_meas", 0.4, _pp, 0.002, 10.0, "attenuated CISPR-25 EMI ripple"),
+    ],
+    # 28 V avionics inverting buck-boost with MIL-STD-461 LISN & 50 C bay thermal
+    "aerospace-mil461-buckboost-emc": [
+        ("V(v_neg)", 0.3, _mean, -21.0, -14.0, "inverting output ~-17 V"),
+        ("V(eut_in)", 0.3, _mean, 26.0, 30.0, "28 V avionics bus"),
+        ("LISN.1_meas", 0.3, _pp, 0.05, 20.0, "MIL-STD-461 conducted EMI ripple"),
+        ("T_bay", 0.2, _mean, 49.5, 50.5, "avionics bay pinned to 50 C"),
+        ("Tj_M1", 0.2, _mean, 51.5, 130.0, "MOSFET junction rises above 50 C bay"),
+    ],
+    # Dual CISPR-16 LISN benchmark: unfiltered buck vs LC-filtered buck
+    "dual-lisn-emi-filter-bench": [
+        ("V(v_outA)", 0.4, _mean, 21.0, 25.0, "Channel A buck ~23 V"),
+        ("V(v_outB)", 0.4, _mean, 21.0, 25.0, "Channel B buck ~23 V"),
+        ("LISN_A_meas", 0.4, _pp, 1.0, 30.0, "unfiltered Channel A conducted EMI"),
+        ("LISN_B_meas", 0.4, _pp, 0.005, 5.0, "LC-filtered Channel B reduced EMI"),
+    ],
+    # 3-op-amp instrumentation amp (G=11): rejects 8 Vpp 50 Hz CM, amplifies 0.6 Vpp 500 Hz diff
+    "opamp-instrumentation-amp": [
+        ("V(v_in_p)", 0.8, _pp, 7.5, 9.2, "common-mode + diff input ~8.6 Vpp"),
+        ("V(v_out)", 0.8, _pp, 6.0, 7.2, "amplified diff output ~6.6 Vpp (CM rejected)"),
+    ],
+    # 4th-order Sallen-Key Butterworth LPF (fc=1 kHz): passes 200 Hz, crushes 5 kHz
+    "opamp-sallen-key-butterworth": [
+        ("V(v_in)", 0.5, _pp, 3.6, 4.2, "200 Hz + 5 kHz composite ~4.0 Vpp"),
+        ("V(v_out)", 0.5, _pp, 1.85, 2.15, "200 Hz passband ~2.0 Vpp, 5 kHz rejected"),
+    ],
+    # KHN 3-op-amp state-variable filter (f0=1 kHz, Q=1.33): simultaneous HP, BP, LP
+    "opamp-state-variable-filter": [
+        ("V(v_in)", 0.5, _pp, 4.5, 6.2, "3-tone composite input (150 Hz + 1 kHz + 6 kHz)"),
+        ("V(v_hp)", 0.5, _pp, 3.5, 5.5, "high-pass output (6 kHz + Q-peaked 1 kHz ~4.6 Vpp)"),
+        ("V(v_bp)", 0.5, _pp, 2.0, 4.5, "band-pass output peaking at 1 kHz (~3.1 Vpp)"),
+        ("V(v_lp)", 0.5, _pp, 3.5, 5.5, "low-pass output (150 Hz + Q-peaked 1 kHz ~4.6 Vpp)"),
+    ],
+    # Precision full-wave rectifier on 0.5 Vpk 500 Hz sine (<0.7 V diode drop)
+    "opamp-precision-rectifier": [
+        ("V(v_in)", 0.5, _pp, 0.95, 1.05, "0.5 Vpk sine input (1.0 Vpp)"),
+        ("V(v_half)", 0.5, _pp, 0.42, 0.58, "half-wave rectified output ~0.5 Vpp"),
+        ("V(v_avg)", 0.3, _mean, 0.25, 0.40, "active envelope average ~2*0.5/pi = 0.318 V"),
+    ],
+    # 4 parallel NONLIN_REL core models: Froelich, Tanh, Arctan, PWL
+    "nonlin-rel-four-curves": [
+        ("V(mmf_src)", 0.5, _pp, 485.0, 515.0, "250 A-turns pk sine (~500 pp)"),
+        ("I(Rm_froelich)", 0.5, _pp, 0.0030, 0.0041, "Froelich core flux"),
+        ("I(Rm_tanh)", 0.5, _pp, 0.0036, 0.0042, "Tanh core flux"),
+        ("I(Rm_arctan)", 0.5, _pp, 0.0031, 0.0041, "Arctan core flux"),
+        ("I(Rm_pwl)", 0.5, _pp, 0.0038, 0.0048, "PWL core flux"),
+    ],
+    # 48 V -> 23 V 20 kHz buck with saturable REL_INDUCTOR (I_knee = 8 A)
+    "saturable-buck-inductor": [
+        ("V(v_out)", 0.3, _mean, 20.0, 25.0, "buck output ~23 V"),
+        ("I(L_sat)", 0.3, _mean, 6.0, 9.0, "DC load current ~7.7 A"),
+        ("I(L_sat)", 0.3, _pp, 2.0, 18.0, "peaky shark-fin ripple current"),
+        ("Phi_L_sat", 0.3, _mean, 6.0e-5, 1.65e-4, "core flux near saturation knee"),
+    ],
+    # 3-limb E-core nonlinear magnetic network with asymmetric air gaps
+    "three-limb-ecore-reluctance": [
+        ("I(Rm_center)", 0.5, _pp, 0.0045, 0.0076, "total center-limb flux"),
+        ("I(Rm_limbL)", 0.5, _pp, 0.0025, 0.0040, "small-gap left limb carries higher flux"),
+        ("I(Rm_limbR)", 0.5, _pp, 0.0018, 0.0038, "large-gap right limb carries lower flux"),
+    ],
+    # 4-domain buck: CISPR-16 LISN + saturable choke + dual-chip Cauer thermal
+    "emc-saturable-buck-thermal": [
+        ("V(v_out)", 0.3, _mean, 20.0, 25.0, "buck output ~23 V"),
+        ("LISN.1_meas", 0.3, _pp, 0.05, 18.0, "CISPR-16 conducted EMI"),
+        ("Phi_L_sat", 0.3, _mean, 3.5e-5, 1.05e-4, "choke flux approaching saturation"),
+        ("T_amb", 0.2, _mean, 24.5, 25.5, "ambient pinned to 25 C"),
+        ("T_sink", 0.2, _mean, 27.0, 70.0, "heatsink rises above ambient"),
+        ("Tj_M1", 0.2, _mean, 29.0, 120.0, "MOSFET junction rises above sink"),
+    ],
+    # All-domains smart buck bench (LISN + saturable L + thermal + op-amp sense)
+    "all-domains-smart-buck-bench": [
+        ("V(v_out)", 0.3, _mean, 10.0, 13.0, "buck output ~11.5 V"),
+        ("LISN.1_meas", 0.3, _pp, 0.01, 12.0, "CISPR-25 conducted EMI"),
+        ("Phi_L_sat", 0.3, _mean, 1.5e-5, 1.0e-4, "saturable inductor flux"),
+        ("V(v_cs_adc)", 0.3, _mean, 2.0, 3.6, "x10 op-amp shunt sense ~2.8 V"),
+        ("V(v_fb_filt)", 0.3, _mean, -6.6, -4.8, "x-0.5 op-amp filtered feedback ~-5.75 V"),
+        ("T_amb", 0.2, _mean, 29.5, 30.5, "ambient pinned to 30 C"),
+        ("Tj_M1", 0.2, _mean, 31.0, 95.0, "MOSFET junction rises above 30 C"),
+    ],
 }
 
 

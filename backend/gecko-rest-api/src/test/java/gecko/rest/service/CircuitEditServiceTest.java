@@ -1068,6 +1068,38 @@ class CircuitEditServiceTest {
         assertFalse(Files.exists(stagedPath), "Staged native library directory must be cleaned up on deleteCircuit");
     }
 
+    @Test
+    void multiDomainComponentDefaultsMatchSchemaSlots() {
+        service.createComponent(circuitId, new ComponentCreateRequest("THERM", 41, "PvNew", 10, 10, null, null));
+        CircuitModel.ComponentData pv = findByName("PvNew");
+        assertEquals(401.0, pv.getRawParameters()[0], 1e-12, "TH_PvCHIP param0 must be mode 401");
+        assertEquals(10.0, pv.getRawParameters()[1], 1e-12, "TH_PvCHIP param1 must be default 10 W");
+
+        service.createComponent(circuitId, new ComponentCreateRequest("THERM", 42, "ModNew", 16, 10, null, null));
+        CircuitModel.ComponentData mod = findByName("ModNew");
+        assertEquals(1.0, mod.getRawParameters()[0], 1e-12);
+        assertEquals(1.0, mod.getRawParameters()[1], 1e-12);
+        assertEquals(25.0, mod.getRawParameters()[2], 1e-12, "TH_MODUL param2 must default to 25 °C");
+
+        service.createComponent(circuitId, new ComponentCreateRequest("LK", 13, "LisnNew", 22, 10, null, null));
+        CircuitModel.ComponentData lisn = findByName("LisnNew");
+        assertEquals(0.0, lisn.getRawParameters()[0], 1e-12);
+        assertEquals(50.0e-6, lisn.getRawParameters()[1], 1e-12);
+        assertEquals(50.0, lisn.getRawParameters()[3], 1e-12);
+
+        service.createComponent(circuitId, new ComponentCreateRequest("LK", 25, "LrelNew", 28, 10, null, null));
+        CircuitModel.ComponentData lrel = findByName("LrelNew");
+        assertEquals(1.0e-3, lrel.getRawParameters()[0], 1e-12);
+        assertEquals(10.0, lrel.getRawParameters()[2], 1e-12);
+
+        service.createComponent(circuitId, new ComponentCreateRequest("LK", 52, "RmNLNew", 34, 10, null, null));
+        CircuitModel.ComponentData rmNl = findByName("RmNLNew");
+        assertEquals(100.0, rmNl.getRawParameters()[0], 1e-12);
+        assertEquals(1.0e-2, rmNl.getRawParameters()[1], 1e-12);
+        assertEquals(0.0, rmNl.getRawParameters()[2], 1e-12);
+        assertEquals(1000.0, rmNl.getRawParameters()[3], 1e-12);
+    }
+
     // ========== Helpers ==========
 
     private CircuitModel.ConnectionData wireByLabel(String label) {

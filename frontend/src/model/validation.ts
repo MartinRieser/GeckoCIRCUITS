@@ -44,16 +44,23 @@ export const SIMULATED_LK_TYPES: ReadonlySet<number> = new Set([
   // registry (M = k*sqrt(L1*L2)) — it IS simulated, only pinless.
   LkComponentType.MUTUAL_INDUCTANCE,
   LkComponentType.COUPLED_INDUCTOR,
+  LkComponentType.LISN,
+  LkComponentType.OPAMP,
   LkComponentType.TRANSFORMER,
   LkComponentType.RELUCTANCE,
+  LkComponentType.REL_INDUCTOR,
   LkComponentType.MMF,
   LkComponentType.MOSFET,
   LkComponentType.GLOBAL_TERMINAL,
   LkComponentType.BJT,
+  LkComponentType.THERMAL_PV_CHIP,
+  LkComponentType.THERMAL_MODULE,
   LkComponentType.THERMAL_FLOW,
   LkComponentType.THERMAL_TEMP,
   LkComponentType.THERMAL_RTH,
   LkComponentType.THERMAL_CTH,
+  LkComponentType.THERMAL_AMBIENT,
+  LkComponentType.NONLINEAR_RELUCTANCE,
 ]);
 
 /**
@@ -63,8 +70,10 @@ const SOURCE_COMPONENT_TYPES: ReadonlySet<number> = new Set([
   LkComponentType.VOLTAGE_SOURCE,
   LkComponentType.CURRENT_SOURCE,
   LkComponentType.MMF,
+  LkComponentType.THERMAL_PV_CHIP,
   LkComponentType.THERMAL_TEMP,
   LkComponentType.THERMAL_FLOW,
+  LkComponentType.THERMAL_AMBIENT,
 ]);
 
 /** Maximum number of individual wire warnings to display before capping summary output. */

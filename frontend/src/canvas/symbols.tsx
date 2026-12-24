@@ -857,15 +857,17 @@ function Motor({ u }: { u: number }) {
 function OpAmp({ u }: { u: number }) {
   return (
     <g>
-      <line x1={-LEAD * u} y1={-0.45 * u} x2={-0.65 * u} y2={-0.45 * u} />
-      <line x1={-LEAD * u} y1={0.45 * u} x2={-0.65 * u} y2={0.45 * u} />
-      <line x1={0.65 * u} y1={0} x2={LEAD * u} y2={0} />
-      <path d={`M ${-0.65 * u} ${-0.8 * u} L ${-0.65 * u} ${0.8 * u} L ${0.65 * u} 0 z`} fill="rgba(255,255,255,0.05)" />
-      <text x={-0.48 * u} y={-0.22 * u} fontSize={0.45 * u} fill="currentColor" stroke="none" fontWeight="bold">
-        −
-      </text>
-      <text x={-0.48 * u} y={0.52 * u} fontSize={0.45 * u} fill="currentColor" stroke="none" fontWeight="bold">
+      <line x1={-LEAD * u} y1={-1 * u} x2={-0.75 * u} y2={-1 * u} />
+      <line x1={-0.75 * u} y1={-1 * u} x2={-0.75 * u} y2={-0.5 * u} />
+      <line x1={-LEAD * u} y1={1 * u} x2={-0.75 * u} y2={1 * u} />
+      <line x1={-0.75 * u} y1={1 * u} x2={-0.75 * u} y2={0.5 * u} />
+      <line x1={0.75 * u} y1={0} x2={LEAD * u} y2={0} />
+      <path d={`M ${-0.75 * u} ${-1.1 * u} L ${-0.75 * u} ${1.1 * u} L ${0.75 * u} 0 z`} fill="rgba(255,255,255,0.05)" />
+      <text x={-0.55 * u} y={-0.3 * u} fontSize={0.52 * u} fill="currentColor" stroke="none" fontWeight="bold">
         +
+      </text>
+      <text x={-0.55 * u} y={0.62 * u} fontSize={0.52 * u} fill="currentColor" stroke="none" fontWeight="bold">
+        −
       </text>
     </g>
   );

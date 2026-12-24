@@ -18,6 +18,7 @@ const GROUP_ORDER: { id: string; label: string }[] = [
   { id: 'electrical', label: 'Electrical' },
   { id: 'switching', label: 'Switching & Timing' },
   { id: 'thermal', label: 'Thermal & Losses' },
+  { id: 'magnetic', label: 'Magnetic & Saturation' },
   { id: 'control', label: 'Control & Limits' },
   { id: 'general', label: 'General' },
 ];
@@ -30,6 +31,9 @@ function classifyParameter(def: ParameterDef): string {
 
   if (/\b(rth|cth|temp|temperature|tj|ta|loss|losses|heatsink|junction|ambient)\b/.test(text)) {
     return 'thermal';
+  }
+  if (/\b(reluctance|permeance|flux|saturation|phi_sat|rm0|mmf|turns|curve|permeability|mu_r|magnetic)\b/.test(text)) {
+    return 'magnetic';
   }
   if (/\b(freq|frequency|duty|phase|delay|rise|fall|period|width|ton|toff|dead|ts|t_s|omega|shift)\b/.test(text)) {
     return 'switching';

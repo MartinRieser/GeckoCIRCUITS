@@ -1690,7 +1690,7 @@ circle.junction-dot.net-highlighted {
   flex-direction: column;
   padding: 6px 10px;
   gap: 4px;
-  max-height: 160px;
+  max-height: 220px;
   overflow-y: auto;
 }
 
@@ -1712,6 +1712,18 @@ circle.junction-dot.net-highlighted {
 
 .energy-ledger-row.loss {
   color: var(--color-therm);
+}
+
+.energy-ledger-row.reactive {
+  color: var(--text-muted);
+}
+
+.energy-ledger-row.magnetic {
+  color: var(--color-rel, #a78bfa);
+}
+
+.energy-ledger-row.auxiliary {
+  color: var(--text-dim, var(--text-muted));
 }
 
 .component.component-bypassed {

@@ -6,6 +6,24 @@ title: Changelog
 
 All notable changes to GeckoCIRCUITS.
 
+## Unreleased
+
+### Added
+- **Thermal, Analog, Conducted-EMC & Nonlinear Magnetics Components**: Full simulation core, Properties Panel UX, REST defaults, and MCP catalog support for `TH_AMBIENT` (48), `TH_PvCHIP` (41, constant `401` / live coupled `403` loss with closed-loop `temp_coeff`/`ref_temp` feedback), `TH_MODUL` (42, Cauer RC stage), `LK_OPV1` (22, rail-clamped macro-model with dominant pole, post-pole anti-windup, and explicit slew-rate limit `param6`), `LK_LISN` (13, CISPR 16-1-2 / CISPR 25 / MIL-STD-461 / Custom presets exposing `<name>_meas`), `REL_INDUCTOR` (25, single- and shared-core multi-winding coupling with dynamic mutual-EMF `M_ij = N_i*N_j*P_diff`, exposing `Phi_<name>`), and `NONLIN_REL` (52, Newton-Raphson `NonlinearReluctanceStamper` with Froelich, Tanh, Arctangent, and Piecewise-Linear curves).
+- **CISPR-16 Conducted-EMI FFT Endpoint & UI Mode**: Added `POST /gecko/api/v1/analysis/cispr16` (`Cispr16Fft` with optional Blackman windowing, RMS volts & `dBµV`) and integrated Conducted-EMI `dBµV` mode into `FftPanel` with CISPR 16 Class A/B & CISPR 25 Class 3/5 limit overlays, log-frequency max-hold bucketing, auto-scaling above `120 dBµV`, top-peaks table, and 1-click `LISN EMI (dBµV)` trigger.
+- **Energy View Thermal Heat Readout**: Added coupled `TH_PvCHIP` injected-power aggregation (`Thermal Heat`) to the Energy View ledger (supporting `I(<name>)`, `Ploss_<target>`, and `P_loss_<target>`).
+- **18 New Multi-Domain & Specialized Examples** (31 total in `examples/`): Conducted-EMC LISN converters, multi-op-amp active filters & instrumentation amps, coupled electro-thermal stacks, nonlinear magnetics benchmarks, and all-domains showcase benches.
+- **Independent Cross-Verification Suite**: Expanded `scripts/verify_new_components.py` (`numpy`/`scipy` reference solver) to 8 gates covering thermal Cauer, closed-loop thermal feedback, op-amp AC/clamp/slew-rate, LISN impedance, nonlinear reluctance (4 curves), shared-core transformer coupling, and `Cispr16Fft`.
+
+### Changed
+- **Guided Properties Panel UX**: Added 1-click presets for Op-Amp, LISN, Thermal Module (with live $\tau = R_{th} C_{th}$), and Nonlinear Reluctance (with live `P0`/`F_knee`), plus a dedicated `Magnetic & Saturation` parameter group.
+- **Energy View Classification & Ledger**: Explicitly classified transformers/reluctance coils/LISN as `reactive`, reluctance/MMF/nonlinear cores as `magnetic`, and op-amps as `auxiliary` (excluded from converter `totalLossW`), sorted `source`/`load` first, and replaced `.slice(0, 8)` truncation with a scrollable ledger.
+- **General & MCP Documentation**: Synchronized MCP server instructions, resources, prompts, matrix-stamper API docs, and domain tutorials with the newly enabled components.
+
+### Fixed
+- **Frontend DRC & REST Defaults**: Updated `SIMULATED_LK_TYPES`, `SOURCE_COMPONENT_TYPES`, and `CircuitEditService.DEFAULT_PARAMETERS` for all 7 new components (fixing `TH_PvCHIP` default mode `401`).
+- **Expanded Subcircuit Wire Topology**: Allocated nodes for unlabeled/pin-to-pin wires on `TH_MODUL`, `LK_OPV1`, and `LK_LISN` instead of silently grounding them, prevented Op-Amp dominant-pole saturation windup by clamping the open-loop gain stage, and fixed `TH_PvCHIP` fallback diode/switch loss computation (`v * i` instead of `dv^2 / rOn`).
+
 ## v44-2026 (2026-10)
 
 ### Added

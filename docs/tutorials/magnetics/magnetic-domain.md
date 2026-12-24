@@ -103,6 +103,13 @@ Simpler approach with:
 - Saturation flux Bsat
 - Saturated permeability μsat ≈ μ₀
 
+### Schematic Magnetic Elements (`NONLIN_REL` & `REL_INDUCTOR`)
+
+In addition to programmatic `MagneticNetworkSolver` configurations, schematics directly support:
+
+- **`NONLIN_REL` (type 52)** — Nonlinear saturating magnetic reluctance converged via Newton-Raphson tangent permeance iterations with four built-in curve families: `Froelich` (`0`), `Tanh` (`1`), `Arctangent` (`2`), and `Piecewise-Linear` (`3`, with configurable `μ_r_sat`). Configured with unsaturated reluctance `Rm0` [1/H] and saturation flux `Φ_sat` [Wb].
+- **`REL_INDUCTOR` (type 25)** — Inductor winding with turns count `N` (`param2`) that operates standalone or auto-couples into a referenced `REL_RELUCTANCE` (24) or `NONLIN_REL` (52) core (`coupledReferenceID` / `parameterStrings[0]`), exposing flux signal `Phi_<name>`. Multiple `REL_INDUCTOR` windings referencing the same core share a single coupled magnetic loop ($F_{\text{core}} = \sum N_k i_k$) with dynamic mutual-EMF coupling ($M_{ij} = N_i N_j P_{\text{diff}}$ and a small stabilization leakage fraction `1e-3`).
+
 ## Core Loss Modeling
 
 ### Steinmetz Equation

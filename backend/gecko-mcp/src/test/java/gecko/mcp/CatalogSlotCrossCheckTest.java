@@ -331,13 +331,16 @@ class CatalogSlotCrossCheckTest {
                 .defaultValue();
         assertEquals(0.0, defaultUf, 1e-12, "MOSFET body diode default must remain 0.0 for compatibility");
 
-        for (String guiOnly : List.of("LISN", "OPAMP", "PMSM_MOTOR", "DC_MOTOR", "RELUCTANCE_COIL")) {
+        for (String guiOnly : List.of("PMSM_MOTOR", "DC_MOTOR")) {
             assertTrue(!ComponentCatalog.get(guiOnly).headlessExecutable(),
                     guiOnly + " has no headless stamper and must be flagged headlessExecutable=false");
         }
-        for (String executable : List.of("RESISTOR", "MOSFET", "DIODE", "TRANSFORMER", "BJT")) {
+        for (String executable : List.of("RESISTOR", "MOSFET", "DIODE", "TRANSFORMER", "BJT", "OPAMP", "LISN", "RELUCTANCE_COIL")) {
             assertTrue(ComponentCatalog.get(executable).headlessExecutable(),
                     executable + " must be flagged headlessExecutable=true");
         }
+        assertEquals(6, slotOf("OPAMP", "slew_rate"));
+        assertEquals(2, slotOf("TH_PvCHIP", "temp_coeff"));
+        assertEquals(3, slotOf("TH_PvCHIP", "ref_temp"));
     }
 }

@@ -414,25 +414,23 @@ public final class McpResources {
                 }
                 ```
 
-                ## Cookbook 6: Conducted EMC / Discrete CISPR-16 LISN & Dual-Stage FFT
+                ## Cookbook 6: Conducted EMC / LISN & Dual-Stage FFT
 
-                Because `LISN` (type 13) is GUI-only (`headless_executable: false`), model a discrete CISPR-16
-                50 uH / 50 Ohm LISN directly with `L`/`C`/`R`:
+                Use the native `LISN` (type 13, `headless_executable: true`) directly between the supply and the DUT:
                 ```json
                 "components": [
                   {"name": "V_GRID", "type": "VOLTAGE_SOURCE_AC", "nodes": ["g_ac", "0"], "parameters": {"amplitude": 325.27, "frequency": 50.0}},
-                  {"name": "L_LISN_L", "type": "INDUCTOR", "nodes": ["g_ac", "lisn_l"], "parameters": {"inductance": 50e-6}},
-                  {"name": "C_LISN_L", "type": "CAPACITOR", "nodes": ["lisn_l", "lisn_ml"], "parameters": {"capacitance": 0.1e-6}},
-                  {"name": "R_LISN_L", "type": "RESISTOR", "nodes": ["lisn_ml", "0"], "parameters": {"resistance": 50.0}},
-                  {"name": "R_LINE_SENSE", "type": "RESISTOR", "nodes": ["lisn_l", "eut_l"], "parameters": {"resistance": 0.001}}
+                  {"name": "LISN1", "type": "LISN", "nodes": ["g_ac", "eut_l"], "parameters": {"preset": 0}}
                 ]
                 ```
-                - Add a `VOLTMETER` across `R_LISN_L` (`v_lisn_l`) for DM/line noise and a node-pair `VOLTMETER`
-                  between `bus_neg` and `0` (`v_cm`) for common-mode swing.
+                - Presets: `0 = CISPR 16-1-2` (50 uH / 0.1 uF / 50 Ohm), `1 = CISPR 25` (5 uH / 50 Ohm),
+                  `2 = MIL-STD-461` (50 uH / 0.25 uF / 50 Ohm), `3 = Custom` (`l_line`, `c_meas`, `r_meas`, `c_line`, `r_damp`).
+                - The measurement port is automatically exposed as signal `<name>_meas` (e.g. `LISN1_meas`).
+                - You can still model a discrete `L`/`C`/`R` LISN manually when custom tapping or differential-port access is needed.
                 - **Low-frequency harmonics (IEC 61000-3-2)**: run `gecko_fft_analysis` with `duration: 0.12`,
                   `dt: 2e-6`, `window_start_frac: 0.5`, `standard: "iec61000-3-2"` on `i_grid`.
                 - **High-frequency switching / conducted EMI**: run a short fine-`dt` simulation near mains peak
-                  (e.g. `duration: 0.0005`, `dt: 2e-8`) and call `gecko_fft_analysis` on `i_grid` / `v_lisn_l` / `v_cm`.
+                  (e.g. `duration: 0.0005`, `dt: 2e-8`) and call `gecko_fft_analysis` on `i_grid` / `LISN1_meas` / `v_cm`.
 
                 ## Cookbook 7: Bridgeless & Floating-Ground Topologies (Totem-Pole, Dual-Boost, Full-Bridge)
 
@@ -547,12 +545,25 @@ public final class McpResources {
                 ## Thermal Networks in the Circuit File
 
                 Heat networks can also be authored as .ipes components (domain THERM):
-                TH_RTH (thermal resistance, K/W), TH_CTH (heat capacity, J/K, slot 1 = initial
-                temperature), TH_FLOW (constant heat source, W), TH_TEMP (temperature boundary,
-                degC) and TH_AMBIENT (passive 0-degree reference). They behave exactly like an
-                MNA circuit with temperature as node potential.
+                - `TH_RTH` (thermal resistance, K/W) and `TH_CTH` (heat capacity, J/K, slot 1 = initial temperature).
+                - `TH_MODUL` (type 42): Cauer RC module stage (`r_th`, `c_th`, `t_init`) between chip and heatsink.
+                - `TH_FLOW` (constant heat source, W) and `TH_PvCHIP` (type 41): heat-flow injector supporting
+                  `source_type: 401` (constant `power` in W) or `source_type: 403` (live coupled loss from a
+                  switch/diode/resistor specified via `target_switch` / `coupledReferenceID`), with optional
+                  closed-loop feedback via `temp_coeff` (α [1/K] for `R(T)=R0*(1+α·ΔT)` on R/S/MOSFET; positive
+                  kT [V/K] for `Vf(T)=Vf0−kT·ΔT` on D/IGBT/THYR — note opposite sign vs. runtime
+                  `ThermalCoupling.forward_voltage_slope`) and `ref_temp` (`T0`, default 25 °C).
+                - `TH_TEMP` (temperature boundary, degC) and `TH_AMBIENT` (type 48): 1-pin ambient temperature
+                  reference pinned relative to thermal ground 0 °C (backward-compatible with classic 0 °C TREF blocks).
 
                 ## Magnetic Domain (reluctance networks)
+
+                Reluctance networks can be authored directly in the schematic (`RELUCTANCE` type 24, `REL_MMF` type 26,
+                `NONLINEAR_RELUCTANCE` type 52 supporting Froelich/Tanh/Arctangent/Piecewise-Linear Newton-Raphson
+                saturation, and `RELUCTANCE_COIL` type 25 auto-coupling into a referenced core and exposing `Phi_<name>`;
+                multiple `RELUCTANCE_COIL` windings referencing the same core share a single magnetic loop with
+                dynamic mutual-EMF coupling `M_ij = N_i * N_j * P_diff`)
+                or configured per-run via JSON:
 
                 ```json
                 "magnetic": {
@@ -645,9 +656,11 @@ public final class McpResources {
                 - Use `parameterized_blocks` with `SPWM_GENERATOR` (`three_phase: true`, `dead_time: 1e-6`, `switches: ["Q1", "Q4", "Q3", "Q6", "Q5", "Q2"]`).
                 - Set `MOSFET.u_forward > 0` (or use `IGBT` which includes an anti-parallel diode) for inductive load freewheeling during dead time.
 
-                ## 9. Conducted EMI / Discrete CISPR-16 LISN & LC Filter
-                - `LISN` (type 13) is GUI-only (`headless_executable: false`). Build a discrete 50 uH / 0.1 uF / 50 Ohm LISN using `INDUCTOR`, `CAPACITOR`, and `RESISTOR` (see `gecko://reference/workflow` Cookbook 6).
-                - Measure both DM input current ripple (`i_grid` FFT at $f_{sw}$, $2f_{sw}$, $\\ge 150$ kHz) and CM voltage swing (`v_cm` probe between floating DC rail and `'0'`).
+                ## 9. Conducted EMI / LISN & LC Filter
+                - Use native `LISN` (type 13, `headless_executable: true`) with presets `0 = CISPR 16-1-2` (50 uH / 50 Ohm),
+                  `1 = CISPR 25` (5 uH / 50 Ohm), `2 = MIL-STD-461` (50 uH / 0.25 uF / 50 Ohm), or `3 = Custom`
+                  (see `gecko://reference/workflow` Cookbook 6). Its measurement port is exposed as `<name>_meas`.
+                - Measure both DM conducted noise (`<name>_meas` / `i_grid` FFT at $f_{sw}$, $2f_{sw}$, $\\ge 150$ kHz) and CM voltage swing (`v_cm` probe between floating DC rail and `'0'`).
                 """;
 
         return new SyncResourceSpecification(resource, (exchange, req) ->
@@ -666,7 +679,7 @@ public final class McpResources {
             try {
                 Path root = IpesSupport.workspaceRoot();
                 List<Map<String, Object>> examples = new ArrayList<>();
-                for (String sub : List.of("resources/examples", "resources/application_examples", "resources/projects", "resources/tutorials")) {
+                for (String sub : List.of("examples", "resources/examples", "resources/application_examples", "resources/projects", "resources/tutorials")) {
                     Path dir = root.resolve(sub);
                     if (Files.exists(dir)) {
                         try (Stream<Path> stream = Files.walk(dir)) {

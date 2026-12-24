@@ -299,6 +299,12 @@ public final class CircuitBuilder {
                 // emitter = two-port output
                 termA = List.of(getTerminalA(posX, posY, orient), basePoint(posX, posY, orient));
                 termB = List.of(getTerminalB(posX, posY, orient));
+            } else if (def.typeNumber() == CircuitTypCore.LK_OPV1.getTypeNumber()) {
+                // 3-pin op-amp matching ComponentTerminals.java: (+), (-), out
+                termA = List.of(
+                        rotatePinOffset(posX, posY, orient, 1, 2),
+                        rotatePinOffset(posX, posY, orient, -1, 2));
+                termB = List.of(rotatePinOffset(posX, posY, orient, 0, -2));
             } else {
                 termA = spreadTerminals(getTerminalA(posX, posY, orient), posX, posY, xNodes.size());
                 termB = spreadTerminals(getTerminalB(posX, posY, orient), posX, posY, yNodes.size());
@@ -364,6 +370,23 @@ public final class CircuitBuilder {
                 comp.setRawParameters(new double[]{});
                 comp.setTerminalXLabels(new String[]{gndNode});
                 comp.setTerminalYLabels(new String[]{gndNode});
+                comp.setParameterStrings(new String[]{"NIX_NIX_NIX", "NIX_NIX_NIX", "0"});
+                long uid = thermIdCounter[0]++;
+                comp.setUniqueObjectIdentifier(uid);
+                componentIdMap.put(name(c), uid);
+                model.addThermalComponent(comp);
+            } else if (def.typeNumber() == 48) { // TH_AMBIENT (1-pin boundary reference)
+                if (nodes.isEmpty() || nodes.size() > 2) {
+                    throw new IllegalArgumentException("Thermal component " + typeStr + " expects 1 node (or 2 for legacy TREF)");
+                }
+                String ambNode = nodes.get(0);
+                thermNetToPoints.computeIfAbsent(ambNode, k -> new LinkedHashSet<>()).add(getTerminalA(posX, posY, orient));
+                CircuitModel.ComponentData comp =
+                        new CircuitModel.ComponentData(48, name(c), posX, posY, orient);
+                comp.setFamily("THERM");
+                comp.setRawParameters(normalizeParams(def, params));
+                comp.setTerminalXLabels(new String[]{ambNode});
+                comp.setTerminalYLabels(new String[0]);
                 comp.setParameterStrings(new String[]{"NIX_NIX_NIX", "NIX_NIX_NIX", "0"});
                 long uid = thermIdCounter[0]++;
                 comp.setUniqueObjectIdentifier(uid);
@@ -1437,6 +1460,20 @@ public final class CircuitBuilder {
             wy = 2 * y - wy;
         }
         return List.of(getTerminalA(wx, wy, orientation), getTerminalB(wx, wy, orientation));
+    }
+
+    /**
+     * Rotates a classic component-relative pin offset (posX, posY with posY pointing "up")
+     * matching {@code ComponentTerminals.rotatePinOffset} and {@code NetlistBuilder.rotatePinOffset}.
+     */
+    private static Point rotatePinOffset(int cx, int cy, int orientation, int posX, int posY) {
+        int orient = orientation != 0 ? orientation : 503;
+        return switch (orient) {
+            case 504 -> new Point(cx + posY, cy + posX);   // EAST_WEST
+            case 501 -> new Point(cx - posX, cy + posY);   // SOUTH_NORTH
+            case 502 -> new Point(cx - posY, cy - posX);   // WEST_EAST
+            default -> new Point(cx + posX, cy - posY);    // NORTH_SOUTH
+        };
     }
 
     /**
@@ -2809,7 +2846,7 @@ public final class CircuitBuilder {
             if (targetSwitch != null) {
                 CircuitModel.ComponentData pv = new CircuitModel.ComponentData(41, "Pv_" + targetSwitch, netX, pvY, 503);
                 pv.setFamily("THERM");
-                pv.setRawParameters(new double[]{1.0});
+                pv.setRawParameters(new double[]{403.0, 0.0});
                 pv.setTerminalXLabels(new String[]{"NIX_NIX_NIX"});
                 pv.setTerminalYLabels(new String[]{junctionNode});
                 pv.setParameterStrings(new String[]{"/" + targetSwitch, "NIX_NIX_NIX", "0"});
@@ -2824,11 +2861,6 @@ public final class CircuitBuilder {
 
                 Point termPv = getTerminalB(netX, pvY, 503);
                 thermNetToPoints.computeIfAbsent(junctionNode, k -> new LinkedHashSet<>()).add(termPv);
-                if (!net.containsKey("heat_flow")) {
-                    warnings.add("Thermal network '" + name + "' uses TH_PvCHIP ('" + targetSwitch
-                            + "'), which is not stamped in headless schematic runs (Tj will stay at ambient). "
-                            + "Specify 'heat_flow' or use the runtime 'thermal' config on gecko_simulate/gecko_measure_metrics.");
-                }
             }
             if (net.containsKey("heat_flow") || targetSwitch == null) {
                 double heatFlow = getDouble(net, "heat_flow", 50.0);

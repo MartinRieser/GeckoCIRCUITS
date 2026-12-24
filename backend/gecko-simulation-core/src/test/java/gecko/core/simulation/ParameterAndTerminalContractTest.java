@@ -77,7 +77,7 @@ class ParameterAndTerminalContractTest {
 
     @Test
     void parameterChangesPropagateToNetlistWithoutBeingLostOrZeroed() {
-        int[] testedTypes = {1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 24, 26, 28, 44, 45, 46, 47};
+        int[] testedTypes = {1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 24, 25, 26, 28, 41, 42, 44, 45, 46, 47, 48, 52};
 
         for (int type : testedTypes) {
             CircuitModel model = new CircuitModel();
@@ -88,7 +88,7 @@ class ParameterAndTerminalContractTest {
 
             // Set custom values: param0 = 123.45, param1 = 67.89
             double[] custom = new double[25];
-            custom[0] = (type == 4 || type == 5 || type == 26 || type == 44 || type == 45) ? 401.0 : 123.45;
+            custom[0] = (type == 4 || type == 5 || type == 26 || type == 41 || type == 44 || type == 45 || type == 48) ? 401.0 : 123.45;
             custom[1] = 67.89;
             comp.setRawParameters(custom);
             comp.setParameter("param0", custom[0]);
@@ -112,9 +112,11 @@ class ParameterAndTerminalContractTest {
             double[] netlistParams = netlist.getParameter(0);
             assertNotNull(netlistParams);
 
-            if (type == 1 || type == 24 || type == 46) { // Resistors / Reluctance / Rth
+            if (type == 1 || type == 24 || type == 46 || type == 42 || type == 52) { // Resistors / Reluctance / Rth / TH_MODUL / NONLIN_REL
                 assertEquals(123.45, netlistParams[0], 1e-6, "Resistance parameter must be preserved");
-            } else if (type == 2 || type == 12) { // Inductors
+            } else if (type == 41 || type == 48) { // TH_PvCHIP / TH_AMBIENT
+                assertEquals(67.89, netlistParams[1], 1e-6, "Thermal source value must be preserved");
+            } else if (type == 2 || type == 12 || type == 25) { // Inductors
                 assertEquals(123.45, netlistParams[0], 1e-6, "Inductance parameter must be preserved");
             } else if (type == 3 || type == 47) { // Capacitors
                 assertEquals(123.45, netlistParams[0], 1e-6, "Capacitance parameter must be preserved in slot 0");

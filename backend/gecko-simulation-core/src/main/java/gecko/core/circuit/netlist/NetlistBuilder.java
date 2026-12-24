@@ -213,6 +213,13 @@ public class NetlistBuilder {
             GridPoint[] ce = computeComponentTerminals(comp);
             return new GridPoint[]{ce[0], rotatePinOffset(comp, -2, 0), ce[1]};
         }
+        if (comp.getType() == CircuitTypCore.LK_OPV1.getTypeNumber()) {
+            return new GridPoint[]{
+                    rotatePinOffset(comp, 1, 2),
+                    rotatePinOffset(comp, -1, 2),
+                    rotatePinOffset(comp, 0, -2)
+            };
+        }
         return computeComponentTerminals(comp);
     }
 
@@ -554,8 +561,8 @@ public class NetlistBuilder {
         List<CircuitModel.ComponentData> branchComponents = new ArrayList<>();
         for (CircuitModel.ComponentData comp : components) {
             int typ = comp.getType();
-            GridPoint[] terms = computeComponentTerminals(comp);
-            int termCount = isGlobalTerminal(typ) ? 1 : 2;
+            GridPoint[] terms = computeComponentTerminalsAny(comp);
+            int termCount = isGlobalTerminal(typ) ? 1 : terms.length;
 
             // Register labels / grounds
             for (int t = 0; t < termCount; t++) {
@@ -566,10 +573,21 @@ public class NetlistBuilder {
                 boolean isCoincident = terminalUsageCount.getOrDefault(terms[t], 0) > 1;
                 boolean hasOpticalConnection = touchesWire || isCoincident;
 
+                String[] pinLabels;
+                if (typ == CircuitTypCore.LK_OPV1.getTypeNumber()) {
+                    String[] xl = comp.getTerminalXLabels();
+                    String[] yl = comp.getTerminalYLabels();
+                    if (t == 0) pinLabels = xl.length > 0 ? new String[]{xl[0]} : new String[0];
+                    else if (t == 1) pinLabels = xl.length > 1 ? new String[]{xl[1]} : new String[0];
+                    else pinLabels = yl.length > 0 ? new String[]{yl[0]} : new String[0];
+                } else {
+                    pinLabels = t == 0 ? comp.getTerminalXLabels() : comp.getTerminalYLabels();
+                }
+
                 // If terminal has no optical connection (floating in empty space), it must NOT be connected
                 // to any net by label! It remains an isolated open-circuit node.
                 if (hasOpticalConnection) {
-                    for (String l : t == 0 ? comp.getTerminalXLabels() : comp.getTerminalYLabels()) {
+                    for (String l : pinLabels) {
                         if (isValidLabel(l)) {
                             String lbl = l.trim();
                             if (isGroundLabel(lbl)) {
@@ -589,7 +607,7 @@ public class NetlistBuilder {
                         }
                     }
                 } else {
-                    for (String l : t == 0 ? comp.getTerminalXLabels() : comp.getTerminalYLabels()) {
+                    for (String l : pinLabels) {
                         if (isValidLabel(l)) {
                             String lbl = l.trim();
                             if (labelToKey.containsKey(lbl) || isGroundLabel(lbl)) {
@@ -611,8 +629,25 @@ public class NetlistBuilder {
             // Mutual couplers (type 9) are registered separately by
             // registerMutualCouplers, which emits its own precise warnings
             // when a coupler fails to resolve.
-            if (!isNonBranchComponent(typ) && typ != CircuitTypCore.LK_BJT.getTypeNumber()) {
+            if (!isNonBranchComponent(typ)
+                    && typ != CircuitTypCore.LK_BJT.getTypeNumber()
+                    && typ != CircuitTypCore.TH_MODUL.getTypeNumber()
+                    && typ != CircuitTypCore.LK_OPV1.getTypeNumber()
+                    && typ != CircuitTypCore.LK_LISN.getTypeNumber()) {
                 branchComponents.add(comp);
+            }
+        }
+
+        List<CircuitModel.ComponentData> thermalModules = new ArrayList<>();
+        List<CircuitModel.ComponentData> opAmps = new ArrayList<>();
+        List<CircuitModel.ComponentData> lisns = new ArrayList<>();
+        for (CircuitModel.ComponentData comp : components) {
+            if (comp.getType() == CircuitTypCore.TH_MODUL.getTypeNumber()) {
+                thermalModules.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_OPV1.getTypeNumber()) {
+                opAmps.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_LISN.getTypeNumber()) {
+                lisns.add(comp);
             }
         }
 
@@ -688,10 +723,26 @@ public class NetlistBuilder {
 
         for (int i = 0; i < elementCount; i++) {
             CircuitModel.ComponentData comp = branchComponents.get(i);
-            nodeX[i] = rootToNode.getOrDefault(pointDs.find(wireNets.netKey(compTerminals[i][0])), 0);
-            nodeY[i] = rootToNode.getOrDefault(pointDs.find(wireNets.netKey(compTerminals[i][1])), 0);
+            if (types[i] == CircuitTypCore.TH_PvCHIP
+                    && !wireNets.touchesWire(compTerminals[i][0])
+                    && terminalUsageCount.getOrDefault(compTerminals[i][0], 0) <= 1) {
+                nodeX[i] = 0;
+            } else {
+                nodeX[i] = rootToNode.getOrDefault(pointDs.find(wireNets.netKey(compTerminals[i][0])), 0);
+            }
+            if (types[i] == CircuitTypCore.TH_AMBIENT) {
+                nodeY[i] = 0;
+            } else if (types[i] == CircuitTypCore.TH_PvCHIP
+                    && !wireNets.touchesWire(compTerminals[i][1])
+                    && terminalUsageCount.getOrDefault(compTerminals[i][1], 0) <= 1) {
+                nodeY[i] = nodeX[i];
+            } else {
+                nodeY[i] = rootToNode.getOrDefault(pointDs.find(wireNets.netKey(compTerminals[i][1])), 0);
+            }
             params[i] = extractComponentParameters(comp);
         }
+        // Guard against degenerate grounded TH_AMBIENT (0 - 0 = 0 singular row)
+        voltageSourceCount = guardDegenerateThermalAmbient(types, nodeX, nodeY, voltageSourceNumbers);
 
         // ===== BJT hidden-subcircuit expansion =====
         // Port of the classic BJT model: five two-terminal elements around an
@@ -804,6 +855,48 @@ public class NetlistBuilder {
             }
         }
 
+        // ===== TH_MODUL, LK_OPV1, and LK_LISN subcircuit expansions =====
+        List<int[]> opVcvsPairs = new ArrayList<>();
+        List<Double> opVcvsGains = new ArrayList<>();
+        Map<String, Integer> extraSignalLabels = new LinkedHashMap<>();
+        if (!thermalModules.isEmpty() || !opAmps.isEmpty() || !lisns.isEmpty()) {
+            int[] nextNodeRef = new int[]{Math.max(nextNode, maxNodeIndex + 1)};
+            SubcircuitExpansionState st = new SubcircuitExpansionState(
+                    types, nodeX, nodeY, voltageSourceNumbers, params,
+                    elementCount, maxNodeIndex, voltageSourceCount, syntheticUid,
+                    bjtUids, bjtNames);
+            for (CircuitModel.ComponentData mod : thermalModules) {
+                GridPoint[] terms = computeComponentTerminals(mod);
+                int chipNode = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int sinkNode = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                appendThermalModuleSubcircuit(st, mod, chipNode, sinkNode);
+            }
+            for (CircuitModel.ComponentData op : opAmps) {
+                GridPoint[] terms = computeComponentTerminalsAny(op);
+                int nPlus = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nMinus = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nOut = resolveOrAllocateWireNode(terms[2], wireNets, pointDs, rootToNode, nextNodeRef);
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                appendOpAmpSubcircuit(st, op, nPlus, nMinus, nOut, 0, opVcvsPairs, opVcvsGains);
+            }
+            for (CircuitModel.ComponentData lisn : lisns) {
+                GridPoint[] terms = computeComponentTerminals(lisn);
+                int lineNode = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int eutNode = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                appendLisnSubcircuit(st, lisn, lineNode, eutNode, extraSignalLabels);
+            }
+            types = st.types;
+            nodeX = st.nodeX;
+            nodeY = st.nodeY;
+            voltageSourceNumbers = st.voltageSourceNumbers;
+            params = st.params;
+            elementCount = st.elementCount;
+            maxNodeIndex = st.maxNodeIndex;
+            voltageSourceCount = st.voltageSourceCount;
+        }
+
         boolean hasExplicitGround = !groundPoints.isEmpty();
         CircuitNetlist netlist = finishNetlist(types, nodeX, nodeY, voltageSourceNumbers, params,
                 maxNodeIndex, voltageSourceCount, elementCount, buildWarnings,
@@ -811,6 +904,13 @@ public class NetlistBuilder {
                 bjtUids.stream().mapToLong(Long::longValue).toArray(),
                 bjtNames.toArray(new String[0]),
                 vccsPairs, vccsGains, windingPairs, mutualCouplers, hasExplicitGround);
+
+        for (int i = 0; i < opVcvsPairs.size(); i++) {
+            netlist.registerVcvs(opVcvsPairs.get(i)[0], opVcvsPairs.get(i)[1], opVcvsGains.get(i));
+        }
+        for (Map.Entry<String, Integer> entry : extraSignalLabels.entrySet()) {
+            netlist.getLabelResolver().addLabel(entry.getKey(), entry.getValue());
+        }
 
         // expose net labels so simulations can resolve signals like "V_out"
         for (Map.Entry<String, String> entry : labelToKey.entrySet()) {
@@ -886,7 +986,7 @@ public class NetlistBuilder {
     private static boolean hasNonStandardPinComponents(List<CircuitModel.ComponentData> components) {
         if (components == null) return false;
         for (CircuitModel.ComponentData comp : components) {
-            // LK_OPV1 is an op-amp with asymmetric 4-pin geometry that requires classic label mapping
+            // LK_OPV1 uses 3-pin schematic geometry (+, -, out) with optional 4th-pin ref label fallback
             if (comp.getType() == CircuitTypCore.LK_OPV1.getTypeNumber()) {
                 return true;
             }
@@ -990,6 +1090,385 @@ public class NetlistBuilder {
                 || typ == CircuitTypCore.TH_GLOBAL_TERMINAL.getTypeNumber();
     }
 
+    private static int resolveOrAllocateWireNode(
+            GridPoint pt, WireNets wireNets, DisjointSet<String> pointDs,
+            Map<String, Integer> rootToNode, int[] nextNodeRef) {
+        String root = pointDs.find(wireNets.netKey(pt));
+        Integer existing = rootToNode.get(root);
+        if (existing != null) {
+            return existing;
+        }
+        int allocated = nextNodeRef[0]++;
+        rootToNode.put(root, allocated);
+        return allocated;
+    }
+
+    private static int resolvePinNode(
+            GridPoint pt, String label, WireNets wireNets,
+            Map<String, Integer> rootToNode, Map<String, Integer> labelToNode,
+            int[] nextNodeRef) {
+        if (wireNets.touchesWire(pt)) {
+            String key = wireNets.netKey(pt);
+            Integer existing = rootToNode.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            if (label != null && isValidLabel(label)) {
+                int node = isGroundLabel(label) ? 0 : labelToNode.getOrDefault(label, nextNodeRef[0]++);
+                rootToNode.put(key, node);
+                return node;
+            }
+            int allocated = nextNodeRef[0]++;
+            rootToNode.put(key, allocated);
+            return allocated;
+        }
+        if (label != null && isValidLabel(label)) {
+            return isGroundLabel(label) ? 0 : labelToNode.getOrDefault(label, 0);
+        }
+        String key = wireNets.netKey(pt);
+        Integer existing = rootToNode.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        int allocated = nextNodeRef[0]++;
+        rootToNode.put(key, allocated);
+        return allocated;
+    }
+
+    private static final class SubcircuitExpansionState {
+        CircuitTypCore[] types;
+        int[] nodeX;
+        int[] nodeY;
+        int[] voltageSourceNumbers;
+        double[][] params;
+        int elementCount;
+        int maxNodeIndex;
+        int voltageSourceCount;
+        long syntheticUid;
+        final List<Long> extraUids;
+        final List<String> extraNames;
+
+        SubcircuitExpansionState(CircuitTypCore[] types, int[] nodeX, int[] nodeY,
+                                 int[] voltageSourceNumbers, double[][] params,
+                                 int elementCount, int maxNodeIndex, int voltageSourceCount,
+                                 long syntheticUid, List<Long> extraUids, List<String> extraNames) {
+            this.types = types;
+            this.nodeX = nodeX;
+            this.nodeY = nodeY;
+            this.voltageSourceNumbers = voltageSourceNumbers;
+            this.params = params;
+            this.elementCount = elementCount;
+            this.maxNodeIndex = maxNodeIndex;
+            this.voltageSourceCount = voltageSourceCount;
+            this.syntheticUid = syntheticUid;
+            this.extraUids = extraUids;
+            this.extraNames = extraNames;
+        }
+
+        void ensureCapacity(int additional) {
+            int needed = elementCount + additional;
+            if (needed > types.length) {
+                types = Arrays.copyOf(types, needed);
+                nodeX = Arrays.copyOf(nodeX, needed);
+                nodeY = Arrays.copyOf(nodeY, needed);
+                voltageSourceNumbers = Arrays.copyOf(voltageSourceNumbers, needed);
+                params = Arrays.copyOf(params, needed);
+            }
+        }
+    }
+
+    /**
+     * Expands one {@code TH_MODUL} (type 42) into a Cauer RC thermal stage
+     * ({@code Rth} chip-to-heatsink, {@code Cth} chip-to-thermal-ground).
+     */
+    private static void appendThermalModuleSubcircuit(
+            SubcircuitExpansionState st, CircuitModel.ComponentData mod,
+            int chipNode, int sinkNode) {
+        st.ensureCapacity(2);
+        double[] mp = extractComponentParameters(mod);
+        double rth = (mp.length > 0 && Double.isFinite(mp[0]) && mp[0] > 0.0) ? mp[0] : 1.0;
+        double cth = (mp.length > 1 && Double.isFinite(mp[1]) && mp[1] > 0.0) ? mp[1] : 1.0;
+        double t0 = (mp.length > 2 && Double.isFinite(mp[2])) ? mp[2] : 25.0;
+
+        int rIdx = st.elementCount++;
+        st.types[rIdx] = CircuitTypCore.TH_RTH;
+        st.nodeX[rIdx] = chipNode;
+        st.nodeY[rIdx] = sinkNode;
+        st.voltageSourceNumbers[rIdx] = -1;
+        st.params[rIdx] = new double[]{rth};
+
+        int cIdx = st.elementCount++;
+        st.types[cIdx] = CircuitTypCore.TH_CTH;
+        st.nodeX[cIdx] = chipNode;
+        st.nodeY[cIdx] = 0;
+        st.voltageSourceNumbers[cIdx] = -1;
+        st.params[cIdx] = new double[]{cth, t0};
+
+        long origUid = mod.getUniqueObjectIdentifier();
+        String modName = mod.getName() != null ? mod.getName() : "MOD";
+        st.extraUids.add(origUid != 0 ? origUid : st.syntheticUid++);
+        st.extraNames.add(modName);
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(modName + " Cth");
+    }
+
+    /**
+     * Expands one classic {@code LK_OPV1} (type 22) into its differential input
+     * resistor, optional linear single-pole RC filter (with post-pole capacitor
+     * anti-windup applied in {@code HeadlessSimulationEngine} while railed),
+     * rail-clamped VCVS output stage with optional slew-rate limiting
+     * ({@code param6}), and output series resistor.
+     */
+    private static void appendOpAmpSubcircuit(
+            SubcircuitExpansionState st, CircuitModel.ComponentData op,
+            int nPlus, int nMinus, int nOut, int nRef,
+            List<int[]> opVcvsPairs, List<Double> opVcvsGains) {
+        double[] mp = extractComponentParameters(op);
+        double rIn = (mp.length > 0 && Double.isFinite(mp[0]) && mp[0] >= 1.0) ? mp[0] : 90000.0;
+        double rOut = (mp.length > 1 && Double.isFinite(mp[1]) && mp[1] >= 1e-4) ? mp[1] : 0.12;
+        double fp = (mp.length > 4 && Double.isFinite(mp[4]) && mp[4] > 0.0) ? mp[4] : 0.0;
+        double av = (mp.length > 5 && Double.isFinite(mp[5]) && mp[5] > 0.0) ? mp[5] : 10000.0;
+        double uMax = (mp.length > 7 && Double.isFinite(mp[7])) ? mp[7] : 12.0;
+        double uMin = (mp.length > 8 && Double.isFinite(mp[8])) ? mp[8] : -12.0;
+        double slewRate = (mp.length > 6 && Double.isFinite(mp[6]) && mp[6] > 0.0) ? mp[6] : 0.0;
+        if (uMax <= uMin) {
+            uMax = 12.0;
+            uMin = -12.0;
+        }
+
+        String opName = op.getName() != null ? op.getName() : "OP";
+        long origUid = op.getUniqueObjectIdentifier();
+        boolean hasPole = fp > 0.0;
+        st.ensureCapacity(hasPole ? 6 : 3);
+
+        // 1. Differential input resistance rIN between nPlus and nMinus
+        int rInIdx = st.elementCount++;
+        st.types[rInIdx] = CircuitTypCore.LK_R;
+        st.nodeX[rInIdx] = nPlus;
+        st.nodeY[rInIdx] = nMinus;
+        st.voltageSourceNumbers[rInIdx] = -1;
+        st.params[rInIdx] = new double[40];
+        st.params[rInIdx][ResistorParameters.INDEX_RESISTANCE] = rIn;
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(opName + " rIN");
+
+        int senseIdx = rInIdx;
+        double outGain = av;
+
+        if (hasPole) {
+            int nGain = ++st.maxNodeIndex;
+            int nPole = ++st.maxNodeIndex;
+
+            // Open-loop gain stage stays linear (no pre-pole voltage ceiling) so high-frequency
+            // small-signal waveforms above fp are not prematurely slew-limited; anti-windup clamping
+            // is applied post-pole to cPole in HeadlessSimulationEngine while output is railed.
+            int eGainIdx = st.elementCount++;
+            st.types[eGainIdx] = CircuitTypCore.LK_U;
+            st.nodeX[eGainIdx] = nGain;
+            st.nodeY[eGainIdx] = nRef;
+            st.voltageSourceNumbers[eGainIdx] = ++st.voltageSourceCount;
+            st.params[eGainIdx] = new double[40];
+            st.params[eGainIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY;
+            st.params[eGainIdx][SourceParameters.INDEX_CLAMP_STATE] = 0.0;
+            st.params[eGainIdx][SourceParameters.INDEX_CLAMP_ENABLED] = 0.0;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(opName + " gain");
+            opVcvsPairs.add(new int[]{eGainIdx, rInIdx});
+            opVcvsGains.add(av);
+
+            // Dominant-pole RC filter: f_p = 1 / (2*pi*R_p*C_p), R_p = 1 kOhm
+            final double rPole = 1000.0;
+            final double cPole = 1.0 / (2.0 * Math.PI * fp * rPole);
+            int rPoleIdx = st.elementCount++;
+            st.types[rPoleIdx] = CircuitTypCore.LK_R;
+            st.nodeX[rPoleIdx] = nGain;
+            st.nodeY[rPoleIdx] = nPole;
+            st.voltageSourceNumbers[rPoleIdx] = -1;
+            st.params[rPoleIdx] = new double[40];
+            st.params[rPoleIdx][ResistorParameters.INDEX_RESISTANCE] = rPole;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(opName + " rPole");
+
+            int cPoleIdx = st.elementCount++;
+            st.types[cPoleIdx] = CircuitTypCore.LK_C;
+            st.nodeX[cPoleIdx] = nPole;
+            st.nodeY[cPoleIdx] = nRef;
+            st.voltageSourceNumbers[cPoleIdx] = -1;
+            st.params[cPoleIdx] = new double[40];
+            st.params[cPoleIdx][0] = cPole;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(opName + " cPole");
+
+            senseIdx = cPoleIdx;
+            outGain = 1.0;
+        }
+
+        // Rail-clamped output voltage source (INDEX_CLAMP_ENABLED = 1.0 enables clamping in HeadlessSimulationEngine)
+        int nIntOut = ++st.maxNodeIndex;
+        int eOutIdx = st.elementCount++;
+        st.types[eOutIdx] = CircuitTypCore.LK_U;
+        st.nodeX[eOutIdx] = nIntOut;
+        st.nodeY[eOutIdx] = nRef;
+        st.voltageSourceNumbers[eOutIdx] = ++st.voltageSourceCount;
+        st.params[eOutIdx] = new double[40];
+        st.params[eOutIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY;
+        st.params[eOutIdx][SourceParameters.INDEX_CLAMP_MIN] = uMin;
+        st.params[eOutIdx][SourceParameters.INDEX_CLAMP_MAX] = uMax;
+        st.params[eOutIdx][SourceParameters.INDEX_CLAMP_STATE] = 0.0;
+        st.params[eOutIdx][SourceParameters.INDEX_CLAMP_ENABLED] = 1.0;
+        st.params[eOutIdx][SourceParameters.INDEX_SLEW_RATE] = slewRate;
+        st.params[eOutIdx][SourceParameters.INDEX_RAIL_MIN] = uMin;
+        st.params[eOutIdx][SourceParameters.INDEX_RAIL_MAX] = uMax;
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(opName + " outSrc");
+        opVcvsPairs.add(new int[]{eOutIdx, senseIdx});
+        opVcvsGains.add(outGain);
+
+        // Output series resistance rOUT (carries original UID and name for probing)
+        int rOutIdx = st.elementCount++;
+        st.types[rOutIdx] = CircuitTypCore.LK_R;
+        st.nodeX[rOutIdx] = nIntOut;
+        st.nodeY[rOutIdx] = nOut;
+        st.voltageSourceNumbers[rOutIdx] = -1;
+        st.params[rOutIdx] = new double[40];
+        st.params[rOutIdx][ResistorParameters.INDEX_RESISTANCE] = rOut;
+        st.extraUids.add(origUid != 0 ? origUid : st.syntheticUid++);
+        st.extraNames.add(opName);
+    }
+
+    /**
+     * Expands one {@code LK_LISN} (type 13) into a standard conducted-EMC
+     * network (L_line, C_meas, R_meas, C_line, R_damp) and exposes
+     * {@code <name>_meas} as a named probe signal.
+     */
+    private static void appendLisnSubcircuit(
+            SubcircuitExpansionState st, CircuitModel.ComponentData lisn,
+            int lineNode, int eutNode, Map<String, Integer> extraSignalLabels) {
+        double[] mp = extractComponentParameters(lisn);
+        int preset = (mp.length > 0 && Double.isFinite(mp[0])) ? (int) Math.round(mp[0]) : 0;
+
+        // Default presets: 0=CISPR 16-1-2 (50uH/50Ohm), 1=CISPR 25 (5uH/50Ohm), 2=MIL-STD-461 (50uH/0.25uF)
+        double defL = switch (preset) {
+            case 1 -> 5e-6;
+            default -> 50e-6;
+        };
+        double defCmeas = switch (preset) {
+            case 2 -> 0.25e-6;
+            default -> 0.1e-6;
+        };
+        double defRmeas = 50.0;
+        double defCline = switch (preset) {
+            case 2 -> 8e-6;
+            default -> 1e-6;
+        };
+        double defRdamp = switch (preset) {
+            case 1 -> 1.0;
+            case 2 -> 0.01;
+            default -> 5.0;
+        };
+
+        boolean custom = (preset == 3);
+        double lLine = (custom && mp.length > 1 && Double.isFinite(mp[1]) && mp[1] > 0) ? mp[1] : defL;
+        double cMeas = (custom && mp.length > 2 && Double.isFinite(mp[2]) && mp[2] > 0) ? mp[2] : defCmeas;
+        double rMeas = (custom && mp.length > 3 && Double.isFinite(mp[3]) && mp[3] > 0) ? mp[3] : defRmeas;
+        double cLine = (custom && mp.length > 4 && Double.isFinite(mp[4]) && mp[4] > 0) ? mp[4] : defCline;
+        double rDamp = (custom && mp.length > 5 && Double.isFinite(mp[5]) && mp[5] > 0) ? mp[5] : defRdamp;
+
+        String name = lisn.getName() != null ? lisn.getName() : "LISN";
+        long origUid = lisn.getUniqueObjectIdentifier();
+        int nMeas = ++st.maxNodeIndex;
+        int nDamp = ++st.maxNodeIndex;
+        st.ensureCapacity(5);
+
+        // 1. Line series inductor L_line (carries original UID and name)
+        int lIdx = st.elementCount++;
+        st.types[lIdx] = CircuitTypCore.LK_L;
+        st.nodeX[lIdx] = lineNode;
+        st.nodeY[lIdx] = eutNode;
+        st.voltageSourceNumbers[lIdx] = -1;
+        st.params[lIdx] = new double[]{lLine};
+        st.extraUids.add(origUid != 0 ? origUid : st.syntheticUid++);
+        st.extraNames.add(name);
+
+        // 2. Measurement coupling capacitor C_meas (eutNode -> nMeas)
+        int cmIdx = st.elementCount++;
+        st.types[cmIdx] = CircuitTypCore.LK_C;
+        st.nodeX[cmIdx] = eutNode;
+        st.nodeY[cmIdx] = nMeas;
+        st.voltageSourceNumbers[cmIdx] = -1;
+        st.params[cmIdx] = new double[]{cMeas};
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(name + " Cmeas");
+
+        // 3. Measurement termination resistor R_meas (nMeas -> GND)
+        int rmIdx = st.elementCount++;
+        st.types[rmIdx] = CircuitTypCore.LK_R;
+        st.nodeX[rmIdx] = nMeas;
+        st.nodeY[rmIdx] = 0;
+        st.voltageSourceNumbers[rmIdx] = -1;
+        st.params[rmIdx] = new double[40];
+        st.params[rmIdx][ResistorParameters.INDEX_RESISTANCE] = rMeas;
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(name + " Rmeas");
+
+        // 4. Line decoupling capacitor C_line (lineNode -> nDamp)
+        int clIdx = st.elementCount++;
+        st.types[clIdx] = CircuitTypCore.LK_C;
+        st.nodeX[clIdx] = lineNode;
+        st.nodeY[clIdx] = nDamp;
+        st.voltageSourceNumbers[clIdx] = -1;
+        st.params[clIdx] = new double[]{cLine};
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(name + " Cline");
+
+        // 5. Supply damping resistor R_damp (nDamp -> GND)
+        int rdIdx = st.elementCount++;
+        st.types[rdIdx] = CircuitTypCore.LK_R;
+        st.nodeX[rdIdx] = nDamp;
+        st.nodeY[rdIdx] = 0;
+        st.voltageSourceNumbers[rdIdx] = -1;
+        st.params[rdIdx] = new double[40];
+        st.params[rdIdx][ResistorParameters.INDEX_RESISTANCE] = rDamp;
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(name + " Rdamp");
+
+        extraSignalLabels.put(name + "_meas", nMeas);
+    }
+
+    /**
+     * Prevents degenerate grounded TH_AMBIENT elements (nodeX == 0 and nodeY == 0)
+     * from creating a singular 0 - 0 = 0 voltage-source row in the MNA matrix, and
+     * renumbers remaining voltage-source indices densely.
+     */
+    private static int guardDegenerateThermalAmbient(
+            CircuitTypCore[] types, int[] nodeX, int[] nodeY, int[] voltageSourceNumbers) {
+        boolean modified = false;
+        for (int i = 0; i < types.length; i++) {
+            if (types[i] == CircuitTypCore.TH_AMBIENT && nodeX[i] == 0 && nodeY[i] == 0) {
+                types[i] = CircuitTypCore.TH_GLOBAL_TERMINAL;
+                voltageSourceNumbers[i] = -1;
+                modified = true;
+            }
+        }
+        int count = 0;
+        if (modified) {
+            for (int i = 0; i < types.length; i++) {
+                if (types[i] != null && types[i].requiresVoltageSourceHandling()) {
+                    voltageSourceNumbers[i] = ++count;
+                } else {
+                    voltageSourceNumbers[i] = -1;
+                }
+            }
+        } else {
+            for (int v : voltageSourceNumbers) {
+                if (v > count) {
+                    count = v;
+                }
+            }
+        }
+        return count;
+    }
+
     /**
      * Extracts simulation parameter array (up to 40 parameters) for a circuit element.
      * Merges raw parameters array, indexed map parameters ("param0".."param39"),
@@ -1050,8 +1529,17 @@ public class NetlistBuilder {
 
         List<String> buildWarnings = new ArrayList<>();
         List<CircuitModel.ComponentData> branchComponents = new ArrayList<>();
+        List<CircuitModel.ComponentData> thermalModules = new ArrayList<>();
+        List<CircuitModel.ComponentData> opAmps = new ArrayList<>();
+        List<CircuitModel.ComponentData> lisns = new ArrayList<>();
         for (CircuitModel.ComponentData comp : components) {
-            if (!isNonBranchComponent(comp.getType())) {
+            if (comp.getType() == CircuitTypCore.TH_MODUL.getTypeNumber()) {
+                thermalModules.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_OPV1.getTypeNumber()) {
+                opAmps.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_LISN.getTypeNumber()) {
+                lisns.add(comp);
+            } else if (!isNonBranchComponent(comp.getType())) {
                 branchComponents.add(comp);
             }
             // Non-branch types (mutual couplers, terminals) carry no MNA row of
@@ -1133,6 +1621,45 @@ public class NetlistBuilder {
                 }
             }
             for (String label : comp.getTerminalYLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+        }
+        // Register labels from TH_MODUL terminals so expanded Cauer nodes stay queryable
+        for (CircuitModel.ComponentData mod : thermalModules) {
+            for (String label : mod.getTerminalXLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+            for (String label : mod.getTerminalYLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+        }
+        // Register labels from LK_OPV1 terminals (3 schematic pins + optional 4th-pin classic ref label)
+        for (CircuitModel.ComponentData op : opAmps) {
+            for (String label : op.getTerminalXLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+            for (String label : op.getTerminalYLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+        }
+        // Register labels from LK_LISN terminals
+        for (CircuitModel.ComponentData lisn : lisns) {
+            for (String label : lisn.getTerminalXLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+            for (String label : lisn.getTerminalYLabels()) {
                 if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
                     labelToNode.put(label, nextNode++);
                 }
@@ -1280,7 +1807,12 @@ public class NetlistBuilder {
                 nodeY[i] = nextNode++;
             } else {
                 String[] xLabels = comp.getTerminalXLabels();
-                if (wireNets.touchesWire(compTerminals[i][0])) {
+                if (types[i] == CircuitTypCore.TH_PvCHIP
+                        && (xLabels.length == 0 || !isValidLabel(xLabels[0]))
+                        && !wireNets.touchesWire(compTerminals[i][0])
+                        && terminalUsageCount.getOrDefault(compTerminals[i][0], 0) <= 1) {
+                    nodeX[i] = 0;
+                } else if (wireNets.touchesWire(compTerminals[i][0])) {
                     nodeX[i] = rootToNode.getOrDefault(wireNets.netKey(compTerminals[i][0]), 0);
                 } else if (xLabels.length > 0 && isValidLabel(xLabels[0])) {
                     nodeX[i] = isGroundLabel(xLabels[0]) ? 0 : labelToNode.getOrDefault(xLabels[0], 0);
@@ -1289,7 +1821,14 @@ public class NetlistBuilder {
                 }
 
                 String[] yLabels = comp.getTerminalYLabels();
-                if (wireNets.touchesWire(compTerminals[i][1])) {
+                if (types[i] == CircuitTypCore.TH_AMBIENT) {
+                    nodeY[i] = 0;
+                } else if (types[i] == CircuitTypCore.TH_PvCHIP
+                        && (yLabels.length == 0 || !isValidLabel(yLabels[0]))
+                        && !wireNets.touchesWire(compTerminals[i][1])
+                        && terminalUsageCount.getOrDefault(compTerminals[i][1], 0) <= 1) {
+                    nodeY[i] = nodeX[i];
+                } else if (wireNets.touchesWire(compTerminals[i][1])) {
                     nodeY[i] = rootToNode.getOrDefault(wireNets.netKey(compTerminals[i][1]), 0);
                 } else if (yLabels.length > 0 && isValidLabel(yLabels[0])) {
                     nodeY[i] = isGroundLabel(yLabels[0]) ? 0 : labelToNode.getOrDefault(yLabels[0], 0);
@@ -1301,11 +1840,68 @@ public class NetlistBuilder {
             params[i] = extractComponentParameters(comp);
         }
 
+        // Guard against degenerate grounded TH_AMBIENT (0 - 0 = 0 singular row)
+        voltageSourceCount = guardDegenerateThermalAmbient(types, nodeX, nodeY, voltageSourceNumbers);
+
         int nodeCount = Math.max(nextNode, 1);
 
         int maxNodeIndex = nodeCount > 0 ? nodeCount - 1 : 0;
         for (int i = 0; i < elementCount; i++) {
             maxNodeIndex = Math.max(maxNodeIndex, Math.max(nodeX[i], nodeY[i]));
+        }
+
+        // Expand TH_MODUL (42), LK_OPV1 (22), and LK_LISN (13) subcircuits
+        List<Long> extraUidsList = new ArrayList<>();
+        List<String> extraNamesList = new ArrayList<>();
+        long syntheticUid = nextSyntheticUid(components);
+        List<int[]> opVcvsPairs = new ArrayList<>();
+        List<Double> opVcvsGains = new ArrayList<>();
+        Map<String, Integer> extraSignalLabels = new LinkedHashMap<>();
+        if (!thermalModules.isEmpty() || !opAmps.isEmpty() || !lisns.isEmpty()) {
+            int[] nextNodeRef = new int[]{Math.max(nextNode, maxNodeIndex + 1)};
+            SubcircuitExpansionState st = new SubcircuitExpansionState(
+                    types, nodeX, nodeY, voltageSourceNumbers, params,
+                    elementCount, maxNodeIndex, voltageSourceCount, syntheticUid,
+                    extraUidsList, extraNamesList);
+            for (CircuitModel.ComponentData mod : thermalModules) {
+                GridPoint[] terms = computeComponentTerminals(mod);
+                String[] xl = mod.getTerminalXLabels();
+                String[] yl = mod.getTerminalYLabels();
+                int chipNode = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int sinkNode = resolvePinNode(terms[1], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                appendThermalModuleSubcircuit(st, mod, chipNode, sinkNode);
+            }
+            for (CircuitModel.ComponentData op : opAmps) {
+                GridPoint[] terms = computeComponentTerminalsAny(op);
+                String[] xl = op.getTerminalXLabels();
+                String[] yl = op.getTerminalYLabels();
+                int nPlus = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nMinus = resolvePinNode(terms[1], xl.length > 1 ? xl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nOut = resolvePinNode(terms[2], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nRef = (yl.length > 1 && isValidLabel(yl[1]))
+                        ? (isGroundLabel(yl[1]) ? 0 : labelToNode.getOrDefault(yl[1], 0))
+                        : 0;
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                appendOpAmpSubcircuit(st, op, nPlus, nMinus, nOut, nRef, opVcvsPairs, opVcvsGains);
+            }
+            for (CircuitModel.ComponentData lisn : lisns) {
+                GridPoint[] terms = computeComponentTerminals(lisn);
+                String[] xl = lisn.getTerminalXLabels();
+                String[] yl = lisn.getTerminalYLabels();
+                int lineNode = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int eutNode = resolvePinNode(terms[1], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                appendLisnSubcircuit(st, lisn, lineNode, eutNode, extraSignalLabels);
+            }
+            types = st.types;
+            nodeX = st.nodeX;
+            nodeY = st.nodeY;
+            voltageSourceNumbers = st.voltageSourceNumbers;
+            params = st.params;
+            elementCount = st.elementCount;
+            maxNodeIndex = st.maxNodeIndex;
+            voltageSourceCount = st.voltageSourceCount;
         }
 
         boolean hasExplicitGround = false;
@@ -1334,8 +1930,18 @@ public class NetlistBuilder {
 
         CircuitNetlist netlist = finishNetlist(types, nodeX, nodeY, voltageSourceNumbers, params,
                 maxNodeIndex, voltageSourceCount, elementCount, buildWarnings,
-                branchComponents, branchComponents.size(), new long[0], new String[0],
+                branchComponents, branchComponents.size(),
+                extraUidsList.stream().mapToLong(Long::longValue).toArray(),
+                extraNamesList.toArray(new String[0]),
                 new ArrayList<>(), new ArrayList<>(), windingPairs, mutualCouplers, hasExplicitGround);
+
+        for (int i = 0; i < opVcvsPairs.size(); i++) {
+            netlist.registerVcvs(opVcvsPairs.get(i)[0], opVcvsPairs.get(i)[1], opVcvsGains.get(i));
+        }
+
+        for (Map.Entry<String, Integer> entry : extraSignalLabels.entrySet()) {
+            netlist.getLabelResolver().addLabel(entry.getKey(), entry.getValue());
+        }
 
         for (Map.Entry<String, Integer> entry : labelToNode.entrySet()) {
             if (!entry.getKey().isBlank()) {

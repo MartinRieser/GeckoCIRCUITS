@@ -1,79 +1,219 @@
-[ {
-  "id" : "spwm-inverter-deadtime",
-  "name" : "Closed-Loop SPWM Inverter with Dead-Time (50 Hz)",
-  "category" : "Power Electronics",
-  "description" : "Full-bridge 50 Hz inverter with PI regulator and 1.0 µs dead-time shoot-through prevention.",
-  "filename" : "spwm_inverter_deadtime.ipes"
-}, {
-  "id" : "buck",
-  "name" : "DC-DC Buck Converter (Sampled 0.5ms Control)",
-  "category" : "Power Electronics",
-  "description" : "50V to 10V buck converter with 50 Hz input ripple, 2 kHz (0.5ms) discrete S/H control and feedforward.",
-  "filename" : "buck.ipes"
-}, {
-  "id" : "sync-buck",
-  "name" : "Synchronous Buck Converter (50 kHz)",
-  "category" : "Power Electronics",
-  "description" : "High-efficiency step-down converter with complementary active MOSFET switching.",
-  "filename" : "sync_buck.ipes"
-}, {
-  "id" : "boost",
-  "name" : "DC-DC Boost Converter (Step-Up)",
-  "category" : "Power Electronics",
-  "description" : "Step-up converter (12V to 24V) with boost inductor and fast recovery diode.",
-  "filename" : "boost.ipes"
-}, {
-  "id" : "buck-boost",
-  "name" : "Inverting Buck-Boost Converter (-16V)",
-  "category" : "Power Electronics",
-  "description" : "Negative voltage step-up/step-down converter (24V to -16V) with single inductor.",
-  "filename" : "buck_boost.ipes"
-}, {
-  "id" : "flyback",
-  "name" : "Flyback Isolated DC-DC Converter",
-  "category" : "Power Electronics",
-  "description" : "Galvanically isolated converter with magnetically coupled inductors (k=0.999).",
-  "filename" : "flyback.ipes"
-}, {
-  "id" : "closed-loop-buck",
-  "name" : "Closed-Loop Regulated Buck (PI Control)",
-  "category" : "Power Electronics",
-  "description" : "Voltage-mode DC-DC converter regulated to 12.0V by embedded PI script block.",
-  "filename" : "closed_loop_buck.ipes"
-}, {
-  "id" : "inverter",
-  "name" : "Single-Phase H-Bridge Inverter (50 Hz)",
-  "category" : "Power Electronics",
-  "description" : "Full-bridge DC-AC inverter converting 40V DC bus into LC-filtered 50 Hz AC square wave.",
-  "filename" : "inverter.ipes"
-}, {
-  "id" : "pfc-boost",
-  "name" : "Active PFC Boost Pre-Regulator (50 Hz)",
-  "category" : "Power Electronics",
-  "description" : "Active Power Factor Correction converter regulating 24V AC to 50V DC bus.",
-  "filename" : "pfc_boost.ipes"
-}, {
-  "id" : "rectifier",
-  "name" : "Diode Bridge Rectifier (AC to DC)",
-  "category" : "Power Electronics",
-  "description" : "Full-bridge Graetz diode rectifier with capacitive reservoir smoothing filter.",
-  "filename" : "rectifier.ipes"
-}, {
-  "id" : "three-scopes",
-  "name" : "Multi-Instrument RLC (Osci 1 & Osci 2)",
-  "category" : "Analog & Filter",
-  "description" : "Second-order series RLC resonator with multi-instrument oscilloscope monitoring.",
-  "filename" : "three_scopes.ipes"
-}, {
-  "id" : "rlc",
-  "name" : "RLC Resonant Circuit",
-  "category" : "Analog & Filter",
-  "description" : "Underdamped second-order series RLC transient step response.",
-  "filename" : "rlc.ipes"
-}, {
-  "id" : "rc",
-  "name" : "RC Low-Pass Filter",
-  "category" : "Analog & Filter",
-  "description" : "First-order RC filter demonstrating step response and exponential charging.",
-  "filename" : "rc.ipes"
-} ]
+[
+  {
+    "id": "all-domains-smart-buck-bench",
+    "name": "All-Domains Smart Buck (LISN + Saturable L + Thermal + Op-Amp Sense)",
+    "category": "Power Electronics",
+    "description": "Multi-domain showcase uniting CISPR-25 LISN, saturable REL_INDUCTOR/NONLIN_REL choke, TH_PvCHIP/TH_MODUL/TH_AMBIENT thermal path, and dual LK_OPV1 sensing.",
+    "filename": "all_domains_smart_buck_bench.ipes"
+  },
+  {
+    "id": "emc-saturable-buck-thermal",
+    "name": "Multi-Domain Buck (CISPR-16 LISN + Saturable Choke + Thermal)",
+    "category": "Power Electronics",
+    "description": "Coupled 4-domain buck converter combining CISPR 16-1-2 LISN EMC sensing, a saturable REL_INDUCTOR/NONLIN_REL choke, and a dual-chip Cauer thermal stack.",
+    "filename": "emc_saturable_buck_thermal.ipes"
+  },
+  {
+    "id": "three-limb-ecore-reluctance",
+    "name": "Three-Limb E-Core Magnetic Network with Asymmetric Air Gaps",
+    "category": "Magnetics & Power",
+    "description": "Nonlinear 3-limb E-core reluctance circuit excited by a 300 A-turns 50 Hz MMF source with asymmetric air gaps (10 vs 40 kA/Wb) on the outer legs.",
+    "filename": "three_limb_ecore_reluctance.ipes"
+  },
+  {
+    "id": "saturable-buck-inductor",
+    "name": "Buck Converter with Saturable Power Inductor (Shark-Fin Ripple)",
+    "category": "Magnetics & Power",
+    "description": "48 V to 23 V 20 kHz buck converter using a REL_INDUCTOR coupled to an arctangent NONLIN_REL core, exhibiting classic shark-fin current ripple near saturation.",
+    "filename": "saturable_buck_inductor.ipes"
+  },
+  {
+    "id": "nonlin-rel-four-curves",
+    "name": "Nonlinear Reluctance B-H Curve Benchmark (4 Core Models)",
+    "category": "Magnetics & Power",
+    "description": "Single 50 Hz 250 A-turns MMF source driving four parallel air-gap + NONLIN_REL branches comparing Froelich, Tanh, Arctangent, and Piecewise-Linear saturation.",
+    "filename": "nonlin_rel_four_curves.ipes"
+  },
+  {
+    "id": "opamp-precision-rectifier",
+    "name": "Active Precision Full-Wave Rectifier & Envelope Averager",
+    "category": "Analog & Filter",
+    "description": "Two-op-amp super-diode precision full-wave rectifier accurately rectifying a 0.5 Vpk 500 Hz signal (below silicon diode threshold) with active DC envelope averaging.",
+    "filename": "opamp_precision_rectifier.ipes"
+  },
+  {
+    "id": "opamp-state-variable-filter",
+    "name": "3-Op-Amp State-Variable Universal Filter (HP / BP / LP)",
+    "category": "Analog & Filter",
+    "description": "Kerwin-Huelsman-Newcomb (KHN) 3-op-amp state-variable filter (f0=1 kHz, Q=2) separating a 3-tone input (150 Hz / 1 kHz / 6 kHz) into simultaneous HP, BP, and LP outputs.",
+    "filename": "opamp_state_variable_filter.ipes"
+  },
+  {
+    "id": "opamp-sallen-key-butterworth",
+    "name": "4th-Order Sallen-Key Butterworth Low-Pass Filter (1 kHz)",
+    "category": "Analog & Filter",
+    "description": "Cascaded 2-stage unity-gain Sallen-Key 4th-order Butterworth low-pass filter (fc = 1 kHz, -80 dB/dec) cleanly separating 200 Hz passband from 5 kHz stopband.",
+    "filename": "opamp_sallen_key_butterworth.ipes"
+  },
+  {
+    "id": "opamp-instrumentation-amp",
+    "name": "3-Op-Amp Instrumentation Amplifier (CMRR Showcase)",
+    "category": "Analog & Filter",
+    "description": "Classic 3-op-amp instrumentation amplifier (gain 11) rejecting an 8 Vpp 50 Hz common-mode interference while amplifying a 0.6 Vpp 500 Hz differential signal.",
+    "filename": "opamp_instrumentation_amp.ipes"
+  },
+  {
+    "id": "dual-lisn-emi-filter-bench",
+    "name": "Dual-LISN EMI Filter Benchmark (Raw vs LC-Filtered Buck)",
+    "category": "Power Electronics",
+    "description": "Side-by-side CISPR-16 LISN benchmark comparing conducted emissions of an unfiltered 25 kHz buck converter against an identical LC-filtered buck.",
+    "filename": "dual_lisn_emi_filter_bench.ipes"
+  },
+  {
+    "id": "aerospace-mil461-buckboost-emc",
+    "name": "Avionics Buck-Boost with MIL-STD-461 LISN & Thermal",
+    "category": "Power Electronics",
+    "description": "28 V avionics bus inverting buck-boost converter fed through a MIL-STD-461 LISN (50 uH / 0.25 uF / 50 Ohm) with coupled thermal model in a 50 C bay.",
+    "filename": "aerospace_mil461_buckboost_emc.ipes"
+  },
+  {
+    "id": "automotive-cispr25-boost-emc",
+    "name": "Automotive 12V-24V Boost with CISPR-25 LISN & Pi Filter",
+    "category": "Power Electronics",
+    "description": "12 V automotive boost converter (50 kHz) fed through a CISPR-25 LISN (5 uH / 50 Ohm) and a damped LC Pi EMI input filter.",
+    "filename": "automotive_cispr25_boost_emc.ipes"
+  },
+  {
+    "id": "boost-thermal-cascade",
+    "name": "Boost Converter with 4-Stage Cauer Thermal Cascade",
+    "category": "Power Electronics",
+    "description": "24 V to 48 V 25 kHz boost converter with a 4-stage multi-layer Cauer thermal model (die -> package -> heatsink -> 35 C ambient).",
+    "filename": "boost_thermal_cascade.ipes"
+  },
+  {
+    "id": "hbridge-inverter-thermal",
+    "name": "H-Bridge 50 Hz Inverter with 4-Switch Thermal Stack",
+    "category": "Power Electronics",
+    "description": "48 V full-bridge 50 Hz inverter feeding an LC-filtered 8 Ohm load with four coupled TH_PvCHIP loss injectors summed into per-leg Cauer thermal modules.",
+    "filename": "hbridge_inverter_thermal.ipes"
+  },
+  {
+    "id": "sync-buck-dual-thermal",
+    "name": "Synchronous Buck with Dual-MOSFET Thermal Tree",
+    "category": "Power Electronics",
+    "description": "48 V to 12 V 50 kHz synchronous buck with independent high-side and low-side MOSFET loss injection, TIM resistances, shared heatsink, and 40 C ambient.",
+    "filename": "sync_buck_dual_thermal.ipes"
+  },
+  {
+    "id": "saturable-choke-reluctance",
+    "name": "Saturable Power Choke & Nonlinear Magnetic Reluctance",
+    "category": "Magnetics & Power",
+    "description": "AC-driven saturable choke (REL_INDUCTOR coupled to tanh NONLIN_REL core) paired with a series air-gap magnetic reluctance divider driven into core saturation.",
+    "filename": "saturable_choke_reluctance.ipes"
+  },
+  {
+    "id": "opamp-active-filter-limiter",
+    "name": "Two-Stage Op-Amp Active Filter & Precision Limiter",
+    "category": "Analog & Filter",
+    "description": "Cascaded inverting active low-pass filter (fc = 530 Hz, gain -2) rejecting 20 kHz carrier noise followed by a rail-clamped +/-5 V non-inverting precision limiter.",
+    "filename": "opamp_active_filter_limiter.ipes"
+  },
+  {
+    "id": "buck-lisn-thermal",
+    "name": "EMC Buck Converter (CISPR-16 LISN + Coupled Thermal)",
+    "category": "Power Electronics",
+    "description": "48 V to 24 V buck converter fed through a CISPR 16-1-2 LISN with coupled dual-chip Cauer thermal network and shared heatsink.",
+    "filename": "buck_lisn_thermal.ipes"
+  },
+  {
+    "id": "spwm-inverter-deadtime",
+    "name": "Closed-Loop SPWM Inverter with Dead-Time (50 Hz)",
+    "category": "Power Electronics",
+    "description": "Full-bridge 50 Hz inverter with PI regulator and 1.0 µs dead-time shoot-through prevention.",
+    "filename": "spwm_inverter_deadtime.ipes"
+  },
+  {
+    "id": "buck",
+    "name": "DC-DC Buck Converter (Sampled 0.5ms Control)",
+    "category": "Power Electronics",
+    "description": "50V to 10V buck converter with 50 Hz input ripple, 2 kHz (0.5ms) discrete S/H control and feedforward.",
+    "filename": "buck.ipes"
+  },
+  {
+    "id": "sync-buck",
+    "name": "Synchronous Buck Converter (50 kHz)",
+    "category": "Power Electronics",
+    "description": "High-efficiency step-down converter with complementary active MOSFET switching.",
+    "filename": "sync_buck.ipes"
+  },
+  {
+    "id": "boost",
+    "name": "DC-DC Boost Converter (Step-Up)",
+    "category": "Power Electronics",
+    "description": "Step-up converter (12V to 24V) with boost inductor and fast recovery diode.",
+    "filename": "boost.ipes"
+  },
+  {
+    "id": "buck-boost",
+    "name": "Inverting Buck-Boost Converter (-16V)",
+    "category": "Power Electronics",
+    "description": "Negative voltage step-up/step-down converter (24V to -16V) with single inductor.",
+    "filename": "buck_boost.ipes"
+  },
+  {
+    "id": "flyback",
+    "name": "Flyback Isolated DC-DC Converter",
+    "category": "Power Electronics",
+    "description": "Galvanically isolated converter with magnetically coupled inductors (k=0.999).",
+    "filename": "flyback.ipes"
+  },
+  {
+    "id": "closed-loop-buck",
+    "name": "Closed-Loop Regulated Buck (PI Control)",
+    "category": "Power Electronics",
+    "description": "Voltage-mode DC-DC converter regulated to 12.0V by embedded PI script block.",
+    "filename": "closed_loop_buck.ipes"
+  },
+  {
+    "id": "inverter",
+    "name": "Single-Phase H-Bridge Inverter (50 Hz)",
+    "category": "Power Electronics",
+    "description": "Full-bridge DC-AC inverter converting 40V DC bus into LC-filtered 50 Hz AC square wave.",
+    "filename": "inverter.ipes"
+  },
+  {
+    "id": "pfc-boost",
+    "name": "Active PFC Boost Pre-Regulator (50 Hz)",
+    "category": "Power Electronics",
+    "description": "Active Power Factor Correction converter regulating 24V AC to 50V DC bus.",
+    "filename": "pfc_boost.ipes"
+  },
+  {
+    "id": "rectifier",
+    "name": "Diode Bridge Rectifier (AC to DC)",
+    "category": "Power Electronics",
+    "description": "Full-bridge Graetz diode rectifier with capacitive reservoir smoothing filter.",
+    "filename": "rectifier.ipes"
+  },
+  {
+    "id": "three-scopes",
+    "name": "Multi-Instrument RLC (Osci 1 & Osci 2)",
+    "category": "Analog & Filter",
+    "description": "Second-order series RLC resonator with multi-instrument oscilloscope monitoring.",
+    "filename": "three_scopes.ipes"
+  },
+  {
+    "id": "rlc",
+    "name": "RLC Resonant Circuit",
+    "category": "Analog & Filter",
+    "description": "Underdamped second-order series RLC transient step response.",
+    "filename": "rlc.ipes"
+  },
+  {
+    "id": "rc",
+    "name": "RC Low-Pass Filter",
+    "category": "Analog & Filter",
+    "description": "First-order RC filter demonstrating step response and exponential charging.",
+    "filename": "rc.ipes"
+  }
+]

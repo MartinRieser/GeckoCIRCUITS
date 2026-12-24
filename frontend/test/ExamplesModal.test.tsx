@@ -39,7 +39,7 @@ describe('ExamplesModal Component', () => {
     );
     expect(allPill).toBeDefined();
     const pills = document.querySelectorAll('.category-pill');
-    expect(pills.length).toBe(3);
+    expect(pills.length).toBe(4);
 
     // Check that some known examples are listed
     expect(screen.getByText('DC-DC Buck Converter (Sampled 0.5ms Control)')).toBeDefined();

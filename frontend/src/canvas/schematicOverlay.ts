@@ -41,8 +41,8 @@ export interface EnergyLedgerEntry {
   name: string;
   /** Average power in Watts. */
   powerW: number;
-  /** Classification in the power balance (`reactive` elements are excluded from losses). */
-  kind: 'source' | 'load' | 'loss' | 'reactive';
+  /** Classification in the power balance (`reactive`, `magnetic`, and `auxiliary` elements are excluded from losses). */
+  kind: 'source' | 'load' | 'loss' | 'reactive' | 'magnetic' | 'auxiliary';
 }
 
 /** Aggregated power balance and efficiency summary for Energy View. */
@@ -61,6 +61,10 @@ export interface EnergyLedger {
   entries: EnergyLedgerEntry[];
   /** Maximum `|powerW|` across ledger entries, used to normalize wire band widths. */
   maxAbsPowerW: number;
+  /** Number of `TH_PvCHIP` thermal loss injectors in the schematic. */
+  thermalChipCount: number;
+  /** Sum of mean heat power injected into coupled `TH_PvCHIP` nodes (W), or null if unavailable. */
+  thermalInjectedW: number | null;
 }
 
 /** Complete post-simulation schematic overlay dataset consumed by `Sheet` and `htmlReport`. */
@@ -167,6 +171,8 @@ export function computeSchematicOverlayBase(
     isTransientEfficiency: false,
     entries: [],
     maxAbsPowerW: 0,
+    thermalChipCount: 0,
+    thermalInjectedW: null,
   };
 
   if (!results || Object.keys(results).length === 0) {
@@ -271,23 +277,37 @@ export function computeSchematicOverlayBase(
       const isSource =
         comp.type === LkComponentType.VOLTAGE_SOURCE ||
         comp.type === LkComponentType.CURRENT_SOURCE;
+      const isMagnetic =
+        comp.type === LkComponentType.RELUCTANCE ||
+        comp.type === LkComponentType.MMF ||
+        comp.type === LkComponentType.NONLINEAR_RELUCTANCE;
+      const isAuxiliary = comp.type === LkComponentType.OPAMP;
       const isReactive =
         comp.type === LkComponentType.INDUCTOR ||
         comp.type === LkComponentType.CAPACITOR ||
-        comp.type === LkComponentType.COUPLED_INDUCTOR;
+        comp.type === LkComponentType.COUPLED_INDUCTOR ||
+        comp.type === LkComponentType.TRANSFORMER ||
+        comp.type === LkComponentType.REL_INDUCTOR ||
+        comp.type === LkComponentType.LISN;
       const lowerName = comp.name.toLowerCase();
       const isLoad =
         !isSource &&
+        !isMagnetic &&
+        !isAuxiliary &&
         !isReactive &&
         (lowerName.includes('load') || lowerName.includes('out') || lowerName.startsWith('r_l'));
 
       const kind: EnergyLedgerEntry['kind'] = isSource
         ? 'source'
-        : isReactive
-          ? 'reactive'
-          : isLoad
-            ? 'load'
-            : 'loss';
+        : isMagnetic
+          ? 'magnetic'
+          : isAuxiliary
+            ? 'auxiliary'
+            : isReactive
+              ? 'reactive'
+              : isLoad
+                ? 'load'
+                : 'loss';
       entries.push({ name: comp.name, powerW: powerAvgW, kind });
       if (kind === 'source') totalInputW += absP;
       else if (kind === 'load') totalOutputW += absP;
@@ -338,9 +358,58 @@ export function computeSchematicOverlayBase(
     }
   }
 
+  const kindOrder: Record<EnergyLedgerEntry['kind'], number> = {
+    source: 0,
+    load: 1,
+    loss: 2,
+    reactive: 3,
+    magnetic: 4,
+    auxiliary: 5,
+  };
+  entries.sort((a, b) => {
+    const orderDiff = kindOrder[a.kind] - kindOrder[b.kind];
+    return orderDiff !== 0 ? orderDiff : Math.abs(b.powerW) - Math.abs(a.powerW);
+  });
+
   const rawEff = totalInputW > 0 && totalOutputW > 0 ? (totalOutputW / totalInputW) * 100 : null;
   const efficiencyPct = rawEff !== null && Number.isFinite(rawEff) ? rawEff : null;
   const isTransientEfficiency = efficiencyPct !== null && efficiencyPct > 100;
+
+  let thermalChipCount = 0;
+  let thermalInjectedSum = 0;
+  let hasThermalPowerSample = false;
+  for (const comp of components) {
+    if (comp.family !== 'THERM' || comp.type !== LkComponentType.THERMAL_PV_CHIP) continue;
+    thermalChipCount++;
+    const directHeat = findSeriesCI(results, lowerMap, [`I(${comp.name})`]);
+    if (directHeat && directHeat.length > 0) {
+      const mean = directHeat.reduce((s, v) => s + v, 0) / directHeat.length;
+      if (Number.isFinite(mean)) {
+        thermalInjectedSum += Math.abs(mean);
+        hasThermalPowerSample = true;
+        continue;
+      }
+    }
+    const targetParam =
+      typeof comp.parameters?.coupledComponent === 'string'
+        ? comp.parameters.coupledComponent.replace(/^\//, '').trim()
+        : '';
+    if (targetParam) {
+      const lossSeries = findSeriesCI(results, lowerMap, [
+        `Ploss_${targetParam}`,
+        `P_loss_${targetParam}`,
+      ]);
+      if (lossSeries && lossSeries.length > 0) {
+        const mean = lossSeries.reduce((s, v) => s + v, 0) / lossSeries.length;
+        if (Number.isFinite(mean)) {
+          thermalInjectedSum += Math.abs(mean);
+          hasThermalPowerSample = true;
+        }
+      }
+    }
+  }
+  const thermalInjectedW =
+    thermalChipCount > 0 && hasThermalPowerSample ? thermalInjectedSum : null;
 
   return {
     netReadouts,
@@ -354,6 +423,8 @@ export function computeSchematicOverlayBase(
       isTransientEfficiency,
       entries,
       maxAbsPowerW,
+      thermalChipCount,
+      thermalInjectedW,
     },
     netSeries,
     tempSeries,

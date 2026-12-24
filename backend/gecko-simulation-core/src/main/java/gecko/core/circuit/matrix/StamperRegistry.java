@@ -91,10 +91,14 @@ public class StamperRegistry {
         register(CircuitTypCore.TH_RTH, new ResistorStamper());
         register(CircuitTypCore.TH_CTH, new CapacitorStamper(solverType));
         register(CircuitTypCore.TH_FLOW, new CurrentSourceStamper());
+        register(CircuitTypCore.TH_PvCHIP, new CurrentSourceStamper());
         register(CircuitTypCore.TH_TEMP, new VoltageSourceStamper());
+        register(CircuitTypCore.TH_AMBIENT, new VoltageSourceStamper());
 
         // Reluctance components
         register(CircuitTypCore.REL_RELUCTANCE, new ResistorStamper());
+        register(CircuitTypCore.REL_INDUCTOR, new CoupledInductorStamper(solverType));
+        register(CircuitTypCore.NONLIN_REL, new NonlinearReluctanceStamper());
         register(CircuitTypCore.REL_MMF, new VoltageSourceStamper());
     }
 

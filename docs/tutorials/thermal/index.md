@@ -45,6 +45,16 @@ $$
 P_{sw} = (E_{on} + E_{off}) \cdot f_{sw} \cdot \left(\frac{V_{dc}}{V_{ref}}\right) \cdot \left(\frac{I_c}{I_{ref}}\right)
 $$
 
+### Schematic Thermal Elements (`TH_AMBIENT`, `TH_PvCHIP`, `TH_MODUL`)
+
+In addition to `TH_RTH` (46), `TH_CTH` (47), `TH_FLOW` (44), and `TH_TEMP` (45), schematics directly support:
+
+- **`TH_AMBIENT` (type 48)** — 1-pin ambient temperature boundary condition (°C) pinned relative to thermal ground `0 °C` (backward-compatible with classic `TREF` zero-reference blocks).
+- **`TH_PvCHIP` (type 41)** — Chip power loss injector supporting constant loss mode (`param0 = 401`, `Pv` in Watts) or live coupled loss mode (`param0 = 403`, tracking dissipated power of a linked semiconductor or resistor). In coupled mode, optional closed-loop electro-thermal feedback is configured via `param2` (`temp_coeff`: $\alpha$ [1/K] for $R(T) = R_0(1 + \alpha \Delta T)$ on resistors/switches/MOSFETs, or positive $k_T$ [V/K] for $V_f(T) = V_{f0} - k_T \Delta T$ on diodes/IGBTs/thyristors) and `param3` (`ref_temp` $T_0$, default `25 °C`).
+- **`TH_MODUL` (type 42)** — Thermal module macro-expanded into a Cauer RC stage (`Rth` chip-to-heatsink, `Cth` chip-to-thermal-ground, initial temperature `T0`) with quick package presets (`TO-220`, `TO-247`, `IGBT Mod`, `SiC Mod`) and live time constant $\tau = R_{th} C_{th}$ in the Properties Panel.
+
+When `TH_PvCHIP` elements are present, the **Energy View** ledger displays a **Thermal Heat** summary summing their injected power (`I(<name>)`, `Ploss_<target>`, or `P_loss_<target>`).
+
 ## Related Resources
 
 - [DC-DC Converter Tutorials](../dcdc/index.md)

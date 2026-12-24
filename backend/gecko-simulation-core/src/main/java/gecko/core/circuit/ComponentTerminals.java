@@ -136,9 +136,17 @@ public final class ComponentTerminals {
             }
         }
 
+        if (type == CircuitTypCore.LK_OPV1.getTypeNumber()) {
+            return List.of(
+                    rotatePinOffset(x, y, orientation, 1, 2),
+                    rotatePinOffset(x, y, orientation, -1, 2),
+                    rotatePinOffset(x, y, orientation, 0, -2));
+        }
+
         if (type == CircuitTypCore.LK_GLOBAL_TERMINAL.getTypeNumber()
                 || type == CircuitTypCore.REL_GLOBAL_TERMINAL.getTypeNumber()
-                || type == CircuitTypCore.TH_GLOBAL_TERMINAL.getTypeNumber()) {
+                || type == CircuitTypCore.TH_GLOBAL_TERMINAL.getTypeNumber()
+                || type == CircuitTypCore.TH_AMBIENT.getTypeNumber()) {
             return List.of(offset(x, y, dir, -TERMINAL_DISTANCE));
         }
 
@@ -189,6 +197,16 @@ public final class ComponentTerminals {
                     y - dir[1] * TERMINAL_DISTANCE + perp[1] * spread});
         }
         return terminals;
+    }
+
+    private static int[] rotatePinOffset(int cx, int cy, int orientation, int posX, int posY) {
+        int orient = orientation != 0 ? orientation : NORTH_SOUTH;
+        return switch (orient) {
+            case EAST_WEST -> new int[]{cx + posY, cy + posX};
+            case SOUTH_NORTH -> new int[]{cx - posX, cy + posY};
+            case WEST_EAST -> new int[]{cx - posY, cy - posX};
+            default -> new int[]{cx + posX, cy - posY}; // NORTH_SOUTH
+        };
     }
 
     private static int[] offset(int x, int y, int[] dir, int distance) {

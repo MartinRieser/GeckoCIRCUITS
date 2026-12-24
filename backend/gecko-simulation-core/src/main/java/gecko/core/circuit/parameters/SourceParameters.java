@@ -41,6 +41,34 @@ public final class SourceParameters {
     /** Measured reference component index, index 12. */
     public static final int INDEX_MEASURED_ELEMENT = 12;
 
+    /**
+     * Lower output clamp rail [V] for rail-clamped VCVS op-amp stages, index 12.
+     * Shares slot 12 with {@link #INDEX_MEASURED_ELEMENT}; safe because
+     * {@code VcvsCoupling} stores the measured element index separately.
+     */
+    public static final int INDEX_CLAMP_MIN = 12;
+
+    /** Upper output clamp rail [V] for rail-clamped VCVS op-amp stages, index 13. */
+    public static final int INDEX_CLAMP_MAX = 13;
+
+    /**
+     * Runtime clamping state for rail-clamped VCVS op-amp stages, index 14
+     * ({@code -1} = clamped low, {@code 0} = linear, {@code +1} = clamped high).
+     */
+    public static final int INDEX_CLAMP_STATE = 14;
+
+    /** Flag enabling rail clamping on a VCVS op-amp stage ({@code 1.0} = enabled), index 15. */
+    public static final int INDEX_CLAMP_ENABLED = 15;
+
+    /** Explicit op-amp slew rate limit [V/s] ({@code 0} = disabled), index 16. */
+    public static final int INDEX_SLEW_RATE = 16;
+
+    /** Static lower supply rail [V] preserved while slew-rate clamping adjusts {@link #INDEX_CLAMP_MIN}, index 17. */
+    public static final int INDEX_RAIL_MIN = 17;
+
+    /** Static upper supply rail [V] preserved while slew-rate clamping adjusts {@link #INDEX_CLAMP_MAX}, index 18. */
+    public static final int INDEX_RAIL_MAX = 18;
+
     /** Sinusoidal source peak amplitude [Volts or Amperes], index 20. */
     public static final int INDEX_AMPLITUDE_SIN = 20;
 

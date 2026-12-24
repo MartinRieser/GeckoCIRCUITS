@@ -248,6 +248,36 @@ public class MatrixSolver implements MnaSolver {
     }
 
     /**
+     * Clamps the shifted node potential histories ({@code pALT}, {@code pALTALT} for
+     * BDF2 / Gear-Shichman, and current {@code p}) relative to {@code refNode} into
+     * {@code [minDelta, maxDelta]} for post-pole op-amp anti-windup.
+     */
+    public void clampNodeHistory(final int node, final int refNode,
+                                 final double minDelta, final double maxDelta) {
+        if (node <= 0 || node >= pALT.length) {
+            return;
+        }
+        clampPotentialInArray(pALT, node, refNode, minDelta, maxDelta);
+        clampPotentialInArray(pALTALT, node, refNode, minDelta, maxDelta);
+        clampPotentialInArray(p, node, refNode, minDelta, maxDelta);
+    }
+
+    private static void clampPotentialInArray(final double[] arr, final int node, final int refNode,
+                                              final double minDelta, final double maxDelta) {
+        if (arr == null || node <= 0 || node >= arr.length) {
+            return;
+        }
+        final double vRef = (refNode > 0 && refNode < arr.length) ? arr[refNode] : 0.0;
+        final double lo = vRef + minDelta;
+        final double hi = vRef + maxDelta;
+        if (arr[node] > hi) {
+            arr[node] = hi;
+        } else if (arr[node] < lo) {
+            arr[node] = lo;
+        }
+    }
+
+    /**
      * Builds the system matrix A for MNA (Modified Nodal Analysis).
      *
      * Matrix A contains the conductance/admittance contributions from all circuit components.
@@ -300,6 +330,13 @@ public class MatrixSolver implements MnaSolver {
         // a[z][y] -= 1 and the through-current column a[x][z], a[y][z]; only
         // the sensing terms are added here.
         for (gecko.core.circuit.netlist.CircuitNetlist.VcvsCoupling vc : netlist.getVcvsCouplings()) {
+            double[] srcParams = netlist.getParameter(vc.sourceElement());
+            double clampState = (srcParams != null && srcParams.length > SourceParameters.INDEX_CLAMP_STATE)
+                    ? srcParams[SourceParameters.INDEX_CLAMP_STATE] : 0.0;
+            if (clampState != 0.0) {
+                // Rail-clamped op-amp output: driven as an independent voltage source in buildVectorB
+                continue;
+            }
             int mx = netlist.getNodeX(vc.measuredElement());
             int my = netlist.getNodeY(vc.measuredElement());
             int z = netlist.getNodeMax() + netlist.getVoltageSourceNumber(vc.sourceElement());
@@ -435,8 +472,18 @@ public class MatrixSolver implements MnaSolver {
             double bContribution = 0.0;
 
             switch (componentType) {
+                // ===== Nonlinear Reluctance (Newton-Raphson companion flux offset) =====
+                case NONLIN_REL -> {
+                    double[] params = netlist.getParameter(elementIdx);
+                    double iComp = (params.length > gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_COMPANION_FLUX
+                            && Double.isFinite(params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_COMPANION_FLUX]))
+                            ? params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_COMPANION_FLUX] : 0.0;
+                    bVector[nodeX] -= iComp;
+                    bVector[nodeY] += iComp;
+                }
+
                 // ===== Resistors and passive components (no b-vector contribution) =====
-                case LK_R, REL_RELUCTANCE, TH_RTH, TH_AMBIENT, LK_S -> {
+                case LK_R, REL_RELUCTANCE, TH_RTH, LK_S -> {
                     // No contribution to b-vector (handled in matrix A)
                 }
 
@@ -458,7 +505,7 @@ public class MatrixSolver implements MnaSolver {
                 }
 
                 // ===== Inductors (with history terms) =====
-                case LK_L, NONLIN_REL -> {
+                case LK_L -> {
                     double[] params = netlist.getParameter(elementIdx);
                     double inductance = params[InductorParameters.INDEX_INDUCTANCE];
 
@@ -487,8 +534,8 @@ public class MatrixSolver implements MnaSolver {
                     bVector[nodeY] -= bContribution;
                 }
 
-                // ===== Coupled Inductors (LKOP2 with mutual inductance) =====
-                case LK_LKOP2 -> {
+                // ===== Coupled Inductors (LKOP2 / REL_INDUCTOR with mutual inductance) =====
+                case LK_LKOP2, REL_INDUCTOR -> {
                     double[] params = netlist.getParameter(elementIdx);
                     double inductanceInAMatrix = params[InductorParameters.INDEX_EFFECTIVE_L];
 
@@ -561,7 +608,7 @@ public class MatrixSolver implements MnaSolver {
                 }
 
                 // ===== Current Sources (independent and controlled) =====
-                case LK_I, TH_FLOW -> {
+                case LK_I, TH_FLOW, TH_PvCHIP -> {
                     double[] params = netlist.getParameter(elementIdx);
                     int sourceType = (int) params[SourceParameters.INDEX_SOURCE_TYPE];
                     double amplitude;
@@ -597,7 +644,7 @@ public class MatrixSolver implements MnaSolver {
                 }
 
                 // ===== Voltage Sources (independent and controlled) =====
-                case LK_U, REL_MMF, TH_TEMP -> {
+                case LK_U, REL_MMF, TH_TEMP, TH_AMBIENT -> {
                     double[] params = netlist.getParameter(elementIdx);
                     int sourceType = (int) params[SourceParameters.INDEX_SOURCE_TYPE];
 
@@ -617,11 +664,11 @@ public class MatrixSolver implements MnaSolver {
                         case SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY_NEW,
                              SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY -> {
                             // Voltage-controlled voltage source
-                            if (params[14] == -1) {
-                                bVector[voltageSourceIdx] += params[12];
+                            if (params[SourceParameters.INDEX_CLAMP_STATE] == -1) {
+                                bVector[voltageSourceIdx] += params[SourceParameters.INDEX_CLAMP_MIN];
                             }
-                            if (params[14] == 1) {
-                                bVector[voltageSourceIdx] += params[13];
+                            if (params[SourceParameters.INDEX_CLAMP_STATE] == 1) {
+                                bVector[voltageSourceIdx] += params[SourceParameters.INDEX_CLAMP_MAX];
                             }
                         }
                         case SourceType.QUELLE_VOLTAGECONTROLLED_TRANSFORMER_NEW,
