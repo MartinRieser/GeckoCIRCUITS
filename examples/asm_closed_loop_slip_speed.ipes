@@ -213,10 +213,42 @@ anzXIN 1
 anzYOUT 4
 showName true
 <staticVariables>
-double theta = 0.0; double int_w = 0.0;
+double theta = 0.0;  // electrical rotor-flux angle accumulator [rad]
+double int_w = 0.0;  // speed PI integrator state [Hz]
 <\staticVariables>
 <sourceCode>
-double w_m = xIN[0]; double w_ref = min(120.0, 120.0 * (t / 0.15)); double err = w_ref - w_m; double f_u = 0.12 * err + int_w; double f_slip = max(-6.0, min(6.0, f_u)); if (f_u == f_slip) { int_w = max(-6.0, min(6.0, int_w + 1.2 * err * dt)); } double f_e = max(2.0, min(60.0, (2.0 * w_m) / 6.283185307179586 + f_slip)); theta = theta + 6.283185307179586 * f_e * dt; double v_pk = min(325.0, 22.0 + (325.0 - 22.0) * (f_e / 50.0)); double va = v_pk * sin(theta); double vb = v_pk * sin(theta - 2.0943951023931953); double vc = v_pk * sin(theta + 2.0943951023931953); double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0)); yOUT[3] = f_slip; return yOUT;
+// ---- 1) Speed ramp & PI slip-frequency regulator -----------------------
+double w_m = xIN[0];                                // mechanical speed [rad/s]
+double w_ref = min(120.0, 120.0 * (t / 0.15));      // ramped speed ref [rad/s]
+double err = w_ref - w_m;                           // speed error [rad/s]
+
+double f_u = 0.12 * err + int_w;                    // unsaturated slip command [Hz]
+double f_slip = max(-6.0, min(6.0, f_u));           // clamp slip to +/-6 Hz
+if (f_u == f_slip) {
+    // Conditional-integration anti-windup
+    int_w = max(-6.0, min(6.0, int_w + 1.2 * err * dt));
+}
+
+// ---- 2) Stator electrical frequency & angle (p = 2 pole pairs) ---------
+double f_e = max(2.0, min(60.0, (2.0 * w_m) / 6.283185307179586 + f_slip));
+theta = theta + 6.283185307179586 * f_e * dt;       // electrical angle [rad]
+
+// ---- 3) Constant V/f law with low-speed IR boost -----------------------
+double v_pk = min(325.0, 22.0 + (325.0 - 22.0) * (f_e / 50.0));  // phase peak [V]
+double va = v_pk * sin(theta);
+double vb = v_pk * sin(theta - 2.0943951023931953);  // -120 deg
+double vc = v_pk * sin(theta + 2.0943951023931953);  // +120 deg
+
+// ---- 4) Min-max zero-sequence injection (SVPWM) & duty outputs ---------
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+yOUT[3] = f_slip;                                       // telemetry: slip [Hz]
+return yOUT;
 <\sourceCode>
 <\ElementCONTROL>
 

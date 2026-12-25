@@ -265,10 +265,108 @@ anzXIN 3
 anzYOUT 4
 showName true
 <staticVariables>
-double int_w = 0.0; double int_d = 0.0; double int_q = 0.0; double th_est = 0.0; double w_e_est = 0.0; double th_ol = 0.0; double vd_prev = 0.0; double vq_prev = 0.0; double pll_int = 0.0;
+double int_w   = 0.0;  // speed PI integrator [A]
+double int_d   = 0.0;  // d-axis current PI integrator [V]
+double int_q   = 0.0;  // q-axis current PI integrator [V]
+double th_est  = 0.0;  // PLL estimated electrical angle [rad]
+double w_e_est = 0.0;  // PLL estimated electrical speed [rad/s]
+double th_ol   = 0.0;  // open-loop ramp angle [rad]
+double vd_prev = 0.0;  // previous-step d-axis voltage command [V]
+double vq_prev = 0.0;  // previous-step q-axis voltage command [V]
+double pll_int = 0.0;  // PLL integrator state [rad/s]
 <\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double w_e_ol = (t < 0.02) ? 0.0 : min(600.0, 600.0 * ((t - 0.02) / 0.16)); th_ol = th_ol + w_e_ol * dt; double t_sw = 0.198; double th_use = (t < t_sw) ? th_ol : th_est; double w_e_use = (t < t_sw) ? w_e_ol : w_e_est; double w_m_use = w_e_use / 4.0; double ct = cos(th_use); double st = sin(th_use); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double e_d = vd_prev - 0.35 * id + w_e_use * 5.0e-3 * iq; double e_q = vq_prev - 0.35 * iq - w_e_use * 2.5e-3 * id; double e_mag = sqrt(e_d * e_d + e_q * e_q); double pll_err = (e_mag > 0.5) ? (-atan2(e_d, max(0.5, e_q))) : 0.0; double w_e_raw = 80.0 * pll_err + pll_int; if (t < t_sw) { th_est = th_ol; w_e_est = w_e_ol; pll_int = w_e_ol; } else { pll_int = max(0.0, min(1200.0, pll_int + 2000.0 * pll_err * dt)); w_e_est = max(0.0, min(1200.0, w_e_raw)); th_est = th_est + w_e_est * dt; } double iq_ref = 0.0; double id_ref = 8.7; if (t >= t_sw) { id_ref = 0.0; double w_err = 150.0 - w_m_use; double iq_u = 0.18 * w_err + int_w; iq_ref = max(-15.0, min(15.0, iq_u)); if (iq_u == iq_ref) { int_w = max(-15.0, min(15.0, int_w + 2.7 * w_err * dt)); } } else { int_w = 2.4; } double v_lim = vdc * 0.5773502691896258; double ed = id_ref - id; double eq = iq_ref - iq; double vd = 3.93 * ed + int_d - w_e_use * 5.0e-3 * iq; double vq = 7.85 * eq + int_q + w_e_use * (2.5e-3 * id + 0.14); double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 550.0 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 550.0 * eq * dt)); } vd_prev = vd; vq_prev = vq; double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); yOUT[3] = w_m_use; return yOUT;
+// ---- 1) Inputs & open-loop I/f startup ramp ----------------------------
+double ia  = xIN[0];                           // phase A current [A]
+double ib  = xIN[1];                           // phase B current [A]
+double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+
+double w_e_ol = (t < 0.02) ? 0.0 : min(600.0, 600.0 * ((t - 0.02) / 0.16));
+th_ol = th_ol + w_e_ol * dt;                   // open-loop angle [rad]
+
+// Hand over from open-loop I/f to back-EMF PLL observer at t_sw
+double t_sw    = 0.198;
+double th_use  = (t < t_sw) ? th_ol  : th_est;
+double w_e_use = (t < t_sw) ? w_e_ol : w_e_est;
+double w_m_use = w_e_use / 4.0;                // p = 4 pole pairs [rad/s]
+
+// ---- 2) Clarke & Park transforms ---------------------------------------
+double ct  = cos(th_use);
+double st  = sin(th_use);
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;
+double iq  = -ial * st + ibe * ct;
+
+// ---- 3) Back-EMF estimator & PLL speed/angle observer ------------------
+double e_d = vd_prev - 0.35 * id + w_e_use * 5.0e-3 * iq;
+double e_q = vq_prev - 0.35 * iq - w_e_use * 2.5e-3 * id;
+double e_mag   = sqrt(e_d * e_d + e_q * e_q);
+double pll_err = (e_mag > 0.5) ? (-atan2(e_d, max(0.5, e_q))) : 0.0;
+double w_e_raw = 80.0 * pll_err + pll_int;
+
+if (t < t_sw) {
+    // Track open-loop ramp so handover at t_sw is bumpless
+    th_est  = th_ol;
+    w_e_est = w_e_ol;
+    pll_int = w_e_ol;
+} else {
+    pll_int = max(0.0, min(1200.0, pll_int + 2000.0 * pll_err * dt));
+    w_e_est = max(0.0, min(1200.0, w_e_raw));
+    th_est  = th_est + w_e_est * dt;
+}
+
+// ---- 4) Current references (I/f startup -> closed-loop speed PI) -------
+double iq_ref = 0.0;
+double id_ref = 8.7;  // alignment/ramp d-axis current [A]
+if (t >= t_sw) {
+    id_ref = 0.0;
+    double w_err = 150.0 - w_m_use;
+    double iq_u  = 0.18 * w_err + int_w;
+    iq_ref = max(-15.0, min(15.0, iq_u));
+    if (iq_u == iq_ref) {
+        int_w = max(-15.0, min(15.0, int_w + 2.7 * w_err * dt));
+    }
+} else {
+    int_w = 2.4;  // preload speed integrator for smooth handover
+}
+
+// ---- 5) Inner dq current PI with decoupling & voltage circle limit -----
+double v_lim = vdc * 0.5773502691896258;
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double vd = 3.93 * ed + int_d - w_e_use * 5.0e-3 * iq;
+double vq = 7.85 * eq + int_q + w_e_use * (2.5e-3 * id + 0.14);
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 550.0 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 550.0 * eq * dt));
+}
+
+vd_prev = vd;  // saved for next-step back-EMF estimation
+vq_prev = vq;
+
+// ---- 6) Inverse Park/Clarke & SVPWM duty outputs -----------------------
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+yOUT[3] = w_m_use;  // telemetry: estimated mechanical speed [rad/s]
+return yOUT;
 <\sourceCode>
 <\ElementCONTROL>
 

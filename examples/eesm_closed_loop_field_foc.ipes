@@ -333,10 +333,71 @@ anzXIN 5
 anzYOUT 3
 showName true
 <staticVariables>
-double int_w = 0.0; double int_d = 0.0; double int_q = 0.0;
+double int_w = 0.0;  // speed PI integrator [A]
+double int_d = 0.0;  // d-axis current PI integrator [V]
+double int_q = 0.0;  // q-axis current PI integrator [V]
 <\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double th_m = xIN[3]; double w_m = xIN[4]; double th_e = 2.0 * th_m; double ct = cos(th_e); double st = sin(th_e); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double w_err = 120.0 - w_m; double iq_u = 0.747998 * w_err + int_w; double iq_ref = max(-25.0, min(25.0, iq_u)); if (iq_u == iq_ref) { int_w = max(-25.0, min(25.0, int_w + 14.0994 * w_err * dt)); } double id_ref = 0.0; double v_lim = vdc * 0.5773502691896258; double ed = id_ref - id; double eq = iq_ref - iq; double vd = 12.5664 * ed + int_d - (2.0 * w_m) * 0.004 * iq; double vq = 6.28319 * eq + int_q + (2.0 * w_m) * (0.008 * id + 0.21); double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 628.319 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 628.319 * eq * dt)); } double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); return yOUT;
+// ---- 1) Inputs & electrical angle (p = 2 pole pairs) -------------------
+double ia   = xIN[0];                          // phase A current [A]
+double ib   = xIN[1];                          // phase B current [A]
+double vdc  = (xIN[2] > 1.0) ? xIN[2] : 400.0; // DC-bus voltage [V]
+double th_m = xIN[3];                          // mechanical angle [rad]
+double w_m  = xIN[4];                          // mechanical speed [rad/s]
+
+double th_e = 2.0 * th_m;                      // electrical angle [rad]
+double ct   = cos(th_e);
+double st   = sin(th_e);
+
+// ---- 2) Clarke & Park transforms (abc -> alpha/beta -> dq) -------------
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;                  // d-axis current [A]
+double iq  = -ial * st + ibe * ct;                  // q-axis current [A]
+
+// ---- 3) Outer speed PI loop (reference = 120 rad/s) --------------------
+double w_err  = 120.0 - w_m;
+double iq_u   = 0.747998 * w_err + int_w;
+double iq_ref = max(-25.0, min(25.0, iq_u));        // torque-current limit [A]
+if (iq_u == iq_ref) {
+    int_w = max(-25.0, min(25.0, int_w + 14.0994 * w_err * dt));
+}
+double id_ref = 0.0;                                // zero d-axis current
+
+// ---- 4) Inner dq current PI with decoupling & voltage circle limit -----
+double v_lim = vdc * 0.5773502691896258;            // Vdc / sqrt(3)
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double vd = 12.5664 * ed + int_d - (2.0 * w_m) * 0.004 * iq;
+double vq =  6.28319 * eq + int_q + (2.0 * w_m) * (0.008 * id + 0.21);
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    // Clamp voltage vector to linear SVPWM hexagon boundary (freeze I)
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 628.319 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 628.319 * eq * dt));
+}
+
+// ---- 5) Inverse Park & Clarke transforms (dq -> alpha/beta -> abc) -----
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;  // sqrt(3)/2
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+// ---- 6) Min-max zero-sequence injection (SVPWM) & duty outputs ---------
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+return yOUT;
 <\sourceCode>
 <\ElementCONTROL>
 

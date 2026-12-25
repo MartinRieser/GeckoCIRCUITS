@@ -197,10 +197,42 @@ anzXIN 2
 anzYOUT 2
 showName true
 <staticVariables>
-double int_w = 0.0; double int_i = 0.0; double ph = 0.0; double d_cmd = 0.0;
+double int_w = 0.0;  // outer speed PI integrator [A]
+double int_i = 0.0;  // inner current PI integrator [duty]
+double ph    = 0.0;  // 20 kHz PWM carrier phase [0..1]
+double d_cmd = 0.0;  // commanded duty cycle [0..0.95]
 <\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double wm = xIN[1]; double w_err = 200.0 - wm; double iu = 0.5 * w_err + int_w; double i_ref = max(0.0, min(15.0, iu)); if (iu == i_ref) { int_w = max(0.0, min(15.0, int_w + 10.0 * w_err * dt)); } double i_err = i_ref - ia; double du = 0.12 * i_err + int_i; d_cmd = max(0.0, min(0.95, du)); if (du == d_cmd) { int_i = max(0.0, min(0.95, int_i + 12.0 * i_err * dt)); } ph = ph + 20000.0 * dt; if (ph >= 1.0) { ph = ph - 1.0; } yOUT[0] = (ph < d_cmd) ? 1.0 : 0.0; yOUT[1] = d_cmd; return yOUT;
+// ---- 1) Measurements ---------------------------------------------------
+double ia = xIN[0];        // armature current [A]
+double wm = xIN[1];        // rotor mechanical speed [rad/s]
+
+// ---- 2) Outer speed PI loop (reference = 200 rad/s) --------------------
+double w_err = 200.0 - wm;                          // speed error [rad/s]
+double iu = 0.5 * w_err + int_w;                    // unsaturated current ref [A]
+double i_ref = max(0.0, min(15.0, iu));             // current limit: 0..15 A
+if (iu == i_ref) {
+    // Conditional-integration anti-windup
+    int_w = max(0.0, min(15.0, int_w + 10.0 * w_err * dt));
+}
+
+// ---- 3) Inner current PI loop ------------------------------------------
+double i_err = i_ref - ia;                          // current error [A]
+double du = 0.12 * i_err + int_i;                   // unsaturated duty
+d_cmd = max(0.0, min(0.95, du));                    // duty limit: 0..0.95
+if (du == d_cmd) {
+    int_i = max(0.0, min(0.95, int_i + 12.0 * i_err * dt));
+}
+
+// ---- 4) 20 kHz sawtooth PWM generator ----------------------------------
+ph = ph + 20000.0 * dt;
+if (ph >= 1.0) {
+    ph = ph - 1.0;
+}
+
+yOUT[0] = (ph < d_cmd) ? 1.0 : 0.0;  // chopper gate pulse
+yOUT[1] = d_cmd;                     // telemetry: commanded duty cycle
+return yOUT;
 <\sourceCode>
 <\ElementCONTROL>
 

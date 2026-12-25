@@ -199,23 +199,28 @@ anzXIN 1
 anzYOUT 1
 showName true
 <sourceCode>
-double v_ref = 12.0;
-double v_fb = xIN[0];
-double error = v_ref - v_fb;
-v_int = v_int + error * dt * 250.0;
-if (v_int > 0.85) v_int = 0.85;
-if (v_int < 0.05) v_int = 0.05;
-double duty = 0.03 * error + v_int;
-if (duty > 0.85) duty = 0.85;
-if (duty < 0.05) duty = 0.05;
+// ---- 1) Feedback voltage & error ---------------------------------------
+double v_ref = 12.0;               // target output voltage [V]
+double v_fb = xIN[0];              // measured output voltage [V]
+double error = v_ref - v_fb;       // voltage tracking error [V]
 
-double f_sw = 50000.0;
-double T_sw = 1.0 / f_sw;
-double t_cycle = t % T_sw;
+// ---- 2) PI voltage regulator with anti-windup clamp --------------------
+v_int = v_int + error * dt * 250.0;  // integral action
+if (v_int > 0.85) v_int = 0.85;      // upper integrator clamp
+if (v_int < 0.05) v_int = 0.05;      // lower integrator clamp
+
+double duty = 0.03 * error + v_int;  // PI output = duty cycle
+if (duty > 0.85) duty = 0.85;        // max duty limit
+if (duty < 0.05) duty = 0.05;        // min duty limit
+
+// ---- 3) 50 kHz PWM carrier comparison ----------------------------------
+double f_sw = 50000.0;             // switching frequency [Hz]
+double T_sw = 1.0 / f_sw;          // switching period [s]
+double t_cycle = t % T_sw;         // elapsed time within period [s]
 if (t_cycle < duty * T_sw) {
-    yOUT[0] = 1.0;
+    yOUT[0] = 1.0;                 // switch ON
 } else {
-    yOUT[0] = 0.0;
+    yOUT[0] = 0.0;                 // switch OFF
 }
 return yOUT;
 <\sourceCode>
@@ -224,7 +229,7 @@ return yOUT;
 <importCode>
 <\importCode>
 <staticVariables>
-double v_int = 0.50;
+double v_int = 0.50;  // PI integrator state (initial duty feedforward)
 <\staticVariables>
 <\ElementCONTROL>
 

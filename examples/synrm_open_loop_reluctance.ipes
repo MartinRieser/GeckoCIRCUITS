@@ -265,10 +265,62 @@ anzXIN 3
 anzYOUT 3
 showName true
 <staticVariables>
-double th_ol = 0.0; double int_d = 0.0; double int_q = 0.0;
+double th_ol = 0.0;  // open-loop electrical angle [rad]
+double int_d = 0.0;  // d-axis current PI integrator [V]
+double int_q = 0.0;  // q-axis current PI integrator [V]
 <\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double w_e = (t < 0.03) ? 0.0 : min(200.0, 200.0 * ((t - 0.03) / 0.22)); th_ol = th_ol + w_e * dt; double ct = cos(th_ol); double st = sin(th_ol); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double id_ref = 12.0; double iq_ref = (t < 0.03) ? 0.0 : 10.0; double ed = id_ref - id; double eq = iq_ref - iq; double v_lim = vdc * 0.5773502691896258; double vd = 18.8 * ed + int_d - w_e * 3e-3 * iq; double vq = 4.7 * eq + int_q + w_e * 12e-3 * id; double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 628.0 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 628.0 * eq * dt)); } double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); return yOUT;
+// ---- 1) Inputs & open-loop frequency ramp ------------------------------
+double ia  = xIN[0];                           // phase A current [A]
+double ib  = xIN[1];                           // phase B current [A]
+double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+
+// Pre-magnetize for 30 ms, then ramp w_e to 200 rad/s (100 rad/s mech)
+double w_e = (t < 0.03) ? 0.0 : min(200.0, 200.0 * ((t - 0.03) / 0.22));
+th_ol = th_ol + w_e * dt;
+
+// ---- 2) Clarke & Park transforms ---------------------------------------
+double ct  = cos(th_ol);
+double st  = sin(th_ol);
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;
+double iq  = -ial * st + ibe * ct;
+
+// ---- 3) Reluctance current vector (MTPA-like) & PI control -------------
+double id_ref = 12.0;                        // magnetizing d-axis current [A]
+double iq_ref = (t < 0.03) ? 0.0 : 10.0;     // torque-producing q-axis [A]
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double v_lim = vdc * 0.5773502691896258;
+double vd = 18.8 * ed + int_d - w_e * 3e-3  * iq;
+double vq =  4.7 * eq + int_q + w_e * 12e-3 * id;
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 628.0 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 628.0 * eq * dt));
+}
+
+// ---- 4) Inverse Park/Clarke & SVPWM duty outputs -----------------------
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+return yOUT;
 <\sourceCode>
 <\ElementCONTROL>
 

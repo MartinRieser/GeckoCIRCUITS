@@ -174,10 +174,33 @@ anzXIN 1
 anzYOUT 2
 showName true
 <staticVariables>
-double t_zc = 0.0; double prev_v = 0.0; int pol = 1;
+double t_zc   = 0.0;  // timestamp of last AC zero crossing [s]
+double prev_v = 0.0;  // previous-step grid voltage [V]
+int    pol    = 1;    // half-cycle polarity (+1 pos, -1 neg)
 <\staticVariables>
 <sourceCode>
-double v = xIN[0]; if (prev_v <= 0.0 && v > 0.0) { t_zc = t; pol = 1; } if (prev_v >= 0.0 && v < 0.0) { t_zc = t; pol = -1; } prev_v = v; double delay = 0.003333; double pulse = 0.0010; double dt_zc = t - t_zc; double fire = (dt_zc >= delay && dt_zc <= delay + pulse) ? 1.0 : 0.0; yOUT[0] = (pol > 0) ? fire : 0.0; yOUT[1] = (pol < 0) ? fire : 0.0; return yOUT;
+// ---- 1) Mains zero-crossing detection (50 Hz AC) -----------------------
+double v = xIN[0];  // sensed AC grid voltage [V]
+if (prev_v <= 0.0 && v > 0.0) {
+    t_zc = t;       // positive-going zero crossing
+    pol  = 1;
+}
+if (prev_v >= 0.0 && v < 0.0) {
+    t_zc = t;       // negative-going zero crossing
+    pol  = -1;
+}
+prev_v = v;
+
+// ---- 2) 60 deg phase-angle firing pulse (3.333 ms delay @ 50 Hz) -------
+double delay = 0.003333;  // firing delay after zero crossing [s]
+double pulse = 0.0010;    // gate pulse width [s]
+double dt_zc = t - t_zc;
+double fire  = (dt_zc >= delay && dt_zc <= delay + pulse) ? 1.0 : 0.0;
+
+// Route trigger pulse to positive or negative anti-parallel thyristor
+yOUT[0] = (pol > 0) ? fire : 0.0;  // T_POS gate
+yOUT[1] = (pol < 0) ? fire : 0.0;  // T_NEG gate
+return yOUT;
 <\sourceCode>
 <\ElementCONTROL>
 

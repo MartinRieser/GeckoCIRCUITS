@@ -3542,23 +3542,28 @@ anzXIN 1
 anzYOUT 1
 showName true
 <sourceCode>
-double v_ref = 12.0;
-double v_fb = xIN[0];
-double error = v_ref - v_fb;
-v_int = v_int + error * dt * 250.0;
-if (v_int > 0.85) v_int = 0.85;
-if (v_int < 0.05) v_int = 0.05;
-double duty = 0.03 * error + v_int;
-if (duty > 0.85) duty = 0.85;
-if (duty < 0.05) duty = 0.05;
+// ---- 1) Feedback voltage & error ---------------------------------------
+double v_ref = 12.0;               // target output voltage [V]
+double v_fb = xIN[0];              // measured output voltage [V]
+double error = v_ref - v_fb;       // voltage tracking error [V]
 
-double f_sw = 50000.0;
-double T_sw = 1.0 / f_sw;
-double t_cycle = t % T_sw;
+// ---- 2) PI voltage regulator with anti-windup clamp --------------------
+v_int = v_int + error * dt * 250.0;  // integral action
+if (v_int > 0.85) v_int = 0.85;      // upper integrator clamp
+if (v_int < 0.05) v_int = 0.05;      // lower integrator clamp
+
+double duty = 0.03 * error + v_int;  // PI output = duty cycle
+if (duty > 0.85) duty = 0.85;        // max duty limit
+if (duty < 0.05) duty = 0.05;        // min duty limit
+
+// ---- 3) 50 kHz PWM carrier comparison ----------------------------------
+double f_sw = 50000.0;             // switching frequency [Hz]
+double T_sw = 1.0 / f_sw;          // switching period [s]
+double t_cycle = t % T_sw;         // elapsed time within period [s]
 if (t_cycle < duty * T_sw) {
-    yOUT[0] = 1.0;
+    yOUT[0] = 1.0;                 // switch ON
 } else {
-    yOUT[0] = 0.0;
+    yOUT[0] = 0.0;                 // switch OFF
 }
 return yOUT;
 <\\sourceCode>
@@ -3567,7 +3572,7 @@ return yOUT;
 <importCode>
 <\\importCode>
 <staticVariables>
-double v_int = 0.50;
+double v_int = 0.50;  // PI integrator state (initial duty feedforward)
 <\\staticVariables>
 <\\ElementCONTROL>
 
@@ -15698,10 +15703,60 @@ anzXIN 3
 anzYOUT 3
 showName true
 <staticVariables>
-double th_ol = 0.0; double int_d = 0.0; double int_q = 0.0;
+double th_ol = 0.0;  // open-loop electrical angle [rad]
+double int_d = 0.0;  // d-axis current PI integrator [V]
+double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double w_e = (t < 0.02) ? 0.0 : min(400.0, 400.0 * ((t - 0.02) / 0.14)); th_ol = th_ol + w_e * dt; double ct = cos(th_ol); double st = sin(th_ol); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double ed = 4.0 - id; double eq = 0.0 - iq; double v_lim = vdc * 0.5773502691896258; double vd = 3.14 * ed + int_d - w_e * 2e-3 * iq; double vq = 3.14 * eq + int_q + w_e * (2e-3 * id + 0.12); double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 785.0 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 785.0 * eq * dt)); } double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); return yOUT;
+// ---- 1) Inputs & open-loop I/f frequency ramp --------------------------
+double ia  = xIN[0];                           // phase A current [A]
+double ib  = xIN[1];                           // phase B current [A]
+double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+
+// Align rotor for 20 ms, then ramp w_e to 400 rad/s (100 rad/s mech)
+double w_e = (t < 0.02) ? 0.0 : min(400.0, 400.0 * ((t - 0.02) / 0.14));
+th_ol = th_ol + w_e * dt;                      // forced electrical angle [rad]
+
+// ---- 2) Clarke & Park transforms ---------------------------------------
+double ct  = cos(th_ol);
+double st  = sin(th_ol);
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;
+double iq  = -ial * st + ibe * ct;
+
+// ---- 3) Regulated constant current vector (id = 4 A, iq = 0 A) ---------
+double ed = 4.0 - id;
+double eq = 0.0 - iq;
+double v_lim = vdc * 0.5773502691896258;
+double vd = 3.14 * ed + int_d - w_e * 2e-3 * iq;
+double vq = 3.14 * eq + int_q + w_e * (2e-3 * id + 0.12);
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 785.0 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 785.0 * eq * dt));
+}
+
+// ---- 4) Inverse Park/Clarke & SVPWM duty outputs -----------------------
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -16050,10 +16105,71 @@ anzXIN 5
 anzYOUT 3
 showName true
 <staticVariables>
-double int_w = 0.0; double int_d = 0.0; double int_q = 0.0;
+double int_w = 0.0;  // speed PI integrator [A]
+double int_d = 0.0;  // d-axis current PI integrator [V]
+double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 48.0; double th_m = xIN[3]; double w_m = xIN[4]; double th_e = 4.0 * th_m; double ct = cos(th_e); double st = sin(th_e); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double w_err = 120.0 - w_m; double iq_u = 0.10472 * w_err + int_w; double iq_ref = max(-15.0, min(15.0, iq_u)); if (iq_u == iq_ref) { int_w = max(-15.0, min(15.0, int_w + 1.97392 * w_err * dt)); } double id_ref = 0.0; double v_lim = vdc * 0.5773502691896258; double ed = id_ref - id; double eq = iq_ref - iq; double vd = 0.628319 * ed + int_d - (4.0 * w_m) * 0.0008 * iq; double vq = 1.25664 * eq + int_q + (4.0 * w_m) * (0.0004 * id + 0.045); double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 235.619 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 235.619 * eq * dt)); } double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); return yOUT;
+// ---- 1) Inputs & electrical angle (p = 4 pole pairs) -------------------
+double ia   = xIN[0];                          // phase A current [A]
+double ib   = xIN[1];                          // phase B current [A]
+double vdc  = (xIN[2] > 1.0) ? xIN[2] : 48.0;  // DC-bus voltage [V]
+double th_m = xIN[3];                          // mechanical angle [rad]
+double w_m  = xIN[4];                          // mechanical speed [rad/s]
+
+double th_e = 4.0 * th_m;                      // electrical angle [rad]
+double ct   = cos(th_e);
+double st   = sin(th_e);
+
+// ---- 2) Clarke & Park transforms (abc -> alpha/beta -> dq) -------------
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;                  // d-axis current [A]
+double iq  = -ial * st + ibe * ct;                  // q-axis current [A]
+
+// ---- 3) Outer speed PI loop (reference = 120 rad/s) --------------------
+double w_err  = 120.0 - w_m;
+double iq_u   = 0.10472 * w_err + int_w;
+double iq_ref = max(-15.0, min(15.0, iq_u));        // torque-current limit [A]
+if (iq_u == iq_ref) {
+    int_w = max(-15.0, min(15.0, int_w + 1.97392 * w_err * dt));
+}
+double id_ref = 0.0;                                // id = 0 control (SPMSM/IPMSM)
+
+// ---- 4) Inner dq current PI with decoupling & voltage circle limit -----
+double v_lim = vdc * 0.5773502691896258;            // Vdc / sqrt(3)
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double vd = 0.628319 * ed + int_d - (4.0 * w_m) * 0.0008 * iq;
+double vq = 1.25664  * eq + int_q + (4.0 * w_m) * (0.0004 * id + 0.045);
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    // Clamp voltage vector to linear SVPWM limit (freeze integrators)
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 235.619 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 235.619 * eq * dt));
+}
+
+// ---- 5) Inverse Park & Clarke transforms (dq -> alpha/beta -> abc) -----
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;  // sqrt(3)/2
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+// ---- 6) Min-max zero-sequence injection (SVPWM) & duty outputs ---------
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -16367,10 +16483,108 @@ anzXIN 3
 anzYOUT 4
 showName true
 <staticVariables>
-double int_w = 0.0; double int_d = 0.0; double int_q = 0.0; double th_est = 0.0; double w_e_est = 0.0; double th_ol = 0.0; double vd_prev = 0.0; double vq_prev = 0.0; double pll_int = 0.0;
+double int_w   = 0.0;  // speed PI integrator [A]
+double int_d   = 0.0;  // d-axis current PI integrator [V]
+double int_q   = 0.0;  // q-axis current PI integrator [V]
+double th_est  = 0.0;  // PLL estimated electrical angle [rad]
+double w_e_est = 0.0;  // PLL estimated electrical speed [rad/s]
+double th_ol   = 0.0;  // open-loop ramp angle [rad]
+double vd_prev = 0.0;  // previous-step d-axis voltage command [V]
+double vq_prev = 0.0;  // previous-step q-axis voltage command [V]
+double pll_int = 0.0;  // PLL integrator state [rad/s]
 <\\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double w_e_ol = (t < 0.02) ? 0.0 : min(600.0, 600.0 * ((t - 0.02) / 0.16)); th_ol = th_ol + w_e_ol * dt; double t_sw = 0.198; double th_use = (t < t_sw) ? th_ol : th_est; double w_e_use = (t < t_sw) ? w_e_ol : w_e_est; double w_m_use = w_e_use / 4.0; double ct = cos(th_use); double st = sin(th_use); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double e_d = vd_prev - 0.35 * id + w_e_use * 5.0e-3 * iq; double e_q = vq_prev - 0.35 * iq - w_e_use * 2.5e-3 * id; double e_mag = sqrt(e_d * e_d + e_q * e_q); double pll_err = (e_mag > 0.5) ? (-atan2(e_d, max(0.5, e_q))) : 0.0; double w_e_raw = 80.0 * pll_err + pll_int; if (t < t_sw) { th_est = th_ol; w_e_est = w_e_ol; pll_int = w_e_ol; } else { pll_int = max(0.0, min(1200.0, pll_int + 2000.0 * pll_err * dt)); w_e_est = max(0.0, min(1200.0, w_e_raw)); th_est = th_est + w_e_est * dt; } double iq_ref = 0.0; double id_ref = 8.7; if (t >= t_sw) { id_ref = 0.0; double w_err = 150.0 - w_m_use; double iq_u = 0.18 * w_err + int_w; iq_ref = max(-15.0, min(15.0, iq_u)); if (iq_u == iq_ref) { int_w = max(-15.0, min(15.0, int_w + 2.7 * w_err * dt)); } } else { int_w = 2.4; } double v_lim = vdc * 0.5773502691896258; double ed = id_ref - id; double eq = iq_ref - iq; double vd = 3.93 * ed + int_d - w_e_use * 5.0e-3 * iq; double vq = 7.85 * eq + int_q + w_e_use * (2.5e-3 * id + 0.14); double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 550.0 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 550.0 * eq * dt)); } vd_prev = vd; vq_prev = vq; double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); yOUT[3] = w_m_use; return yOUT;
+// ---- 1) Inputs & open-loop I/f startup ramp ----------------------------
+double ia  = xIN[0];                           // phase A current [A]
+double ib  = xIN[1];                           // phase B current [A]
+double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+
+double w_e_ol = (t < 0.02) ? 0.0 : min(600.0, 600.0 * ((t - 0.02) / 0.16));
+th_ol = th_ol + w_e_ol * dt;                   // open-loop angle [rad]
+
+// Hand over from open-loop I/f to back-EMF PLL observer at t_sw
+double t_sw    = 0.198;
+double th_use  = (t < t_sw) ? th_ol  : th_est;
+double w_e_use = (t < t_sw) ? w_e_ol : w_e_est;
+double w_m_use = w_e_use / 4.0;                // p = 4 pole pairs [rad/s]
+
+// ---- 2) Clarke & Park transforms ---------------------------------------
+double ct  = cos(th_use);
+double st  = sin(th_use);
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;
+double iq  = -ial * st + ibe * ct;
+
+// ---- 3) Back-EMF estimator & PLL speed/angle observer ------------------
+double e_d = vd_prev - 0.35 * id + w_e_use * 5.0e-3 * iq;
+double e_q = vq_prev - 0.35 * iq - w_e_use * 2.5e-3 * id;
+double e_mag   = sqrt(e_d * e_d + e_q * e_q);
+double pll_err = (e_mag > 0.5) ? (-atan2(e_d, max(0.5, e_q))) : 0.0;
+double w_e_raw = 80.0 * pll_err + pll_int;
+
+if (t < t_sw) {
+    // Track open-loop ramp so handover at t_sw is bumpless
+    th_est  = th_ol;
+    w_e_est = w_e_ol;
+    pll_int = w_e_ol;
+} else {
+    pll_int = max(0.0, min(1200.0, pll_int + 2000.0 * pll_err * dt));
+    w_e_est = max(0.0, min(1200.0, w_e_raw));
+    th_est  = th_est + w_e_est * dt;
+}
+
+// ---- 4) Current references (I/f startup -> closed-loop speed PI) -------
+double iq_ref = 0.0;
+double id_ref = 8.7;  // alignment/ramp d-axis current [A]
+if (t >= t_sw) {
+    id_ref = 0.0;
+    double w_err = 150.0 - w_m_use;
+    double iq_u  = 0.18 * w_err + int_w;
+    iq_ref = max(-15.0, min(15.0, iq_u));
+    if (iq_u == iq_ref) {
+        int_w = max(-15.0, min(15.0, int_w + 2.7 * w_err * dt));
+    }
+} else {
+    int_w = 2.4;  // preload speed integrator for smooth handover
+}
+
+// ---- 5) Inner dq current PI with decoupling & voltage circle limit -----
+double v_lim = vdc * 0.5773502691896258;
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double vd = 3.93 * ed + int_d - w_e_use * 5.0e-3 * iq;
+double vq = 7.85 * eq + int_q + w_e_use * (2.5e-3 * id + 0.14);
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 550.0 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 550.0 * eq * dt));
+}
+
+vd_prev = vd;  // saved for next-step back-EMF estimation
+vq_prev = vq;
+
+// ---- 6) Inverse Park/Clarke & SVPWM duty outputs -----------------------
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+yOUT[3] = w_m_use;  // telemetry: estimated mechanical speed [rad/s]
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -16754,10 +16968,29 @@ anzXIN 0
 anzYOUT 4
 showName true
 <staticVariables>
-double theta = 0.0;
+double theta = 0.0;  // electrical angle accumulator [rad]
 <\\staticVariables>
 <sourceCode>
-double f_cmd = min(40.0, 5.0 + 35.0 * (t / 0.20)); theta = theta + 6.283185307179586 * f_cmd * dt; double v_pk = min(325.0, 20.0 + (325.0 - 20.0) * (f_cmd / 50.0)); double va = v_pk * sin(theta); double vb = v_pk * sin(theta - 2.0943951023931953); double vc = v_pk * sin(theta + 2.0943951023931953); double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0)); yOUT[3] = f_cmd; return yOUT;
+// ---- 1) Open-loop frequency ramp (5 Hz -> 40 Hz over 0.20 s) -----------
+double f_cmd = min(40.0, 5.0 + 35.0 * (t / 0.20));  // stator frequency [Hz]
+theta = theta + 6.283185307179586 * f_cmd * dt;     // electrical angle [rad]
+
+// ---- 2) Linear V/f curve with low-speed IR boost -----------------------
+double v_pk = min(325.0, 20.0 + (325.0 - 20.0) * (f_cmd / 50.0));  // phase peak [V]
+double va = v_pk * sin(theta);
+double vb = v_pk * sin(theta - 2.0943951023931953);  // -120 deg
+double vc = v_pk * sin(theta + 2.0943951023931953);  // +120 deg
+
+// ---- 3) Min-max zero-sequence injection (SVPWM) & duty outputs ---------
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+yOUT[3] = f_cmd;                                        // telemetry: freq [Hz]
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -17019,10 +17252,42 @@ anzXIN 1
 anzYOUT 4
 showName true
 <staticVariables>
-double theta = 0.0; double int_w = 0.0;
+double theta = 0.0;  // electrical rotor-flux angle accumulator [rad]
+double int_w = 0.0;  // speed PI integrator state [Hz]
 <\\staticVariables>
 <sourceCode>
-double w_m = xIN[0]; double w_ref = min(120.0, 120.0 * (t / 0.15)); double err = w_ref - w_m; double f_u = 0.12 * err + int_w; double f_slip = max(-6.0, min(6.0, f_u)); if (f_u == f_slip) { int_w = max(-6.0, min(6.0, int_w + 1.2 * err * dt)); } double f_e = max(2.0, min(60.0, (2.0 * w_m) / 6.283185307179586 + f_slip)); theta = theta + 6.283185307179586 * f_e * dt; double v_pk = min(325.0, 22.0 + (325.0 - 22.0) * (f_e / 50.0)); double va = v_pk * sin(theta); double vb = v_pk * sin(theta - 2.0943951023931953); double vc = v_pk * sin(theta + 2.0943951023931953); double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0)); yOUT[3] = f_slip; return yOUT;
+// ---- 1) Speed ramp & PI slip-frequency regulator -----------------------
+double w_m = xIN[0];                                // mechanical speed [rad/s]
+double w_ref = min(120.0, 120.0 * (t / 0.15));      // ramped speed ref [rad/s]
+double err = w_ref - w_m;                           // speed error [rad/s]
+
+double f_u = 0.12 * err + int_w;                    // unsaturated slip command [Hz]
+double f_slip = max(-6.0, min(6.0, f_u));           // clamp slip to +/-6 Hz
+if (f_u == f_slip) {
+    // Conditional-integration anti-windup
+    int_w = max(-6.0, min(6.0, int_w + 1.2 * err * dt));
+}
+
+// ---- 2) Stator electrical frequency & angle (p = 2 pole pairs) ---------
+double f_e = max(2.0, min(60.0, (2.0 * w_m) / 6.283185307179586 + f_slip));
+theta = theta + 6.283185307179586 * f_e * dt;       // electrical angle [rad]
+
+// ---- 3) Constant V/f law with low-speed IR boost -----------------------
+double v_pk = min(325.0, 22.0 + (325.0 - 22.0) * (f_e / 50.0));  // phase peak [V]
+double va = v_pk * sin(theta);
+double vb = v_pk * sin(theta - 2.0943951023931953);  // -120 deg
+double vc = v_pk * sin(theta + 2.0943951023931953);  // +120 deg
+
+// ---- 4) Min-max zero-sequence injection (SVPWM) & duty outputs ---------
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+yOUT[3] = f_slip;                                       // telemetry: slip [Hz]
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -17391,10 +17656,42 @@ anzXIN 2
 anzYOUT 2
 showName true
 <staticVariables>
-double int_w = 0.0; double int_i = 0.0; double ph = 0.0; double d_cmd = 0.0;
+double int_w = 0.0;  // outer speed PI integrator [A]
+double int_i = 0.0;  // inner current PI integrator [duty]
+double ph    = 0.0;  // 20 kHz PWM carrier phase [0..1]
+double d_cmd = 0.0;  // commanded duty cycle [0..0.95]
 <\\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double wm = xIN[1]; double w_err = 200.0 - wm; double iu = 0.5 * w_err + int_w; double i_ref = max(0.0, min(15.0, iu)); if (iu == i_ref) { int_w = max(0.0, min(15.0, int_w + 10.0 * w_err * dt)); } double i_err = i_ref - ia; double du = 0.12 * i_err + int_i; d_cmd = max(0.0, min(0.95, du)); if (du == d_cmd) { int_i = max(0.0, min(0.95, int_i + 12.0 * i_err * dt)); } ph = ph + 20000.0 * dt; if (ph >= 1.0) { ph = ph - 1.0; } yOUT[0] = (ph < d_cmd) ? 1.0 : 0.0; yOUT[1] = d_cmd; return yOUT;
+// ---- 1) Measurements ---------------------------------------------------
+double ia = xIN[0];        // armature current [A]
+double wm = xIN[1];        // rotor mechanical speed [rad/s]
+
+// ---- 2) Outer speed PI loop (reference = 200 rad/s) --------------------
+double w_err = 200.0 - wm;                          // speed error [rad/s]
+double iu = 0.5 * w_err + int_w;                    // unsaturated current ref [A]
+double i_ref = max(0.0, min(15.0, iu));             // current limit: 0..15 A
+if (iu == i_ref) {
+    // Conditional-integration anti-windup
+    int_w = max(0.0, min(15.0, int_w + 10.0 * w_err * dt));
+}
+
+// ---- 3) Inner current PI loop ------------------------------------------
+double i_err = i_ref - ia;                          // current error [A]
+double du = 0.12 * i_err + int_i;                   // unsaturated duty
+d_cmd = max(0.0, min(0.95, du));                    // duty limit: 0..0.95
+if (du == d_cmd) {
+    int_i = max(0.0, min(0.95, int_i + 12.0 * i_err * dt));
+}
+
+// ---- 4) 20 kHz sawtooth PWM generator ----------------------------------
+ph = ph + 20000.0 * dt;
+if (ph >= 1.0) {
+    ph = ph - 1.0;
+}
+
+yOUT[0] = (ph < d_cmd) ? 1.0 : 0.0;  // chopper gate pulse
+yOUT[1] = d_cmd;                     // telemetry: commanded duty cycle
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -17634,10 +17931,33 @@ anzXIN 1
 anzYOUT 2
 showName true
 <staticVariables>
-double t_zc = 0.0; double prev_v = 0.0; int pol = 1;
+double t_zc   = 0.0;  // timestamp of last AC zero crossing [s]
+double prev_v = 0.0;  // previous-step grid voltage [V]
+int    pol    = 1;    // half-cycle polarity (+1 pos, -1 neg)
 <\\staticVariables>
 <sourceCode>
-double v = xIN[0]; if (prev_v <= 0.0 && v > 0.0) { t_zc = t; pol = 1; } if (prev_v >= 0.0 && v < 0.0) { t_zc = t; pol = -1; } prev_v = v; double delay = 0.003333; double pulse = 0.0010; double dt_zc = t - t_zc; double fire = (dt_zc >= delay && dt_zc <= delay + pulse) ? 1.0 : 0.0; yOUT[0] = (pol > 0) ? fire : 0.0; yOUT[1] = (pol < 0) ? fire : 0.0; return yOUT;
+// ---- 1) Mains zero-crossing detection (50 Hz AC) -----------------------
+double v = xIN[0];  // sensed AC grid voltage [V]
+if (prev_v <= 0.0 && v > 0.0) {
+    t_zc = t;       // positive-going zero crossing
+    pol  = 1;
+}
+if (prev_v >= 0.0 && v < 0.0) {
+    t_zc = t;       // negative-going zero crossing
+    pol  = -1;
+}
+prev_v = v;
+
+// ---- 2) 60 deg phase-angle firing pulse (3.333 ms delay @ 50 Hz) -------
+double delay = 0.003333;  // firing delay after zero crossing [s]
+double pulse = 0.0010;    // gate pulse width [s]
+double dt_zc = t - t_zc;
+double fire  = (dt_zc >= delay && dt_zc <= delay + pulse) ? 1.0 : 0.0;
+
+// Route trigger pulse to positive or negative anti-parallel thyristor
+yOUT[0] = (pol > 0) ? fire : 0.0;  // T_POS gate
+yOUT[1] = (pol < 0) ? fire : 0.0;  // T_NEG gate
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -17985,10 +18305,62 @@ anzXIN 3
 anzYOUT 3
 showName true
 <staticVariables>
-double th_ol = 0.0; double int_d = 0.0; double int_q = 0.0;
+double th_ol = 0.0;  // open-loop electrical angle [rad]
+double int_d = 0.0;  // d-axis current PI integrator [V]
+double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double w_e = (t < 0.03) ? 0.0 : min(200.0, 200.0 * ((t - 0.03) / 0.22)); th_ol = th_ol + w_e * dt; double ct = cos(th_ol); double st = sin(th_ol); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double id_ref = 12.0; double iq_ref = (t < 0.03) ? 0.0 : 10.0; double ed = id_ref - id; double eq = iq_ref - iq; double v_lim = vdc * 0.5773502691896258; double vd = 18.8 * ed + int_d - w_e * 3e-3 * iq; double vq = 4.7 * eq + int_q + w_e * 12e-3 * id; double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 628.0 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 628.0 * eq * dt)); } double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); return yOUT;
+// ---- 1) Inputs & open-loop frequency ramp ------------------------------
+double ia  = xIN[0];                           // phase A current [A]
+double ib  = xIN[1];                           // phase B current [A]
+double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+
+// Pre-magnetize for 30 ms, then ramp w_e to 200 rad/s (100 rad/s mech)
+double w_e = (t < 0.03) ? 0.0 : min(200.0, 200.0 * ((t - 0.03) / 0.22));
+th_ol = th_ol + w_e * dt;
+
+// ---- 2) Clarke & Park transforms ---------------------------------------
+double ct  = cos(th_ol);
+double st  = sin(th_ol);
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;
+double iq  = -ial * st + ibe * ct;
+
+// ---- 3) Reluctance current vector (MTPA-like) & PI control -------------
+double id_ref = 12.0;                        // magnetizing d-axis current [A]
+double iq_ref = (t < 0.03) ? 0.0 : 10.0;     // torque-producing q-axis [A]
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double v_lim = vdc * 0.5773502691896258;
+double vd = 18.8 * ed + int_d - w_e * 3e-3  * iq;
+double vq =  4.7 * eq + int_q + w_e * 12e-3 * id;
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 628.0 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 628.0 * eq * dt));
+}
+
+// ---- 4) Inverse Park/Clarke & SVPWM duty outputs -----------------------
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -18337,10 +18709,70 @@ anzXIN 5
 anzYOUT 3
 showName true
 <staticVariables>
-double int_w = 0.0; double int_d = 0.0; double int_q = 0.0;
+double int_w = 0.0;  // speed PI integrator [A]
+double int_d = 0.0;  // d-axis current PI integrator [V]
+double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double th_m = xIN[3]; double w_m = xIN[4]; double th_e = 2.0 * th_m; double ct = cos(th_e); double st = sin(th_e); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double w_err = 120.0 - w_m; double iq_u = 1.39626 * w_err + int_w; double iq_ref = max(-25.0, min(25.0, iq_u)); if (iq_u == iq_ref) { int_w = max(-25.0, min(25.0, int_w + 26.3189 * w_err * dt)); } double id_ref = max(3.0, abs(iq_ref)); double v_lim = vdc * 0.5773502691896258; double ed = id_ref - id; double eq = iq_ref - iq; double vd = 18.8496 * ed + int_d - (2.0 * w_m) * 0.003 * iq; double vq = 4.71239 * eq + int_q + (2.0 * w_m) * (0.012 * id + 0.0); double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 628.319 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 628.319 * eq * dt)); } double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); return yOUT;
+// ---- 1) Inputs & electrical angle (p = 2 pole pairs) -------------------
+double ia   = xIN[0];                          // phase A current [A]
+double ib   = xIN[1];                          // phase B current [A]
+double vdc  = (xIN[2] > 1.0) ? xIN[2] : 400.0; // DC-bus voltage [V]
+double th_m = xIN[3];                          // mechanical angle [rad]
+double w_m  = xIN[4];                          // mechanical speed [rad/s]
+
+double th_e = 2.0 * th_m;
+double ct   = cos(th_e);
+double st   = sin(th_e);
+
+// ---- 2) Clarke & Park transforms ---------------------------------------
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;
+double iq  = -ial * st + ibe * ct;
+
+// ---- 3) Outer speed PI & SynRM MTPA current allocation -----------------
+double w_err  = 120.0 - w_m;
+double iq_u   = 1.39626 * w_err + int_w;
+double iq_ref = max(-25.0, min(25.0, iq_u));
+if (iq_u == iq_ref) {
+    int_w = max(-25.0, min(25.0, int_w + 26.3189 * w_err * dt));
+}
+// 45 deg MTPA line for magnet-free SynRM with minimum magnetizing current
+double id_ref = max(3.0, abs(iq_ref));
+
+// ---- 4) Inner dq current PI with decoupling & voltage circle limit -----
+double v_lim = vdc * 0.5773502691896258;
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double vd = 18.8496 * ed + int_d - (2.0 * w_m) * 0.003 * iq;
+double vq =  4.71239 * eq + int_q + (2.0 * w_m) * (0.012 * id + 0.0);
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 628.319 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 628.319 * eq * dt));
+}
+
+// ---- 5) Inverse Park/Clarke & SVPWM duty outputs -----------------------
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -18722,10 +19154,71 @@ anzXIN 5
 anzYOUT 3
 showName true
 <staticVariables>
-double int_w = 0.0; double int_d = 0.0; double int_q = 0.0;
+double int_w = 0.0;  // speed PI integrator [A]
+double int_d = 0.0;  // d-axis current PI integrator [V]
+double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
-double ia = xIN[0]; double ib = xIN[1]; double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0; double th_m = xIN[3]; double w_m = xIN[4]; double th_e = 2.0 * th_m; double ct = cos(th_e); double st = sin(th_e); double ial = ia; double ibe = (ia + 2.0 * ib) * 0.5773502691896258; double id = ial * ct + ibe * st; double iq = -ial * st + ibe * ct; double w_err = 120.0 - w_m; double iq_u = 0.747998 * w_err + int_w; double iq_ref = max(-25.0, min(25.0, iq_u)); if (iq_u == iq_ref) { int_w = max(-25.0, min(25.0, int_w + 14.0994 * w_err * dt)); } double id_ref = 0.0; double v_lim = vdc * 0.5773502691896258; double ed = id_ref - id; double eq = iq_ref - iq; double vd = 12.5664 * ed + int_d - (2.0 * w_m) * 0.004 * iq; double vq = 6.28319 * eq + int_q + (2.0 * w_m) * (0.008 * id + 0.21); double vm = sqrt(vd * vd + vq * vq); if (vm > v_lim && vm > 1e-9) { double s = v_lim / vm; vd = vd * s; vq = vq * s; } else { int_d = max(-v_lim, min(v_lim, int_d + 628.319 * ed * dt)); int_q = max(-v_lim, min(v_lim, int_q + 628.319 * eq * dt)); } double val = vd * ct - vq * st; double vbe = vd * st + vq * ct; double va = val; double vb = -0.5 * val + 0.8660254037844386 * vbe; double vc = -0.5 * val - 0.8660254037844386 * vbe; double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc)); return yOUT;
+// ---- 1) Inputs & electrical angle (p = 2 pole pairs) -------------------
+double ia   = xIN[0];                          // phase A current [A]
+double ib   = xIN[1];                          // phase B current [A]
+double vdc  = (xIN[2] > 1.0) ? xIN[2] : 400.0; // DC-bus voltage [V]
+double th_m = xIN[3];                          // mechanical angle [rad]
+double w_m  = xIN[4];                          // mechanical speed [rad/s]
+
+double th_e = 2.0 * th_m;                      // electrical angle [rad]
+double ct   = cos(th_e);
+double st   = sin(th_e);
+
+// ---- 2) Clarke & Park transforms (abc -> alpha/beta -> dq) -------------
+double ial = ia;
+double ibe = (ia + 2.0 * ib) * 0.5773502691896258;  // 1/sqrt(3)
+double id  =  ial * ct + ibe * st;                  // d-axis current [A]
+double iq  = -ial * st + ibe * ct;                  // q-axis current [A]
+
+// ---- 3) Outer speed PI loop (reference = 120 rad/s) --------------------
+double w_err  = 120.0 - w_m;
+double iq_u   = 0.747998 * w_err + int_w;
+double iq_ref = max(-25.0, min(25.0, iq_u));        // torque-current limit [A]
+if (iq_u == iq_ref) {
+    int_w = max(-25.0, min(25.0, int_w + 14.0994 * w_err * dt));
+}
+double id_ref = 0.0;                                // zero d-axis current
+
+// ---- 4) Inner dq current PI with decoupling & voltage circle limit -----
+double v_lim = vdc * 0.5773502691896258;            // Vdc / sqrt(3)
+double ed = id_ref - id;
+double eq = iq_ref - iq;
+double vd = 12.5664 * ed + int_d - (2.0 * w_m) * 0.004 * iq;
+double vq =  6.28319 * eq + int_q + (2.0 * w_m) * (0.008 * id + 0.21);
+
+double vm = sqrt(vd * vd + vq * vq);
+if (vm > v_lim && vm > 1e-9) {
+    // Clamp voltage vector to linear SVPWM hexagon boundary (freeze I)
+    double s = v_lim / vm;
+    vd = vd * s;
+    vq = vq * s;
+} else {
+    int_d = max(-v_lim, min(v_lim, int_d + 628.319 * ed * dt));
+    int_q = max(-v_lim, min(v_lim, int_q + 628.319 * eq * dt));
+}
+
+// ---- 5) Inverse Park & Clarke transforms (dq -> alpha/beta -> abc) -----
+double val = vd * ct - vq * st;
+double vbe = vd * st + vq * ct;
+double va  = val;
+double vb  = -0.5 * val + 0.8660254037844386 * vbe;  // sqrt(3)/2
+double vc  = -0.5 * val - 0.8660254037844386 * vbe;
+
+// ---- 6) Min-max zero-sequence injection (SVPWM) & duty outputs ---------
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0  = -0.5 * (vhi + vlo);
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+return yOUT;
 <\\sourceCode>
 <\\ElementCONTROL>
 

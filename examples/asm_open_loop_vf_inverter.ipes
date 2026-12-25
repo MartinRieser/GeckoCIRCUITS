@@ -188,10 +188,29 @@ anzXIN 0
 anzYOUT 4
 showName true
 <staticVariables>
-double theta = 0.0;
+double theta = 0.0;  // electrical angle accumulator [rad]
 <\staticVariables>
 <sourceCode>
-double f_cmd = min(40.0, 5.0 + 35.0 * (t / 0.20)); theta = theta + 6.283185307179586 * f_cmd * dt; double v_pk = min(325.0, 20.0 + (325.0 - 20.0) * (f_cmd / 50.0)); double va = v_pk * sin(theta); double vb = v_pk * sin(theta - 2.0943951023931953); double vc = v_pk * sin(theta + 2.0943951023931953); double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0)); yOUT[3] = f_cmd; return yOUT;
+// ---- 1) Open-loop frequency ramp (5 Hz -> 40 Hz over 0.20 s) -----------
+double f_cmd = min(40.0, 5.0 + 35.0 * (t / 0.20));  // stator frequency [Hz]
+theta = theta + 6.283185307179586 * f_cmd * dt;     // electrical angle [rad]
+
+// ---- 2) Linear V/f curve with low-speed IR boost -----------------------
+double v_pk = min(325.0, 20.0 + (325.0 - 20.0) * (f_cmd / 50.0));  // phase peak [V]
+double va = v_pk * sin(theta);
+double vb = v_pk * sin(theta - 2.0943951023931953);  // -120 deg
+double vc = v_pk * sin(theta + 2.0943951023931953);  // +120 deg
+
+// ---- 3) Min-max zero-sequence injection (SVPWM) & duty outputs ---------
+double vhi = max(va, max(vb, vc));
+double vlo = min(va, min(vb, vc));
+double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
+
+yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+yOUT[3] = f_cmd;                                        // telemetry: freq [Hz]
+return yOUT;
 <\sourceCode>
 <\ElementCONTROL>
 
