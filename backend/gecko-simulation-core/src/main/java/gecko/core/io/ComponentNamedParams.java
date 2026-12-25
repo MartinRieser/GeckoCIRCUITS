@@ -167,13 +167,6 @@ public final class ComponentNamedParams {
         return trimmed;
     }
 
-    private static String normalizeLongText(String key, String raw) {
-        if (LUT_CSV.equals(key)) {
-            return raw == null ? "" : raw;
-        }
-        return normalizeValue(key, raw);
-    }
-
     /**
      * Returns a copy of {@code parameterString[]} with all named string
      * parameters currently stored in the component merged into their canonical
@@ -254,13 +247,6 @@ public final class ComponentNamedParams {
         }
     }
 
-    /**
-     * Applies named string/numeric parameters from a REST patch to the component,
-     * updating {@code parameterString[]} / raw parameter slots so they round-trip
-     * through the .ipes writer.
-     *
-     * @return true when at least one key was recognized
-     */
     /** Validates numeric named parameters before any model mutation occurs. */
     public static void validateNumericPatch(Map<String, Object> patch) {
         if (patch == null || patch.isEmpty()) {
@@ -273,6 +259,13 @@ public final class ComponentNamedParams {
         }
     }
 
+    /**
+     * Applies named string/numeric parameters from a REST patch to the component,
+     * updating {@code parameterString[]} / raw parameter slots so they round-trip
+     * through the .ipes writer.
+     *
+     * @return true when at least one key was recognized
+     */
     public static boolean applyPatch(CircuitModel.ComponentData comp, Map<String, Object> patch) {
         if (comp == null || patch == null || patch.isEmpty()) {
             return false;
@@ -301,9 +294,6 @@ public final class ComponentNamedParams {
                 comp.setParameter(key, value);
             }
             if (rawChanged) {
-                for (int i = 0; i < raw.length; i++) {
-                    comp.setParameter("param" + i, raw[i]);
-                }
                 comp.setRawParameters(raw);
             }
         }
@@ -326,7 +316,7 @@ public final class ComponentNamedParams {
         }
         if (patch.containsKey(LUT_CSV) && isMotor(type)) {
             handled = true;
-            String csv = normalizeLongText(LUT_CSV, patch.get(LUT_CSV) == null ? "" : String.valueOf(patch.get(LUT_CSV)));
+            String csv = patch.get(LUT_CSV) == null ? "" : String.valueOf(patch.get(LUT_CSV));
             comp.setParameter(LUT_CSV, csv);
             String[] ps = ensureLength(
                     comp.getParameterStrings() != null ? comp.getParameterStrings().clone() : new String[0],

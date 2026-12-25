@@ -136,4 +136,70 @@ class NonlinearConvergenceControllerTest {
         assertEquals(RATED_CURRENT, params[DiodeParameters.INDEX_CURRENT], 1e-9 * RATED_CURRENT,
                 "the Shockley curve must pass through (V_f, rated current)");
     }
+
+    @Test
+    void zeroRatedCurrent_fallsBackToDefaultReferenceCurrent() {
+        final CircuitNetlist netlist = new CircuitNetlist();
+        netlist.initNetlist(
+                new CircuitTypCore[]{CircuitTypCore.LK_D},
+                new int[]{1},
+                new int[]{0},
+                new int[]{-1},
+                new double[][]{{0.001, FORWARD_VOLTAGE, 0.001, 10.0e7, 0.0, 0.0}},
+                1, 0, 1);
+        final NonlinearConvergenceController controller =
+                NonlinearConvergenceController.createFromNetlist(netlist);
+
+        controller.updateDiodeStamps(potentials(FORWARD_VOLTAGE), netlist);
+        assertEquals(NonlinearConvergenceController.DEFAULT_REFERENCE_CURRENT_A,
+                netlist.getParameter(0)[DiodeParameters.INDEX_CURRENT],
+                1e-9 * NonlinearConvergenceController.DEFAULT_REFERENCE_CURRENT_A,
+                "zero rated current must fall back to the default reference current");
+    }
+
+    @Test
+    void multipleDiodes_areRegisteredAndStamped() {
+        final CircuitNetlist netlist = new CircuitNetlist();
+        final double[] diodeParams = {0.001, FORWARD_VOLTAGE, 0.001, 10.0e7, RATED_CURRENT, 0.0};
+        netlist.initNetlist(
+                new CircuitTypCore[]{CircuitTypCore.LK_D, CircuitTypCore.LK_D},
+                new int[]{1, 2},
+                new int[]{0, 0},
+                new int[]{-1, -1},
+                new double[][]{diodeParams.clone(), diodeParams.clone()},
+                2, 0, 2);
+        final NonlinearConvergenceController controller =
+                NonlinearConvergenceController.createFromNetlist(netlist);
+
+        assertEquals(2, controller.getDiodeCount());
+        assertFalse(controller.updateDiodeStamps(new double[]{0.0, 0.6, 0.6}, netlist));
+        assertEquals(0.6, netlist.getParameter(0)[DiodeParameters.INDEX_VOLTAGE], 1e-12);
+        assertEquals(0.6, netlist.getParameter(1)[DiodeParameters.INDEX_VOLTAGE], 1e-12);
+    }
+
+    @Test
+    void beginStep_clearsPreviousJunctionVoltages() {
+        final CircuitNetlist netlist = singleDiodeNetlist();
+        final NonlinearConvergenceController controller =
+                NonlinearConvergenceController.createFromNetlist(netlist);
+
+        assertFalse(controller.updateDiodeStamps(potentials(0.6), netlist));
+        assertTrue(controller.updateDiodeStamps(potentials(0.6), netlist));
+        controller.beginStep();
+        assertFalse(controller.updateDiodeStamps(potentials(0.6), netlist),
+                "beginStep must clear previous junction voltages");
+    }
+
+    @Test
+    void voltageChangeEqualToTolerance_isNotYetConverged() {
+        final CircuitNetlist netlist = singleDiodeNetlist();
+        final NonlinearConvergenceController controller =
+                NonlinearConvergenceController.createFromNetlist(netlist);
+
+        controller.beginStep();
+        assertFalse(controller.updateDiodeStamps(potentials(0.0), netlist));
+        assertFalse(controller.updateDiodeStamps(
+                potentials(NonlinearConvergenceController.VOLTAGE_TOLERANCE_V), netlist),
+                "a change equal to the tolerance must not count as converged");
+    }
 }

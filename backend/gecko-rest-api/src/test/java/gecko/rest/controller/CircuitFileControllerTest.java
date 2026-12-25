@@ -6,10 +6,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.http.ContentDisposition;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.context.annotation.Import;
 
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import static org.mockito.ArgumentMatchers.*;
@@ -260,5 +262,30 @@ class CircuitFileControllerTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.total").value(0))
             .andExpect(jsonPath("$.circuits").isEmpty());
+    }
+
+    @Test
+    void testGetIpesFile_encodesUnsafeFilenameInContentDisposition() throws Exception {
+        String unsafeName = "a\"; filename=\"evil.exe";
+        when(circuitFileService.getIpesBytes("circuit-123")).thenReturn(new byte[]{1, 2, 3});
+        CircuitInfo mockInfo = new CircuitInfo(
+            "circuit-123",
+            unsafeName,
+            124,
+            new CircuitInfo.SimulationParameters(0.02, 1e-6, "backward-euler", 0.0, 1e-7),
+            new CircuitInfo.ComponentCounts(15, 20, 5, 42),
+            new CircuitInfo.DisplaySettings(1400, 900, 12),
+            new CircuitInfo.Metadata("2026-02-15", 12345)
+        );
+        when(circuitFileService.getCircuitInfo("circuit-123")).thenReturn(mockInfo);
+
+        String expectedHeader = ContentDisposition.attachment()
+            .filename(unsafeName, StandardCharsets.UTF_8)
+            .build()
+            .toString();
+
+        mockMvc.perform(get("/api/v1/circuits/circuit-123/ipes"))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Content-Disposition", expectedHeader));
     }
 }

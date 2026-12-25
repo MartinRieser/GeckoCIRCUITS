@@ -5,9 +5,9 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
-import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.http.*;
+import org.springframework.test.web.servlet.client.RestTestClient;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -20,15 +20,22 @@ import static org.assertj.core.api.Assertions.assertThat;
  * End-to-end integration tests for circuit file operations.
  * Tests the full stack from HTTP request to response.
  */
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class CircuitFileE2ETest {
 
     @Autowired
-    private TestRestTemplate restTemplate;
+    private RestTestClient restTestClient;
+
+    private RestTestClientTemplate restTemplate;
 
     private String validIpesBase64;
     private static final String TEST_CIRCUIT_PATH = "src/test/resources/test-circuit.ipes";
+
+    @BeforeEach
+    void setUpRestTemplate() {
+        restTemplate = new RestTestClientTemplate(restTestClient);
+    }
 
     @BeforeEach
     void setUp() throws IOException {

@@ -151,4 +151,21 @@ class AdaptiveStepControllerTest {
         assertEquals(SolverType.SOLVER_BE,
                 AdaptiveStepController.complementaryType(SolverType.SOLVER_GS));
     }
+
+    @Test
+    void equalMinAndMaxStepWidth_isAcceptedAndClamped() {
+        final AdaptiveStepController controller =
+                new AdaptiveStepController(TOLERANCE, MIN_STEP, MIN_STEP, INITIAL_STEP);
+        assertEquals(MIN_STEP, controller.getCurrentStepWidth(), 0.0);
+    }
+
+    @Test
+    void errorEqualToTolerance_isAcceptedWithoutGrowth() {
+        final AdaptiveStepController controller = newController();
+        final AdaptiveStepController.StepDecision decision =
+                controller.evaluate(TOLERANCE, INITIAL_STEP);
+
+        assertTrue(decision.accepted());
+        assertEquals(INITIAL_STEP, decision.nextStepWidth(), 1e-15);
+    }
 }

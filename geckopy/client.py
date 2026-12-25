@@ -139,7 +139,7 @@ class GeckoClient:
             if text.startswith("{"):
                 try:
                     return json.loads(text)
-                except Exception:
+                except Exception:  # ALLOWED: non-JSON stdout lines are logged as skipped below
                     pass
             self.stderr_lines.append(f"[STDOUT_SKIP] {text}")
 
@@ -188,7 +188,7 @@ class GeckoClient:
                 except Exception:
                     try:
                         self.proc.kill()
-                    except Exception:
+                    except Exception:  # ALLOWED: best-effort process kill during shutdown
                         pass
                 self.proc = None
 

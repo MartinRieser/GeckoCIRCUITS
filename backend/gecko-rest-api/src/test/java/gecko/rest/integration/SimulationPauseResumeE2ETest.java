@@ -4,13 +4,14 @@ import gecko.rest.model.SimulationRequest;
 import gecko.rest.model.circuit.CircuitLoadRequest;
 import gecko.rest.model.circuit.CircuitLoadResponse;
 import tools.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
-import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.client.RestTestClient;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -23,12 +24,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * simulation by circuitId, pauses it mid-run, verifies that the simulation
  * time freezes, resumes it, and finally cancels it from the paused state.
  */
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class SimulationPauseResumeE2ETest {
 
     @Autowired
-    private TestRestTemplate restTemplate;
+    private RestTestClient restTestClient;
+
+    private RestTestClientTemplate restTemplate;
+
+    @BeforeEach
+    void setUpRestTemplate() {
+        restTemplate = new RestTestClientTemplate(restTestClient);
+    }
 
     @Autowired
     private ObjectMapper objectMapper;

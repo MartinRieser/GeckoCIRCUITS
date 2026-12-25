@@ -245,7 +245,7 @@ export function useEditor() {
       localMutationVersionsRef.current.clear();
       clearActiveFileHandle();
       if (stateRef.current.circuitId) {
-        api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
+        api.deleteCircuit(stateRef.current.circuitId).catch(() => { /* ALLOWED: fire-and-forget cleanup of previous circuit */ });
       }
       dispatch({ type: 'STATUS', status: `Loading ${file.name}...` });
       try {
@@ -274,7 +274,7 @@ export function useEditor() {
       localMutationVersionsRef.current.clear();
       clearActiveFileHandle();
       if (stateRef.current.circuitId) {
-        api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
+        api.deleteCircuit(stateRef.current.circuitId).catch(() => { /* ALLOWED: fire-and-forget cleanup of previous circuit */ });
       }
       dispatch({ type: 'STATUS', status: `Loading ${filename}...` });
       try {
@@ -305,7 +305,7 @@ export function useEditor() {
       bufferedWsChangesRef.current = [];
       localMutationVersionsRef.current.clear();
       if (stateRef.current.circuitId) {
-        api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
+        api.deleteCircuit(stateRef.current.circuitId).catch(() => { /* ALLOWED: fire-and-forget cleanup of previous circuit */ });
       }
       dispatch({ type: 'STATUS', status: `Loading ${filename}...` });
       try {
@@ -332,7 +332,7 @@ export function useEditor() {
       bufferedWsChangesRef.current = [];
       localMutationVersionsRef.current.clear();
       if (stateRef.current.circuitId) {
-        api.deleteCircuit(stateRef.current.circuitId).catch(() => {});
+        api.deleteCircuit(stateRef.current.circuitId).catch(() => { /* ALLOWED: fire-and-forget cleanup of previous circuit */ });
       }
       dispatch({ type: 'STATUS', status: `Loading ${entry.name}...` });
       try {
@@ -554,7 +554,7 @@ export function useEditor() {
                   .then((regMsg) => {
                     versionRef.current = Math.max(versionRef.current, regMsg.modelVersion);
                   })
-                  .catch(() => {});
+                  .catch(() => { /* ALLOWED: optimistic background sync; primary mutation reports errors */ });
               }
             }
 
@@ -582,7 +582,7 @@ export function useEditor() {
                         version: wireMsg.modelVersion,
                       });
                     })
-                    .catch(() => {});
+                    .catch(() => { /* ALLOWED: optimistic background sync; primary mutation reports errors */ });
                 }
               });
             }
@@ -971,7 +971,7 @@ export function useEditor() {
       const { nextRegs, changed } = cleanGraphRegistersForDeletedComponents(regs, [name]);
       if (changed) {
         dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: nextRegs });
-        withLocalMutation(() => api.setGraphRegisters(circuitId, nextRegs)).catch(() => {});
+        withLocalMutation(() => api.setGraphRegisters(circuitId, nextRegs)).catch(() => { /* ALLOWED: optimistic graph-register sync; primary mutation reports errors */ });
       }
 
       withLocalMutation(() => api.deleteComponent(circuitId, name))
@@ -1083,7 +1083,7 @@ export function useEditor() {
                 .then((regMsg) => {
                   versionRef.current = Math.max(versionRef.current, regMsg.modelVersion);
                 })
-                .catch(() => {});
+                .catch(() => { /* ALLOWED: optimistic background sync; primary mutation reports errors */ });
             }
           }
         })
@@ -1348,7 +1348,7 @@ export function useEditor() {
       const { nextRegs, changed } = propagateComponentRenameToGraphRegisters(regs, name, newName);
       if (changed) {
         dispatch({ type: 'SET_GRAPH_REGISTERS', graphRegisters: nextRegs });
-        withLocalMutation(() => api.setGraphRegisters(circuitId, nextRegs)).catch(() => {});
+        withLocalMutation(() => api.setGraphRegisters(circuitId, nextRegs)).catch(() => { /* ALLOWED: optimistic graph-register sync; primary mutation reports errors */ });
       }
 
       withLocalMutation(() => api.patchComponent(circuitId, name, { newName }))
@@ -1465,7 +1465,7 @@ export function useEditor() {
                   versionRef.current = Math.max(versionRef.current, delMsg.modelVersion);
                   dispatch({ type: 'WIRE_DELETED', index: wireIdx, version: delMsg.modelVersion });
                 })
-                .catch(() => {});
+                .catch(() => { /* ALLOWED: optimistic background sync; primary mutation reports errors */ });
             }
           }
         }

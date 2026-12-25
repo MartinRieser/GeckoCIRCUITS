@@ -1296,7 +1296,7 @@ public final class CircuitValidator {
         for (String p : parts) {
             try {
                 list.add(Integer.parseInt(p.trim()));
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {} // ALLOWED: lenient integer-list parsing skips malformed tokens
         }
         int[] res = new int[list.size()];
         for (int i = 0; i < list.size(); i++) res[i] = list.get(i);

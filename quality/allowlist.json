@@ -1,0 +1,5 @@
+{
+  "schemaVersion": 1,
+  "description": "Intentional findings suppressed from the deterministic quality audit. Prefer an inline '// ALLOWED: <reason>' marker on the finding line for one-offs. Every entry requires a reason and should set an expiry date (YYYY-MM-DD).",
+  "entries": []
+}

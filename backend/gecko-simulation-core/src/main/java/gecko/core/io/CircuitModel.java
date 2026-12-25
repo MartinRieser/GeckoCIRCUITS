@@ -495,7 +495,7 @@ public class CircuitModel {
                         if (idx >= 0) {
                             applyIndexedSlot(idx, num.doubleValue());
                         }
-                    } catch (NumberFormatException ignored) {
+                    } catch (NumberFormatException ignored) { // ALLOWED: non-numeric param key falls back to semantic slot resolution
                     }
                 } else {
                     int slot = resolveSemanticSlot(this, key);

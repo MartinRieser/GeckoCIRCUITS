@@ -6,8 +6,14 @@ import org.junit.jupiter.api.Test;
 
 import java.io.*;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.Base64;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -292,5 +298,58 @@ class CircuitFileServiceTest {
         CircuitLoadResponse loadResponse = service.loadCircuit(validIpesBase64, "test-circuit.ipes");
         assertNotNull(service.getModel(loadResponse.circuitId()));
         assertNull(service.getModel("nonexistent-id"));
+    }
+
+    @Test
+    void testDeleteClone_keepsSharedNativeLibraryDirUntilLastReferenceIsRemoved() throws Exception {
+        CircuitLoadResponse source = service.loadCircuit(validIpesBase64, "test-circuit.ipes");
+        Path libDir = Files.createTempDirectory("gecko-shared-native-");
+        Files.write(libDir.resolve("libshared.dll"), new byte[]{1, 2, 3});
+        service.getModel(source.circuitId()).setNativeLibraryDir(libDir.toString());
+
+        CircuitLoadResponse clone = service.cloneCircuit(source.circuitId(), null);
+        assertEquals(libDir.toString(), service.getModel(clone.circuitId()).getNativeLibraryDir());
+
+        assertTrue(service.deleteCircuit(clone.circuitId()));
+        assertTrue(Files.exists(libDir.resolve("libshared.dll")),
+                "deleting a clone must not delete the shared native-library directory");
+
+        assertTrue(service.deleteCircuit(source.circuitId()));
+        assertFalse(Files.exists(libDir),
+                "deleting the last referencing circuit should clean up the shared directory");
+    }
+
+    @Test
+    void testUploadNativeLibrary_concurrentUploadsShareOneStagingDir() throws Exception {
+        CircuitLoadResponse loadResponse = service.loadCircuit(validIpesBase64, "test-circuit.ipes");
+        String circuitId = loadResponse.circuitId();
+        String payloadA = Base64.getEncoder().encodeToString(new byte[]{1, 2, 3});
+        String payloadB = Base64.getEncoder().encodeToString(new byte[]{4, 5, 6});
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            Future<?> first = pool.submit(() -> {
+                start.await();
+                return service.uploadNativeLibrary(circuitId, "a.dll", payloadA);
+            });
+            Future<?> second = pool.submit(() -> {
+                start.await();
+                return service.uploadNativeLibrary(circuitId, "b.dll", payloadB);
+            });
+            start.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        } finally {
+            pool.shutdownNow();
+        }
+
+        String stagingDir = service.getModel(circuitId).getNativeLibraryDir();
+        assertNotNull(stagingDir);
+        assertTrue(Files.exists(Path.of(stagingDir, "a.dll")));
+        assertTrue(Files.exists(Path.of(stagingDir, "b.dll")));
+
+        service.deleteCircuit(circuitId);
+        assertFalse(Files.exists(Path.of(stagingDir)));
     }
 }

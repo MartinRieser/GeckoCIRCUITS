@@ -16,6 +16,8 @@ import org.springframework.web.server.ResponseStatusException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Arrays;
+
 /**
  * Service for signal analysis operations.
  * Provides characteristic analysis and Fourier decomposition for simulation signals.
@@ -34,17 +36,20 @@ public class AnalysisService {
         this.simulationService = simulationService;
     }
 
+    private record ResolvedSignal(double[] data, double[] time) {}
+
     /**
-     * Resolve signal data from either raw input or server-side simulation storage.
+     * Resolve signal data (and optional sliced time vector) from either raw input
+     * or server-side simulation storage.
      *
      * @param request The analysis request containing data or simulation reference
-     * @return double[] signal data
+     * @return resolved signal samples and optional sliced time vector
      * @throws ResponseStatusException if data cannot be resolved
      */
-    private double[] resolveData(SignalAnalysisRequest request) {
+    private ResolvedSignal resolveSignal(SignalAnalysisRequest request) {
         // Priority: raw data
         if (request.getData() != null && request.getData().length > 0) {
-            return request.getData();
+            return new ResolvedSignal(request.getData(), null);
         }
 
         // Fallback: server-side simulation lookup
@@ -56,13 +61,92 @@ public class AnalysisService {
                     "Signal '" + request.getSignalName() + "' not found in simulation " + request.getSimulationId()
                 );
             }
-            return data;
+            double[] time = simulationService.getSignalData(request.getSimulationId(), "time");
+            return sliceToTimeWindow(data, time, request.getStartTime(), request.getEndTime());
         }
 
         // No data source
         throw new ResponseStatusException(
             HttpStatus.BAD_REQUEST,
             "Either supply 'data' with 'sampleRate', or provide 'simulationId' + 'signalName'"
+        );
+    }
+
+    private static ResolvedSignal sliceToTimeWindow(double[] data, double[] time, Double startTime, Double endTime) {
+        if (time == null || time.length != data.length) {
+            return new ResolvedSignal(data, time);
+        }
+        int startIdx = 0;
+        int endIdx = data.length;
+        if (startTime != null) {
+            startIdx = lowerBound(time, startTime);
+        }
+        if (endTime != null) {
+            endIdx = upperBound(time, endTime);
+        }
+        if (endIdx <= startIdx) {
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Requested analysis time window contains no samples"
+            );
+        }
+        if (startIdx == 0 && endIdx == data.length) {
+            return new ResolvedSignal(data, time);
+        }
+        return new ResolvedSignal(
+            Arrays.copyOfRange(data, startIdx, endIdx),
+            Arrays.copyOfRange(time, startIdx, endIdx)
+        );
+    }
+
+    private static int lowerBound(double[] time, double threshold) {
+        int low = 0;
+        int high = time.length;
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (time[mid] < threshold) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    private static int upperBound(double[] time, double threshold) {
+        int low = 0;
+        int high = time.length;
+        while (low < high) {
+            int mid = (low + high) >>> 1;
+            if (time[mid] <= threshold) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return low;
+    }
+
+    private double resolveSampleRate(SignalAnalysisRequest request, double[] time) {
+        Double sampleRate = request.getSampleRate();
+        if (sampleRate != null) {
+            if (sampleRate > 0 && Double.isFinite(sampleRate)) {
+                return sampleRate;
+            }
+            throw new ResponseStatusException(
+                HttpStatus.BAD_REQUEST,
+                "Valid sampleRate > 0 is required"
+            );
+        }
+        if (time != null && time.length >= 2) {
+            double span = time[time.length - 1] - time[0];
+            if (span > 0 && Double.isFinite(span)) {
+                return (time.length - 1) / span;
+            }
+        }
+        throw new ResponseStatusException(
+            HttpStatus.BAD_REQUEST,
+            "Valid sampleRate > 0 is required for raw data analysis"
         );
     }
 
@@ -92,7 +176,8 @@ public class AnalysisService {
     public CharacteristicsResponse computeCharacteristics(SignalAnalysisRequest request) {
         try {
             // Resolve data source
-            double[] data = resolveData(request);
+            ResolvedSignal resolved = resolveSignal(request);
+            double[] data = resolved.data();
 
             if (data == null || data.length < 2) {
                 throw new ResponseStatusException(
@@ -101,14 +186,7 @@ public class AnalysisService {
                 );
             }
 
-            // Determine sample rate
-            Double sampleRate = request.getSampleRate();
-            if (sampleRate == null || sampleRate <= 0) {
-                throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Valid sampleRate > 0 is required for raw data analysis"
-                );
-            }
+            double sampleRate = resolveSampleRate(request, resolved.time());
 
             // Build data container
             DataContainerSimple container = buildContainer(data, sampleRate);
@@ -174,7 +252,8 @@ public class AnalysisService {
             }
 
             // Resolve data source
-            double[] data = resolveData(request);
+            ResolvedSignal resolved = resolveSignal(request);
+            double[] data = resolved.data();
 
             if (data == null || data.length < 2) {
                 throw new ResponseStatusException(
@@ -183,14 +262,7 @@ public class AnalysisService {
                 );
             }
 
-            // Determine sample rate
-            Double sampleRate = request.getSampleRate();
-            if (sampleRate == null || sampleRate <= 0) {
-                throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Valid sampleRate > 0 is required for raw data analysis"
-                );
-            }
+            double sampleRate = resolveSampleRate(request, resolved.time());
 
             // Build data container
             DataContainerSimple container = buildContainer(data, sampleRate);
@@ -253,29 +325,25 @@ public class AnalysisService {
      * Compute CISPR-16 conducted-EMI FFT spectrum (RMS volts and dBµV).
      *
      * <p>Accepts either raw {@code data} or a {@code simulationId} + {@code signalName}
-     * reference; {@code sampleRate > 0} is required in both cases.</p>
+     * reference; {@code sampleRate > 0} is required for raw {@code data} and derived
+     * from the simulation time vector for {@code simulationId} references when omitted.</p>
      *
-     * @param request Analysis request with raw data or simulation signal reference and sampleRate
+     * @param request Analysis request with raw data or simulation signal reference and optional sampleRate
      * @param useBlackman Whether to apply the Blackman window before FFT
      * @return Cispr16Response with frequencies, RMS magnitudes [V], and levels [dBµV]
      * @throws ResponseStatusException on invalid request or calculation error
      */
     public Cispr16Response computeCispr16(SignalAnalysisRequest request, boolean useBlackman) {
         try {
-            double[] data = resolveData(request);
+            ResolvedSignal resolved = resolveSignal(request);
+            double[] data = resolved.data();
             if (data == null || data.length < 8) {
                 throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
                     "Insufficient data points for CISPR-16 FFT (minimum 8 required)"
                 );
             }
-            Double sampleRate = request.getSampleRate();
-            if (sampleRate == null || sampleRate <= 0) {
-                throw new ResponseStatusException(
-                    HttpStatus.BAD_REQUEST,
-                    "Valid sampleRate > 0 is required for CISPR-16 FFT analysis"
-                );
-            }
+            double sampleRate = resolveSampleRate(request, resolved.time());
 
             DataContainerSimple container = buildContainer(data, sampleRate);
             Cispr16Fft fft = new Cispr16Fft(container, useBlackman);

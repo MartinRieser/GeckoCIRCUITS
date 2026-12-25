@@ -268,4 +268,75 @@ mod tests {
     fn cleanup(dir: &Path) {
         let _ = std::fs::remove_dir_all(dir);
     }
+
+    #[test]
+    fn java_binary_name_matches_runtime_platform() {
+        let expected = if cfg!(windows) { "java.exe" } else { "java" };
+        assert_eq!(java_binary_name(), expected);
+    }
+
+    #[test]
+    fn kill_and_drop_terminate_the_child_process() {
+        let child = long_running_test_process()
+            .spawn()
+            .expect("spawn kill test process");
+        let kill_pid = child.id();
+        let mut process = EngineProcess::for_tests(child);
+        process.kill();
+        assert!(
+            process.child.is_none(),
+            "kill must consume the child handle"
+        );
+        wait_until_dead(kill_pid);
+
+        let child = long_running_test_process()
+            .spawn()
+            .expect("spawn drop test process");
+        let drop_pid = child.id();
+        drop(EngineProcess::for_tests(child));
+        wait_until_dead(drop_pid);
+    }
+
+    fn wait_until_dead(pid: u32) {
+        for _ in 0..100 {
+            if !process_exists(pid) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        force_kill(pid);
+        panic!("EngineProcess failed to terminate child {pid}");
+    }
+
+    #[cfg(windows)]
+    fn process_exists(pid: u32) -> bool {
+        std::process::Command::new("tasklist")
+            .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+            .output()
+            .map(|out| String::from_utf8_lossy(&out.stdout).contains(&pid.to_string()))
+            .unwrap_or(false)
+    }
+
+    #[cfg(not(windows))]
+    fn process_exists(pid: u32) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .status()
+            .map(|status| status.success())
+            .unwrap_or(false)
+    }
+
+    #[cfg(windows)]
+    fn force_kill(pid: u32) {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/PID", &pid.to_string(), "/F"])
+            .output();
+    }
+
+    #[cfg(not(windows))]
+    fn force_kill(pid: u32) {
+        let _ = std::process::Command::new("kill")
+            .args(["-9", &pid.to_string()])
+            .status();
+    }
 }

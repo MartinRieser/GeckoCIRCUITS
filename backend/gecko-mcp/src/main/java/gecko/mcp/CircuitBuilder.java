@@ -2701,7 +2701,7 @@ public final class CircuitBuilder {
         Object val = map.get(key);
         if (val instanceof Number n) return n.doubleValue();
         if (val instanceof String s) {
-            try { return Double.parseDouble(s); } catch (NumberFormatException ignored) {}
+            try { return Double.parseDouble(s); } catch (NumberFormatException ignored) {} // ALLOWED: lenient MCP parameter parsing falls back to default
         }
         return fallback;
     }
@@ -2710,7 +2710,7 @@ public final class CircuitBuilder {
         Object val = map.get(key);
         if (val instanceof Number n) return n.intValue();
         if (val instanceof String s) {
-            try { return Integer.parseInt(s); } catch (NumberFormatException ignored) {}
+            try { return Integer.parseInt(s); } catch (NumberFormatException ignored) {} // ALLOWED: lenient MCP parameter parsing falls back to default
         }
         return fallback;
     }

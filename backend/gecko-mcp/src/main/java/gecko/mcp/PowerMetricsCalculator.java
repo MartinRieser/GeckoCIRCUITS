@@ -778,7 +778,7 @@ public final class PowerMetricsCalculator {
         Object val = map.get(key);
         if (val instanceof Number n) return n.doubleValue();
         if (val instanceof String s) {
-            try { return Double.parseDouble(s); } catch (NumberFormatException ignored) {}
+            try { return Double.parseDouble(s); } catch (NumberFormatException ignored) {} // ALLOWED: lenient metric parsing falls back to default
         }
         return fallback;
     }

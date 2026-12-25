@@ -188,6 +188,8 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
     }
     @Override
     public float[] getDataArray() {
-        throw new UnsupportedOperationException("Not supported yet.");
+        // ALLOWED: DataContainerSimple stores 2D time-series data; flat-array access is intentionally unsupported
+        throw new UnsupportedOperationException(
+                "DataContainerSimple has no flat data array; use getValue(row, column) or getTimeSeries(row)");
     }
 }

@@ -1,15 +1,16 @@
 package gecko.rest.integration;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
-import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
+import org.springframework.test.web.servlet.client.RestTestClient;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -17,12 +18,19 @@ import static org.junit.jupiter.api.Assertions.*;
  * End-to-end integration tests for loss calculation endpoints.
  * Tests full stack: controller → service → gecko-simulation-core.
  */
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class LossCalculationE2ETest {
 
     @Autowired
-    private TestRestTemplate restTemplate;
+    private RestTestClient restTestClient;
+
+    private RestTestClientTemplate restTemplate;
+
+    @BeforeEach
+    void setUpRestTemplate() {
+        restTemplate = new RestTestClientTemplate(restTestClient);
+    }
 
     @Test
     void testSwitchingLossEndpoint_fullStack() {

@@ -35,7 +35,7 @@ public class CircuitFileService {
     // In-memory storage of parsed circuits (circuit ID -> parsed data)
     private final Map<String, CircuitState> circuits = new ConcurrentHashMap<>();
 
-    private void evictOldCircuitsIfNeeded() {
+    private synchronized void evictOldCircuitsIfNeeded() {
         if (circuits.size() < MAX_STORED_CIRCUITS) {
             return;
         }
@@ -44,7 +44,7 @@ public class CircuitFileService {
                         e.getValue().loadedAt != null ? e.getValue().loadedAt : Instant.EPOCH))
                 .ifPresent(oldest -> {
                     CircuitState removed = circuits.remove(oldest.getKey());
-                    cleanupNativeLibraryDir(removed != null ? removed.model : null);
+                    cleanupNativeLibraryDirIfUnreferenced(removed != null ? removed.model : null);
                     logger.info("Evicted old circuit {} ({}) from memory", oldest.getKey(), oldest.getValue().filename);
                 });
     }
@@ -234,7 +234,7 @@ public class CircuitFileService {
      * @return circuit info of the replaced circuit
      * @throws ResponseStatusException 404 if circuit not found, 400 if content is unparseable
      */
-    public CircuitInfo replaceCircuit(String circuitId, byte[] content, String filename) {
+    public synchronized CircuitInfo replaceCircuit(String circuitId, byte[] content, String filename) {
         CircuitState parsed = requireCircuit(circuitId);
 
         String effectiveFilename = filename != null ? filename : parsed.filename;
@@ -271,7 +271,7 @@ public class CircuitFileService {
      * Stages an uploaded NativeC shared library (.dll / .so / .dylib) into the circuit's
      * per-session staging directory so browser-opened circuits without filesystem paths can run it.
      */
-    public Map<String, Object> uploadNativeLibrary(String circuitId, String filename, String base64Content) {
+    public synchronized Map<String, Object> uploadNativeLibrary(String circuitId, String filename, String base64Content) {
         CircuitState parsed = requireCircuit(circuitId);
         if (filename == null || filename.isBlank()) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Native library filename must not be empty");
@@ -337,13 +337,29 @@ public class CircuitFileService {
     /**
      * Delete circuit from memory.
      */
-    public boolean deleteCircuit(String circuitId) {
+    public synchronized boolean deleteCircuit(String circuitId) {
         CircuitState removed = circuits.remove(circuitId);
         if (removed == null) {
             return false;
         }
-        cleanupNativeLibraryDir(removed.model);
+        cleanupNativeLibraryDirIfUnreferenced(removed.model);
         return true;
+    }
+
+    private void cleanupNativeLibraryDirIfUnreferenced(CircuitModel removedModel) {
+        if (removedModel == null || removedModel.getNativeLibraryDir() == null
+                || removedModel.getNativeLibraryDir().isBlank()) {
+            return;
+        }
+        String dir = removedModel.getNativeLibraryDir();
+        boolean stillReferenced = circuits.values().stream()
+                .anyMatch(state -> state != null && state.model != null
+                        && dir.equals(state.model.getNativeLibraryDir()));
+        if (stillReferenced) {
+            logger.info("Keeping shared native library staging dir {} (still referenced)", dir);
+            return;
+        }
+        cleanupNativeLibraryDir(removedModel);
     }
 
     private static void cleanupNativeLibraryDir(CircuitModel model) {
@@ -362,7 +378,7 @@ public class CircuitFileService {
                     // Best-effort cleanup of temp library files (Windows may still hold DLL handles briefly)
                 }
             });
-        } catch (IOException ignored) {
+        } catch (IOException ignored) { // ALLOWED: best-effort native library temp dir cleanup
         }
     }
 
@@ -395,7 +411,7 @@ public class CircuitFileService {
      * @return response containing new circuit ID and metadata
      * @throws ResponseStatusException 404 if circuit not found
      */
-    public CircuitLoadResponse cloneCircuit(String circuitId, Map<String, Double> overrides) {
+    public synchronized CircuitLoadResponse cloneCircuit(String circuitId, Map<String, Double> overrides) {
         CircuitState sourceParsed = circuits.get(circuitId);
         if (sourceParsed == null) {
             throw new ResponseStatusException(
@@ -480,7 +496,7 @@ public class CircuitFileService {
 
     // ========== Private Helper Methods ==========
 
-    private CircuitLoadResponse loadCircuitFromBytes(byte[] content, String filename, String filePath) {
+    private synchronized CircuitLoadResponse loadCircuitFromBytes(byte[] content, String filename, String filePath) {
         try {
             evictOldCircuitsIfNeeded();
             String sourceName = (filePath != null && !filePath.isBlank()) ? filePath : filename;

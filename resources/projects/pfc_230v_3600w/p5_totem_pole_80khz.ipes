@@ -1,0 +1,1876 @@
+
+verbindungCONTROL (0)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 17 17 22 
+y[] 47 47 32 32 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (1)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 26 32 32 38 
+y[] 32 32 36 36 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (2)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 26 34 34 42 
+y[] 32 32 24 24 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (3)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 18 18 24 
+y[] 45 45 26 26 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (4)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 28 35 35 42 
+y[] 26 26 25 25 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (5)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 42 51 51 60 
+y[] 18 18 20 20 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (6)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 46 53 53 60 
+y[] 24 24 21 21 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (7)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 36 39 39 42 
+y[] 48 48 42 42 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (8)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 27 27 42 
+y[] 45 45 43 43 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (9)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 46 56 
+y[] 42 42 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (10)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 60 65 65 70 
+y[] 42 42 46 46 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (11)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 60 65 65 70 
+y[] 50 50 47 47 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (12)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 74 84 
+y[] 46 46 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (13)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 42 70 70 98 
+y[] 36 36 38 38 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (14)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 88 93 93 98 
+y[] 46 46 39 39 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (15)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 28 28 44 
+y[] 47 47 62 62 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (16)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 26 35 35 44 
+y[] 64 64 63 63 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (17)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 26 35 35 44 
+y[] 74 74 72 72 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (18)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 28 28 44 
+y[] 47 47 73 73 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (19)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 28 28 44 
+y[] 47 47 82 82 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (20)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 26 35 35 44 
+y[] 84 84 83 83 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (21)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 37 37 62 
+y[] 46 46 57 57 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (22)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 48 73 73 98 
+y[] 82 82 54 54 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (23)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 66 82 82 98 
+y[] 57 57 55 55 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (24)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 12 55 55 98 
+y[] 46 46 56 56 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (25)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 102 107 107 112 
+y[] 38 38 42 42 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (26)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 102 107 107 112 
+y[] 54 54 43 43 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (27)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 116 126 
+y[] 42 42 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (28)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 130 140 
+y[] 42 42 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (29)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 64 109 109 154 
+y[] 20 20 30 30 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (30)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 144 149 149 154 
+y[] 42 42 31 31 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (31)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 158 168 
+y[] 30 30 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (32)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 172 179 179 186 
+y[] 30 30 28 28 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (33)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 174 180 180 186 
+y[] 43 43 29 29 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (34)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 172 181 181 190 
+y[] 30 30 40 40 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (35)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 174 182 182 190 
+y[] 43 43 41 41 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (36)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 190 197 197 204 
+y[] 28 28 26 26 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (37)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 186 195 195 204 
+y[] 50 50 27 27 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (38)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 186 197 197 208 
+y[] 50 50 48 48 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (39)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 194 201 201 208 
+y[] 40 40 49 49 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (40)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 208 215 215 222 
+y[] 26 26 60 60 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (41)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 48 135 135 222 
+y[] 62 62 61 61 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (42)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 212 221 221 230 
+y[] 48 48 68 68 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (43)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 48 139 139 230 
+y[] 72 72 69 69 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (44)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 226 243 243 260 
+y[] 60 60 64 64 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (45)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 234 247 247 260 
+y[] 68 68 65 65 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (46)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 212 225 225 238 
+y[] 48 48 78 78 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (47)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 48 143 143 238 
+y[] 62 62 79 79 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (48)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 208 227 227 246 
+y[] 26 26 86 86 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (49)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 48 147 147 246 
+y[] 72 72 87 87 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (50)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 242 251 251 260 
+y[] 78 78 82 82 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (51)
+<Verbindung>
+label NIX_NIX_NIX
+x[] 250 255 255 260 
+y[] 86 86 83 83 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 1
+<\Verbindung>
+
+verbindungLK (52)
+<Verbindung>
+label n_ac_src
+x[] 6 8 
+y[] 8 8 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (53)
+<Verbindung>
+label n_ac_n
+x[] 2 22 34 18 20 26 36 50 
+y[] 8 10 10 18 18 18 18 18 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (54)
+<Verbindung>
+label n_g1
+x[] 12 14 
+y[] 8 8 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (55)
+<Verbindung>
+label n_ac_l
+x[] 18 22 26 38 
+y[] 8 6 8 8 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (56)
+<Verbindung>
+label n_damp
+x[] 30 34 
+y[] 8 6 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (57)
+<Verbindung>
+label n_l1
+x[] 42 44 
+y[] 8 8 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (58)
+<Verbindung>
+label n_sw_hf
+x[] 48 54 56 2 12 
+y[] 8 8 8 18 18 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (59)
+<Verbindung>
+label n_dc_p
+x[] 50 60 14 24 40 44 
+y[] 8 8 18 18 16 18 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+verbindungLK (60)
+<Verbindung>
+label 0
+x[] 6 8 30 32 40 48 54 
+y[] 18 18 18 18 20 18 18 
+enabledShorted 1
+parentSheetIdentifier 0
+connectorType 0
+<\Verbindung>
+
+e (61)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_src
+labelEndKnoten[] /n_ac_n
+enabledShorted 1
+parentSheetIdentifier 0
+typ 4
+uniqueObjectIdentifier 100
+x 4
+y 8
+parameter[] 402.0 325.269 50.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 325.269 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 504
+idStringDialog V_AC
+
+<\ElementLK>
+
+e (62)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_src
+labelEndKnoten[] /n_g1
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1
+uniqueObjectIdentifier 101
+x 10
+y 8
+parameter[] 0.08 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog R_GRID
+
+<\ElementLK>
+
+e (63)
+<ElementLK>
+labelAnfangsKnoten[] /n_g1
+labelEndKnoten[] /n_ac_l
+enabledShorted 1
+parentSheetIdentifier 0
+typ 2
+uniqueObjectIdentifier 102
+x 16
+y 8
+parameter[] 1.5E-4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog L_EMI
+
+<\ElementLK>
+
+e (64)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_l
+labelEndKnoten[] /n_ac_n
+enabledShorted 1
+parentSheetIdentifier 0
+typ 3
+uniqueObjectIdentifier 103
+x 22
+y 8
+parameter[] 2.2E-6 0.0 0.0 0.0 0.0 0.0 2.2E-6 2.2E-6 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 503
+idStringDialog C_X
+
+<\ElementLK>
+
+e (65)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_l
+labelEndKnoten[] /n_damp
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1
+uniqueObjectIdentifier 104
+x 28
+y 8
+parameter[] 10.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog R_DAMP
+
+<\ElementLK>
+
+e (66)
+<ElementLK>
+labelAnfangsKnoten[] /n_damp
+labelEndKnoten[] /n_ac_n
+enabledShorted 1
+parentSheetIdentifier 0
+typ 3
+uniqueObjectIdentifier 105
+x 34
+y 8
+parameter[] 2.2E-6 0.0 0.0 0.0 0.0 0.0 2.2E-6 2.2E-6 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 503
+idStringDialog C_DAMP
+
+<\ElementLK>
+
+e (67)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_l
+labelEndKnoten[] /n_l1
+enabledShorted 1
+parentSheetIdentifier 0
+typ 2
+uniqueObjectIdentifier 106
+x 40
+y 8
+parameter[] 6.0E-4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog L_BOOST
+
+<\ElementLK>
+
+e (68)
+<ElementLK>
+labelAnfangsKnoten[] /n_l1
+labelEndKnoten[] /n_sw_hf
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1
+uniqueObjectIdentifier 107
+x 46
+y 8
+parameter[] 0.03 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog R_L
+
+<\ElementLK>
+
+e (69)
+<ElementLK>
+labelAnfangsKnoten[] /n_dc_p
+labelEndKnoten[] /n_sw_hf
+enabledShorted 1
+parentSheetIdentifier 0
+typ 28
+uniqueObjectIdentifier 108
+x 52
+y 8
+parameter[] 1.0E7 0.0 0.025 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog S_HF_H
+
+<\ElementLK>
+
+e (70)
+<ElementLK>
+labelAnfangsKnoten[] /n_sw_hf
+labelEndKnoten[] /n_dc_p
+enabledShorted 1
+parentSheetIdentifier 0
+typ 6
+uniqueObjectIdentifier 109
+x 58
+y 8
+parameter[] 1.0E7 0.9 0.025 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog D_HF_H
+
+<\ElementLK>
+
+e (71)
+<ElementLK>
+labelAnfangsKnoten[] /n_sw_hf
+labelEndKnoten[] /0
+enabledShorted 1
+parentSheetIdentifier 0
+typ 28
+uniqueObjectIdentifier 110
+x 4
+y 18
+parameter[] 1.0E7 0.0 0.025 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog S_HF_L
+
+<\ElementLK>
+
+e (72)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[] /n_sw_hf
+enabledShorted 1
+parentSheetIdentifier 0
+typ 6
+uniqueObjectIdentifier 111
+x 10
+y 18
+parameter[] 1.0E7 0.9 0.025 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog D_HF_L
+
+<\ElementLK>
+
+e (73)
+<ElementLK>
+labelAnfangsKnoten[] /n_dc_p
+labelEndKnoten[] /n_ac_n
+enabledShorted 1
+parentSheetIdentifier 0
+typ 28
+uniqueObjectIdentifier 112
+x 16
+y 18
+parameter[] 1.0E7 0.0 0.015 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog S_LF_H
+
+<\ElementLK>
+
+e (74)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_n
+labelEndKnoten[] /n_dc_p
+enabledShorted 1
+parentSheetIdentifier 0
+typ 6
+uniqueObjectIdentifier 113
+x 22
+y 18
+parameter[] 1.0E7 0.85 0.015 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog D_LF_H
+
+<\ElementLK>
+
+e (75)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_n
+labelEndKnoten[] /0
+enabledShorted 1
+parentSheetIdentifier 0
+typ 28
+uniqueObjectIdentifier 114
+x 28
+y 18
+parameter[] 1.0E7 0.0 0.015 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog S_LF_L
+
+<\ElementLK>
+
+e (76)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[] /n_ac_n
+enabledShorted 1
+parentSheetIdentifier 0
+typ 6
+uniqueObjectIdentifier 115
+x 34
+y 18
+parameter[] 1.0E7 0.85 0.015 1.0E7 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog D_LF_L
+
+<\ElementLK>
+
+e (77)
+<ElementLK>
+labelAnfangsKnoten[] /n_dc_p
+labelEndKnoten[] /0
+enabledShorted 1
+parentSheetIdentifier 0
+typ 3
+uniqueObjectIdentifier 116
+x 40
+y 18
+parameter[] 0.0022 400.0 0.0 0.0 0.0 0.0 0.0022 0.0022 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 503
+idStringDialog C_BUS
+
+<\ElementLK>
+
+e (78)
+<ElementLK>
+labelAnfangsKnoten[] /n_dc_p
+labelEndKnoten[] /0
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1
+uniqueObjectIdentifier 117
+x 46
+y 18
+parameter[] 44.444 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog R_LOAD
+
+<\ElementLK>
+
+e (79)
+<ElementLK>
+labelAnfangsKnoten[] /n_ac_n
+labelEndKnoten[] /0
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1
+uniqueObjectIdentifier 118
+x 52
+y 18
+parameter[] 1000000.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[]
+orientierung 502
+idStringDialog R_CM
+
+<\ElementLK>
+
+c (80)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /i_mains
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1002
+uniqueObjectIdentifier 2001
+coupledReferenceID[] 101 
+x 10
+y 42
+parameter[] 0.0 
+parameterString[] /R_GRID
+nameOpt[]
+orientierung 503
+idStringDialog AM_MAINS
+
+<\ElementCONTROL>
+
+c (81)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /i_out
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1002
+uniqueObjectIdentifier 2002
+coupledReferenceID[] 117 
+x 10
+y 43
+parameter[] 0.0 
+parameterString[] /R_LOAD
+nameOpt[]
+orientierung 503
+idStringDialog AM_LOAD
+
+<\ElementCONTROL>
+
+c (82)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /v_cm
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1001
+uniqueObjectIdentifier 2003
+coupledReferenceID[] 118 
+x 10
+y 44
+parameter[] 0.0 
+parameterString[] /R_CM
+nameOpt[]
+orientierung 503
+idStringDialog VM_CM
+
+<\ElementCONTROL>
+
+c (83)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /v_dc
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1001
+uniqueObjectIdentifier 2004
+coupledReferenceID[] 117 
+x 10
+y 45
+parameter[] 0.0 
+parameterString[] /R_LOAD
+nameOpt[]
+orientierung 503
+idStringDialog VM_DC
+
+<\ElementCONTROL>
+
+c (84)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /i_L
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1002
+uniqueObjectIdentifier 2005
+coupledReferenceID[] 106 
+x 10
+y 46
+parameter[] 0.0 
+parameterString[] /L_BOOST
+nameOpt[]
+orientierung 503
+idStringDialog AM_L
+
+<\ElementCONTROL>
+
+c (85)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /v_ac
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1001
+uniqueObjectIdentifier 2006
+coupledReferenceID[] 100 
+x 10
+y 47
+parameter[] 0.0 
+parameterString[] /V_AC
+nameOpt[]
+orientierung 503
+idStringDialog VM_AC
+
+<\ElementCONTROL>
+
+c (86)
+<ElementCONTROL>
+labelAnfangsKnoten[] /g_lf_l
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1000
+uniqueObjectIdentifier 2007
+coupledReferenceID[] 114 
+x 276
+y 54
+parameter[] 0.0 
+parameterString[] /S_LF_L
+nameOpt[]
+orientierung 503
+idStringDialog GATE_LFL
+
+<\ElementCONTROL>
+
+c (87)
+<ElementCONTROL>
+labelAnfangsKnoten[] /g_lf_h
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1000
+uniqueObjectIdentifier 2008
+coupledReferenceID[] 112 
+x 276
+y 74
+parameter[] 0.0 
+parameterString[] /S_LF_H
+nameOpt[]
+orientierung 503
+idStringDialog GATE_LFH
+
+<\ElementCONTROL>
+
+c (88)
+<ElementCONTROL>
+labelAnfangsKnoten[] /g_hf_l
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1000
+uniqueObjectIdentifier 2009
+coupledReferenceID[] 110 
+x 276
+y 64
+parameter[] 0.0 
+parameterString[] /S_HF_L
+nameOpt[]
+orientierung 503
+idStringDialog GATE_HFL
+
+<\ElementCONTROL>
+
+c (89)
+<ElementCONTROL>
+labelAnfangsKnoten[] /g_hf_h
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1000
+uniqueObjectIdentifier 2010
+coupledReferenceID[] 108 
+x 276
+y 82
+parameter[] 0.0 
+parameterString[] /S_HF_H
+nameOpt[]
+orientierung 503
+idStringDialog GATE_HFH
+
+<\ElementCONTROL>
+
+c (90)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1022
+uniqueObjectIdentifier 2011
+x 24
+y 32
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog ABS_VAC
+
+<\ElementCONTROL>
+
+c (91)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1006
+uniqueObjectIdentifier 2012
+x 40
+y 36
+parameter[] 0.00307438 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog G_NORM
+
+<\ElementCONTROL>
+
+c (92)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1005
+uniqueObjectIdentifier 2013
+x 40
+y 18
+parameter[] 1.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog C_ONE
+
+<\ElementCONTROL>
+
+c (93)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1021
+uniqueObjectIdentifier 2014
+x 26
+y 26
+parameter[] 340.0 600.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog LIM_VDC
+
+<\ElementCONTROL>
+
+c (94)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1020
+uniqueObjectIdentifier 2015
+x 44
+y 24
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog DIV_FF
+
+<\ElementCONTROL>
+
+c (95)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1017
+uniqueObjectIdentifier 2016
+x 62
+y 20
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog SUB_FF
+
+<\ElementCONTROL>
+
+c (96)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1005
+uniqueObjectIdentifier 2017
+x 34
+y 48
+parameter[] 400.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog C_VREF
+
+<\ElementCONTROL>
+
+c (97)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1017
+uniqueObjectIdentifier 2018
+x 44
+y 42
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog SUB_V
+
+<\ElementCONTROL>
+
+c (98)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1007
+uniqueObjectIdentifier 2019
+x 58
+y 42
+parameter[] 0.18 0.045 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog PI_V
+
+<\ElementCONTROL>
+
+c (99)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1005
+uniqueObjectIdentifier 2020
+x 58
+y 50
+parameter[] 12.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog C_IBIAS
+
+<\ElementCONTROL>
+
+c (100)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1018
+uniqueObjectIdentifier 2021
+x 72
+y 46
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog ADD_IPK
+
+<\ElementCONTROL>
+
+c (101)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /i_pk_ref
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1021
+uniqueObjectIdentifier 2022
+x 86
+y 46
+parameter[] 0.5 35.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog LIM_IPK
+
+<\ElementCONTROL>
+
+c (102)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /i_ref
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1019
+uniqueObjectIdentifier 2023
+x 100
+y 38
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog MUL_IREF
+
+<\ElementCONTROL>
+
+c (103)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1005
+uniqueObjectIdentifier 2024
+x 24
+y 64
+parameter[] 4.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog C_VP
+
+<\ElementCONTROL>
+
+c (104)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /g_lf_l
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1010
+uniqueObjectIdentifier 2025
+x 46
+y 62
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog CMP_LFL
+
+<\ElementCONTROL>
+
+c (105)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1005
+uniqueObjectIdentifier 2026
+x 24
+y 74
+parameter[] -4.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog C_VN
+
+<\ElementCONTROL>
+
+c (106)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /g_lf_h
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1010
+uniqueObjectIdentifier 2027
+x 46
+y 72
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog CMP_LFH
+
+<\ElementCONTROL>
+
+c (107)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1005
+uniqueObjectIdentifier 2028
+x 24
+y 84
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog C_ZERO
+
+<\ElementCONTROL>
+
+c (108)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1010
+uniqueObjectIdentifier 2029
+x 46
+y 82
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog CMP_POS
+
+<\ElementCONTROL>
+
+c (109)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1006
+uniqueObjectIdentifier 2030
+x 64
+y 57
+parameter[] -1.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog G_NEG_IL
+
+<\ElementCONTROL>
+
+c (110)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /i_L_rect
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1014
+uniqueObjectIdentifier 2031
+x 100
+y 54
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog SEL_IL
+
+<\ElementCONTROL>
+
+c (111)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1017
+uniqueObjectIdentifier 2032
+x 114
+y 42
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog SUB_I
+
+<\ElementCONTROL>
+
+c (112)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1007
+uniqueObjectIdentifier 2033
+x 128
+y 42
+parameter[] 0.035 2.0E-4 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog PI_I
+
+<\ElementCONTROL>
+
+c (113)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1021
+uniqueObjectIdentifier 2034
+x 142
+y 42
+parameter[] -0.4 0.4 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog LIM_PI_I
+
+<\ElementCONTROL>
+
+c (114)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1018
+uniqueObjectIdentifier 2035
+x 156
+y 30
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog ADD_D
+
+<\ElementCONTROL>
+
+c (115)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /duty
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1021
+uniqueObjectIdentifier 2036
+x 170
+y 30
+parameter[] 0.02 0.96 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog LIM_D
+
+<\ElementCONTROL>
+
+c (116)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1005
+uniqueObjectIdentifier 2037
+x 172
+y 43
+parameter[] 0.015 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog C_DT
+
+<\ElementCONTROL>
+
+c (117)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1017
+uniqueObjectIdentifier 2038
+x 188
+y 28
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog SUB_DT
+
+<\ElementCONTROL>
+
+c (118)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1018
+uniqueObjectIdentifier 2039
+x 192
+y 40
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog ADD_DT
+
+<\ElementCONTROL>
+
+c (119)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /tri1
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1004
+uniqueObjectIdentifier 2040
+x 184
+y 50
+parameter[] 403.0 0.5 80000.0 0.5 0.0 0.5 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog TRI1
+
+<\ElementCONTROL>
+
+c (120)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1010
+uniqueObjectIdentifier 2041
+x 206
+y 26
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog CMP_ACT
+
+<\ElementCONTROL>
+
+c (121)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1010
+uniqueObjectIdentifier 2042
+x 210
+y 48
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog CMP_SYNC
+
+<\ElementCONTROL>
+
+c (122)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1011
+uniqueObjectIdentifier 2043
+x 224
+y 60
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog AND_L_POS
+
+<\ElementCONTROL>
+
+c (123)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1011
+uniqueObjectIdentifier 2044
+x 232
+y 68
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog AND_L_NEG
+
+<\ElementCONTROL>
+
+c (124)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /g_hf_l
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1012
+uniqueObjectIdentifier 2045
+x 262
+y 64
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog OR_HFL
+
+<\ElementCONTROL>
+
+c (125)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1011
+uniqueObjectIdentifier 2046
+x 240
+y 78
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog AND_H_POS
+
+<\ElementCONTROL>
+
+c (126)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[]
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1011
+uniqueObjectIdentifier 2047
+x 248
+y 86
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog AND_H_NEG
+
+<\ElementCONTROL>
+
+c (127)
+<ElementCONTROL>
+labelAnfangsKnoten[]
+labelEndKnoten[] /g_hf_h
+enabledShorted 1
+parentSheetIdentifier 0
+typ 1012
+uniqueObjectIdentifier 2048
+x 262
+y 82
+parameter[] 0.0 
+parameterString[]
+nameOpt[]
+orientierung 503
+idStringDialog OR_HFH
+
+<\ElementCONTROL>
+
+optimizerName[]
+optimizerValue[] null
+<scripterCode>
+
+<\scripterCode>
+<scripterImports>
+
+<\scripterImports>
+<scripterDeclarations>
+ 
+<\scripterDeclarations>
+<extraScriptSourceFiles>
+ 
+<\extraScriptSourceFiles>
+
+
+
+DtStor 2026-12-19
+tDURATION 0.26
+dt 2.5E-7
+tPAUSE -1.0
+T_pre 0.0
+dt_pre 0.0
+solverType 0
+path 
+
+dpix 16
+fontSize 12
+fontTyp Arial
+fensterWidth -1
+fensterHeight -1
+worksheetSize 600x600
+ANSICHT_SHOW_LK_NAME true
+ANSICHT_SHOW_LK_PARAMETER true
+ANSICHT_SHOW_LK_FLOWDIR false
+ANSICHT_SHOW_LK_TEXTLINIE true
+ANSICHT_SHOW_THERM_NAME true
+ANSICHT_SHOW_THERM_PARAMETER true
+ANSICHT_SHOW_THERM_FLOWDIR false
+ANSICHT_SHOW_THERM_TEXTLINIE true
+ANSICHT_SHOW_CONTROL_NAME true
+ANSICHT_SHOW_CONTROL_PARAMETER true
+ANSICHT_SHOW_CONTROL_TEXTLINIE true
+FileVersion 175
+UniqueFileId 0
+dataContainerSignals[]
+
+=======================
+ 

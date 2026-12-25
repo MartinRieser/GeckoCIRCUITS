@@ -73,6 +73,12 @@ Thumbs.db
 validation_report.json
 resources/validation_report.json
 
+# Quality audit generated report
+quality/audit-report.json
+
+# Mutation testing outputs
+mutants.out/
+
 # Temporary/scratch files
 *.bak
 *.tmp

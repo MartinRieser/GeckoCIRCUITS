@@ -147,4 +147,14 @@ mod tests {
         let error = wait_for_ready(&rx, Duration::from_millis(50)).unwrap_err();
         assert!(error.contains("did not become ready"), "got: {error}");
     }
+
+    #[test]
+    fn origin_only_handles_https_and_nested_paths() {
+        assert_eq!(
+            origin_only("https://localhost:8443/gecko/api"),
+            "https://localhost:8443"
+        );
+        assert_eq!(origin_only("https://example.test"), "https://example.test");
+        assert_eq!(origin_only("http://a/gecko"), "http://a");
+    }
 }

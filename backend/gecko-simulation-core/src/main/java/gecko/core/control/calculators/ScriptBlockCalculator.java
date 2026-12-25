@@ -533,7 +533,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     if (idx >= 0 && idx < inputs.length) {
                         return inputs[idx];
                     }
-                } catch (NumberFormatException ignored) {
+                } catch (NumberFormatException ignored) { // ALLOWED: lenient control-expression parsing falls through to variable/constant lookup
                 }
             }
             // User-assigned variables take precedence over math constants (e.g. control error `e`)

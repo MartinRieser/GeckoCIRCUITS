@@ -81,7 +81,7 @@ def _prune_stale_shadow_jars(tmp_dir: Path, max_age_seconds: float = 12 * 3600) 
         try:
             if now - stale.stat().st_mtime > max_age_seconds:
                 stale.unlink(missing_ok=True)
-        except OSError:
+        except OSError:  # ALLOWED: best-effort stale temp jar cleanup
             pass
 
 
@@ -107,7 +107,7 @@ def main():
     def _cleanup():
         try:
             shadow_jar.unlink(missing_ok=True)
-        except OSError:
+        except OSError:  # ALLOWED: best-effort temp jar cleanup at exit
             pass
 
     atexit.register(_cleanup)

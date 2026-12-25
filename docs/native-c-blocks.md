@@ -212,7 +212,7 @@ The NativeC block supports realistic microcontroller scheduling without extra gl
 ## C Header Generator & Reference Project
 
 - Use the **Generate .h...** button in the NativeC properties panel to export a deterministic `*_pins.h` header and C99 starter skeleton matching the block's exact input/output pin counts and trigger index. See the [header generator contract](api/nativec-header-contract.md).
-- For a complete C99 PMSM field-oriented control (FOC) DLL example with dual-rate speed/current loops and CMake/MinGW build scripts, see [`examples/nativec/pmsm_foc_c/README.md`](../examples/nativec/pmsm_foc_c/README.md).
+- For a complete C99 PMSM field-oriented control (FOC) DLL example with dual-rate speed/current loops and CMake/MinGW build scripts, see [`examples/nativec/pmsm_foc_c/README.md`](https://github.com/MartinRieser/GeckoCIRCUITS/blob/main/examples/nativec/pmsm_foc_c/README.md).
 
 ## Security & MCP notes
 

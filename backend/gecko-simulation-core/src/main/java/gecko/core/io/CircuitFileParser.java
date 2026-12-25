@@ -492,7 +492,7 @@ public class CircuitFileParser {
                 conn.setConnectorType(connBlock.readDataLine("connectorType", defaultConnectorType));
 
                 model.addConnection(conn);
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { // ALLOWED: lenient .ipes parsing skips malformed input
             }
         }
     }
@@ -783,7 +783,7 @@ public class CircuitFileParser {
                     case "SPECIAL" -> model.addSpecialComponent(comp);
                     default -> model.addCircuitComponent(comp);
                 }
-            } catch (Exception ignored) {
+            } catch (Exception ignored) { // ALLOWED: lenient .ipes parsing skips malformed input
             }
         }
     }
@@ -866,7 +866,7 @@ public class CircuitFileParser {
                 case "numGraphs" -> {
                     try {
                         numGraphs = Integer.parseInt(val);
-                    } catch (NumberFormatException ignored) {}
+                    } catch (NumberFormatException ignored) {} // ALLOWED: lenient .ipes parsing ignores malformed numeric metadata
                 }
                 case "signals" -> {
                     if (!val.isEmpty()) {
@@ -893,7 +893,7 @@ public class CircuitFileParser {
                                 try {
                                     int gIdx = Integer.parseInt(pair.substring(colon + 1).trim());
                                     signalGraphs.put(sig, gIdx);
-                                } catch (NumberFormatException ignored) {}
+                                } catch (NumberFormatException ignored) {} // ALLOWED: lenient .ipes parsing ignores malformed numeric metadata
                             }
                         }
                     }
@@ -919,7 +919,7 @@ public class CircuitFileParser {
                         if (Double.isFinite(d)) {
                             defaultTStart = d;
                         }
-                    } catch (NumberFormatException ignored) {}
+                    } catch (NumberFormatException ignored) {} // ALLOWED: lenient .ipes parsing ignores malformed numeric metadata
                 }
                 case "defaultTEnd" -> {
                     try {
@@ -927,7 +927,7 @@ public class CircuitFileParser {
                         if (Double.isFinite(d)) {
                             defaultTEnd = d;
                         }
-                    } catch (NumberFormatException ignored) {}
+                    } catch (NumberFormatException ignored) {} // ALLOWED: lenient .ipes parsing ignores malformed numeric metadata
                 }
             }
         }
@@ -981,7 +981,7 @@ public class CircuitFileParser {
                             try {
                                 int gIdx = Integer.parseInt(pair.substring(colon + 1).trim());
                                 signalGraphs.put(sig, gIdx);
-                            } catch (NumberFormatException ignored) {}
+                            } catch (NumberFormatException ignored) {} // ALLOWED: lenient .ipes parsing ignores malformed numeric metadata
                         }
                     }
                 } else if (numGraphs > 1) {
@@ -1062,7 +1062,7 @@ public class CircuitFileParser {
                     }
                 }
             }
-        } catch (Exception ignored) {
+        } catch (Exception ignored) { // ALLOWED: lenient .ipes parsing skips malformed input
         }
         return result;
     }
@@ -1107,7 +1107,7 @@ public class CircuitFileParser {
             if (parts.length >= 2) {
                 return Double.parseDouble(parts[1]);
             }
-        } catch (NumberFormatException ignored) {
+        } catch (NumberFormatException ignored) { // ALLOWED: invalid numeric token falls back to default
         }
         return defaultValue;
     }
@@ -1123,7 +1123,7 @@ public class CircuitFileParser {
             if (parts.length >= 2) {
                 return Integer.parseInt(parts[1]);
             }
-        } catch (NumberFormatException ignored) {
+        } catch (NumberFormatException ignored) { // ALLOWED: invalid numeric token falls back to default
         }
         return defaultValue;
     }

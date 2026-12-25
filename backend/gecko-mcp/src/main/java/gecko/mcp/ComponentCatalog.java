@@ -35,11 +35,11 @@ public final class ComponentCatalog {
             List<String> pins,
             List<ParameterDef> parameters,
             String description,
-            /** Number of pins on the X (input / labelAnfangsKnoten) side;
-             *  the remaining pins go to the Y (output / labelEndKnoten) side. */
+            // Number of pins on the X (input / labelAnfangsKnoten) side;
+            // the remaining pins go to the Y (output / labelEndKnoten) side.
             int xPinCount,
-            /** Whether the block participates in headless simulations
-             *  (scopes are display-only and are skipped silently). */
+            // Whether the block participates in headless simulations
+            // (scopes are display-only and are skipped silently).
             boolean headlessExecutable
     ) {
         /** Two-sided convenience used by most components: first pin on the X

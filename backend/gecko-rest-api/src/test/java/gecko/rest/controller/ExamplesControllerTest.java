@@ -14,6 +14,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -167,5 +170,94 @@ class ExamplesControllerTest {
         // Clean up
         mockMvc.perform(delete("/api/v1/examples/overwrite_test_example"))
                 .andExpect(status().isNoContent());
+    }
+
+    @Test
+    void createExample_distinguishesDashAndUnderscoreIds() throws Exception {
+        String dashJson = """
+                {
+                    "id": "my-test",
+                    "name": "Dash Example",
+                    "content": "DASH"
+                }
+                """;
+        String underscoreJson = """
+                {
+                    "id": "my_test",
+                    "name": "Underscore Example",
+                    "content": "UNDERSCORE"
+                }
+                """;
+
+        mockMvc.perform(post("/api/v1/examples")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(dashJson))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value("my-test"))
+                .andExpect(jsonPath("$.filename").value("my-test.ipes"));
+
+        mockMvc.perform(post("/api/v1/examples")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(underscoreJson))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.id").value("my_test"))
+                .andExpect(jsonPath("$.filename").value("my_test.ipes"));
+
+        mockMvc.perform(get("/api/v1/examples/my-test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("DASH"));
+        mockMvc.perform(get("/api/v1/examples/my_test"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.content").value("UNDERSCORE"));
+
+        assertTrue(Files.exists(tempExamplesDir.resolve("my-test.ipes")));
+        assertTrue(Files.exists(tempExamplesDir.resolve("my_test.ipes")));
+    }
+
+    @Test
+    void corruptManifest_returnsServerErrorWithoutOverwritingIt() throws Exception {
+        Files.writeString(tempExamplesDir.resolve("manifest.json"), "{ not valid json");
+        String manifestBefore = Files.readString(tempExamplesDir.resolve("manifest.json"));
+
+        mockMvc.perform(get("/api/v1/examples"))
+                .andExpect(status().isInternalServerError());
+        mockMvc.perform(post("/api/v1/examples")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "name": "Blocked",
+                                    "content": "X"
+                                }
+                                """))
+                .andExpect(status().isInternalServerError());
+
+        assertEquals(manifestBefore, Files.readString(tempExamplesDir.resolve("manifest.json")));
+        assertFalse(Files.exists(tempExamplesDir.resolve("blocked.ipes")));
+    }
+
+    @Test
+    void deleteExample_reportsFileDeletionFailureAndKeepsManifestEntry() throws Exception {
+        mockMvc.perform(post("/api/v1/examples")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("""
+                                {
+                                    "id": "delete-lock",
+                                    "name": "Delete Lock",
+                                    "content": "X"
+                                }
+                                """))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.filename").value("delete-lock.ipes"));
+
+        Path file = tempExamplesDir.resolve("delete-lock.ipes");
+        Files.delete(file);
+        Files.createDirectory(file);
+        Files.writeString(file.resolve("keep.txt"), "keep");
+
+        mockMvc.perform(delete("/api/v1/examples/delete-lock"))
+                .andExpect(status().isInternalServerError());
+        mockMvc.perform(get("/api/v1/examples/delete-lock"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.id").value("delete-lock"));
     }
 }

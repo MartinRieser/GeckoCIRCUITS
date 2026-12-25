@@ -236,6 +236,12 @@ nav:
 
   - Roadmap: roadmap.md
 
+  - Plans:
+    - Post-v1 Roadmap: plans/post-v1-roadmap.md
+    - Multi-Domain Components: plans/multi-domain-components-plan.md
+    - Motor Drives & SIL: plans/motor-drives-and-sil-plan.md
+    - IPES DRC Improvement: plans/ipes-drc-improvement-plan.md
+
   - Desktop:
     - Desktop App: desktop-app.md
     - MCP Interface (LLM Tools): mcp.md
@@ -252,11 +258,13 @@ nav:
     - Remote Interface: api/remote-interface.md
     - REST API: api/rest-api.md
     - GeckoSCRIPT Reference: api/geckoscript-ref.md
+    - NativeC Header Contract: api/nativec-header-contract.md
 
   - Resources:
     - resources/index.md
     - Download: resources/download.md
     - Architecture: architecture.md
+    - Parity Harness: architecture/PARITY_HARNESS.md
     - Circuit Library: resources/circuit-library.md
     - FAQ: resources/faq.md
     - Troubleshooting: resources/troubleshooting.md

@@ -51,6 +51,11 @@ public final class UserParameterCoreImpl<T> implements UserParameterCore<T> {
         if (typeClass == null) {
             throw new IllegalArgumentException("Type class cannot be null");
         }
+        if (typeClass != Double.class && typeClass != Integer.class
+                && typeClass != Boolean.class && typeClass != String.class) {
+            throw new IllegalArgumentException("Unsupported parameter type: " + typeClass.getSimpleName()
+                    + " (supported: Double, Integer, Boolean, String)");
+        }
 
         this._identifier = identifier;
         this._value = initialValue;
@@ -92,7 +97,7 @@ public final class UserParameterCoreImpl<T> implements UserParameterCore<T> {
         } else if (_typeClass == String.class) {
             _value = _typeClass.cast(tokenMap.readDataLine(_identifier, (String) _value));
         } else {
-            throw new UnsupportedOperationException("Unsupported parameter type: " + _typeClass.getSimpleName());
+            throw new IllegalStateException("Unsupported parameter type: " + _typeClass.getSimpleName());
         }
     }
 

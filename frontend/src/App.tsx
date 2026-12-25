@@ -960,7 +960,7 @@ export function App() {
         !state.wireDraft
       ) {
         setAiLockedState(true);
-        void setAiLock(state.circuitId, true).catch(() => {});
+        void setAiLock(state.circuitId, true).catch(() => { /* ALLOWED: optimistic AI-lock UI toggle */ });
         dispatch({ type: 'STATUS', status: 'AI edits paused (Esc). Click Resume AI to allow MCP edits.' });
         return;
       }
@@ -1931,7 +1931,7 @@ export function App() {
               const next = !aiLocked;
               setAiLockedState(next);
               if (state.circuitId) {
-                void setAiLock(state.circuitId, next).catch(() => {});
+                void setAiLock(state.circuitId, next).catch(() => { /* ALLOWED: optimistic AI-lock UI toggle */ });
               }
               dispatch({
                 type: 'STATUS',

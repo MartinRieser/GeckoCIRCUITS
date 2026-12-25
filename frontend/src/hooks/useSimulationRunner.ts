@@ -77,7 +77,7 @@ export function useSimulationRunner(params: {
     if (currentSimIdRef.current) {
       const status = simStatusRef.current;
       if (status === 'PENDING' || status === 'RUNNING' || status === 'PAUSED') {
-        void api.cancelSimulation(currentSimIdRef.current).catch(() => {});
+        void api.cancelSimulation(currentSimIdRef.current).catch(() => { /* ALLOWED: best-effort cancel during cleanup */ });
       }
       currentSimIdRef.current = null;
     }
@@ -322,7 +322,7 @@ export function useSimulationRunner(params: {
     const simId = currentSimIdRef.current;
     const status = simStatusRef.current;
     if (simId && (status === 'RUNNING' || status === 'PAUSED')) {
-      void api.setScriptBreakpoints(simId, updated).catch(() => {});
+      void api.setScriptBreakpoints(simId, updated).catch(() => { /* ALLOWED: best-effort breakpoint sync */ });
     }
   }, []);
 

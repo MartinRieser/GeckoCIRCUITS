@@ -91,11 +91,42 @@ jobs:
         working-directory: frontend
         run: npm ci
 
-      - name: Typecheck & unit tests (including cross-layer contracts)
+      - name: Lint
         working-directory: frontend
-        run: npm test -- --run
+        run: npm run lint
+
+      - name: Typecheck, unit tests & coverage thresholds (including cross-layer contracts)
+        working-directory: frontend
+        run: npm run test:coverage
 
       - name: Build production bundle
         working-directory: frontend
         run: npm run build
+
+      - name: Dependency security audit (blocking)
+        working-directory: frontend
+        run: npm audit --audit-level=high
+
+  quality:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Deterministic quality audit (ratchet against baseline)
+        run: python scripts/quality-audit.py --baseline quality/baseline.json --fail-on medium --output quality/audit-report.json
+
+      - name: Upload quality audit report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: quality-audit-report
+          path: quality/audit-report.json
+          retention-days: 30
+          if-no-files-found: warn
 

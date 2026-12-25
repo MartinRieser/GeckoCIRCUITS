@@ -89,7 +89,7 @@
                 <configuration>
                     <release>25</release>
                     <compilerArgs>
-                        <arg>-Xlint:all,-processing,-serial,-rawtypes,-unchecked,-varargs,-deprecation,-cast,-this-escape,-static,-lossy-conversions,-dep-ann,-removal,-classfile,-restricted</arg>
+                        <arg>-Xlint:all,-processing,-serial,-rawtypes,-unchecked,-varargs,-cast,-this-escape,-static,-lossy-conversions,-dep-ann,-classfile,-restricted</arg>
                     </compilerArgs>
                 </configuration>
             </plugin>
@@ -127,7 +127,12 @@
                                         <limit>
                                             <counter>INSTRUCTION</counter>
                                             <value>COVEREDRATIO</value>
-                                            <minimum>0.30</minimum>
+                                            <minimum>0.82</minimum>
+                                        </limit>
+                                        <limit>
+                                            <counter>BRANCH</counter>
+                                            <value>COVEREDRATIO</value>
+                                            <minimum>0.65</minimum>
                                         </limit>
                                     </limits>
                                 </rule>
@@ -211,6 +216,48 @@
                                 <phase>package</phase>
                             </execution>
                         </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
+        <!-- Opt-in mutation testing: mvn -Pmutation -pl backend/gecko-simulation-core test-compile org.pitest:pitest-maven:mutationCoverage -->
+        <profile>
+            <id>mutation</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.pitest</groupId>
+                        <artifactId>pitest-maven</artifactId>
+                        <version>1.31.1</version>
+                        <configuration>
+                            <targetClasses>
+                                <param>gecko.core.io.ComponentNamedParams</param>
+                                <param>gecko.core.simulation.solver.AdaptiveStepController</param>
+                                <param>gecko.core.simulation.solver.NonlinearConvergenceController</param>
+                                <param>gecko.core.simulation.solver.InitialConditionSolver</param>
+                            </targetClasses>
+                            <targetTests>
+                                <param>gecko.core.io.ComponentNamedParamsTest</param>
+                                <param>gecko.core.CrossLayerContractTest</param>
+                                <param>gecko.core.simulation.solver.AdaptiveStepControllerTest</param>
+                                <param>gecko.core.simulation.solver.NonlinearConvergenceControllerTest</param>
+                                <param>gecko.core.simulation.solver.InitialConditionSolverTest</param>
+                            </targetTests>
+                            <outputFormats>
+                                <outputFormat>HTML</outputFormat>
+                                <outputFormat>XML</outputFormat>
+                            </outputFormats>
+                            <timestampedReports>false</timestampedReports>
+                            <mutationThreshold>94</mutationThreshold>
+                            <coverageThreshold>95</coverageThreshold>
+                        </configuration>
+                        <dependencies>
+                            <dependency>
+                                <groupId>org.pitest</groupId>
+                                <artifactId>pitest-junit5-plugin</artifactId>
+                                <version>1.2.3</version>
+                            </dependency>
+                        </dependencies>
                     </plugin>
                 </plugins>
             </build>

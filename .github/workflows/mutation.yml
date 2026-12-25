@@ -1,0 +1,90 @@
+name: Mutation Tests
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pit-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Run PIT mutation gate (core)
+        run: mvn -Pmutation -pl backend/gecko-simulation-core test-compile org.pitest:pitest-maven:mutationCoverage --no-transfer-progress
+
+      - name: Upload PIT report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: pit-report-core
+          path: backend/gecko-simulation-core/target/pit-reports
+          retention-days: 30
+          if-no-files-found: warn
+
+  stryker-frontend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run Stryker mutation gate (focused frontend modules)
+        working-directory: frontend
+        run: npm run test:mutation
+
+      - name: Upload Stryker report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: stryker-report-frontend
+          path: frontend/reports/mutation
+          retention-days: 30
+          if-no-files-found: warn
+
+  cargo-mutants-engine:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Install cargo-mutants
+        run: cargo install cargo-mutants --version 27.1.0 --locked
+
+      - name: Run cargo-mutants (gecko-engine)
+        run: cargo mutants --manifest-path desktop/engine/Cargo.toml --no-config --jobs 4 --timeout 60
+
+      - name: Upload cargo-mutants report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: mutants-report-rust
+          path: mutants.out
+          retention-days: 30
+          if-no-files-found: warn

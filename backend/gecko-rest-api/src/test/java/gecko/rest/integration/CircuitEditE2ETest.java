@@ -5,12 +5,13 @@ import gecko.rest.model.circuit.CircuitLoadRequest;
 import gecko.rest.model.circuit.CircuitLoadResponse;
 import gecko.rest.model.circuit.ComponentListResponse;
 import tools.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
-import org.springframework.boot.resttestclient.TestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.http.*;
+import org.springframework.test.web.servlet.client.RestTestClient;
 
 import java.nio.file.Files;
 import java.nio.file.Paths;
@@ -23,12 +24,19 @@ import static org.assertj.core.api.Assertions.assertThat;
  * verify persistence via the P0 round-trip endpoint, and simulate the
  * edited circuit by circuitId.
  */
-@AutoConfigureTestRestTemplate
+@AutoConfigureRestTestClient
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 class CircuitEditE2ETest {
 
     @Autowired
-    private TestRestTemplate restTemplate;
+    private RestTestClient restTestClient;
+
+    private RestTestClientTemplate restTemplate;
+
+    @BeforeEach
+    void setUpRestTemplate() {
+        restTemplate = new RestTestClientTemplate(restTestClient);
+    }
 
     @Autowired
     private ObjectMapper objectMapper;

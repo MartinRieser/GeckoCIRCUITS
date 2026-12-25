@@ -7,6 +7,8 @@ import tools.jackson.databind.SerializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -15,7 +17,9 @@ import org.springframework.web.server.ResponseStatusException;
 import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.*;
 
 /**
@@ -28,6 +32,7 @@ import java.util.*;
 @Tag(name = "Examples", description = "Endpoints for managing circuit example files on disk")
 public class ExamplesController {
 
+    private static final Logger logger = LoggerFactory.getLogger(ExamplesController.class);
     private final ObjectMapper objectMapper = JsonMapper.builder()
             .enable(SerializationFeature.INDENT_OUTPUT)
             .build();
@@ -78,7 +83,7 @@ public class ExamplesController {
         if (!created.exists()) {
             try {
                 created.mkdirs();
-            } catch (Exception ignored) {}
+            } catch (Exception ignored) {} // ALLOWED: best-effort examples directory creation; callers handle missing dir
         }
         return created;
     }
@@ -119,13 +124,25 @@ public class ExamplesController {
         try {
             return objectMapper.readValue(manifestFile, new TypeReference<List<Map<String, Object>>>() {});
         } catch (JacksonException e) {
-            return new ArrayList<>();
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Examples manifest is corrupt: " + manifestFile.getAbsolutePath(), e);
         }
     }
 
     private synchronized void writeManifest(File dir, List<Map<String, Object>> manifest) throws IOException {
         File manifestFile = getManifestFile(dir);
-        objectMapper.writeValue(manifestFile, manifest);
+        File tempFile = new File(dir, "manifest.json.tmp");
+        objectMapper.writeValue(tempFile, manifest);
+        try {
+            try {
+                Files.move(tempFile.toPath(), manifestFile.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(tempFile.toPath(), manifestFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(tempFile.toPath());
+        }
     }
 
     /**
@@ -166,7 +183,7 @@ public class ExamplesController {
                 if (file.exists() && file.isFile()) {
                     try {
                         content = Files.readString(file.toPath(), StandardCharsets.UTF_8);
-                    } catch (IOException ignored) {}
+                    } catch (IOException ignored) {} // ALLOWED: unreadable example file yields empty content
                 }
             }
 
@@ -215,7 +232,7 @@ public class ExamplesController {
                     if (file.exists() && file.isFile()) {
                         try {
                             content = Files.readString(file.toPath(), StandardCharsets.UTF_8);
-                        } catch (IOException ignored) {}
+                        } catch (IOException ignored) {} // ALLOWED: unreadable example file yields empty content
                     }
                 }
 
@@ -276,7 +293,7 @@ public class ExamplesController {
             String rawFilename = (String) existingEntry.get("filename");
             String filename = rawFilename != null && !rawFilename.isBlank()
                     ? sanitizeFilename(rawFilename)
-                    : sanitizeFilename(targetId.replace('-', '_') + ".ipes");
+                    : sanitizeFilename(targetId + ".ipes");
             existingEntry.put("filename", filename);
 
             File circuitFile = new File(dir, filename);
@@ -311,12 +328,15 @@ public class ExamplesController {
         }
 
         String id = baseId;
+        String filename = sanitizeFilename(id + ".ipes");
         int suffix = 1;
-        while (existsId(manifest, id)) {
+        while (existsId(manifest, id)
+                || existsFilename(manifest, filename)
+                || new File(dir, filename).exists()) {
             id = baseId + "_" + suffix++;
+            filename = sanitizeFilename(id + ".ipes");
         }
 
-        String filename = sanitizeFilename(id.replace('-', '_') + ".ipes");
         File circuitFile = new File(dir, filename);
 
         try {
@@ -452,6 +472,7 @@ public class ExamplesController {
     public synchronized ResponseEntity<Void> deleteExample(@PathVariable String id) {
         File dir = getWritableExamplesDir();
         List<Map<String, Object>> manifest = readManifest(dir);
+        List<Map<String, Object>> originalManifest = new ArrayList<>(manifest);
 
         Iterator<Map<String, Object>> it = manifest.iterator();
         Map<String, Object> removed = null;
@@ -470,25 +491,44 @@ public class ExamplesController {
             return ResponseEntity.notFound().build();
         }
 
+        try {
+            writeManifest(dir, manifest);
+        } catch (IOException e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Failed to update manifest after deletion: " + e.getMessage());
+        }
+
         String rawFilename = (String) removed.get("filename");
         if (rawFilename != null) {
             File circuitFile = new File(dir, sanitizeFilename(rawFilename));
-            if (circuitFile.exists()) {
-                circuitFile.delete();
+            if (circuitFile.exists() && !circuitFile.delete()) {
+                try {
+                    writeManifest(dir, originalManifest);
+                } catch (IOException restoreError) {
+                    logger.warn("Failed to restore manifest after failed example file deletion: {}",
+                            circuitFile.getName(), restoreError);
+                }
+                throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                        "Failed to delete example file: " + circuitFile.getName());
             }
         }
 
-        try {
-            writeManifest(dir, manifest);
-            return ResponseEntity.noContent().build();
-        } catch (IOException e) {
-            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR, "Failed to update manifest after deletion: " + e.getMessage());
-        }
+        return ResponseEntity.noContent().build();
     }
 
     private boolean existsId(List<Map<String, Object>> manifest, String id) {
         for (Map<String, Object> item : manifest) {
             if (id.equalsIgnoreCase((String) item.get("id"))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean existsFilename(List<Map<String, Object>> manifest, String filename) {
+        for (Map<String, Object> item : manifest) {
+            Object existing = item.get("filename");
+            if (existing instanceof String existingName && existingName.equalsIgnoreCase(filename)) {
                 return true;
             }
         }

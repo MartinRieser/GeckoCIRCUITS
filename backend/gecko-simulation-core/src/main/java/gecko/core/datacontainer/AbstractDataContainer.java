@@ -222,6 +222,7 @@ public abstract class AbstractDataContainer {
      * Gets the raw data array.
      *
      * @return the data array
+     * @throws UnsupportedOperationException if this container does not expose a flat data array
      */
     public abstract float[] getDataArray();
 

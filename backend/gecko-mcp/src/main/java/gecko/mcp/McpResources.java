@@ -714,7 +714,7 @@ public final class McpResources {
                                 entry.put("name", p.getFileName().toString().replace(".ipes", ""));
                                 try {
                                     entry.put("size_bytes", Files.size(p));
-                                } catch (IOException ignored) {}
+                                } catch (IOException ignored) {} // ALLOWED: missing file-size metadata is omitted
                                 examples.add(entry);
                             });
                         }

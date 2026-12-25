@@ -106,7 +106,7 @@ class GeckoMcpClient:
                 if text.startswith("{"):
                     try:
                         return json.loads(text)
-                    except Exception:
+                    except Exception:  # ALLOWED: non-JSON stdout lines are logged as skipped below
                         pass
                 self.stderr_lines.append(f"[STDOUT_SKIP] {text}")
 

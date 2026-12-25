@@ -1,0 +1,181 @@
+{
+  "schemaVersion": 1,
+  "description": "GeckoCIRCUITS quality audit findings ledger. Findings are confirmed by evidence (file/line, reproducer, or contract mismatch) before entering openFindings.",
+  "severityOrder": ["critical", "high", "medium", "low"],
+  "statuses": ["open", "confirmed", "fixed", "accepted-risk", "false-positive"],
+  "openFindings": [],
+  "resolvedFindings": [
+    {
+      "id": "AUD-0001",
+      "auditId": "718545850989",
+      "kind": "unfinished_implementation",
+      "severity": "high",
+      "path": "backend/gecko-simulation-core/src/main/java/gecko/core/allg/UserParameterCoreImpl.java",
+      "line": 95,
+      "evidence": "throw new UnsupportedOperationException(\"Unsupported parameter type: \" + _typeClass.getSimpleName());",
+      "status": "fixed",
+      "owner": null,
+      "notes": "Unsupported type classes are now rejected fail-fast in the constructor with IllegalArgumentException; the unreachable read-path guard was changed to IllegalStateException.",
+      "resolution": "Added build-time type validation in UserParameterCoreImpl and UserParameterCoreImplTest coverage for supported and unsupported types."
+    },
+    {
+      "id": "AUD-0006",
+      "kind": "example_id_filename_collision",
+      "severity": "high",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/controller/ExamplesController.java",
+      "line": 305,
+      "evidence": "Explicit IDs kept both '-' and '_', while filename derivation replaced '-' with '_'; my-test and my_test could map to the same .ipes file and overwrite each other.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "Confirmed with the example-create path: existsId only checked IDs, not derived filenames.",
+      "resolution": "Generated filenames preserve hyphens and check manifest and on-disk filename uniqueness; added a dash/underscore collision regression test."
+    },
+    {
+      "id": "AUD-0007",
+      "kind": "corrupt_manifest_data_loss",
+      "severity": "high",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/controller/ExamplesController.java",
+      "line": 114,
+      "evidence": "readManifest returned an empty list on JacksonException and writeManifest wrote directly to manifest.json.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "A corrupt manifest silently hid custom examples, and a subsequent write could overwrite the manifest with only the new entry.",
+      "resolution": "Corrupt manifests now return HTTP 500 instead of an empty list, and manifest writes use a temp file plus atomic replace; added a regression test."
+    },
+    {
+      "id": "AUD-0008",
+      "kind": "example_delete_failure_handling",
+      "severity": "medium",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/controller/ExamplesController.java",
+      "line": 473,
+      "evidence": "deleteExample ignored File.delete() failure and wrote the manifest after deleting the file.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "A locked example file could be removed from the manifest while remaining on disk.",
+      "resolution": "Manifest is written atomically first; a failed file delete restores the manifest and returns HTTP 500; added a directory-as-file failure test."
+    },
+    {
+      "id": "AUD-0009",
+      "kind": "content_disposition_injection",
+      "severity": "medium",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/controller/CircuitFileController.java",
+      "line": 258,
+      "evidence": "Content-Disposition was built by concatenating the user-controlled filename into a quoted header value.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "A filename containing quotes could inject additional header parameters.",
+      "resolution": "Use Spring ContentDisposition with UTF-8 filename encoding and added a regression test with a quote-containing filename."
+    },
+    {
+      "id": "AUD-0010",
+      "kind": "shared_native_library_cleanup",
+      "severity": "medium",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/service/CircuitFileService.java",
+      "line": 529,
+      "evidence": "copyCircuitModel copied nativeLibraryDir by reference; deleteCircuit/eviction recursively deleted the shared directory.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "Deleting or evicting a clone could remove the native library files still used by the source circuit.",
+      "resolution": "Cleanup now runs only when no remaining circuit references the staging directory; added a shared clone/delete regression test."
+    },
+    {
+      "id": "AUD-0011",
+      "kind": "native_library_upload_race",
+      "severity": "medium",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/service/CircuitFileService.java",
+      "line": 297,
+      "evidence": "uploadNativeLibrary performed an unsynchronized check-then-act on nativeLibraryDir and could race with replaceCircuit/deleteCircuit.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "Concurrent uploads could create competing temp dirs; replace/delete races could mutate a discarded model.",
+      "resolution": "Synchronized uploadNativeLibrary, replaceCircuit, deleteCircuit, cloneCircuit, loadCircuitFromBytes, and eviction; added a concurrent-upload regression test."
+    },
+    {
+      "id": "AUD-0012",
+      "kind": "eviction_race",
+      "severity": "low",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/service/CircuitFileService.java",
+      "line": 38,
+      "evidence": "evictOldCircuitsIfNeeded checked size() < MAX_STORED_CIRCUITS then removed the oldest key without atomicity.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "Concurrent loads could exceed the 25-circuit limit or evict a model in use.",
+      "resolution": "Eviction runs under the same synchronized service lock as load/clone mutations."
+    },
+    {
+      "id": "AUD-0013",
+      "kind": "replace_delete_race",
+      "severity": "low",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/service/CircuitFileService.java",
+      "line": 238,
+      "evidence": "replaceCircuit called requireCircuit and later circuits.put without synchronization against deleteCircuit.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "A concurrent delete could be undone by replaceCircuit, or replaceCircuit could return an empty 200 body.",
+      "resolution": "Synchronized replaceCircuit and deleteCircuit so the require-put-info sequence is atomic."
+    },
+    {
+      "id": "AUD-0015",
+      "kind": "simulation_analysis_reference_contract",
+      "severity": "medium",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/service/AnalysisService.java",
+      "line": 50,
+      "evidence": "Analysis requests documented simulationId+signalName with optional startTime/endTime, but computeCharacteristics/computeFourier required explicit sampleRate and ignored the time window.",
+      "status": "fixed",
+      "owner": null,
+      "notes": "Server-side analysis references failed with 400 unless callers supplied sampleRate, and start/end time bounds were dropped.",
+      "resolution": "Derive sampleRate from the simulation time vector for server-side references and slice data to the requested time window; added AnalysisServiceTest coverage."
+    }
+  ],
+  "falsePositives": [],
+  "acceptedRisks": [
+    {
+      "id": "AUD-0002",
+      "auditId": "1e2faba1b45a",
+      "kind": "unfinished_implementation",
+      "severity": "high",
+      "path": "backend/gecko-simulation-core/src/main/java/gecko/core/datacontainer/DataContainerSimple.java",
+      "line": 191,
+      "evidence": "throw new UnsupportedOperationException(\"Not supported yet.\");",
+      "status": "accepted-risk",
+      "owner": null,
+      "notes": "Intentional API limitation: DataContainerSimple stores 2D time-series data and has no flat float[] representation; no production caller uses getDataArray().",
+      "resolution": "Clarified AbstractDataContainer Javadoc and the exception message, and marked the throw with an inline ALLOWED reason."
+    },
+    {
+      "id": "AUD-0003",
+      "kind": "empty_catch_and_except_inventory",
+      "severity": "medium",
+      "status": "accepted-risk",
+      "evidence": "35 empty catch blocks and 5 empty except blocks across backend, frontend, geckopy, and desktop scripts",
+      "notes": "Baseline medium findings triaged as intentional lenient-parsing, best-effort-cleanup, or fire-and-forget UI sync paths and annotated with inline ALLOWED reasons. Note: ExamplesController IOException and broad CircuitFileParser Exception catches are candidates for future warning logs."
+    },
+    {
+      "id": "AUD-0005",
+      "kind": "comment_only_empty_catch_inventory",
+      "severity": "medium",
+      "status": "accepted-risk",
+      "evidence": "51 pre-existing comment-only empty catch blocks surfaced when hardening empty_catch regexes in scripts/quality-audit.py (10 Java, 41 TS/TSX)",
+      "notes": "Baselined honestly so CI can enforce --fail-on medium for all new empty catches (including comment-only blocks) without altering unrelated files in this pass."
+    },
+    {
+      "id": "AUD-0004",
+      "kind": "lint_suppression_inventory",
+      "severity": "low",
+      "status": "accepted-risk",
+      "evidence": "156 @SuppressWarnings(\"unchecked\") (126 test, 30 MCP main), 4 @SuppressFBWarnings with justification, 1 noqa with reason, 2 ts-expect-error with explanation",
+      "notes": "All low baseline findings reviewed: unchecked suppressions cover typed casts from Map/Object JSON payloads; every other suppression includes an explicit justification. Retained in baseline as accepted inventory."
+    },
+    {
+      "id": "AUD-0014",
+      "kind": "example_read_io_empty_content",
+      "severity": "medium",
+      "path": "backend/gecko-rest-api/src/main/java/gecko/rest/controller/ExamplesController.java",
+      "line": 167,
+      "evidence": "Files.readString failures in populateExamples/findExampleInDir are swallowed and returned as empty content with HTTP 200.",
+      "status": "accepted-risk",
+      "owner": null,
+      "notes": "Intentional best-effort listing behavior for unreadable files; note that non-UTF-8 (for example gzip-compressed) example files would also surface as empty content."
+    }
+  ]
+}

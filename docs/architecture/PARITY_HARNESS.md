@@ -2,6 +2,20 @@
 
 The parity harness validates that simulation results produced by the headless simulation engine (`gecko-simulation-core` / `gecko-rest-api`) match reference outputs from the archived Classic Swing engine (`classic-v1.0-final`). Requires a classic JAR when running `ReferenceRunner` directly.
 
+## Current CI status
+
+The live parity harness is not run in regular CI because the archived classic
+Swing reference engine (`src/modules/gecko-gui/target/gecko-1.0-jar-with-dependencies.jar`)
+is not part of this repository layout. The harness remains opt-in via
+`mvn -Pparity verify`.
+
+The 21 files under `tools/parity/golden/` are historical **summary-metric
+snapshots** (8 scope channels per scope with avg/rms/thd/min/max/ripple/klirr/
+shape/peak_peak). They are not a drop-in replacement for `ReferenceRunner` /
+`CompareCsv`: channel mapping depends on scope order and several snapshots
+reflect older solver/characteristics behavior. Regular CI enforces behavioral
+parity with the headless physics gate (`scripts/verify-examples.py`).
+
 ## Architecture & Workflow
 
 ```
