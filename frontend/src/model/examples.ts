@@ -17147,23 +17147,7 @@ orientierung 503
 idStringDialog M1
 <\\ElementLK>
 
-controlANZAHL 1
-c (0)
-<ElementCONTROL>
-labelAnfangsKnoten[] 
-labelEndKnoten[] /i_a
-enabledShorted 1
-typ 2
-uniqueObjectIdentifier 2001
-x 8
-y 18
-parameter[] 0.0
-parameterString[] /R_SH/NIX_NIX_NIX/0
-nameOpt[] null
-orientierung 503
-idStringDialog AM_IA
-coupledReferenceID[] 1002
-<\\ElementCONTROL>
+controlANZAHL 0
 
 specialANZAHL 1
 s (0)

@@ -1758,6 +1758,22 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
     },
   },
 
+  // Thermal ground terminal (TH_GLOBAL_TERMINAL)
+  50: {
+    type: 50,
+    family: 'THERM',
+    name: 'TH_GLOBAL_TERMINAL',
+    displayName: 'Thermal Ground',
+    category: 'thermal',
+    description: 'Thermal reference ground terminal (0 °C)',
+    defaultPrefix: 'TH_GND',
+    parameters: [],
+    terminals: {
+      input: [{ label: 'T', description: 'Thermal Ground Pin' }],
+      output: [],
+    },
+  },
+
   // Permanent magnet DC motor (LK_MOTOR_PERM) — MNA-coupled brushed PM DC model
   51: {
     type: 51,
@@ -3919,8 +3935,35 @@ export function isVoltmeterComponent(component: { type: number; family?: string;
   );
 }
 
-export function getCoupledComponentName(component: { parameters?: Record<string, unknown> } | null | undefined): string {
+const SIGNAL_SLOT_0_LK_TYPES: ReadonlySet<number> = new Set([
+  LkComponentType.INV_AVG,
+  LkComponentType.MOTOR_DC,
+  LkComponentType.MOTOR_PMSM,
+  LkComponentType.MOTOR_SM_SALIENT,
+  LkComponentType.MOTOR_SM_ROUND,
+  LkComponentType.MOTOR_IM_CAGE,
+  LkComponentType.MOTOR_IM,
+  LkComponentType.MOTOR_IM_SAT,
+  LkComponentType.MOTOR_DC_PERM,
+]);
+
+export function getCoupledComponentName(
+  component: { type?: number; family?: string; parameters?: Record<string, unknown> } | null | undefined,
+): string {
   if (!component?.parameters) return '';
+  if (
+    component.family === 'CONTROL' &&
+    (component.type === ControlComponentType.SIGNAL_GOTO || component.type === ControlComponentType.SIGNAL_FROM)
+  ) {
+    return '';
+  }
+  if (
+    component.family !== 'CONTROL' &&
+    component.type !== undefined &&
+    SIGNAL_SLOT_0_LK_TYPES.has(component.type)
+  ) {
+    return '';
+  }
   const val = component.parameters.coupledComponent;
   if (!val) return '';
   let str = String(val).trim();

@@ -132,10 +132,10 @@ describe('validateCircuitForSimulation', () => {
 
   it('warns about components the engine cannot simulate, with counts', () => {
     const source = comp({ name: 'U', type: LkComponentType.VOLTAGE_SOURCE, position: [10, 10] });
-    const motor = comp({
-      name: 'PMSM',
-      type: 15,
-      displayName: 'PMSM Motor',
+    const unknown = comp({
+      name: 'EXP1',
+      type: 999,
+      displayName: 'Experimental Block',
       position: [14, 10],
     });
     const bjt = comp({
@@ -144,10 +144,59 @@ describe('validateCircuitForSimulation', () => {
       displayName: 'BJT Transistor',
       position: [18, 10],
     });
-    const warnings = validateCircuitForSimulation([source, motor, bjt], []);
+    const warnings = validateCircuitForSimulation([source, unknown, bjt], []);
     expect(warnings.some((w) => /not yet simulated/i.test(w))).toBe(true);
-    expect(warnings.some((w) => w.includes('PMSM Motor'))).toBe(true);
+    expect(warnings.some((w) => w.includes('Experimental Block'))).toBe(true);
     expect(warnings.some((w) => w.includes('BJT Transistor'))).toBe(false);
+  });
+
+  it('recognizes TH_GLOBAL_TERMINAL, all motor types, and INV_AVG as simulated', () => {
+    const source = comp({ name: 'U', type: LkComponentType.VOLTAGE_SOURCE, position: [10, 10] });
+    const components = [
+      source,
+      comp({ name: 'TH_GND.1', type: LkComponentType.THERMAL_GLOBAL_TERMINAL, family: 'THERM' }),
+      comp({ name: 'M_DC', type: LkComponentType.MOTOR_DC }),
+      comp({ name: 'M_PMSM', type: LkComponentType.MOTOR_PMSM }),
+      comp({ name: 'M_SMS', type: LkComponentType.MOTOR_SM_SALIENT }),
+      comp({ name: 'M_SMR', type: LkComponentType.MOTOR_SM_ROUND }),
+      comp({ name: 'M_IMA', type: LkComponentType.MOTOR_IM_CAGE }),
+      comp({ name: 'M_IMC', type: LkComponentType.MOTOR_IM }),
+      comp({ name: 'M_IMSAT', type: LkComponentType.MOTOR_IM_SAT }),
+      comp({ name: 'M_PERM', type: LkComponentType.MOTOR_DC_PERM }),
+      comp({ name: 'INV', type: LkComponentType.INV_AVG }),
+    ];
+    const warnings = validateCircuitForSimulation(components, []);
+    expect(warnings.some((w) => /not yet simulated/i.test(w))).toBe(false);
+  });
+
+  it('does not flag INV_AVG dutySignalU in coupledComponent slot as a broken coupling', () => {
+    const source = comp({ name: 'U', type: LkComponentType.VOLTAGE_SOURCE });
+    const inv = comp({
+      name: 'INV',
+      type: LkComponentType.INV_AVG,
+      parameters: { dutySignalU: 'd_u', coupledComponent: 'd_u' },
+    });
+    const diags = buildCircuitDiagnostics([source, inv], []);
+    expect(diags.some((d) => d.id.startsWith('drc-broken-coupling'))).toBe(false);
+  });
+
+  it('treats T-junction endpoints on compact orthogonal wire segments as connected', () => {
+    const r = comp({ name: 'R1', type: LkComponentType.RESISTOR, position: [6, 8], orientation: Orientation.NORTH_SOUTH });
+    const wiresConnected = [
+      { type: 'LK', points: [[6, 6], [10, 6]] },
+      { type: 'LK', points: [[8, 6], [8, 2]] }, // T-tap at (8, 6) onto wire 1 interior
+      { type: 'LK', points: [[10, 6], [10, 2], [8, 2]] },
+      { type: 'LK', points: [[6, 10], [10, 10], [10, 6]] },
+    ];
+    const cleanDiags = buildCircuitDiagnostics([r], wiresConnected);
+    expect(cleanDiags.filter((d) => d.id.startsWith('drc-dangling-power'))).toEqual([]);
+
+    const wiresDangling = [
+      ...wiresConnected,
+      { type: 'LK', points: [[8, 7], [12, 7]] }, // genuinely free endpoint at (8, 7)
+    ];
+    const warnDiags = buildCircuitDiagnostics([r], wiresDangling);
+    expect(warnDiags.some((d) => d.id === 'drc-dangling-power-4')).toBe(true);
   });
 
   it('does not flag control blocks as unsupported', () => {

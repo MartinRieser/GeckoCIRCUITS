@@ -45,13 +45,23 @@ export const SIMULATED_LK_TYPES: ReadonlySet<number> = new Set([
   LkComponentType.MUTUAL_INDUCTANCE,
   LkComponentType.COUPLED_INDUCTOR,
   LkComponentType.LISN,
+  LkComponentType.MOTOR_DC,
+  LkComponentType.MOTOR_PMSM,
+  LkComponentType.MOTOR_SM_SALIENT,
+  LkComponentType.MOTOR_SM_ROUND,
+  LkComponentType.MOTOR_IM_CAGE,
+  LkComponentType.MOTOR_IM,
+  LkComponentType.MOTOR_IM_SAT,
   LkComponentType.OPAMP,
   LkComponentType.TRANSFORMER,
   LkComponentType.RELUCTANCE,
   LkComponentType.REL_INDUCTOR,
   LkComponentType.MMF,
   LkComponentType.MOSFET,
+  LkComponentType.LK_TERMINAL,
+  LkComponentType.REL_TERMINAL,
   LkComponentType.GLOBAL_TERMINAL,
+  LkComponentType.REL_GLOBAL_TERMINAL,
   LkComponentType.BJT,
   LkComponentType.THERMAL_PV_CHIP,
   LkComponentType.THERMAL_MODULE,
@@ -60,7 +70,11 @@ export const SIMULATED_LK_TYPES: ReadonlySet<number> = new Set([
   LkComponentType.THERMAL_RTH,
   LkComponentType.THERMAL_CTH,
   LkComponentType.THERMAL_AMBIENT,
+  LkComponentType.THERMAL_TERMINAL,
+  LkComponentType.THERMAL_GLOBAL_TERMINAL,
+  LkComponentType.MOTOR_DC_PERM,
   LkComponentType.NONLINEAR_RELUCTANCE,
+  LkComponentType.INV_AVG,
 ]);
 
 /**
@@ -120,25 +134,63 @@ export function isWireEndPointConnected(
 }
 
 /**
- * Checks if a coordinate lies on any raster point of any wire in the list.
+ * Returns true when `(px, py)` lies on the axis-aligned segment connecting `a` and `b` (inclusive).
+ */
+function pointOnOrthogonalSegment(
+  px: number,
+  py: number,
+  a: number[],
+  b: number[],
+): boolean {
+  if (a[0] === b[0] && px === a[0]) {
+    const lo = Math.min(a[1], b[1]);
+    const hi = Math.max(a[1], b[1]);
+    return py >= lo && py <= hi;
+  }
+  if (a[1] === b[1] && py === a[1]) {
+    const lo = Math.min(a[0], b[0]);
+    const hi = Math.max(a[0], b[0]);
+    return px >= lo && px <= hi;
+  }
+  return false;
+}
+
+/**
+ * Checks if a coordinate lies on any vertex or orthogonal segment of any wire in the list.
  */
 function pointOnAnyWire(
   point: { x: number; y: number },
   wires: WireLike[],
   exclude?: { wireIndex: number; pointIndex: number },
 ): boolean {
-  return wires.some((w, wireIndex) =>
-    (w.points ?? []).some((pt, pointIndex) => {
+  return wires.some((w, wireIndex) => {
+    const pts = w.points ?? [];
+    for (let pointIndex = 0; pointIndex < pts.length; pointIndex++) {
       if (
         exclude &&
         wireIndex === exclude.wireIndex &&
         pointIndex === exclude.pointIndex
       ) {
-        return false;
+        continue;
       }
-      return pt[0] === point.x && pt[1] === point.y;
-    }),
-  );
+      if (pts[pointIndex][0] === point.x && pts[pointIndex][1] === point.y) {
+        return true;
+      }
+    }
+    for (let k = 0; k + 1 < pts.length; k++) {
+      if (
+        exclude &&
+        wireIndex === exclude.wireIndex &&
+        (k === exclude.pointIndex || k + 1 === exclude.pointIndex)
+      ) {
+        continue;
+      }
+      if (pointOnOrthogonalSegment(point.x, point.y, pts[k], pts[k + 1])) {
+        return true;
+      }
+    }
+    return false;
+  });
 }
 
 /** Human label for a component, matching the palette naming. */
@@ -469,8 +521,8 @@ function collectStructuralValidation(
   const uncoupledControls: UncoupledControlIssue[] = [];
 
   for (const c of components) {
-    const target = String(c.parameters?.coupledComponent ?? '').trim();
-    if (target && target !== SENTINEL_UNSET && !knownNames.has(target)) {
+    const target = getCoupledComponentName(c);
+    if (target && !knownNames.has(target)) {
       danglingCouplings.push({ comp: c, target });
       continue;
     }
@@ -628,6 +680,9 @@ export function findUnusedMeters(components: ComponentLike[], wires: WireLike[])
   for (const w of wires) {
     for (const pt of w.points ?? []) {
       allConnectedPoints.add(`${pt[0]},${pt[1]}`);
+    }
+    for (const cell of denseCellsOf(w.points ?? [])) {
+      allConnectedPoints.add(cell);
     }
   }
 

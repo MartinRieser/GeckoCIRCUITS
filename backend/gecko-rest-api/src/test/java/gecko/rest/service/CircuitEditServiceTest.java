@@ -920,6 +920,28 @@ class CircuitEditServiceTest {
     }
 
     @Test
+    void avgInverterDutySignalNotExposedOrClobberedAsCoupledComponent() {
+        service.createComponent(circuitId, new ComponentCreateRequest("LK", 54, "INV", 14, 8, null, null));
+        CircuitModel.ComponentData inv = findByName("INV");
+        inv.setParameterStrings(new String[]{"d_u", "d_v", "d_w", "0"});
+
+        EditorModelResponse snapshot = service.getEditorModel(circuitId);
+        EditorModelResponse.Component invDto = snapshot.components().stream()
+                .filter(c -> "INV".equals(c.name())).findFirst().orElseThrow();
+        assertEquals("d_u", invDto.parameters().get("dutySignalU"));
+        assertNull(invDto.parameters().get("coupledComponent"),
+                "LK_INV_AVG dutySignalU must not be exposed as coupledComponent");
+
+        // Renaming or deleting an unrelated component named "d_u" must not touch INV's signal slot
+        service.createComponent(circuitId, new ComponentCreateRequest("LK", 1, "d_u", 30, 10, null, null));
+        service.patchComponent(circuitId, "d_u", new ComponentPatchRequest(null, null, null, "R_renamed", null));
+        assertEquals("d_u", findByName("INV").getParameterStrings()[0]);
+
+        service.deleteComponent(circuitId, "R_renamed");
+        assertEquals("d_u", findByName("INV").getParameterStrings()[0]);
+    }
+
+    @Test
     void getEditorModel_and_setGraphRegisters_roundTripsAndSupportsUndoRedo() {
         EditorModelResponse initialSnapshot = service.getEditorModel(circuitId);
         assertNotNull(initialSnapshot.graphRegisters());

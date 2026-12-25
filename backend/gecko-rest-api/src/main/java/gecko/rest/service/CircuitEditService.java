@@ -186,11 +186,28 @@ public class CircuitEditService {
     }
 
     /**
+     * True for component types whose {@code parameterString[0]} slot stores a
+     * control/portal signal name rather than a coupled component name.
+     */
+    private static boolean usesStringSlot0ForSignal(int type) {
+        if (type == CircuitTypCore.CTRL_GOTO.getTypeNumber()
+                || type == CircuitTypCore.CTRL_FROM.getTypeNumber()
+                || type == CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
+            return true;
+        }
+        CircuitTypCore typ = CircuitTypCore.findByTypeNumber(type);
+        return typ != null && typ.isMotor();
+    }
+
+    /**
      * True when the component carries a name reference to {@code targetName}:
      * either the coupledComponent parameter or parameterString[0] (the slot
      * {@code ControlCalculatorBuilder.resolveCoupledElementIndex} reads by name).
      */
     private static boolean referencesName(CircuitModel.ComponentData comp, String targetName) {
+        if (usesStringSlot0ForSignal(comp.getType())) {
+            return false;
+        }
         Object coupled = comp.getParameters().get("coupledComponent");
         if (coupled != null && targetName.contentEquals(coupled.toString())) {
             return true;
@@ -878,6 +895,7 @@ public class CircuitEditService {
             String[] pStrings = comp.getParameterStrings();
             boolean isSignalPortal = comp.getType() == CircuitTypCore.CTRL_GOTO.getTypeNumber()
                     || comp.getType() == CircuitTypCore.CTRL_FROM.getTypeNumber();
+            boolean isSlot0Signal = usesStringSlot0ForSignal(comp.getType());
             if (pStrings != null && pStrings.length > 0 && pStrings[0] != null) {
                 String first = pStrings[0].trim();
                 if (first.startsWith("/")) first = first.substring(1);
@@ -893,7 +911,7 @@ public class CircuitEditService {
                         } else {
                             params.put("coupledComponent", first);
                         }
-                    } else {
+                    } else if (!isSlot0Signal) {
                         params.put("coupledComponent", first);
                     }
                 }
@@ -907,7 +925,7 @@ public class CircuitEditService {
             if (comp.getParameters().containsKey("coupledComponent")) {
                 params.put("coupledComponent", comp.getParameters().get("coupledComponent"));
             }
-            if (isSignalPortal) {
+            if (isSlot0Signal) {
                 params.remove("coupledComponent");
             }
             if (comp.getParameters().containsKey("signalTag")) {

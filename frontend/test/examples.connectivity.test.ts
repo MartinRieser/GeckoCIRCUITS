@@ -1,8 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import { EXAMPLES } from '../src/model/examples';
 import { terminalPositions } from '../src/model/geometry';
-import { LkComponentType } from '../src/model/constants';
+import { LkComponentType, ControlComponentType } from '../src/model/constants';
 import { getComponentMeta } from '../src/model/componentSchema';
+import {
+  buildCircuitDiagnostics,
+  validateCircuitForSimulation,
+} from '../src/model/validation';
 
 /**
  * Wire-connectivity regression guard for the built-in examples.
@@ -49,14 +53,53 @@ function parseIpes(content: string): { components: ParsedComponent[]; wires: Par
     const y = parseInt(/(^|\n)y\s+(-?\d+)/.exec(block)?.[2] ?? '0', 10);
     const typ = parseInt(/(^|\n)typ\s+(-?\d+)/.exec(block)?.[2] ?? '0', 10);
     const ori = parseInt(/orientierung\s+(-?\d+)/.exec(block)?.[1] ?? '503', 10);
-    const paramString = /parameterString\[\]\s*([^\n]*)/.exec(block)?.[1] ?? '';
-    const paramStringTokens = paramString.trim().split(/\s+/)[0]?.split('/').filter(Boolean) ?? [];
-    const paramLine = /(^|\n)parameter\[\]\s*([^\n]*)/.exec(block)?.[2] ?? '';
+    const paramString = /parameterString\[\][ \t]*([^\n]*)/.exec(block)?.[1] ?? '';
+    const paramStringTokens = paramString.trim().split(/\s+/).filter(Boolean)[0]?.split('/').filter(Boolean) ?? [];
+    const paramLine = /(^|\n)parameter\[\][ \t]*([^\n]*)/.exec(block)?.[2] ?? '';
     const parameters: Record<string, number | string | boolean> = {};
     paramLine.trim().split(/\s+/).filter(Boolean).forEach((tok, idx) => {
       const n = Number(tok);
       if (Number.isFinite(n)) parameters[`param${idx}`] = n;
     });
+    // Mirror CircuitEditService parameterString[0..1] extraction
+    const isSignalPortal =
+      family === 'CONTROL' &&
+      (typ === ControlComponentType.SIGNAL_GOTO || typ === ControlComponentType.SIGNAL_FROM);
+    const isSlot0Signal =
+      isSignalPortal ||
+      (family !== 'CONTROL' &&
+        [
+          LkComponentType.INV_AVG,
+          LkComponentType.MOTOR_DC,
+          LkComponentType.MOTOR_PMSM,
+          LkComponentType.MOTOR_SM_SALIENT,
+          LkComponentType.MOTOR_SM_ROUND,
+          LkComponentType.MOTOR_IM_CAGE,
+          LkComponentType.MOTOR_IM,
+          LkComponentType.MOTOR_IM_SAT,
+          LkComponentType.MOTOR_DC_PERM,
+        ].includes(typ));
+    const tok0 = paramStringTokens[0] ?? '';
+    const tok1 = paramStringTokens[1] ?? '';
+    if (tok0 && tok0 !== 'NIX_NIX_NIX') {
+      if (isSignalPortal) {
+        parameters.signalTag = tok0;
+      } else if (
+        family === 'CONTROL' &&
+        (typ === ControlComponentType.LEGACY_VOLTMETER ||
+          typ === ControlComponentType.VOLTMETER ||
+          name.startsWith('VOLT'))
+      ) {
+        if (tok1 && tok1 !== 'NIX_NIX_NIX') {
+          parameters.nodeA = tok0;
+          parameters.nodeB = tok1;
+        } else {
+          parameters.coupledComponent = tok0;
+        }
+      } else if (!isSlot0Signal) {
+        parameters.coupledComponent = tok0;
+      }
+    }
     components.push({
       name,
       type: typ,
@@ -320,5 +363,27 @@ describe('Example wire connectivity (no visually broken schematics)', () => {
       }
     }
     expect(problems, `${problems.length} wiring problem(s):\n${problems.join('\n')}`).toHaveLength(0);
+  });
+
+  it('produces zero DRC and pre-simulation warnings across all built-in examples', () => {
+    const issues: string[] = [];
+    for (const ex of EXAMPLES) {
+      const { components, wires } = parseIpes(ex.content);
+      const tEnd = /(^|\n)tDURATION\s+(\S+)/.exec(ex.content)?.[2];
+      const dt = /(^|\n)dt\s+(\S+)/.exec(ex.content)?.[2];
+
+      const diags = buildCircuitDiagnostics(components, wires, { dt, tEnd });
+      for (const d of diags) {
+        if (d.severity === 'error' || d.severity === 'warning') {
+          issues.push(`${ex.id} [diag:${d.severity}/${d.id}] ${d.title}: ${d.detail}`);
+        }
+      }
+
+      const preSim = validateCircuitForSimulation(components, wires);
+      for (const msg of preSim) {
+        issues.push(`${ex.id} [preSim] ${msg}`);
+      }
+    }
+    expect(issues, `${issues.length} DRC/warning issue(s):\n${issues.join('\n')}`).toHaveLength(0);
   });
 });
