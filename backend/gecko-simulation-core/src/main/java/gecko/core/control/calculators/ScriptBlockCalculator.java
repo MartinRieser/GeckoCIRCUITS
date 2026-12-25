@@ -76,6 +76,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     private final String variablesCode;
     private final int numInputs;
     private final int numOutputs;
+    private final ControlBlockConfig blockConfig;
+    private final ControlTaskScheduler scheduler;
+    private final List<String> inputPortNames;
+    private final List<String> outputPortNames;
+    private final Map<String, Integer> inputIndexByName = new HashMap<>();
+    private final Map<String, Integer> outputIndexByName = new HashMap<>();
+    private final List<List<Statement>> compiledTaskStatements = new ArrayList<>();
+    private final boolean multiTaskMode;
 
     /** Guards {@link #stateVariables} against concurrent watch queries from REST threads. */
     private final Object stateLock = new Object();
@@ -102,12 +110,36 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     }
 
     public ScriptBlockCalculator(int numInputs, int numOutputs, String sourceCode, String initCode, String variablesCode) {
+        this(numInputs, numOutputs, sourceCode, initCode, variablesCode, null, null, null);
+    }
+
+    public ScriptBlockCalculator(int numInputs,
+                                 int numOutputs,
+                                 String sourceCode,
+                                 String initCode,
+                                 String variablesCode,
+                                 ControlBlockConfig blockConfig,
+                                 String[] inputNetLabels,
+                                 String[] outputNetLabels) {
         super(Math.max(0, numInputs), Math.max(1, numOutputs));
         this.numInputs = Math.max(0, numInputs);
         this.numOutputs = Math.max(1, numOutputs);
         this.rawSourceCode = sourceCode != null ? sourceCode : "";
         this.initCode = initCode != null ? initCode : "";
         this.variablesCode = variablesCode != null ? variablesCode : "";
+        this.blockConfig = blockConfig != null ? blockConfig : ControlBlockConfig.empty();
+        this.inputPortNames = ControlBlockConfig.resolvePortNames(
+                inputNetLabels, this.blockConfig.inputPins(), this.numInputs, "in");
+        this.outputPortNames = ControlBlockConfig.resolvePortNames(
+                outputNetLabels, this.blockConfig.outputPins(), this.numOutputs, "out");
+        for (int i = 0; i < inputPortNames.size(); i++) {
+            inputIndexByName.put(inputPortNames.get(i).toLowerCase(Locale.ROOT), i);
+        }
+        for (int i = 0; i < outputPortNames.size(); i++) {
+            outputIndexByName.put(outputPortNames.get(i).toLowerCase(Locale.ROOT), i);
+        }
+        this.multiTaskMode = !this.blockConfig.tasks().isEmpty();
+        this.scheduler = this.multiTaskMode ? new ControlTaskScheduler(this.blockConfig.tasks()) : null;
 
         compileAll();
     }
@@ -120,16 +152,45 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 compiledInitStatements = parseStatements(combinedInit);
             }
 
-            // Compile step execution code
-            String normalizedSource = normalizeCode(rawSourceCode);
-            if (!normalizedSource.isBlank()) {
-                compiledStatements = parseStatements(normalizedSource);
+            if (multiTaskMode) {
+                for (ControlBlockConfig.TaskConfig task : blockConfig.tasks()) {
+                    String taskSrc = task.code();
+                    // Single-task fallback: if task code is empty and legacy sourceCode is present, use it
+                    if (taskSrc.isBlank() && blockConfig.tasks().size() == 1 && !rawSourceCode.isBlank()) {
+                        taskSrc = rawSourceCode;
+                    }
+                    String normalizedTask = normalizeCode(taskSrc);
+                    compiledTaskStatements.add(
+                            normalizedTask.isBlank() ? List.of() : parseStatements(normalizedTask));
+                }
+            } else {
+                // Compile step execution code
+                String normalizedSource = normalizeCode(rawSourceCode);
+                if (!normalizedSource.isBlank()) {
+                    compiledStatements = parseStatements(normalizedSource);
+                }
             }
         } catch (Exception e) {
             compileError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             LOGGER.error("Failed to compile script block, outputs stay at their initial value: {} -- source: {}",
                     e.getMessage(), abbreviateSource(rawSourceCode));
         }
+    }
+
+    public ControlBlockConfig getBlockConfig() {
+        return blockConfig;
+    }
+
+    public ControlTaskScheduler getScheduler() {
+        return scheduler;
+    }
+
+    public List<String> getInputPortNames() {
+        return inputPortNames;
+    }
+
+    public List<String> getOutputPortNames() {
+        return outputPortNames;
     }
 
     /** True when the script compiled without errors. */
@@ -160,6 +221,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         hasWarnedDivideByZero = false;
         hasWarnedLoopCap = false;
         lastDeltaT = deltaT;
+        if (scheduler != null) {
+            scheduler.reset(numOutputs);
+        }
 
         ExecutionContext ctx = new ExecutionContext(getSimulationTime(), deltaT);
         // Init/static code is not debuggable: its combined line numbers do not
@@ -208,6 +272,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     @Override
     public void calculateYOUT(double deltaT) {
         lastDeltaT = deltaT;
+        if (multiTaskMode && scheduler != null) {
+            calculateMultiTask(deltaT);
+            return;
+        }
         ExecutionContext ctx = new ExecutionContext(getSimulationTime(), deltaT);
         ctx.hook = debugHook;
         ctx.debugEnabled = true;
@@ -227,25 +295,91 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 _outputSignal[i][0] = ctx.outputs[i];
             }
 
-            // Update persistent variables and arrays (excluding inputs/outputs/time)
-            synchronized (stateLock) {
-                for (Map.Entry<String, Double> entry : ctx.variables.entrySet()) {
-                    String key = entry.getKey();
-                    if (!isReservedKeyword(key)) {
-                        stateVariables.put(key, entry.getValue());
-                    }
-                }
-                for (Map.Entry<String, double[]> entry : ctx.arrays.entrySet()) {
-                    String key = entry.getKey();
-                    if (!isReservedKeyword(key)) {
-                        stateArrays.put(key, entry.getValue().clone());
-                    }
-                }
-            }
+            persistState(ctx);
         } catch (Exception e) {
             if (!hasLoggedError) {
                 LOGGER.error("Error executing script block: {}", e.getMessage(), e);
                 hasLoggedError = true;
+            }
+        }
+    }
+
+    private void calculateMultiTask(double deltaT) {
+        final double t = getSimulationTime();
+        final boolean[] due = scheduler.evaluateDueTasks(t, _inputSignal);
+        boolean anyDue = false;
+        for (boolean d : due) {
+            if (d) {
+                anyDue = true;
+                break;
+            }
+        }
+        if (!anyDue) {
+            return;
+        }
+
+        // Snapshot current emitted outputs as starting point for shared-output tasks
+        double[] sharedOutputs = new double[numOutputs];
+        for (int i = 0; i < numOutputs; i++) {
+            if (_outputSignal != null && i < _outputSignal.length && _outputSignal[i] != null) {
+                sharedOutputs[i] = _outputSignal[i][0];
+            }
+        }
+
+        try {
+            for (ControlTaskScheduler.TaskSlot slot : scheduler.slots()) {
+                if (!due[slot.index]) {
+                    continue;
+                }
+                double taskDt = scheduler.markFiredAndComputeDt(slot, t, deltaT);
+                lastDeltaT = taskDt;
+                ExecutionContext ctx = new ExecutionContext(t, taskDt);
+                ctx.hook = debugHook;
+                ctx.debugEnabled = true;
+                // Preserve outputs written by earlier tasks on this same tick
+                System.arraycopy(sharedOutputs, 0, ctx.outputs, 0, numOutputs);
+                synchronized (stateLock) {
+                    ctx.variables.putAll(stateVariables);
+                    for (Map.Entry<String, double[]> entry : stateArrays.entrySet()) {
+                        ctx.arrays.put(entry.getKey(), entry.getValue().clone());
+                    }
+                }
+
+                List<Statement> stmts = slot.index < compiledTaskStatements.size()
+                        ? compiledTaskStatements.get(slot.index) : List.of();
+                executeStatements(stmts, ctx);
+                persistState(ctx);
+
+                // Keep sharedOutputs updated for subsequent tasks on this same tick,
+                // then apply this task's shadow-register delay for externally emitted pins
+                System.arraycopy(ctx.outputs, 0, sharedOutputs, 0, numOutputs);
+                double[] emitted = new double[numOutputs];
+                scheduler.applyPipelineDelay(slot, ctx.outputs, emitted, blockConfig);
+                for (int i = 0; i < numOutputs; i++) {
+                    _outputSignal[i][0] = emitted[i];
+                }
+            }
+        } catch (Exception e) {
+            if (!hasLoggedError) {
+                LOGGER.error("Error executing multi-task script block '{}': {}", blockName, e.getMessage(), e);
+                hasLoggedError = true;
+            }
+        }
+    }
+
+    private void persistState(ExecutionContext ctx) {
+        synchronized (stateLock) {
+            for (Map.Entry<String, Double> entry : ctx.variables.entrySet()) {
+                String key = entry.getKey();
+                if (!isReservedKeyword(key)) {
+                    stateVariables.put(key, entry.getValue());
+                }
+            }
+            for (Map.Entry<String, double[]> entry : ctx.arrays.entrySet()) {
+                String key = entry.getKey();
+                if (!isReservedKeyword(key)) {
+                    stateArrays.put(key, entry.getValue().clone());
+                }
             }
         }
     }
@@ -377,30 +511,30 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         // Desugar increment/decrement: `i++` / `++i` -> `i = i + 1`, `i--` / `--i` -> `i = i - 1`
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\+\\+"),
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?)\\s*\\+\\+"),
                 match -> match.group(1) + " = " + match.group(1) + " + 1");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\+\\+\\s*([a-zA-Z_][a-zA-Z0-9_]*)\\b"),
+                Pattern.compile("\\+\\+\\s*([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?)\\b"),
                 match -> match.group(1) + " = " + match.group(1) + " + 1");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*)\\s*--"),
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?)\\s*--"),
                 match -> match.group(1) + " = " + match.group(1) + " - 1");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("--\\s*([a-zA-Z_][a-zA-Z0-9_]*)\\b"),
+                Pattern.compile("--\\s*([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?)\\b"),
                 match -> match.group(1) + " = " + match.group(1) + " - 1");
 
-        // Desugar compound assignments for scalar and indexed targets (works before `;` or `)`)
+        // Desugar compound assignments for scalar, namespaced (in.x / out.y), and indexed targets
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*\\+=\\s*([^;)]+)"),
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?(?:\\s*\\[[^\\]]+\\])?)\\s*\\+=\\s*([^;)]+)"),
                 match -> match.group(1) + " = " + match.group(1) + " + (" + match.group(2) + ")");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*-=\\s*([^;)]+)"),
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?(?:\\s*\\[[^\\]]+\\])?)\\s*-=\\s*([^;)]+)"),
                 match -> match.group(1) + " = " + match.group(1) + " - (" + match.group(2) + ")");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*\\*=\\s*([^;)]+)"),
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?(?:\\s*\\[[^\\]]+\\])?)\\s*\\*=\\s*([^;)]+)"),
                 match -> match.group(1) + " = " + match.group(1) + " * (" + match.group(2) + ")");
         cleaned = replaceAllKeepLines(cleaned,
-                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\s*\\[[^\\]]+\\])?)\\s*/=\\s*([^;)]+)"),
+                Pattern.compile("\\b([a-zA-Z_][a-zA-Z0-9_]*(?:\\.[a-zA-Z_][a-zA-Z0-9_]*)?(?:\\s*\\[[^\\]]+\\])?)\\s*/=\\s*([^;)]+)"),
                 match -> match.group(1) + " = " + match.group(1) + " / (" + match.group(2) + ")");
 
         // Rewrite 1D `= new <type>[size]` to `= __new_array(size)`.
@@ -607,6 +741,39 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             }
         }
 
+        int resolveInputIndex(String fieldName) {
+            Integer idx = inputIndexByName.get(fieldName.toLowerCase(Locale.ROOT));
+            return idx != null ? idx : -1;
+        }
+
+        int resolveOutputIndex(String fieldName) {
+            Integer idx = outputIndexByName.get(fieldName.toLowerCase(Locale.ROOT));
+            return idx != null ? idx : -1;
+        }
+
+        double getPortValue(String namespace, String fieldName) {
+            String ns = namespace.toLowerCase(Locale.ROOT);
+            if ("in".equals(ns) || "xin".equals(ns)) {
+                return getInput(resolveInputIndex(fieldName));
+            }
+            if ("out".equals(ns) || "yout".equals(ns)) {
+                return getOutput(resolveOutputIndex(fieldName));
+            }
+            return 0.0;
+        }
+
+        void setPortValue(String namespace, String fieldName, double val) {
+            String ns = namespace.toLowerCase(Locale.ROOT);
+            if ("out".equals(ns) || "yout".equals(ns)) {
+                setOutput(resolveOutputIndex(fieldName), val);
+            } else if ("in".equals(ns) || "xin".equals(ns)) {
+                int idx = resolveInputIndex(fieldName);
+                if (idx >= 0 && idx < inputs.length) {
+                    inputs[idx] = val;
+                }
+            }
+        }
+
         void warnDivideByZero() {
             ScriptBlockCalculator.this.warnDivideByZero();
         }
@@ -735,6 +902,45 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     ctx.setVariable(varName, val);
                 }
             }
+        }
+    }
+
+    private static class PortAssignmentStatement implements Statement {
+        final String namespace;
+        final String fieldName;
+        final Expr valueExpr;
+        final int line;
+
+        PortAssignmentStatement(String namespace, String fieldName, Expr valueExpr, int line) {
+            this.namespace = namespace;
+            this.fieldName = fieldName;
+            this.valueExpr = valueExpr;
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            ctx.setPortValue(namespace, fieldName, valueExpr.eval(ctx));
+        }
+    }
+
+    private static class PortAccessExpr implements Expr {
+        final String namespace;
+        final String fieldName;
+
+        PortAccessExpr(String namespace, String fieldName) {
+            this.namespace = namespace;
+            this.fieldName = fieldName;
+        }
+
+        @Override
+        public double eval(ExecutionContext ctx) {
+            return ctx.getPortValue(namespace, fieldName);
         }
     }
 
@@ -1183,7 +1389,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private enum TokenType {
         NUMBER, IDENTIFIER, OPERATOR, LPAREN, RPAREN, LBRACKET, RBRACKET,
-        LBRACE, RBRACE, COMMA, SEMICOLON, QUESTION, COLON, IF, ELSE, FOR, WHILE, BREAK, CONTINUE, EOF
+        LBRACE, RBRACE, COMMA, DOT, SEMICOLON, QUESTION, COLON, IF, ELSE, FOR, WHILE, BREAK, CONTINUE, EOF
     }
 
     private static class Token {
@@ -1296,6 +1502,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 case '{' -> new Token(TokenType.LBRACE, "{", 0.0, tokenLine);
                 case '}' -> new Token(TokenType.RBRACE, "}", 0.0, tokenLine);
                 case ',' -> new Token(TokenType.COMMA, ",", 0.0, tokenLine);
+                case '.' -> new Token(TokenType.DOT, ".", 0.0, tokenLine);
                 case ';' -> new Token(TokenType.SEMICOLON, ";", 0.0, tokenLine);
                 case '?' -> new Token(TokenType.QUESTION, "?", 0.0, tokenLine);
                 case ':' -> new Token(TokenType.COLON, ":", 0.0, tokenLine);
@@ -1416,6 +1623,13 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         private Statement parseAssignmentNoSemi() {
             Token id = consume();
+            if (peek().type == TokenType.DOT) {
+                consume(TokenType.DOT);
+                Token field = consume(TokenType.IDENTIFIER);
+                consume(); // '='
+                Expr value = parseExpression();
+                return new PortAssignmentStatement(id.text, field.text, value, id.line);
+            }
             Expr indexExpr = null;
             if (peek().type == TokenType.LBRACKET) {
                 consume(TokenType.LBRACKET);
@@ -1486,6 +1700,12 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 return false;
             }
             if (peek(1).type == TokenType.OPERATOR && peek(1).text.equals("=")) {
+                return true;
+            }
+            if (peek(1).type == TokenType.DOT
+                    && peek(2).type == TokenType.IDENTIFIER
+                    && peek(3).type == TokenType.OPERATOR
+                    && peek(3).text.equals("=")) {
                 return true;
             }
             if (peek(1).type == TokenType.LBRACKET) {
@@ -1660,6 +1880,12 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
 
         private Expr parseExprStartingWithIdent(Token id, Expr preParsedIndex) {
+            // Namespaced port access: in.<name> / out.<name>
+            if (peek().type == TokenType.DOT && peek(1).type == TokenType.IDENTIFIER) {
+                consume(TokenType.DOT);
+                Token field = consume(TokenType.IDENTIFIER);
+                return new PortAccessExpr(id.text, field.text);
+            }
             // Function call: ident(arg1, arg2...)
             if (peek().type == TokenType.LPAREN) {
                 consume(TokenType.LPAREN);

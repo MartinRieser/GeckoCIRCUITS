@@ -1,17 +1,32 @@
 /**
  * Full-Viewport Dedicated Script / Function Block IDE Tab (ScriptViewTab).
- * Provides a full-height code editor with syntax highlighting, line gutter breakpoints,
- * terminal pin management, live simulation variable watch table, and debug stepping.
  *
- * Editor state handling, watch rows and debug snapshot resolution are shared
- * with the sidebar's compact script editor via scriptBlockShared.ts.
+ * Supports:
+ * - Per-task code tabs (`Init` | `<task1>` | `<task2>` | `+ Task`) sharing persistent state
+ * - Collapsible read-only Live Bindings preamble with click-to-insert (`in.*`, `out.*`)
+ * - Pin naming table (wire net label + optional local alias + output Immediate bypass + box width)
+ * - Drag-reorderable multi-task scheduler (Every Step, Fixed Hz, Pin Edge, Signal Edge, PWM Event, Divider)
+ * - One-click Export as NativeC (`<block>_gecko.h` + starter `.c`)
+ * - Live variable watch table displaying named `in.*` / `out.*` ports
  */
 import React, { useState, useMemo } from 'react';
 import type { EditorComponent, EditorWire } from '../model/types';
 import type { ScriptDebugPanelState } from './PropertiesPanel';
 import { ScriptCodeEditor } from './ScriptCodeEditor';
-import { formatEngineeringValue } from '../model/componentSchema';
+import { NativeCHeaderModal } from './NativeCHeaderModal';
+import { ControlBlockPinsEditor } from './ControlBlockPinsEditor';
+import { ControlBlockTasksEditor } from './ControlBlockTasksEditor';
+import { extractAvailableSignals, formatEngineeringValue } from '../model/componentSchema';
 import { SCRIPT_TERMINAL_LIMIT } from '../model/constants';
+import {
+  BLOCK_CONFIG_PARAM_KEY,
+  buildBindingsPreamble,
+  createDefaultTask,
+  parseControlBlockConfig,
+  resolvePortNames,
+  serializeControlBlockConfig,
+  type ControlBlockConfig,
+} from '../model/controlBlockConfig';
 import {
   buildScriptWatchRows,
   clampInputTerminalCount,
@@ -29,6 +44,8 @@ export interface ScriptViewTabProps {
   allComponents?: EditorComponent[];
   /** Schematic wires. */
   wires?: EditorWire[];
+  /** Circuit disk path (enables direct Save Header in desktop mode). */
+  circuitFilePath?: string | null;
   /** Script debugging session state (breakpoints, pause snapshot, watch). */
   scriptDebug?: ScriptDebugPanelState;
   /** Callback to update component parameter. */
@@ -46,15 +63,25 @@ export interface ScriptViewTabProps {
 
 export function ScriptViewTab({
   component,
+  allComponents = [],
+  wires = [],
+  circuitFilePath,
   scriptDebug: debug,
   onSetParameter,
   onSetLabel,
 }: ScriptViewTabProps) {
   const [isSaved, setIsSaved] = useState(false);
   const [syntaxOpen, setSyntaxOpen] = useState(false);
+  const [bindingsOpen, setBindingsOpen] = useState(true);
+  const [exportModalOpen, setExportModalOpen] = useState(false);
+  // Active code tab: 'init' | 'legacy' | `task:${index}`
+  const [activeCodeTab, setActiveCodeTab] = useState<string>('legacy');
+  const [localInitCode, setLocalInitCode] = useState<string>('');
+  const [localConfig, setLocalConfig] = useState<ControlBlockConfig>(() =>
+    parseControlBlockConfig(component),
+  );
+  const [lastSyncedCompKey, setLastSyncedCompKey] = useState<string>('');
 
-  // Shared local mirror of the persisted script parameters; null component
-  // renders the empty state below instead of running the hook.
   const editor = useScriptBlockEditorState(
     component ?? {
       type: 0,
@@ -69,6 +96,38 @@ export function ScriptViewTab({
   );
   const { code, setCode, inCount, setInCount, outCount, setOutCount } = editor;
 
+  // Keep local config & init code synced when switching blocks or external edits occur
+  const compKey = `${component?.name ?? ''}|${String(component?.parameters?.[BLOCK_CONFIG_PARAM_KEY] ?? '')}|${String(component?.parameters?.['staticVariables'] ?? '')}`;
+  if (component && compKey !== lastSyncedCompKey) {
+    setLastSyncedCompKey(compKey);
+    const parsed = parseControlBlockConfig(component);
+    setLocalConfig(parsed);
+    setLocalInitCode(String(component.parameters?.['staticVariables'] ?? ''));
+    if (parsed.tasks.length > 0 && activeCodeTab === 'legacy') {
+      setActiveCodeTab('task:0');
+    } else if (parsed.tasks.length === 0 && activeCodeTab.startsWith('task:')) {
+      setActiveCodeTab('legacy');
+    }
+  }
+
+  const availableSignals = useMemo(
+    () => extractAvailableSignals(allComponents, wires),
+    [allComponents, wires],
+  );
+
+  const inPortNames = useMemo(
+    () => resolvePortNames(component?.inputLabels, localConfig.inputPins, inCount, 'in'),
+    [component?.inputLabels, localConfig.inputPins, inCount],
+  );
+  const outPortNames = useMemo(
+    () => resolvePortNames(component?.outputLabels, localConfig.outputPins, outCount, 'out'),
+    [component?.outputLabels, localConfig.outputPins, outCount],
+  );
+  const bindingsPreamble = useMemo(
+    () => buildBindingsPreamble(inPortNames, outPortNames, localConfig),
+    [inPortNames, outPortNames, localConfig],
+  );
+
   const breakpoints = useMemo(() => {
     if (!component || !debug) return [];
     return debug.breakpoints[component.name] ?? [];
@@ -80,8 +139,8 @@ export function ScriptViewTab({
   const watchSnapshot = resolveScriptWatchSnapshot(debug, component?.name);
 
   const watchRows = useMemo(
-    () => (watchSnapshot ? buildScriptWatchRows(watchSnapshot) : []),
-    [watchSnapshot],
+    () => (watchSnapshot ? buildScriptWatchRows(watchSnapshot, inPortNames, outPortNames) : []),
+    [watchSnapshot, inPortNames, outPortNames],
   );
 
   if (!component) {
@@ -93,6 +152,11 @@ export function ScriptViewTab({
       </div>
     );
   }
+
+  const persistConfig = (next: ControlBlockConfig) => {
+    setLocalConfig(next);
+    onSetParameter(component.name, BLOCK_CONFIG_PARAM_KEY, serializeControlBlockConfig(next));
+  };
 
   const handleInCountChange = (val: number) => {
     const clamped = clampInputTerminalCount(val);
@@ -106,10 +170,59 @@ export function ScriptViewTab({
     onSetParameter(component.name, 'anzYOUT', clamped);
   };
 
+  const activeTaskIdx = activeCodeTab.startsWith('task:')
+    ? parseInt(activeCodeTab.slice(5), 10)
+    : -1;
+  const activeTask =
+    activeTaskIdx >= 0 && activeTaskIdx < localConfig.tasks.length
+      ? localConfig.tasks[activeTaskIdx]
+      : null;
+
+  const editorValue =
+    activeCodeTab === 'init'
+      ? localInitCode
+      : activeTask
+        ? activeTask.code
+        : code;
+
+  const handleEditorChange = (val: string) => {
+    if (activeCodeTab === 'init') {
+      setLocalInitCode(val);
+    } else if (activeTask) {
+      const nextTasks = localConfig.tasks.map((t, i) =>
+        i === activeTaskIdx ? { ...t, code: val } : t,
+      );
+      setLocalConfig({ ...localConfig, tasks: nextTasks });
+    } else {
+      setCode(val);
+    }
+  };
+
+  const handleInsertToken = (token: string) => {
+    handleEditorChange(editorValue ? `${editorValue}\n${token}` : token);
+  };
+
+  const handleAddTaskTab = () => {
+    const existing = new Set(localConfig.tasks.map((t) => t.name));
+    let n = localConfig.tasks.length + 1;
+    let name = localConfig.tasks.length === 0 ? 'fast_loop' : `task_${n}`;
+    while (existing.has(name)) {
+      n++;
+      name = `task_${n}`;
+    }
+    const seedCode = localConfig.tasks.length === 0 ? code : '';
+    const nextTasks = [...localConfig.tasks, createDefaultTask(name, seedCode)];
+    const nextCfg = { ...localConfig, tasks: nextTasks };
+    persistConfig(nextCfg);
+    setActiveCodeTab(`task:${nextTasks.length - 1}`);
+  };
+
   const handleApply = () => {
     onSetParameter(component.name, 'sourceCode', code);
+    onSetParameter(component.name, 'staticVariables', localInitCode);
     onSetParameter(component.name, 'anzXIN', inCount);
     onSetParameter(component.name, 'anzYOUT', outCount);
+    onSetParameter(component.name, BLOCK_CONFIG_PARAM_KEY, serializeControlBlockConfig(localConfig));
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2000);
   };
@@ -137,7 +250,9 @@ export function ScriptViewTab({
               </span>
             </div>
             <div className="scope-tab-subtitle">
-              Executed at each discrete simulation step (dt)
+              {localConfig.tasks.length > 0
+                ? `${localConfig.tasks.length} scheduled task${localConfig.tasks.length > 1 ? 's' : ''} (top-to-bottom priority)`
+                : 'Executed at each discrete simulation step (dt)'}
             </div>
           </div>
         </div>
@@ -146,11 +261,25 @@ export function ScriptViewTab({
           <button
             type="button"
             className="script-ide-btn"
+            onClick={() => setBindingsOpen(!bindingsOpen)}
+          >
+            {bindingsOpen ? 'Hide Bindings' : 'Show Bindings'}
+          </button>
+          <button
+            type="button"
+            className="script-ide-btn"
+            onClick={() => setExportModalOpen(true)}
+            title="Export single-header C/C++ SIL bridge (<block>_gecko.h + starter .c)"
+          >
+            Export to C (.h)
+          </button>
+          <button
+            type="button"
+            className="script-ide-btn"
             onClick={() => setSyntaxOpen(!syntaxOpen)}
           >
             {syntaxOpen ? 'Hide Cheat Sheet' : 'ℹ Cheat Sheet'}
           </button>
-
           <button
             type="button"
             className={`script-ide-btn primary ${isSaved ? 'saved' : ''}`}
@@ -163,12 +292,124 @@ export function ScriptViewTab({
 
       {/* Main Workspace Pane: Split between Editor and Config/Watch Inspector */}
       <div className="script-tab-workspace">
-        {/* Center: Full-height Script Code Editor */}
+        {/* Center: Task Tabs + Live Bindings Preamble + Full-height Code Editor */}
         <div className="script-tab-editor-pane">
+          {/* Code Tabs: Init | Tasks... | + Task */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 4,
+              padding: '6px 10px',
+              borderBottom: '1px solid var(--border-subtle, rgba(148,163,184,0.2))',
+              flexWrap: 'wrap',
+            }}
+          >
+            <button
+              type="button"
+              className={`script-ide-btn${activeCodeTab === 'init' ? ' primary' : ''}`}
+              style={{ fontSize: 11, padding: '3px 10px' }}
+              onClick={() => setActiveCodeTab('init')}
+            >
+              Init / State
+            </button>
+            {localConfig.tasks.length === 0 ? (
+              <button
+                type="button"
+                className={`script-ide-btn${activeCodeTab === 'legacy' ? ' primary' : ''}`}
+                style={{ fontSize: 11, padding: '3px 10px' }}
+                onClick={() => setActiveCodeTab('legacy')}
+              >
+                step (every dt)
+              </button>
+            ) : (
+              localConfig.tasks.map((t, idx) => (
+                <button
+                  key={`${idx}-${t.name}`}
+                  type="button"
+                  className={`script-ide-btn${activeCodeTab === `task:${idx}` ? ' primary' : ''}`}
+                  style={{ fontSize: 11, padding: '3px 10px', fontFamily: 'monospace' }}
+                  onClick={() => setActiveCodeTab(`task:${idx}`)}
+                >
+                  #{idx + 1} {t.name}
+                </button>
+              ))
+            )}
+            <button
+              type="button"
+              className="script-ide-btn"
+              style={{ fontSize: 11, padding: '3px 8px' }}
+              onClick={handleAddTaskTab}
+              title="Add a new periodic or PWM-triggered task tab"
+            >
+              + Task
+            </button>
+          </div>
+
+          {/* Collapsible Read-Only Live Bindings Preamble */}
+          {bindingsOpen && (
+            <div
+              style={{
+                padding: '6px 12px',
+                background: 'var(--bg-secondary, var(--surface-sunken, rgba(148,163,184,0.12)))',
+                color: 'var(--text-primary, inherit)',
+                borderBottom: '1px solid var(--border-subtle, rgba(148,163,184,0.28))',
+                fontSize: 11,
+                fontFamily: 'monospace',
+              }}
+            >
+              <pre style={{ margin: 0, whiteSpace: 'pre-wrap', opacity: 0.88, fontSize: 11, color: 'inherit' }}>
+                {bindingsPreamble}
+              </pre>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+                {inPortNames.map((n) => (
+                  <button
+                    key={`chip-in-${n}`}
+                    type="button"
+                    className="workspace-tab-badge"
+                    style={{ cursor: 'pointer', fontSize: 10 }}
+                    onClick={() => handleInsertToken(`in.${n}`)}
+                    title={`Insert in.${n}`}
+                  >
+                    in.{n}
+                  </button>
+                ))}
+                {outPortNames.map((n) => (
+                  <button
+                    key={`chip-out-${n}`}
+                    type="button"
+                    className="workspace-tab-badge"
+                    style={{ cursor: 'pointer', fontSize: 10 }}
+                    onClick={() => handleInsertToken(`out.${n}`)}
+                    title={`Insert out.${n}`}
+                  >
+                    out.{n}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className="workspace-tab-badge"
+                  style={{ cursor: 'pointer', fontSize: 10 }}
+                  onClick={() => handleInsertToken('t')}
+                >
+                  t
+                </button>
+                <button
+                  type="button"
+                  className="workspace-tab-badge"
+                  style={{ cursor: 'pointer', fontSize: 10 }}
+                  onClick={() => handleInsertToken('dt')}
+                >
+                  dt
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="script-tab-editor-scroll">
             <ScriptCodeEditor
-              value={code}
-              onChange={setCode}
+              value={editorValue}
+              onChange={handleEditorChange}
               breakpoints={breakpoints}
               onToggleBreakpoint={(line) => debug?.onToggleBreakpoint(component.name, line)}
               pausedLine={pausedSnapshot?.line ?? null}
@@ -215,30 +456,25 @@ export function ScriptViewTab({
           </div>
         </div>
 
-        {/* Right Panel: Terminal Pins, Cheat Sheet, and Live Watch */}
+        {/* Right Panel: Terminal Counts, Pins & Aliases, Tasks, Cheat Sheet, Live Watch */}
         <div className="script-tab-side-panel">
-          {/* Syntax Cheat Sheet */}
           {syntaxOpen && (
             <div className="script-syntax-cheatsheet">
-              <div className="script-cheatsheet-title">
-                Syntax Reference:
-              </div>
-              <div><strong>Inputs:</strong> <code>xIN[0]</code>, <code>u1</code></div>
-              <div><strong>Outputs:</strong> <code>yOUT[0]</code>, <code>y1</code></div>
-              <div><strong>Timing:</strong> <code>t</code> (time), <code>dt</code> (step)</div>
+              <div className="script-cheatsheet-title">Syntax Reference:</div>
+              <div><strong>Named I/O:</strong> <code>in.name</code>, <code>out.name</code></div>
+              <div><strong>Legacy I/O:</strong> <code>xIN[0]</code>, <code>u1</code>, <code>yOUT[0]</code>, <code>y1</code></div>
+              <div><strong>Timing:</strong> <code>t</code> (time), <code>dt</code> (task elapsed step)</div>
               <div><strong>Math:</strong> <code>sin, cos, sqrt, abs, pow, min, max, PI</code></div>
               <div><strong>Logic:</strong> <code>if (cond) &#123; ... &#125; else &#123; ... &#125;</code></div>
               <div className="script-cheatsheet-note">
-                Variables persist across simulation time steps.
+                All tasks share persistent state variables declared in Init / State.
               </div>
             </div>
           )}
 
-          {/* Terminal Pins Section */}
+          {/* Terminal Counts */}
           <div className="sim-config-section">
-            <div className="script-side-panel-title">
-              🔌 Terminal Pins
-            </div>
+            <div className="script-side-panel-title">🔌 Terminal Pins</div>
             <div className="script-terminal-grid">
               <div className="prop-field">
                 <label className="prop-label" htmlFor="script-in-terminals">
@@ -282,49 +518,40 @@ export function ScriptViewTab({
             </div>
           </div>
 
-          {/* Terminal Net Labels */}
+          {/* Pin Names, Local Aliases, Immediate Flag & Box Width */}
           <div className="sim-config-section">
-            <div className="script-side-panel-title">
-              🏷 Terminal Net Labels
-            </div>
-            <div className="script-net-label-list">
-              {Array.from({ length: inCount }, (_, idx) => (
-                <div key={`in-${idx}`} className="script-net-label-row">
-                  <span className="workspace-tab-badge script-net-label-badge">
-                    xIN[{idx}]
-                  </span>
-                  <input
-                    type="text"
-                    className="prop-input"
-                    placeholder={`Net label for input ${idx + 1}`}
-                    value={component.inputLabels?.[idx] || ''}
-                    onChange={(e) => onSetLabel?.(component.name, 'x', idx, e.target.value)}
-                  />
-                </div>
-              ))}
-              {Array.from({ length: outCount }, (_, idx) => (
-                <div key={`out-${idx}`} className="script-net-label-row">
-                  <span className="workspace-tab-badge script-net-label-badge">
-                    yOUT[{idx}]
-                  </span>
-                  <input
-                    type="text"
-                    className="prop-input"
-                    placeholder={`Net label for output ${idx + 1}`}
-                    value={component.outputLabels?.[idx] || ''}
-                    onChange={(e) => onSetLabel?.(component.name, 'y', idx, e.target.value)}
-                  />
-                </div>
-              ))}
-            </div>
+            <div className="script-side-panel-title">🏷 Port Names &amp; Aliases</div>
+            <ControlBlockPinsEditor
+              component={component}
+              inCount={inCount}
+              outCount={outCount}
+              config={localConfig}
+              onChangeConfig={persistConfig}
+              onSetLabel={
+                onSetLabel ? (name, side, idx, label) => onSetLabel(name, side, idx, label) : undefined
+              }
+            />
+          </div>
+
+          {/* Multi-Task Scheduler */}
+          <div className="sim-config-section">
+            <div className="script-side-panel-title">⏱ Periodic Tasks &amp; Triggers</div>
+            <ControlBlockTasksEditor
+              config={localConfig}
+              inCount={inCount}
+              inPortNames={inPortNames}
+              allComponents={allComponents}
+              availableSignals={availableSignals}
+              selectedTaskIndex={activeTaskIdx}
+              onSelectTask={(idx) => setActiveCodeTab(`task:${idx}`)}
+              onChangeConfig={persistConfig}
+            />
           </div>
 
           {/* Live Variable Watch Table */}
           <div className="sim-config-section script-tab-watch-section">
             <div className="script-watch-header">
-              <span className="script-side-panel-title">
-                🔬 Live Variable Watch
-              </span>
+              <span className="script-side-panel-title">🔬 Live Variable Watch</span>
               {simActive && (
                 <span className="sim-status-badge running" style={{ fontSize: 10 }}>
                   Active
@@ -349,6 +576,19 @@ export function ScriptViewTab({
           </div>
         </div>
       </div>
+
+      {exportModalOpen && (
+        <NativeCHeaderModal
+          blockName={component.name}
+          inputLabels={inPortNames}
+          outputLabels={outPortNames}
+          execMode={0}
+          slowTaskMode={0}
+          blockConfig={localConfig}
+          circuitFilePath={circuitFilePath}
+          onClose={() => setExportModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

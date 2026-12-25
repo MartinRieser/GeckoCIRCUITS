@@ -3544,7 +3544,7 @@ showName true
 <sourceCode>
 // ---- 1) Feedback voltage & error ---------------------------------------
 double v_ref = 12.0;               // target output voltage [V]
-double v_fb = xIN[0];              // measured output voltage [V]
+double v_fb = in.v_out;              // measured output voltage [V]
 double error = v_ref - v_fb;       // voltage tracking error [V]
 
 // ---- 2) PI voltage regulator with anti-windup clamp --------------------
@@ -3561,11 +3561,10 @@ double f_sw = 50000.0;             // switching frequency [Hz]
 double T_sw = 1.0 / f_sw;          // switching period [s]
 double t_cycle = t % T_sw;         // elapsed time within period [s]
 if (t_cycle < duty * T_sw) {
-    yOUT[0] = 1.0;                 // switch ON
+    out.pwm = 1.0;                 // switch ON
 } else {
-    yOUT[0] = 0.0;                 // switch OFF
+    out.pwm = 0.0;                 // switch OFF
 }
-return yOUT;
 <\\sourceCode>
 <staticCode>
 <\\staticCode>
@@ -3573,7 +3572,11 @@ return yOUT;
 <\\importCode>
 <staticVariables>
 double v_int = 0.50;  // PI integrator state (initial duty feedforward)
+double duty = 0.50;   // duty command shared between voltage_pi and pwm_mod
 <\\staticVariables>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoidl9vdXQiLCJpbW1lZGlhdGUiOmZhbHNlfV0sIm91dHB1dFBpbnMiOlt7ImFsaWFzIjoicHdtIiwiaW1tZWRpYXRlIjpmYWxzZX1dLCJ0YXNrcyI6W3sibmFtZSI6InZvbHRhZ2VfcGkiLCJ0cmlnZ2VyTW9kZSI6IkZJWEVEX0ZSRVEiLCJmcmVxSHoiOjUwMDAwLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyA1MCBrSHogZGlzY3JldGUgUEkgdm9sdGFnZSByZWd1bGF0b3IgKGR0ID0gMjAgdXMpXG5kb3VibGUgdl9yZWYgPSAxMi4wO1xuZG91YmxlIGVycm9yID0gdl9yZWYgLSBpbi52X291dDtcbnZfaW50ID0gdl9pbnQgKyBlcnJvciAqIGR0ICogMjUwLjA7XG5pZiAodl9pbnQgPiAwLjg1KSB2X2ludCA9IDAuODU7XG5pZiAodl9pbnQgPCAwLjA1KSB2X2ludCA9IDAuMDU7XG5kdXR5ID0gMC4wMyAqIGVycm9yICsgdl9pbnQ7XG5pZiAoZHV0eSA+IDAuODUpIGR1dHkgPSAwLjg1O1xuaWYgKGR1dHkgPCAwLjA1KSBkdXR5ID0gMC4wNTsifSx7Im5hbWUiOiJwd21fbW9kIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyA1MCBrSHogUFdNIGNhcnJpZXIgY29tcGFyaXNvbiB1c2luZyBkdXR5IGZyb20gdm9sdGFnZV9waVxuZG91YmxlIGZfc3cgPSA1MDAwMC4wO1xuZG91YmxlIFRfc3cgPSAxLjAgLyBmX3N3O1xuZG91YmxlIHRfY3ljbGUgPSB0ICUgVF9zdztcbmlmICh0X2N5Y2xlIDwgZHV0eSAqIFRfc3cpIHtcbiAgICBvdXQucHdtID0gMS4wO1xufSBlbHNlIHtcbiAgICBvdXQucHdtID0gMC4wO1xufSJ9XSwiYm94SGFsZldpZHRoIjoyLCJoZWFkZXJQYXRoIjoiIiwiaGVhZGVyQXV0b1N5bmMiOmZhbHNlfQ==
+<\\namedParams>
 <\\ElementCONTROL>
 
 c (2)
@@ -4005,8 +4008,8 @@ double f_sw  = 50000.0;            // PWM switching frequency [Hz]
 double omega = 2.0 * PI * 50.0;    // grid angular frequency [rad/s]
 
 // ---- measured inputs (wired to the block inputs) ----------------------
-double v_dc = xIN[0];              // DC bus voltage, from VOLT_DC probe
-double i_l  = xIN[1];              // inductor current, from AMP_IL probe
+double v_dc = in.v_dc_meas;              // DC bus voltage, from VOLT_DC probe
+double i_l  = in.i_l;              // inductor current, from AMP_IL probe
 
 // ---- 1) outer voltage loop: bus regulation -> current amplitude -------
 // Integral-only and deliberately SLOW: it must not react to the
@@ -4047,11 +4050,10 @@ if (duty > 0.95) {
 // ---- 4) PWM generation at f_sw -----------------------------------------
 double t_cycle = t % (1.0 / f_sw);        // position within switching period
 if (t_cycle < duty / f_sw) {
-    yOUT[0] = 1.0;    // switch ON : inductor charges, current rises
+    out.pwm = 1.0;    // switch ON : inductor charges, current rises
 } else {
-    yOUT[0] = 0.0;    // switch OFF: inductor + grid feed C_dc and load
+    out.pwm = 0.0;    // switch OFF: inductor + grid feed C_dc and load
 }
-return yOUT;
 <\\sourceCode>
 <staticCode>
 <\\staticCode>
@@ -4061,7 +4063,12 @@ return yOUT;
 double i_amp = 6.0;   // outer-loop state: grid current amplitude [A],
                       // starts near the operating point sqrt(2)*P/Vrms = 5.9 A
 double i_int = 0.0;   // inner-loop state: PI integrator
+double i_ref = 0.0;  // instantaneous rectified-sine current ref [A]
+double duty  = 0.0;  // duty command shared with pwm_mod
 <\\staticVariables>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwib3V0cHV0UGlucyI6W3siYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfV0sInRhc2tzIjpbeyJuYW1lIjoidm9sdGFnZV9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBPdXRlciBidXMgdm9sdGFnZSBsb29wIChzbG93IGludGVncmFsIHJlZ3VsYXRpb24gLT4gaV9hbXApXG5kb3VibGUgdl9yZWYgPSA1MC4wO1xuZG91YmxlIG9tZWdhID0gMi4wICogUEkgKiA1MC4wO1xuZG91YmxlIGVfdiA9IHZfcmVmIC0gaW4udl9kY19tZWFzO1xuaV9hbXAgPSBpX2FtcCArIDQwLjAgKiBlX3YgKiBkdDtcbmlmIChpX2FtcCA8IDAuMCkgeyBpX2FtcCA9IDAuMDsgfVxuaWYgKGlfYW1wID4gMTIuMCkgeyBpX2FtcCA9IDEyLjA7IH1cbmRvdWJsZSBzaGFwZSA9IGFicyhzaW4ob21lZ2EgKiB0KSk7XG5pX3JlZiA9IGlfYW1wICogc2hhcGU7In0seyJuYW1lIjoiY3VycmVudF9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBJbm5lciBhdmVyYWdlLWN1cnJlbnQgbG9vcCB3aXRoIGJvb3N0IGR1dHkgZmVlZGZvcndhcmRcbmRvdWJsZSB2X3BrICA9IDMzLjk0O1xuZG91YmxlIG9tZWdhID0gMi4wICogUEkgKiA1MC4wO1xuZG91YmxlIHNoYXBlID0gYWJzKHNpbihvbWVnYSAqIHQpKTtcbmRvdWJsZSB2X3JlYyA9IHZfcGsgKiBzaGFwZTtcbmRvdWJsZSBkX2ZmICA9IDEuMCAtIHZfcmVjIC8gbWF4KGluLnZfZGNfbWVhcywgMS4wKTtcbmRvdWJsZSBlX2kgICA9IGlfcmVmIC0gaW4uaV9sO1xuaV9pbnQgPSBpX2ludCArIDMwMDAuMCAqIGVfaSAqIGR0O1xuZHV0eSA9IGRfZmYgKyAwLjEgKiBlX2kgKyBpX2ludDtcbmlmIChkdXR5IDwgMC4wKSB7IGR1dHkgPSAwLjA7IH1cbmlmIChkdXR5ID4gMC45NSkgeyBkdXR5ID0gMC45NTsgfSJ9LHsibmFtZSI6InB3bV9tb2QiLCJ0cmlnZ2VyTW9kZSI6IkVWRVJZX1NURVAiLCJmcmVxSHoiOjAsInBoYXNlT2Zmc2V0U2VjIjowLCJ0cmlnZ2VyUGluIjowLCJ0cmlnZ2VyU2lnbmFsIjoiIiwiZWRnZU1vZGUiOiJSSVNJTkciLCJ0aHJlc2hvbGQiOjAuNSwicHdtQmxvY2siOiIiLCJwd21FdmVudCI6IlZBTExFWSIsInB3bVBoYXNlIjowLCJkaXZpZGVyIjoxLCJwYXJlbnRUYXNrIjoiIiwicGlwZWxpbmVEZWxheSI6MCwiY29kZSI6Ii8vIDUwIGtIeiBQV00gY29tcGFyYXRvciBkcml2aW5nIGdhdGUgc3dpdGNoIFMuMVxuZG91YmxlIGZfc3cgPSA1MDAwMC4wO1xuZG91YmxlIHRfY3ljbGUgPSB0ICUgKDEuMCAvIGZfc3cpO1xuaWYgKHRfY3ljbGUgPCBkdXR5IC8gZl9zdykge1xuICAgIG91dC5wd20gPSAxLjA7XG59IGVsc2Uge1xuICAgIG91dC5wd20gPSAwLjA7XG59In1dLCJib3hIYWxmV2lkdGgiOjIsImhlYWRlclBhdGgiOiIiLCJoZWFkZXJBdXRvU3luYyI6ZmFsc2V9
+<\\namedParams>
 <\\ElementCONTROL>
 
 c (3)
@@ -15709,9 +15716,9 @@ double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & open-loop I/f frequency ramp --------------------------
-double ia  = xIN[0];                           // phase A current [A]
-double ib  = xIN[1];                           // phase B current [A]
-double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+double ia  = in.i_u;                           // phase A current [A]
+double ib  = in.i_v;                           // phase B current [A]
+double vdc = (in.v_dc > 1.0) ? in.v_dc : 400.0;  // DC-bus voltage [V]
 
 // Align rotor for 20 ms, then ramp w_e to 400 rad/s (100 rad/s mech)
 double w_e = (t < 0.02) ? 0.0 : min(400.0, 400.0 * ((t - 0.02) / 0.14));
@@ -15753,10 +15760,9 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -16108,14 +16114,16 @@ showName true
 double int_w = 0.0;  // speed PI integrator [A]
 double int_d = 0.0;  // d-axis current PI integrator [V]
 double int_q = 0.0;  // q-axis current PI integrator [V]
+double iq_ref = 0.0; // torque-current reference from speed_loop [A]
+double id_ref = 0.0; // d-axis current reference [A]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & electrical angle (p = 4 pole pairs) -------------------
-double ia   = xIN[0];                          // phase A current [A]
-double ib   = xIN[1];                          // phase B current [A]
-double vdc  = (xIN[2] > 1.0) ? xIN[2] : 48.0;  // DC-bus voltage [V]
-double th_m = xIN[3];                          // mechanical angle [rad]
-double w_m  = xIN[4];                          // mechanical speed [rad/s]
+double ia   = in.i_u;                          // phase A current [A]
+double ib   = in.i_v;                          // phase B current [A]
+double vdc  = (in.v_dc > 1.0) ? in.v_dc : 48.0;  // DC-bus voltage [V]
+double th_m = in.th_m;                          // mechanical angle [rad]
+double w_m  = in.w_m;                          // mechanical speed [rad/s]
 
 double th_e = 4.0 * th_m;                      // electrical angle [rad]
 double ct   = cos(th_e);
@@ -16166,11 +16174,13 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
 <\\sourceCode>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9LHsiYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfSx7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwib3V0cHV0UGlucyI6W3siYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfSx7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwidGFza3MiOlt7Im5hbWUiOiJzcGVlZF9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBPdXRlciBzcGVlZCBQSSBsb29wIChyZWZlcmVuY2UgPSAxMjAgcmFkL3MpXG5kb3VibGUgd19lcnIgPSAxMjAuMCAtIGluLndfbTtcbmRvdWJsZSBpcV91ICA9IDAuMTA0NzIgKiB3X2VyciArIGludF93O1xuaXFfcmVmID0gbWF4KC0xNS4wLCBtaW4oMTUuMCwgaXFfdSkpO1xuaWYgKGlxX3UgPT0gaXFfcmVmKSB7XG4gICAgaW50X3cgPSBtYXgoLTE1LjAsIG1pbigxNS4wLCBpbnRfdyArIDEuOTczOTIgKiB3X2VyciAqIGR0KSk7XG59XG5pZF9yZWYgPSAwLjA7In0seyJuYW1lIjoiY3VycmVudF9mb2MiLCJ0cmlnZ2VyTW9kZSI6IkVWRVJZX1NURVAiLCJmcmVxSHoiOjAsInBoYXNlT2Zmc2V0U2VjIjowLCJ0cmlnZ2VyUGluIjowLCJ0cmlnZ2VyU2lnbmFsIjoiIiwiZWRnZU1vZGUiOiJSSVNJTkciLCJ0aHJlc2hvbGQiOjAuNSwicHdtQmxvY2siOiIiLCJwd21FdmVudCI6IlZBTExFWSIsInB3bVBoYXNlIjowLCJkaXZpZGVyIjoxLCJwYXJlbnRUYXNrIjoiIiwicGlwZWxpbmVEZWxheSI6MCwiY29kZSI6Ii8vIElubmVyIGRxIGN1cnJlbnQgRk9DIHdpdGggZGVjb3VwbGluZyAmIFNWUFdNXG5kb3VibGUgdmRjICA9IChpbi52X2RjID4gMS4wKSA/IGluLnZfZGMgOiA0OC4wO1xuZG91YmxlIHRoX2UgPSA0LjAgKiBpbi50aF9tO1xuZG91YmxlIGN0ICAgPSBjb3ModGhfZSk7XG5kb3VibGUgc3QgICA9IHNpbih0aF9lKTtcbmRvdWJsZSBpYWwgID0gaW4uaV91O1xuZG91YmxlIGliZSAgPSAoaW4uaV91ICsgMi4wICogaW4uaV92KSAqIDAuNTc3MzUwMjY5MTg5NjI1ODtcbmRvdWJsZSBpZCAgID0gIGlhbCAqIGN0ICsgaWJlICogc3Q7XG5kb3VibGUgaXEgICA9IC1pYWwgKiBzdCArIGliZSAqIGN0O1xuZG91YmxlIHZfbGltID0gdmRjICogMC41NzczNTAyNjkxODk2MjU4O1xuZG91YmxlIGVkID0gaWRfcmVmIC0gaWQ7XG5kb3VibGUgZXEgPSBpcV9yZWYgLSBpcTtcbmRvdWJsZSB2ZCA9IDAuNjI4MzE5ICogZWQgKyBpbnRfZCAtICg0LjAgKiBpbi53X20pICogMC4wMDA4ICogaXE7XG5kb3VibGUgdnEgPSAxLjI1NjY0ICAqIGVxICsgaW50X3EgKyAoNC4wICogaW4ud19tKSAqICgwLjAwMDQgKiBpZCArIDAuMDQ1KTtcbmRvdWJsZSB2bSA9IHNxcnQodmQgKiB2ZCArIHZxICogdnEpO1xuaWYgKHZtID4gdl9saW0gJiYgdm0gPiAxZS05KSB7XG4gICAgZG91YmxlIHMgPSB2X2xpbSAvIHZtO1xuICAgIHZkID0gdmQgKiBzO1xuICAgIHZxID0gdnEgKiBzO1xufSBlbHNlIHtcbiAgICBpbnRfZCA9IG1heCgtdl9saW0sIG1pbih2X2xpbSwgaW50X2QgKyAyMzUuNjE5ICogZWQgKiBkdCkpO1xuICAgIGludF9xID0gbWF4KC12X2xpbSwgbWluKHZfbGltLCBpbnRfcSArIDIzNS42MTkgKiBlcSAqIGR0KSk7XG59XG5kb3VibGUgdmFsID0gdmQgKiBjdCAtIHZxICogc3Q7XG5kb3VibGUgdmJlID0gdmQgKiBzdCArIHZxICogY3Q7XG5kb3VibGUgdmEgID0gdmFsO1xuZG91YmxlIHZiICA9IC0wLjUgKiB2YWwgKyAwLjg2NjAyNTQwMzc4NDQzODYgKiB2YmU7XG5kb3VibGUgdmMgID0gLTAuNSAqIHZhbCAtIDAuODY2MDI1NDAzNzg0NDM4NiAqIHZiZTtcbmRvdWJsZSB2aGkgPSBtYXgodmEsIG1heCh2YiwgdmMpKTtcbmRvdWJsZSB2bG8gPSBtaW4odmEsIG1pbih2YiwgdmMpKTtcbmRvdWJsZSB2MCAgPSAtMC41ICogKHZoaSArIHZsbyk7XG5vdXQuZF91ID0gbWF4KDAuMCwgbWluKDEuMCwgMC41ICsgKHZhICsgdjApIC8gdmRjKSk7XG5vdXQuZF92ID0gbWF4KDAuMCwgbWluKDEuMCwgMC41ICsgKHZiICsgdjApIC8gdmRjKSk7XG5vdXQuZF93ID0gbWF4KDAuMCwgbWluKDEuMCwgMC41ICsgKHZjICsgdjApIC8gdmRjKSk7In1dLCJib3hIYWxmV2lkdGgiOjIsImhlYWRlclBhdGgiOiIiLCJoZWFkZXJBdXRvU3luYyI6ZmFsc2V9
+<\\namedParams>
 <\\ElementCONTROL>
 
 specialANZAHL 1
@@ -16495,9 +16505,9 @@ double pll_int = 0.0;  // PLL integrator state [rad/s]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & open-loop I/f startup ramp ----------------------------
-double ia  = xIN[0];                           // phase A current [A]
-double ib  = xIN[1];                           // phase B current [A]
-double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+double ia  = in.i_u;                           // phase A current [A]
+double ib  = in.i_v;                           // phase B current [A]
+double vdc = (in.v_dc > 1.0) ? in.v_dc : 400.0;  // DC-bus voltage [V]
 
 double w_e_ol = (t < 0.02) ? 0.0 : min(600.0, 600.0 * ((t - 0.02) / 0.16));
 th_ol = th_ol + w_e_ol * dt;                   // open-loop angle [rad]
@@ -16580,11 +16590,10 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-yOUT[3] = w_m_use;  // telemetry: estimated mechanical speed [rad/s]
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+out.w_est = w_m_use;  // telemetry: estimated mechanical speed [rad/s]
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -16986,11 +16995,10 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
-yOUT[3] = f_cmd;                                        // telemetry: freq [Hz]
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+out.f_cmd = f_cmd;                                        // telemetry: freq [Hz]
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -17257,7 +17265,7 @@ double int_w = 0.0;  // speed PI integrator state [Hz]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Speed ramp & PI slip-frequency regulator -----------------------
-double w_m = xIN[0];                                // mechanical speed [rad/s]
+double w_m = in.w_m;                                // mechanical speed [rad/s]
 double w_ref = min(120.0, 120.0 * (t / 0.15));      // ramped speed ref [rad/s]
 double err = w_ref - w_m;                           // speed error [rad/s]
 
@@ -17283,11 +17291,10 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
-yOUT[3] = f_slip;                                       // telemetry: slip [Hz]
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+out.f_slip = f_slip;                                       // telemetry: slip [Hz]
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -17660,11 +17667,12 @@ double int_w = 0.0;  // outer speed PI integrator [A]
 double int_i = 0.0;  // inner current PI integrator [duty]
 double ph    = 0.0;  // 20 kHz PWM carrier phase [0..1]
 double d_cmd = 0.0;  // commanded duty cycle [0..0.95]
+double i_ref = 0.0;  // armature current reference from speed_loop [A]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Measurements ---------------------------------------------------
-double ia = xIN[0];        // armature current [A]
-double wm = xIN[1];        // rotor mechanical speed [rad/s]
+double ia = in.i_a;        // armature current [A]
+double wm = in.w_m;        // rotor mechanical speed [rad/s]
 
 // ---- 2) Outer speed PI loop (reference = 200 rad/s) --------------------
 double w_err = 200.0 - wm;                          // speed error [rad/s]
@@ -17689,10 +17697,12 @@ if (ph >= 1.0) {
     ph = ph - 1.0;
 }
 
-yOUT[0] = (ph < d_cmd) ? 1.0 : 0.0;  // chopper gate pulse
-yOUT[1] = d_cmd;                     // telemetry: commanded duty cycle
-return yOUT;
+out.pwm = (ph < d_cmd) ? 1.0 : 0.0;  // chopper gate pulse
+out.duty = d_cmd;                     // telemetry: commanded duty cycle
 <\\sourceCode>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwib3V0cHV0UGlucyI6W3siYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfSx7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX1dLCJ0YXNrcyI6W3sibmFtZSI6InNwZWVkX2xvb3AiLCJ0cmlnZ2VyTW9kZSI6IkVWRVJZX1NURVAiLCJmcmVxSHoiOjAsInBoYXNlT2Zmc2V0U2VjIjowLCJ0cmlnZ2VyUGluIjowLCJ0cmlnZ2VyU2lnbmFsIjoiIiwiZWRnZU1vZGUiOiJSSVNJTkciLCJ0aHJlc2hvbGQiOjAuNSwicHdtQmxvY2siOiIiLCJwd21FdmVudCI6IlZBTExFWSIsInB3bVBoYXNlIjowLCJkaXZpZGVyIjoxLCJwYXJlbnRUYXNrIjoiIiwicGlwZWxpbmVEZWxheSI6MCwiY29kZSI6Ii8vIE91dGVyIHNwZWVkIFBJIGxvb3AgKHJlZmVyZW5jZSA9IDIwMCByYWQvcylcbmRvdWJsZSB3X2VyciA9IDIwMC4wIC0gaW4ud19tO1xuZG91YmxlIGl1ID0gMC41ICogd19lcnIgKyBpbnRfdztcbmlfcmVmID0gbWF4KDAuMCwgbWluKDE1LjAsIGl1KSk7XG5pZiAoaXUgPT0gaV9yZWYpIHtcbiAgICBpbnRfdyA9IG1heCgwLjAsIG1pbigxNS4wLCBpbnRfdyArIDEwLjAgKiB3X2VyciAqIGR0KSk7XG59In0seyJuYW1lIjoiY3VycmVudF9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBJbm5lciBhcm1hdHVyZSBjdXJyZW50IFBJIGxvb3BcbmRvdWJsZSBpX2VyciA9IGlfcmVmIC0gaW4uaV9hO1xuZG91YmxlIGR1ID0gMC4xMiAqIGlfZXJyICsgaW50X2k7XG5kX2NtZCA9IG1heCgwLjAsIG1pbigwLjk1LCBkdSkpO1xuaWYgKGR1ID09IGRfY21kKSB7XG4gICAgaW50X2kgPSBtYXgoMC4wLCBtaW4oMC45NSwgaW50X2kgKyAxMi4wICogaV9lcnIgKiBkdCkpO1xufVxub3V0LmR1dHkgPSBkX2NtZDsifSx7Im5hbWUiOiJwd21fbW9kIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyAyMCBrSHogc2F3dG9vdGggUFdNIGdlbmVyYXRvclxucGggPSBwaCArIDIwMDAwLjAgKiBkdDtcbmlmIChwaCA+PSAxLjApIHsgcGggPSBwaCAtIDEuMDsgfVxub3V0LnB3bSA9IChwaCA8IGRfY21kKSA/IDEuMCA6IDAuMDsifV0sImJveEhhbGZXaWR0aCI6MiwiaGVhZGVyUGF0aCI6IiIsImhlYWRlckF1dG9TeW5jIjpmYWxzZX0=
+<\\namedParams>
 <\\ElementCONTROL>
 
 c (3)
@@ -17937,7 +17947,7 @@ int    pol    = 1;    // half-cycle polarity (+1 pos, -1 neg)
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Mains zero-crossing detection (50 Hz AC) -----------------------
-double v = xIN[0];  // sensed AC grid voltage [V]
+double v = in.v_grid;  // sensed AC grid voltage [V]
 if (prev_v <= 0.0 && v > 0.0) {
     t_zc = t;       // positive-going zero crossing
     pol  = 1;
@@ -17955,9 +17965,8 @@ double dt_zc = t - t_zc;
 double fire  = (dt_zc >= delay && dt_zc <= delay + pulse) ? 1.0 : 0.0;
 
 // Route trigger pulse to positive or negative anti-parallel thyristor
-yOUT[0] = (pol > 0) ? fire : 0.0;  // T_POS gate
-yOUT[1] = (pol < 0) ? fire : 0.0;  // T_NEG gate
-return yOUT;
+out.g_pos = (pol > 0) ? fire : 0.0;  // T_POS gate
+out.g_neg = (pol < 0) ? fire : 0.0;  // T_NEG gate
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -18311,9 +18320,9 @@ double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & open-loop frequency ramp ------------------------------
-double ia  = xIN[0];                           // phase A current [A]
-double ib  = xIN[1];                           // phase B current [A]
-double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+double ia  = in.i_u;                           // phase A current [A]
+double ib  = in.i_v;                           // phase B current [A]
+double vdc = (in.v_dc > 1.0) ? in.v_dc : 400.0;  // DC-bus voltage [V]
 
 // Pre-magnetize for 30 ms, then ramp w_e to 200 rad/s (100 rad/s mech)
 double w_e = (t < 0.03) ? 0.0 : min(200.0, 200.0 * ((t - 0.03) / 0.22));
@@ -18357,10 +18366,9 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -18715,11 +18723,11 @@ double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & electrical angle (p = 2 pole pairs) -------------------
-double ia   = xIN[0];                          // phase A current [A]
-double ib   = xIN[1];                          // phase B current [A]
-double vdc  = (xIN[2] > 1.0) ? xIN[2] : 400.0; // DC-bus voltage [V]
-double th_m = xIN[3];                          // mechanical angle [rad]
-double w_m  = xIN[4];                          // mechanical speed [rad/s]
+double ia   = in.i_u;                          // phase A current [A]
+double ib   = in.i_v;                          // phase B current [A]
+double vdc  = (in.v_dc > 1.0) ? in.v_dc : 400.0; // DC-bus voltage [V]
+double th_m = in.th_m;                          // mechanical angle [rad]
+double w_m  = in.w_m;                          // mechanical speed [rad/s]
 
 double th_e = 2.0 * th_m;
 double ct   = cos(th_e);
@@ -18769,10 +18777,9 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
 <\\sourceCode>
 <\\ElementCONTROL>
 
@@ -19160,11 +19167,11 @@ double int_q = 0.0;  // q-axis current PI integrator [V]
 <\\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & electrical angle (p = 2 pole pairs) -------------------
-double ia   = xIN[0];                          // phase A current [A]
-double ib   = xIN[1];                          // phase B current [A]
-double vdc  = (xIN[2] > 1.0) ? xIN[2] : 400.0; // DC-bus voltage [V]
-double th_m = xIN[3];                          // mechanical angle [rad]
-double w_m  = xIN[4];                          // mechanical speed [rad/s]
+double ia   = in.i_u;                          // phase A current [A]
+double ib   = in.i_v;                          // phase B current [A]
+double vdc  = (in.v_dc > 1.0) ? in.v_dc : 400.0; // DC-bus voltage [V]
+double th_m = in.th_m;                          // mechanical angle [rad]
+double w_m  = in.w_m;                          // mechanical speed [rad/s]
 
 double th_e = 2.0 * th_m;                      // electrical angle [rad]
 double ct   = cos(th_e);
@@ -19215,10 +19222,9 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
 <\\sourceCode>
 <\\ElementCONTROL>
 

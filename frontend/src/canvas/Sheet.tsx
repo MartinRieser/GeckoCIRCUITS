@@ -7,6 +7,7 @@ import { useRef, useState, useMemo, useEffect, useCallback } from 'react';
 import type { Dispatch, MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent, DragEvent as ReactDragEvent } from 'react';
 import type { EditorState, Action } from '../model/store';
 import { terminalPositions, terminalNear, findPlacementConflict } from '../model/geometry';
+import { getCodeBlockHalfWidth } from '../model/controlBlockConfig';
 import { routeAvoidingObstacles, routingBlockedCells, densePoints, denseCellsOf, orthogonalizePolyline, simplifyCorners, translateWireSegment } from './WireRouter';
 import { isWireEndPointConnected, findWireGeometryWarnings, buildCircuitDiagnostics } from '../model/validation';
 import { ComponentSymbol } from './symbols';
@@ -2991,7 +2992,7 @@ export function Sheet({
                     const halfW = isTransformer
                       ? 2.2 * dpix
                       : isScriptFunctionBox
-                        ? 1.7 * dpix
+                        ? (getCodeBlockHalfWidth(component) - 0.3) * dpix
                         : 1.3 * dpix;
                     return (
                       <>

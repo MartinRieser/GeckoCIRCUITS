@@ -665,6 +665,10 @@ public class CircuitFileParser {
                     if (staticVars != null) {
                         comp.setParameter("staticVariables", staticVars);
                     }
+                    String importCode = elementBlock.createSubBlock("<importCode>", "<\\importCode>");
+                    if (importCode != null) {
+                        comp.setParameter("importCode", importCode);
+                    }
                 }
                 int anzXIN = elementBlock.readDataLine("anzXIN", elementBlock.readDataLine("numberInputTerminals", -1));
                 if (anzXIN >= 0) {
@@ -741,9 +745,33 @@ public class CircuitFileParser {
                 if (elementBlock.asciiLines != null) {
                     boolean inMarkdown = false;
                     boolean inNamedParams = false;
+                    String scriptSubBlockEnd = null;
                     for (String blockLine : elementBlock.asciiLines) {
                         String trimmed = blockLine.trim();
                         if (trimmed.isEmpty()) {
+                            continue;
+                        }
+                        if (scriptSubBlockEnd != null) {
+                            if (trimmed.startsWith(scriptSubBlockEnd)
+                                    || trimmed.startsWith(scriptSubBlockEnd.replace("<\\", "</"))) {
+                                scriptSubBlockEnd = null;
+                            }
+                            continue;
+                        }
+                        if (trimmed.startsWith("<sourceCode>")) {
+                            scriptSubBlockEnd = "<\\sourceCode>";
+                            continue;
+                        }
+                        if (trimmed.startsWith("<staticCode>")) {
+                            scriptSubBlockEnd = "<\\staticCode>";
+                            continue;
+                        }
+                        if (trimmed.startsWith("<importCode>")) {
+                            scriptSubBlockEnd = "<\\importCode>";
+                            continue;
+                        }
+                        if (trimmed.startsWith("<staticVariables>")) {
+                            scriptSubBlockEnd = "<\\staticVariables>";
                             continue;
                         }
                         if (trimmed.startsWith(ComponentNamedParams.BLOCK_START)) {
@@ -771,7 +799,10 @@ public class CircuitFileParser {
                             continue;
                         }
                         String token = trimmed.split("\\s+")[0];
-                        if (!KNOWN_ELEMENT_TOKENS.contains(token) && !isScopeSettingsLine(trimmed) && !isMarkdownTextLine(trimmed)) {
+                        boolean isScriptMeta = "anzXIN".equals(token) || "anzYOUT".equals(token)
+                                || "numberInputTerminals".equals(token) || "numberOutputTerminals".equals(token);
+                        if (!KNOWN_ELEMENT_TOKENS.contains(token) && !isScopeSettingsLine(trimmed)
+                                && !isMarkdownTextLine(trimmed) && !isScriptMeta) {
                             comp.addExtraLine(blockLine);
                         }
                     }

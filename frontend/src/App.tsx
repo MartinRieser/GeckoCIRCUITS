@@ -91,6 +91,9 @@ const LazyExamplesModal = lazy(() =>
 const LazyScriptViewTab = lazy(() =>
   import('./properties/ScriptViewTab').then((m) => ({ default: m.ScriptViewTab })),
 );
+const LazyNativeCViewTab = lazy(() =>
+  import('./properties/NativeCViewTab').then((m) => ({ default: m.NativeCViewTab })),
+);
 import {
   resolveActiveSimSettings,
   suggestAutoTimeStep,
@@ -2180,25 +2183,40 @@ export function App() {
             }}
           >
             {activeTabId.startsWith(SCRIPT_TAB_PREFIX) && (
-              <Suspense fallback={<div className="dso-panel-loading">Loading Script Editor…</div>}>
-                <LazyScriptViewTab
-                  component={activeScriptComponent}
-                  allComponents={state.components}
-                  wires={state.wires}
-                  scriptDebug={{
-                    status: simState.status,
-                    breakpoints: simState.scriptBreakpoints,
-                    debugPause: simState.debugPause,
-                    debugState: simState.debugState,
-                    onToggleBreakpoint: actions.toggleScriptBreakpoint,
-                    onDebugResume: actions.debugResume,
-                    onDebugStep: actions.debugStep,
-                  }}
-                  onSetParameter={actions.setParameter}
-                  onSetLabel={actions.setLabel}
-                  theme={chartTheme}
-                />
-              </Suspense>
+              activeScriptComponent?.type === 88 ? (
+                <Suspense fallback={<div className="dso-panel-loading">Loading NativeC Editor…</div>}>
+                  <LazyNativeCViewTab
+                    component={activeScriptComponent}
+                    allComponents={state.components}
+                    wires={state.wires}
+                    circuitFilePath={state.filePath}
+                    onSetParameter={actions.setParameter}
+                    onSetLabel={actions.setLabel}
+                    onAttachNativeLibrary={actions.attachNativeLibrary}
+                  />
+                </Suspense>
+              ) : (
+                <Suspense fallback={<div className="dso-panel-loading">Loading Script Editor…</div>}>
+                  <LazyScriptViewTab
+                    component={activeScriptComponent}
+                    allComponents={state.components}
+                    wires={state.wires}
+                    circuitFilePath={state.filePath}
+                    scriptDebug={{
+                      status: simState.status,
+                      breakpoints: simState.scriptBreakpoints,
+                      debugPause: simState.debugPause,
+                      debugState: simState.debugState,
+                      onToggleBreakpoint: actions.toggleScriptBreakpoint,
+                      onDebugResume: actions.debugResume,
+                      onDebugStep: actions.debugStep,
+                    }}
+                    onSetParameter={actions.setParameter}
+                    onSetLabel={actions.setLabel}
+                    theme={chartTheme}
+                  />
+                </Suspense>
+              )
             )}
           </div>
 

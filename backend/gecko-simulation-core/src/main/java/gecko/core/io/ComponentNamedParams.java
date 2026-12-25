@@ -7,6 +7,7 @@
 package gecko.core.io;
 
 import gecko.core.circuit.circuitcomponents.CircuitTypCore;
+import gecko.core.control.calculators.ControlBlockConfig;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -89,6 +90,12 @@ public final class ComponentNamedParams {
         return type == CircuitTypCore.C_NATIVE_C_FUNCTION.getTypeNumber();
     }
 
+    private static boolean isCodeBlock(int type) {
+        return isNativeC(type)
+                || type == CircuitTypCore.CTRL_SCRIPT.getTypeNumber()
+                || type == CircuitTypCore.C_JAVA_FUNCTION.getTypeNumber();
+    }
+
     /** Returns the parameterString[] slot for a named string parameter, or -1. */
     public static int stringSlot(int type, String key) {
         if (key == null) {
@@ -136,6 +143,9 @@ public final class ComponentNamedParams {
             return false;
         }
         if (isNativeC(type) && NATIVE_C_SLOTS.containsKey(key)) {
+            return true;
+        }
+        if (ControlBlockConfig.NAMED_PARAM_KEY.equals(key) && isCodeBlock(type)) {
             return true;
         }
         if (LUT_CSV.equals(key) && isMotor(type)) {
@@ -324,6 +334,12 @@ public final class ComponentNamedParams {
             ps[2] = (!csv.isBlank() && !csv.contains("\n") && !csv.contains("\r")) ? csv : "";
             comp.setParameterStrings(ps);
         }
+        if (patch.containsKey(ControlBlockConfig.NAMED_PARAM_KEY) && isCodeBlock(type)) {
+            handled = true;
+            String json = patch.get(ControlBlockConfig.NAMED_PARAM_KEY) == null
+                    ? "" : String.valueOf(patch.get(ControlBlockConfig.NAMED_PARAM_KEY));
+            comp.setParameter(ControlBlockConfig.NAMED_PARAM_KEY, json);
+        }
         return handled;
     }
 
@@ -387,6 +403,13 @@ public final class ComponentNamedParams {
                 params.put(LUT_CSV, ps[2]);
             }
         }
+        if (isCodeBlock(type)) {
+            Object cfg = comp.getParameters() != null
+                    ? comp.getParameters().get(ControlBlockConfig.NAMED_PARAM_KEY) : null;
+            if (cfg instanceof String s && !s.isBlank()) {
+                params.put(ControlBlockConfig.NAMED_PARAM_KEY, s);
+            }
+        }
         if (isNativeC(type)) {
             double[] raw = comp.getRawParameters();
             for (Map.Entry<String, Integer> entry : NATIVE_C_SLOTS.entrySet()) {
@@ -410,12 +433,18 @@ public final class ComponentNamedParams {
         }
         int type = comp.getType();
         Map<String, Object> params = comp.getParameters();
-        // Short label keys are persisted via parameterString[]; only the
-        // multiline FEM LUT text needs the named block representation.
+        // Short label keys are persisted via parameterString[]; multiline FEM LUT
+        // text and ControlBlockConfig JSON use the Base64 <namedParams> block.
         if (isAllowed(type, LUT_CSV)) {
             Object value = params.get(LUT_CSV);
             if (value instanceof String s && !s.isBlank()) {
                 entries.add(new String[]{LUT_CSV, s});
+            }
+        }
+        if (isAllowed(type, ControlBlockConfig.NAMED_PARAM_KEY)) {
+            Object value = params.get(ControlBlockConfig.NAMED_PARAM_KEY);
+            if (value instanceof String s && !s.isBlank()) {
+                entries.add(new String[]{ControlBlockConfig.NAMED_PARAM_KEY, s});
             }
         }
         return entries;

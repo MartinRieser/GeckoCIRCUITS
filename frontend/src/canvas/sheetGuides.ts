@@ -790,6 +790,14 @@ export function buildTerminalLabelItems(
   ): void => {
     const raw = rawLabel?.trim();
     if (!raw || raw === SENTINEL_UNSET) return;
+    // Generic code blocks (SCRIPT / JAVA / NATIVE_C) render port names directly
+    // inside their chassis, so skip duplicate outside pin badges on them.
+    if (
+      component.family === 'CONTROL' &&
+      (component.type === 1016 || component.type === 61 || component.type === 88)
+    ) {
+      return;
+    }
     const pointKey = `${t.x},${t.y}:${raw}`;
     if (seenPoint.has(pointKey)) return;
     seenPoint.add(pointKey);

@@ -31,7 +31,7 @@ package gecko.core.control.calculators;
  * DC-link shunt resistor. In all single-trigger modes ({@code 0..3}), {@code adc_trig2} stays 0.</p>
  */
 public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
-        implements InitializableAtSimulationStart {
+        implements InitializableAtSimulationStart, PwmCarrierSource {
 
     public static final int CARRIER_CENTER_ALIGNED = 0;
     public static final int CARRIER_SAWTOOTH = 1;
@@ -264,6 +264,21 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
         prevPeriodIdx = periodIdx;
         lastTime = t;
         initialized = true;
+    }
+
+    @Override
+    public double carrierPhase() {
+        return prevPhase;
+    }
+
+    @Override
+    public long carrierPeriodIndex() {
+        return prevPeriodIdx;
+    }
+
+    @Override
+    public double carrierFrequencyHz() {
+        return fPwmHz;
     }
 
     private boolean computeAdcTrigger(final long periodIdx,

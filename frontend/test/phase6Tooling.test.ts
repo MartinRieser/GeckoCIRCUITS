@@ -29,7 +29,7 @@ describe('Phase 6 Tooling & Pure Block-Diagram Control', () => {
     expect(bad.monotonicD).toBe(false);
   });
 
-  it('generates deterministic NativeC pin headers matching docs/api/nativec-header-contract.md', () => {
+  it('generates deterministic NativeC single-header bridges with typed structs and task wrappers', () => {
     const res = generateNativeCHeader({
       blockName: 'foc_ctrl',
       inputLabels: ['ia-m', 'ia-m', '', 'adc_trig'],
@@ -37,16 +37,24 @@ describe('Phase 6 Tooling & Pure Block-Diagram Control', () => {
       execMode: 2,
       slowTaskMode: 1,
     });
-    expect(res.headerFilename).toBe('foc_ctrl_pins.h');
-    expect(res.headerCode).toContain('#ifndef FOC_CTRL_PINS_H');
+    expect(res.headerFilename).toBe('foc_ctrl_gecko.h');
+    expect(res.headerCode).toContain('#ifndef FOC_CTRL_GECKO_H');
     expect(res.headerCode).toContain('#define GECKO_NUM_INPUTS  4');
     expect(res.headerCode).toContain('#define GECKO_NUM_OUTPUTS 3');
     expect(res.headerCode).toContain('GECKO_IN_IA_M');
     expect(res.headerCode).toContain('GECKO_IN_IA_M_1');
     expect(res.headerCode).toContain('GECKO_IN_PIN2');
     expect(res.headerCode).toContain('#define GECKO_TRIGGER_IN_INDEX       (GECKO_NUM_INPUTS - 1)');
-    expect(res.cSkeletonCode).toContain('void gecko_slow_step(');
-    expect(res.cSkeletonCode).toContain('void gecko_step(');
+    expect(res.headerCode).toContain('} FocCtrlInputs;');
+    expect(res.headerCode).toContain('} FocCtrlOutputs;');
+    expect(res.headerCode).toContain('#ifdef GECKO_IMPLEMENT_BRIDGE');
+    expect(res.headerCode).toContain('GECKO_EXPORT void gecko_task_slow_step(');
+    expect(res.headerCode).toContain('GECKO_EXPORT void gecko_task_step(');
+    expect(res.headerCode).toContain('GECKO_EXPORT void gecko_slow_step(');
+    expect(res.headerCode).toContain('GECKO_EXPORT void gecko_step(');
+    expect(res.cSkeletonCode).toContain('#define GECKO_IMPLEMENT_BRIDGE');
+    expect(res.cSkeletonCode).toContain('void slow_step(const FocCtrlInputs*');
+    expect(res.cSkeletonCode).toContain('void step(const FocCtrlInputs*');
   });
 
   it('exposes pure block-diagram control blocks (1007 anti-windup, 1063, 1064) and thermal fault signals', () => {

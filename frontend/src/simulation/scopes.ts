@@ -178,8 +178,10 @@ export function isScriptComponent(component: EditorComponent | null | undefined)
   return (
     component.type === ControlComponentType.SCRIPT ||
     component.type === ControlComponentType.LEGACY_JAVA_FUNCTION ||
+    component.type === ControlComponentType.NATIVE_C ||
     name.startsWith('SCRIPT') ||
-    name.startsWith('JAVA_')
+    name.startsWith('JAVA_') ||
+    name.startsWith('CNATC')
   );
 }
 

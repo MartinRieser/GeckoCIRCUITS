@@ -140,7 +140,7 @@ describe('ScriptViewTab Component', () => {
 
     expect(screen.getByText('counter')).not.toBeNull();
     expect(screen.getByText('42')).not.toBeNull();
-    expect(screen.getByText('u1')).not.toBeNull();
-    expect(screen.getByText('y1')).not.toBeNull();
+    expect(screen.getAllByText('in.in_signal').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('out.out_signal').length).toBeGreaterThanOrEqual(2);
   });
 });

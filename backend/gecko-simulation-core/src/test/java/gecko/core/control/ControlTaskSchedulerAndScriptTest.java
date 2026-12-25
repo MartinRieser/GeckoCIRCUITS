@@ -1,0 +1,328 @@
+/*  This file is part of GeckoCIRCUITS. Copyright (C) ETH Zurich, Gecko-Simulations GmbH
+ *
+ *  GeckoCIRCUITS is free software: you can redistribute it and/or modify it under
+ *  the terms of the GNU General Public License as published by the Free Software
+ *  Foundation, either version 3 of the License, or (at your option) any later version.
+ */
+package gecko.core.control;
+
+import gecko.core.control.calculators.AbstractControlCalculatable;
+import gecko.core.control.calculators.ControlBlockConfig;
+import gecko.core.control.calculators.ControlBlockConfig.PinConfig;
+import gecko.core.control.calculators.ControlBlockConfig.TaskConfig;
+import gecko.core.control.calculators.ControlTaskScheduler;
+import gecko.core.control.calculators.PwmThreePhaseCalculator;
+import gecko.core.control.calculators.ScriptBlockCalculator;
+import gecko.core.control.calculators.SignalCalculatorTriangle;
+import gecko.core.io.CircuitFileParser;
+import gecko.core.io.CircuitModel;
+import gecko.core.simulation.HeadlessSimulationEngine;
+import gecko.core.simulation.SimulationConfig;
+import gecko.core.simulation.SimulationResult;
+import org.junit.jupiter.api.Test;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ControlTaskSchedulerAndScriptTest {
+
+    @Test
+    void blockConfigJsonRoundTrip() {
+        ControlBlockConfig original = new ControlBlockConfig(
+                List.of(new PinConfig("i_a", false), new PinConfig("", false)),
+                List.of(new PinConfig("d_u", false), new PinConfig("dbg_cnt", true)),
+                List.of(
+                        new TaskConfig("speed_loop", ControlBlockConfig.TRIGGER_TASK_DIVIDER,
+                                0, 0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                                "", ControlBlockConfig.PWM_VALLEY, 0, 10, "current_loop", 0,
+                                "iq_ref = in.i_a * 2.0;\n// \"quoted\" \\ backslash"),
+                        new TaskConfig("current_loop", ControlBlockConfig.TRIGGER_PWM_EVENT,
+                                0, 0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                                "PWM1", ControlBlockConfig.PWM_VALLEY, 0.25, 1, "", 1,
+                                "out.d_u = iq_ref;")
+                ),
+                3,
+                "ctrl_gecko.h",
+                true
+        );
+
+        String json = original.toJson();
+        ControlBlockConfig parsed = ControlBlockConfig.fromJson(json);
+
+        assertEquals(original.boxHalfWidth(), parsed.boxHalfWidth());
+        assertEquals(original.headerPath(), parsed.headerPath());
+        assertEquals(original.headerAutoSync(), parsed.headerAutoSync());
+        assertEquals(2, parsed.inputPins().size());
+        assertEquals("i_a", parsed.inputPins().get(0).alias());
+        assertTrue(parsed.outputPins().get(1).immediate());
+        assertEquals(2, parsed.tasks().size());
+        assertEquals("speed_loop", parsed.tasks().get(0).name());
+        assertEquals(10, parsed.tasks().get(0).divider());
+        assertEquals("current_loop", parsed.tasks().get(0).parentTask());
+        assertEquals(original.tasks().get(0).code(), parsed.tasks().get(0).code());
+        assertEquals("PWM1", parsed.tasks().get(1).pwmBlock());
+        assertEquals(1, parsed.tasks().get(1).pipelineDelay());
+    }
+
+    @Test
+    void scriptBlockSupportsNamespacedPortsWithoutCollidingWithReservedNames() {
+        ControlBlockConfig cfg = new ControlBlockConfig(
+                List.of(new PinConfig("e", false), new PinConfig("t", false)),
+                List.of(new PinConfig("dt", false), new PinConfig("sum", false)),
+                List.of(),
+                0, "", false);
+
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(
+                2, 2,
+                "out.dt = in.e * 2.0;\nout.sum = in.e + in.t + dt;",
+                "", "",
+                cfg,
+                new String[]{"net_a", "net_b"},
+                new String[]{"net_c", "net_d"});
+
+        assertTrue(calc.isCompiled(), () -> "Compile error: " + calc.getCompileError());
+        calc._inputSignal[0] = new double[]{3.5};
+        calc._inputSignal[1] = new double[]{1.25};
+        calc.initializeAtSimulationStart(0.5);
+        calc.setSimulationTime(0.0);
+        calc.calculateYOUT(0.5);
+
+        assertEquals(7.0, calc._outputSignal[0][0], 1e-12);
+        assertEquals(5.25, calc._outputSignal[1][0], 1e-12);
+    }
+
+    @Test
+    void multiTaskChildAboveParentExecutesTopToBottomWithPipelineAndImmediateBypass() {
+        // speed_loop is placed ABOVE current_loop and divides current_loop by 2.
+        // On shared ticks (tick 0, 2, ...), speed_loop MUST run BEFORE current_loop!
+        ControlBlockConfig cfg = new ControlBlockConfig(
+                List.of(new PinConfig("ref", false)),
+                List.of(new PinConfig("delayed_out", false), new PinConfig("imm_out", true)),
+                List.of(
+                        new TaskConfig("speed_loop", ControlBlockConfig.TRIGGER_TASK_DIVIDER,
+                                0, 0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                                "", ControlBlockConfig.PWM_VALLEY, 0, 2, "current_loop", 0,
+                                "slow_cnt = slow_cnt + 1; ref_cmd = slow_cnt * 10;"),
+                        new TaskConfig("current_loop", ControlBlockConfig.TRIGGER_EVERY_STEP,
+                                0, 0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                                "", ControlBlockConfig.PWM_VALLEY, 0, 1, "", 1,
+                                "fast_cnt = fast_cnt + 1; out.delayed_out = ref_cmd + fast_cnt; out.imm_out = ref_cmd + fast_cnt;")
+                ),
+                0, "", false);
+
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(
+                1, 2, "", "", "double slow_cnt = 0; double fast_cnt = 0; double ref_cmd = 0;",
+                cfg, new String[]{"ref"}, new String[]{"delayed_out", "imm_out"});
+        assertTrue(calc.isCompiled(), () -> "Compile error: " + calc.getCompileError());
+
+        double dt = 1e-4;
+        calc.initializeAtSimulationStart(dt);
+
+        // Tick 0: speed_loop runs first (slow_cnt=1, ref_cmd=10), then current_loop (fast_cnt=1, computed=11).
+        // delayed_out has 1-tick pipeline delay (emits 0), imm_out bypasses delay (emits 11).
+        calc.setSimulationTime(0.0);
+        calc.calculateYOUT(dt);
+        assertEquals(0.0, calc._outputSignal[0][0], 1e-12);
+        assertEquals(11.0, calc._outputSignal[1][0], 1e-12);
+
+        // Tick 1: only current_loop runs (fast_cnt=2, ref_cmd still 10, computed=12).
+        // delayed_out emits tick 0's value (11), imm_out emits 12.
+        calc.setSimulationTime(dt);
+        calc.calculateYOUT(dt);
+        assertEquals(11.0, calc._outputSignal[0][0], 1e-12);
+        assertEquals(12.0, calc._outputSignal[1][0], 1e-12);
+
+        // Tick 2: speed_loop runs first (slow_cnt=2, ref_cmd=20), then current_loop (fast_cnt=3, computed=23).
+        // delayed_out emits tick 1's value (12), imm_out emits 23.
+        calc.setSimulationTime(2 * dt);
+        calc.calculateYOUT(dt);
+        assertEquals(12.0, calc._outputSignal[0][0], 1e-12);
+        assertEquals(23.0, calc._outputSignal[1][0], 1e-12);
+    }
+
+    @Test
+    void pwmEventTriggerWorksWithPwmThreePhaseAndTriangleCarrier() {
+        PwmThreePhaseCalculator pwm = new PwmThreePhaseCalculator(10_000.0, 0, 0.0, 0, 0.0, 1, 0);
+        SignalCalculatorTriangle tri = new SignalCalculatorTriangle(0, 1.0, 10_000.0, 0.0, 0.0, 0.5);
+        pwm.initializeAtSimulationStart(1e-5);
+        tri.initializeAtSimulationStart(1e-5);
+
+        ControlTaskScheduler sched = new ControlTaskScheduler(List.of(
+                new TaskConfig("on_pwm", ControlBlockConfig.TRIGGER_PWM_EVENT,
+                        0, 0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                        "PWM1", ControlBlockConfig.PWM_VALLEY, 0.0, 1, "", 0, ""),
+                new TaskConfig("on_tri", ControlBlockConfig.TRIGGER_PWM_EVENT,
+                        0, 0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                        "TRI1", ControlBlockConfig.PWM_PEAK, 0.0, 1, "", 0, "")
+        ));
+        sched.bindPwmSource("PWM1", pwm);
+        sched.bindPwmSource("TRI1", tri);
+        sched.reset(1);
+
+        int pwmFires = 0;
+        int triFires = 0;
+        double dt = 1e-5; // 10 steps per 100us PWM period
+        for (int k = 0; k < 50; k++) {
+            double t = k * dt;
+            pwm.setSimulationTime(t);
+            tri.setSimulationTime(t);
+            pwm.calculateYOUT(dt);
+            tri.calculateYOUT(dt);
+            boolean[] due = sched.evaluateDueTasks(t, new double[0][]);
+            if (due[0]) {
+                pwmFires++;
+            }
+            if (due[1]) {
+                triFires++;
+            }
+        }
+        assertEquals(5, pwmFires);
+        assertEquals(5, triFires);
+    }
+
+    @Test
+    void pinEdgeTriggerSupportsFallingEdgeAndDivider() {
+        ControlTaskScheduler sched = new ControlTaskScheduler(List.of(
+                new TaskConfig("fall_div2", ControlBlockConfig.TRIGGER_PIN_EDGE,
+                        0, 0, 1, "", ControlBlockConfig.EDGE_FALLING, 0.5,
+                        "", ControlBlockConfig.PWM_VALLEY, 0, 2, "", 0, "")
+        ));
+        sched.reset(1);
+        double[][] in = {new double[]{0.0}, new double[]{0.0}};
+        int fires = 0;
+        double[] samples = {0, 1, 0, 1, 0, 1, 0, 1, 0};
+        for (int i = 0; i < samples.length; i++) {
+            in[1][0] = samples[i];
+            if (sched.evaluateDueTasks(i * 1e-4, in)[0]) {
+                fires++;
+            }
+        }
+        // 4 falling edges with divider 2 => 2 fires
+        assertEquals(2, fires);
+    }
+
+    @Test
+    void closedLoopBuckExampleRegulatesTo12VWithMultiTaskScriptBlock() throws Exception {
+        Path ipesPath = Path.of("..", "..", "examples", "closed_loop_buck.ipes").toAbsolutePath().normalize();
+        CircuitModel model = new CircuitFileParser().parse(ipesPath.toString());
+        CircuitModel.ComponentData mcu = model.getControlComponents().stream()
+                .filter(c -> "CTRL_MCU".equals(c.getName()))
+                .findFirst()
+                .orElseThrow();
+        ControlBlockConfig parsedCfg = ControlBlockConfig.fromJson(
+                String.valueOf(mcu.getParameters().getOrDefault(ControlBlockConfig.NAMED_PARAM_KEY, "")));
+        assertEquals(2, parsedCfg.tasks().size(), "CTRL_MCU must persist 2 scheduled tasks");
+        assertEquals("voltage_pi", parsedCfg.tasks().get(0).name());
+        assertEquals("pwm_mod", parsedCfg.tasks().get(1).name());
+
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        SimulationConfig config = SimulationConfig.builder()
+                .circuitFile(ipesPath.toString())
+                .build();
+        SimulationResult result = engine.runSimulation(config);
+        assertTrue(result.isSuccess(), "Simulation failed: " + result.getErrorMessage());
+        String[] names = result.getSignalNames();
+        int sigIdx = -1;
+        for (int i = 0; i < names.length; i++) {
+            if ("v_out_scope".equals(names[i])) {
+                sigIdx = i;
+                break;
+            }
+        }
+        assertTrue(sigIdx >= 0, "v_out_scope signal must exist, got: " + List.of(names));
+        float[] vOut = result.getSignalData(sigIdx);
+        assertTrue(vOut != null && vOut.length > 100, "v_out_scope signal must exist");
+        int tailStart = (int) (vOut.length * 0.8);
+        double sum = 0.0;
+        for (int i = tailStart; i < vOut.length; i++) {
+            sum += vOut[i];
+        }
+        double mean = sum / (vOut.length - tailStart);
+        assertEquals(12.0, mean, 1.5, "closed_loop_buck steady-state mean output should regulate near 12 V, got " + mean);
+    }
+
+    @Test
+    void allMigratedScriptExamplesSimulateCleanly() throws Exception {
+        record Expect(String file, String signal, double tailFrac, double minMean, double maxMean) {}
+        List<Expect> checks = List.of(
+                new Expect("closed_loop_buck.ipes", "v_out_scope", 0.5, 11.0, 13.0),
+                new Expect("pfc_boost.ipes", "v_dc_meas", 0.6, 48.0, 52.0),
+                new Expect("dc_motor_closed_loop_cascade.ipes", "M1.omega_m", 0.2, 185.0, 215.0),
+                new Expect("asm_closed_loop_slip_speed.ipes", "M1.omega_m", 0.2, 112.0, 128.0),
+                new Expect("asm_open_loop_vf_inverter.ipes", "f_cmd", 0.2, 39.0, 41.0),
+                new Expect("eesm_closed_loop_field_foc.ipes", "M1.omega_m", 0.2, 114.0, 126.0),
+                new Expect("pmsm_closed_loop_foc_sensored.ipes", "M1.omega_m", 0.2, 114.0, 126.0),
+                new Expect("pmsm_closed_loop_foc_sensorless.ipes", "w_est", 0.2, 142.0, 158.0),
+                new Expect("pmsm_open_loop_vf.ipes", "M1.omega_m", 0.2, 92.0, 108.0),
+                new Expect("synrm_closed_loop_mtpa.ipes", "M1.omega_m", 0.2, 114.0, 126.0),
+                new Expect("synrm_open_loop_reluctance.ipes", "M1.omega_m", 0.2, 92.0, 108.0),
+                new Expect("universal_motor_ac_triac.ipes", "M1.omega_m", 0.2, 40.0, 500.0)
+        );
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        List<String> failures = new java.util.ArrayList<>();
+        for (Expect ex : checks) {
+            Path ipesPath = Path.of("..", "..", "examples", ex.file()).toAbsolutePath().normalize();
+            String ipesText = java.nio.file.Files.readString(ipesPath);
+            double tDur = parseIpesDouble(ipesText, "tDURATION", 0.02);
+            double dt = parseIpesDouble(ipesText, "dt", 1e-6);
+            SimulationResult res = engine.runSimulation(
+                    SimulationConfig.builder()
+                            .circuitFile(ipesPath.toString())
+                            .simulationDuration(tDur)
+                            .stepWidth(dt)
+                            .build());
+            if (!res.isSuccess()) {
+                failures.add(ex.file() + " FAILED: " + res.getErrorMessage());
+                continue;
+            }
+            String[] names = res.getSignalNames();
+            int idx = -1;
+            for (int i = 0; i < names.length; i++) {
+                if (ex.signal().equals(names[i])) {
+                    idx = i;
+                    break;
+                }
+            }
+            if (idx < 0) {
+                failures.add(ex.file() + " missing " + ex.signal() + " in " + List.of(names));
+                continue;
+            }
+            float[] data = res.getSignalData(idx);
+            int start = (int) (data.length * (1.0 - ex.tailFrac()));
+            double sum = 0.0;
+            boolean finite = true;
+            for (int i = start; i < data.length; i++) {
+                if (!Float.isFinite(data[i])) {
+                    finite = false;
+                    break;
+                }
+                sum += data[i];
+            }
+            double mean = sum / (data.length - start);
+            System.out.printf("EXAMPLE %-38s %-12s mean=%.4f (expect [%.2f, %.2f])%n",
+                    ex.file(), ex.signal(), mean, ex.minMean(), ex.maxMean());
+            if (!finite || mean < ex.minMean() || mean > ex.maxMean()) {
+                failures.add(ex.file() + " " + ex.signal() + " mean=" + mean
+                        + " outside [" + ex.minMean() + ", " + ex.maxMean() + "]");
+            }
+        }
+        assertTrue(failures.isEmpty(), "Failures:\n" + String.join("\n", failures));
+    }
+
+    private static double parseIpesDouble(String text, String key, double fallback) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?m)^" + java.util.regex.Pattern.quote(key) + "\\s+([0-9eE.+\\-]+)")
+                .matcher(text);
+        if (m.find()) {
+            try {
+                return Double.parseDouble(m.group(1));
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+}
