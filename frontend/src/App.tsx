@@ -67,6 +67,9 @@ import { SaveAsExampleModal } from './modals/SaveAsExampleModal';
 import { CalculatorsModal } from './modals/CalculatorsModal';
 import { ReportModal } from './modals/ReportModal';
 import { McpSetupModal } from './modals/McpSetupModal';
+import { ReleaseNotesModal } from './modals/ReleaseNotesModal';
+import { useAutoUpdater } from './tools/useAutoUpdater';
+import { formatVersionBadge } from './tools/releaseNotes';
 import { captureSchematicSvgSnapshot } from './tools/htmlReport';
 import { addExample } from './model/examplesService';
 import { FileMenu } from './nav/FileMenu';
@@ -122,6 +125,17 @@ export function App() {
   const pendingNativeLibCompRef = useRef<string | null>(null);
   const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [engineVersion, setEngineVersion] = useState<string | null>(null);
+  const [releaseNotesOpen, setReleaseNotesOpen] = useState(false);
+  const [releaseNotesTab, setReleaseNotesTab] = useState<'whats-new' | 'updates'>('whats-new');
+  const updater = useAutoUpdater({ currentVersion: engineVersion });
+
+  // Open "What's New" once automatically after upgrading to a new version
+  useEffect(() => {
+    if (updater.whatsNewPending) {
+      setReleaseNotesTab('whats-new');
+      setReleaseNotesOpen(true);
+    }
+  }, [updater.whatsNewPending]);
 
   // Shipped version from the engine's health endpoint (synced to the release
   // tag at build time); null while loading or when unreachable, in which case
@@ -1264,12 +1278,32 @@ export function App() {
             <span className="logo-symbol">GeckoCIRCUITS</span>
           </div>
           {engineVersion && (
-            <span
+            <button
+              type="button"
               className="nav-version-badge"
-              title="GeckoCIRCUITS application version (from the simulation engine)"
+              data-testid="navbar-version-badge"
+              title="View release notes & check for updates"
+              onClick={() => {
+                setReleaseNotesTab('whats-new');
+                setReleaseNotesOpen(true);
+              }}
             >
               v{engineVersion}
-            </span>
+            </button>
+          )}
+          {updater.availableUpdate && (
+            <button
+              type="button"
+              className="nav-update-pill"
+              data-testid="navbar-update-pill"
+              title="An update is available — click to view release notes and install"
+              onClick={() => {
+                setReleaseNotesTab('updates');
+                setReleaseNotesOpen(true);
+              }}
+            >
+              Update {formatVersionBadge(updater.availableUpdate.version)}
+            </button>
           )}
         </div>
 
@@ -2474,6 +2508,17 @@ export function App() {
       <McpSetupModal
         isOpen={mcpSetupOpen}
         onClose={() => setMcpSetupOpen(false)}
+      />
+
+      <ReleaseNotesModal
+        isOpen={releaseNotesOpen}
+        currentVersion={engineVersion}
+        initialTab={releaseNotesTab}
+        updater={updater}
+        onClose={() => {
+          setReleaseNotesOpen(false);
+          updater.dismissWhatsNew();
+        }}
       />
     </div>
   );

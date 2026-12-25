@@ -41,6 +41,8 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let log_dir = app.path().app_log_dir()?.join("engine");
             std::fs::create_dir_all(&log_dir)?;
@@ -60,7 +62,8 @@ fn main() {
             commands::set_window_title,
             commands::confirm_dialog,
             commands::read_ipes_file,
-            commands::log_webview_message
+            commands::log_webview_message,
+            commands::stop_engine_for_update
         ])
         .build(tauri::generate_context!())
         .expect("error while building the GeckoCIRCUITS desktop shell")

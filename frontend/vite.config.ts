@@ -1,8 +1,22 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { defineConfig } from 'vitest/config';
 import react from '@vitejs/plugin-react';
 
+function loadChangelogMarkdown(): string {
+  try {
+    const changelogPath = path.resolve(process.cwd(), '../docs/resources/changelog.md');
+    return fs.readFileSync(changelogPath, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
 export default defineConfig({
   plugins: [react()],
+  define: {
+    __GECKO_CHANGELOG_MD__: JSON.stringify(loadChangelogMarkdown()),
+  },
   // relative asset paths so the built SPA also works when served by
   // Spring Boot under the context path /gecko
   base: './',

@@ -11,7 +11,9 @@
     "dialog:allow-confirm",
     "dialog:allow-ask",
     "dialog:allow-message",
-    "opener:default"
+    "opener:default",
+    "process:allow-restart",
+    "updater:default"
   ],
   "remote": {
     "urls": [

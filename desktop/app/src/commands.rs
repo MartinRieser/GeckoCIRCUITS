@@ -233,3 +233,16 @@ pub fn read_ipes_file(path: String) -> Result<circuit_files::OpenIpesFile, Strin
 pub fn ipes_paths_from_args() -> Vec<String> {
     circuit_files::filter_ipes_args(std::env::args())
 }
+
+/// Stops the spawned Java simulation engine before applying an in-app update
+/// so Windows installers never fail on locked `java.exe` / JAR files.
+#[tauri::command]
+pub fn stop_engine_for_update(app: AppHandle) -> Result<(), String> {
+    let state: State<AppState> = app.state();
+    let mut guard = state
+        .engine
+        .lock()
+        .map_err(|_| "failed to lock engine state".to_string())?;
+    let _ = guard.take();
+    Ok(())
+}

@@ -77,6 +77,142 @@
   padding: 2px 5px;
   white-space: nowrap;
   user-select: none;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+
+.nav-version-badge:hover {
+  color: var(--text-primary, #f1f5f9);
+  border-color: var(--accent, #3b82f6);
+}
+
+.nav-update-pill {
+  font-size: 10px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--accent, #2563eb);
+  border: none;
+  border-radius: 999px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+
+.nav-update-pill:hover {
+  filter: brightness(1.1);
+}
+
+.release-notes-modal {
+  max-width: 680px;
+  width: min(92vw, 680px);
+}
+
+.release-notes-body {
+  max-height: 60vh;
+  overflow-y: auto;
+}
+
+.release-notes-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 12px;
+  font-size: 15px;
+}
+
+.release-notes-subtitle {
+  font-size: 12px;
+  color: var(--text-muted, #94a3b8);
+}
+
+.release-notes-section {
+  margin-bottom: 14px;
+}
+
+.release-notes-section h3 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--accent, #60a5fa);
+  margin: 0 0 6px;
+}
+
+.release-notes-section ul {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.release-updates-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.release-update-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin: 0;
+  font-size: 13px;
+}
+
+.release-update-box {
+  border: 1px solid var(--border-subtle, #334155);
+  border-radius: 6px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.release-update-notes {
+  max-height: 220px;
+  overflow: auto;
+  margin: 0;
+  padding: 10px;
+  border-radius: 4px;
+  background: var(--surface, #0f172a);
+  font-size: 12px;
+  white-space: pre-wrap;
+}
+
+.release-update-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.release-update-status {
+  font-size: 12.5px;
+  color: var(--text-muted, #94a3b8);
+}
+
+.release-update-error {
+  color: #f87171;
+}
+
+.release-update-prefs {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle, #334155);
+}
+
+.release-pref-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.release-notes-link {
+  text-decoration: none;
+  margin-right: auto;
 }
 
 .nav-actions {
