@@ -128,10 +128,12 @@ public final class ComponentTerminals {
                     || type == CircuitTypCore.CTRL_VOLT.getTypeNumber()
                     || type == CircuitTypCore.CTRL_AMP.getTypeNumber()
                     || type == CircuitTypCore.CTRL_TIME.getTypeNumber()
+                    || type == CircuitTypCore.CTRL_FROM.getTypeNumber()
                     || type == 58) {
                 return List.of(offset(x, y, dir, TERMINAL_DISTANCE));
             }
-            if (type == CONTROL_GATE || type == CircuitTypCore.CTRL_GATE.getTypeNumber()) {
+            if (type == CONTROL_GATE || type == CircuitTypCore.CTRL_GATE.getTypeNumber()
+                    || type == CircuitTypCore.CTRL_GOTO.getTypeNumber()) {
                 return List.of(offset(x, y, dir, -TERMINAL_DISTANCE));
             }
         }
@@ -141,6 +143,50 @@ public final class ComponentTerminals {
                     rotatePinOffset(x, y, orientation, 1, 2),
                     rotatePinOffset(x, y, orientation, -1, 2),
                     rotatePinOffset(x, y, orientation, 0, -2));
+        }
+
+        if (type == CircuitTypCore.LK_MOTOR_PMSM.getTypeNumber()
+                || type == CircuitTypCore.LK_MOTOR_IMA.getTypeNumber()
+                || type == CircuitTypCore.LK_MOTOR_IMC.getTypeNumber()
+                || type == CircuitTypCore.LK_MOTOR_IMSAT.getTypeNumber()) {
+            final int[] pinU = rotatePinOffset(x, y, orientation, -2, 1);
+            final int[] pinV = rotatePinOffset(x, y, orientation, -2, 0);
+            final int[] pinW = rotatePinOffset(x, y, orientation, -2, -1);
+            if (isStarNeutralConnection(comp)) {
+                return List.of(pinU, pinV, pinW, rotatePinOffset(x, y, orientation, 2, 0));
+            }
+            return List.of(pinU, pinV, pinW);
+        }
+
+        if (type == CircuitTypCore.LK_MOTOR_SMSALIENT.getTypeNumber()
+                || type == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber()) {
+            final int[] pinU = rotatePinOffset(x, y, orientation, -2, 1);
+            final int[] pinV = rotatePinOffset(x, y, orientation, -2, 0);
+            final int[] pinW = rotatePinOffset(x, y, orientation, -2, -1);
+            final int[] pinFp = rotatePinOffset(x, y, orientation, 2, 1);
+            final int[] pinFm = rotatePinOffset(x, y, orientation, 2, -1);
+            if (isStarNeutralConnection(comp)) {
+                return List.of(pinU, pinV, pinW, pinFp, pinFm, rotatePinOffset(x, y, orientation, 2, 0));
+            }
+            return List.of(pinU, pinV, pinW, pinFp, pinFm);
+        }
+
+        if (type == CircuitTypCore.LK_MOTOR.getTypeNumber()
+                && gecko.core.machine.DcMachineParameters.isFourPinSeparate(comp)) {
+            return List.of(
+                    rotatePinOffset(x, y, orientation, -2, 1),  // A1
+                    rotatePinOffset(x, y, orientation, -2, -1), // A2
+                    rotatePinOffset(x, y, orientation, 2, 1),   // F+
+                    rotatePinOffset(x, y, orientation, 2, -1)); // F-
+        }
+
+        if (type == CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
+            return List.of(
+                    rotatePinOffset(x, y, orientation, -2, 1),  // DC+
+                    rotatePinOffset(x, y, orientation, -2, -1), // DC-
+                    rotatePinOffset(x, y, orientation, 2, 1),   // U
+                    rotatePinOffset(x, y, orientation, 2, 0),   // V
+                    rotatePinOffset(x, y, orientation, 2, -1)); // W
         }
 
         if (type == CircuitTypCore.LK_GLOBAL_TERMINAL.getTypeNumber()
@@ -197,6 +243,23 @@ public final class ComponentTerminals {
                     y - dir[1] * TERMINAL_DISTANCE + perp[1] * spread});
         }
         return terminals;
+    }
+
+    private static boolean isStarNeutralConnection(final CircuitModel.ComponentData comp) {
+        if (comp == null) {
+            return false;
+        }
+        final double[] raw = comp.getRawParameters();
+        if (raw != null && raw.length > 19 && Double.isFinite(raw[19])) {
+            return Math.round(raw[19]) == 1;
+        }
+        if (comp.getParameters() != null) {
+            final Object val = comp.getParameters().get("param19");
+            if (val instanceof Number n && Double.isFinite(n.doubleValue())) {
+                return Math.round(n.doubleValue()) == 1;
+            }
+        }
+        return false;
     }
 
     private static int[] rotatePinOffset(int cx, int cy, int orientation, int posX, int posY) {

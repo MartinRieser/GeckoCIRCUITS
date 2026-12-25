@@ -472,4 +472,124 @@ describe('buildCircuitDiagnostics & getComponentDiagnosticWarning', () => {
     expect(warnings.some((w) => /not yet simulated/i.test(w))).toBe(false);
     expect(warnings.some((w) => /No source found/i.test(w))).toBe(false);
   });
+
+  it('warns when CTRL_PWM_3PH dead_time > 0 drives diode-less LK_S ideal switches and clears when fixed', () => {
+    const base = [
+      comp({ name: 'V1', type: LkComponentType.VOLTAGE_SOURCE }),
+      comp({ name: 'S1', type: 7, inputLabels: ['dc_p'], outputLabels: ['ph_u'] }),
+      comp({ name: 'G1', type: 1000, family: 'CONTROL', parameters: { coupledComponent: 'S1' } }),
+      comp({ name: 'PWM', type: 1059, family: 'CONTROL', parameters: { param2: 1e-6 } }),
+    ];
+    const diagsWarn = buildCircuitDiagnostics(base, []);
+    expect(diagsWarn.some((d) => d.id === 'drc-ideal-switch-deadtime')).toBe(true);
+
+    const withZeroDeadTime = base.map((c) =>
+      c.name === 'PWM' ? { ...c, parameters: { param2: 0 } } : c,
+    );
+    expect(buildCircuitDiagnostics(withZeroDeadTime, []).some((d) => d.id === 'drc-ideal-switch-deadtime')).toBe(false);
+
+    const withDiode = [
+      ...base,
+      comp({ name: 'D1', type: 6, inputLabels: ['ph_u'], outputLabels: ['dc_p'] }),
+    ];
+    expect(buildCircuitDiagnostics(withDiode, []).some((d) => d.id === 'drc-ideal-switch-deadtime')).toBe(false);
+  });
+
+  it('warns on orphaned CTRL_FROM tags even when FROM has outputLabels set and clears case-insensitively', () => {
+    const orphanWithLabel = [
+      comp({ name: 'V1', type: LkComponentType.VOLTAGE_SOURCE }),
+      comp({
+        name: 'FR1',
+        type: ControlComponentType.SIGNAL_FROM,
+        family: 'CONTROL',
+        parameters: { signalTag: 'theta_est' },
+        outputLabels: ['theta_est'],
+      }),
+      comp({
+        name: 'FR2',
+        type: ControlComponentType.SIGNAL_FROM,
+        family: 'CONTROL',
+        parameters: { signalTag: '/missing_sig' },
+        outputLabels: ['/missing_sig'],
+      }),
+    ];
+    const diags = buildCircuitDiagnostics(orphanWithLabel, []);
+    expect(diags.some((d) => d.id === 'drc-orphan-from-FR1')).toBe(true);
+    expect(diags.some((d) => d.id === 'drc-orphan-from-FR2')).toBe(true);
+
+    const paired = [
+      ...orphanWithLabel,
+      comp({
+        name: 'GO1',
+        type: ControlComponentType.SIGNAL_GOTO,
+        family: 'CONTROL',
+        parameters: { signalTag: '/THETA_EST' },
+        inputLabels: ['/THETA_EST'],
+      }),
+    ];
+    const diagsAfter = buildCircuitDiagnostics(paired, []);
+    expect(diagsAfter.some((d) => d.id === 'drc-orphan-from-FR1')).toBe(false);
+    expect(diagsAfter.some((d) => d.id === 'drc-orphan-from-FR2')).toBe(true);
+  });
+
+  it('scopes dead-time DRC to switches driven by each PWM_3PH and recognizes slash-prefixed diodes', () => {
+    // Mixed driver: PWM1 (t_dead=0) drives S1; PWM2 (t_dead>0) drives M1 (MOSFET) -> NO warning!
+    const mixed = [
+      comp({ name: 'V1', type: LkComponentType.VOLTAGE_SOURCE, position: [4, 10] }),
+      comp({ name: 'S1', type: LkComponentType.IDEAL_SWITCH, position: [10, 10], inputLabels: ['/dc_p'], outputLabels: ['/ph_u'] }),
+      comp({ name: 'M1', type: LkComponentType.MOSFET, position: [20, 10], inputLabels: ['/dc_p'], outputLabels: ['/ph_v'] }),
+      comp({ name: 'G_S1', type: ControlComponentType.GATE, family: 'CONTROL', position: [10, 20], inputLabels: ['g_s1'], parameters: { coupledComponent: 'S1' } }),
+      comp({ name: 'G_M1', type: ControlComponentType.GATE, family: 'CONTROL', position: [20, 20], inputLabels: ['g_m1'], parameters: { coupledComponent: 'M1' } }),
+      comp({ name: 'PWM1', type: ControlComponentType.PWM_3PH, family: 'CONTROL', position: [10, 30], outputLabels: ['g_s1'], parameters: { param2: 0 } }),
+      comp({ name: 'PWM2', type: ControlComponentType.PWM_3PH, family: 'CONTROL', position: [30, 30], outputLabels: ['g_m1'], parameters: { param2: 1e-6 } }),
+    ];
+    expect(buildCircuitDiagnostics(mixed, []).some((d) => d.id.startsWith('drc-ideal-switch-deadtime'))).toBe(false);
+
+    // Second PWM with dead_time > 0 drives S1 (no diode) -> warns specifically on PWM3
+    const secondRisky = [
+      ...mixed,
+      comp({ name: 'PWM3', type: ControlComponentType.PWM_3PH, family: 'CONTROL', position: [50, 30], outputLabels: ['g_s1'], parameters: { param2: 1e-6 } }),
+    ];
+    const warnDiags = buildCircuitDiagnostics(secondRisky, []);
+    expect(warnDiags.some((d) => d.id === 'drc-ideal-switch-deadtime-PWM3' && d.componentName === 'PWM3')).toBe(true);
+
+    // Adding diode with bare lowercase labels suppresses warning despite leading '/' on S1
+    const withDiode = [
+      ...secondRisky,
+      comp({ name: 'D1', type: LkComponentType.DIODE, position: [14, 10], inputLabels: ['ph_u'], outputLabels: ['DC_P'] }),
+    ];
+    expect(buildCircuitDiagnostics(withDiode, []).some((d) => d.id.startsWith('drc-ideal-switch-deadtime'))).toBe(false);
+  });
+
+  it('recognizes producer-backed labeled CONTROL wires for CTRL_FROM while still flagging floating wire labels', () => {
+    const components = [
+      comp({ name: 'V1', type: LkComponentType.VOLTAGE_SOURCE, position: [4, 4] }),
+      comp({ name: 'C1', type: ControlComponentType.CONSTANT, family: 'CONTROL', position: [10, 10] }),
+      comp({
+        name: 'FR_OK',
+        type: ControlComponentType.SIGNAL_FROM,
+        family: 'CONTROL',
+        position: [30, 10],
+        parameters: { signalTag: 'driven_wire_sig' },
+        outputLabels: ['driven_wire_sig'],
+      }),
+      comp({
+        name: 'FR_FLOAT',
+        type: ControlComponentType.SIGNAL_FROM,
+        family: 'CONTROL',
+        position: [30, 20],
+        parameters: { signalTag: 'floating_wire_sig' },
+        outputLabels: ['floating_wire_sig'],
+      }),
+    ];
+    const wires = [
+      // Connected to C1 output at [12, 10] -> real producer
+      { type: 'CONTROL', points: [[12, 10], [16, 10]], label: '/DRIVEN_WIRE_SIG' },
+      // Connected to nothing -> must still warn
+      { type: 'CONTROL', points: [[50, 50], [54, 50]], label: 'floating_wire_sig' },
+    ];
+    const diags = buildCircuitDiagnostics(components, wires);
+    expect(diags.some((d) => d.id === 'drc-orphan-from-FR_OK')).toBe(false);
+    expect(diags.some((d) => d.id === 'drc-orphan-from-FR_FLOAT')).toBe(true);
+  });
 });

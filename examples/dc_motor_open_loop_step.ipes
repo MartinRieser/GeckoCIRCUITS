@@ -1,0 +1,138 @@
+verbindungLeistungskreisANZAHL 3
+verbindungLK (0)
+<Verbindung>
+label v_in
+x[] 6 10
+y[] 6 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label arm_p
+x[] 14 18
+y[] 6 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label 0
+x[] 6 18
+y[] 10 10
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungControlANZAHL 0
+elementANZAHL 3
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /v_in
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 6
+y 8
+parameter[] 401 24 50 0.0 0.0 0.5 0.0 24 0.0 -24 0.0 1 1e+308 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog V_DC
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /v_in
+labelEndKnoten[] /arm_p
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1002
+x 12
+y 6
+parameter[] 0.001
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_SH
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /arm_p
+labelEndKnoten[] /0
+enabledShorted 1
+typ 51
+uniqueObjectIdentifier 1003
+x 18
+y 8
+parameter[] 0.5 0.002 0.12 0.0 0.0 0.0 0.0 0.0 0.0002 0.001 0.4 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog M1
+<\ElementLK>
+
+controlANZAHL 1
+c (0)
+<ElementCONTROL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] /i_a
+enabledShorted 1
+typ 2
+uniqueObjectIdentifier 2001
+x 8
+y 18
+parameter[] 0.0
+parameterString[] /R_SH/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog AM_IA
+coupledReferenceID[] 1002
+<\ElementCONTROL>
+
+specialANZAHL 1
+s (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] 
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 5001
+x 24
+y 4
+orientierung 503
+idStringDialog NOTE.1
+boxWidth 38
+boxHeight 24
+<markdownText>
+# PM DC Motor Open-Loop Armature Step (24 V)
+
+Classic permanent-magnet brushed DC motor (`LK_MOTOR_PERM`, typ `51`) energized by a **24 V** step under **0.4 N·m** load.
+
+- **Parameters**: `R_a = 0.5 Ω`, `L_a = 2 mH`, `K_m = 0.12 N·m/A`
+- **Steady state**: `I_a ≈ 3.6 A`, `ω_m ≈ (24 - 0.5·3.6)/0.12 ≈ 185 rad/s`
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.15
+dt 2e-05
+solverType 1
+FileVersion 1
+dataContainerSignals[] /M1.omega_m/M1.Te/M1.ia
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name PM DC Open-Loop Step
+numGraphs 3
+signals M1.omega_m,M1.Te,M1.ia
+signalGraphs M1.omega_m:1,M1.Te:2,M1.ia:3
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

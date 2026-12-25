@@ -213,6 +213,61 @@ export function computeSchematicOverlayBase(
   let maxAbsPowerW = 0;
 
   for (const comp of components) {
+    // Multi-port synchronous, induction, DC, and universal motors: classify mechanical shaft output as 'load' and Cu+Fe losses as 'loss'.
+    if (
+      (comp.type === LkComponentType.MOTOR_PMSM ||
+        comp.type === LkComponentType.MOTOR_SM_SALIENT ||
+        comp.type === LkComponentType.MOTOR_SM_ROUND ||
+        comp.type === LkComponentType.MOTOR_IM_CAGE ||
+        comp.type === LkComponentType.MOTOR_IM ||
+        comp.type === LkComponentType.MOTOR_IM_SAT ||
+        comp.type === LkComponentType.MOTOR_DC ||
+        comp.type === LkComponentType.MOTOR_DC_PERM) &&
+      comp.family !== 'CONTROL'
+    ) {
+      const pMechStats = summarizeSeries(findSeriesCI(results, lowerMap, [`${comp.name}.P_mech`]));
+      const pElecStats = summarizeSeries(findSeriesCI(results, lowerMap, [`${comp.name}.P_elec`]));
+      const pCuStats = summarizeSeries(findSeriesCI(results, lowerMap, [`${comp.name}.P_cu`]));
+      const pFeStats = summarizeSeries(findSeriesCI(results, lowerMap, [`${comp.name}.P_fe`]));
+      const iStats = summarizeSeries(findSeriesCI(results, lowerMap, [`${comp.name}.ia`]));
+      const pMech = pMechStats?.mean;
+      const pElec = pElecStats?.mean;
+      const pLoss = (pCuStats?.mean ?? 0) + (pFeStats?.mean ?? 0);
+
+      if (pMech !== undefined || pElec !== undefined || iStats !== null) {
+        componentReadouts.set(comp.name, {
+          name: comp.name,
+          currentRmsA: iStats?.rms,
+          powerAvgW: pElec ?? pMech,
+        });
+      }
+      if (pMech !== undefined) {
+        const absOut = Math.abs(pMech);
+        if (absOut > maxAbsPowerW) maxAbsPowerW = absOut;
+        entries.push({ name: comp.name, powerW: pMech, kind: 'load' });
+        totalOutputW += absOut;
+      }
+      if (pLoss > 0) {
+        if (pLoss > maxAbsPowerW) maxAbsPowerW = pLoss;
+        entries.push({ name: `${comp.name} (losses)`, powerW: pLoss, kind: 'loss' });
+        totalLossW += pLoss;
+      }
+      continue;
+    }
+
+    // Average 3-phase inverter: conduction loss reported as 'loss' when power trace exists.
+    if (comp.type === LkComponentType.INV_AVG && comp.family !== 'CONTROL') {
+      const pStats = summarizeSeries(findSeriesCI(results, lowerMap, [`Ploss_${comp.name}`, `P(${comp.name})`]));
+      if (pStats) {
+        const absLoss = Math.abs(pStats.mean);
+        if (absLoss > maxAbsPowerW) maxAbsPowerW = absLoss;
+        componentReadouts.set(comp.name, { name: comp.name, powerAvgW: pStats.mean });
+        entries.push({ name: comp.name, powerW: pStats.mean, kind: 'loss' });
+        totalLossW += absLoss;
+      }
+      continue;
+    }
+
     const clean = comp.name.replace(/[^a-zA-Z0-9]/g, '');
     const vSeries = findSeriesCI(results, lowerMap, [`V(${comp.name})`, `u_${comp.name}`, `v_${comp.name}`, `u_${clean}`]);
     const iSeries = findSeriesCI(results, lowerMap, [`I(${comp.name})`, `i_${comp.name}`, `i${clean}`]);

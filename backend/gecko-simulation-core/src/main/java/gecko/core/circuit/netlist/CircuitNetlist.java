@@ -102,6 +102,71 @@ public class CircuitNetlist implements INetList {
     }
 
     /**
+     * Metadata binding an expanded multi-phase electric machine (e.g. {@code LK_MOTOR_PMSM})
+     * to its stamped MNA resistance, base inductance, and companion back-EMF voltage source elements.
+     */
+    public record MachineBinding(
+            String name,
+            long uid,
+            CircuitTypCore type,
+            int[] rElemIndices,
+            int[] lElemIndices,
+            int[] eElemIndices,
+            int[] phaseNodeStart,
+            int[] phaseNodeEnd,
+            gecko.core.machine.WindingConnection connection,
+            String externalTorqueLabel,
+            String externalLockLabel
+    ) {
+    }
+
+    private final List<MachineBinding> machineBindings = new ArrayList<>();
+
+    public void registerMachineBinding(final MachineBinding binding) {
+        if (binding != null) {
+            machineBindings.add(binding);
+        }
+    }
+
+    public List<MachineBinding> getMachineBindings() {
+        return machineBindings;
+    }
+
+    /**
+     * Metadata binding an expanded average-value 3-phase inverter ({@code LK_INV_AVG}, type 54)
+     * to its three phase voltage sources, series on-resistances, and DC-link current source.
+     */
+    public record AvgInverterBinding(
+            String name,
+            long uid,
+            int[] eElemIndices,
+            int[] rElemIndices,
+            int dcCurrentElemIdx,
+            int dcPlusNode,
+            int dcMinusNode,
+            String dutyLabelU,
+            String dutyLabelV,
+            String dutyLabelW,
+            String enableLabel,
+            double rOn,
+            double deadTimeSec,
+            double fPwmHz
+    ) {
+    }
+
+    private final List<AvgInverterBinding> avgInverterBindings = new ArrayList<>();
+
+    public void registerAvgInverterBinding(final AvgInverterBinding binding) {
+        if (binding != null) {
+            avgInverterBindings.add(binding);
+        }
+    }
+
+    public List<AvgInverterBinding> getAvgInverterBindings() {
+        return avgInverterBindings;
+    }
+
+    /**
      * A voltage-controlled current source: element {@code sourceElement}
      * carries the through-current i = {@code gain} * v(nodeX - nodeY of
      * {@code measuredElement}), from its nodeX into its nodeY. Stamped into
@@ -306,6 +371,8 @@ public class CircuitNetlist implements INetList {
         // Clear any previous couplings when reinitializing
         couplingRegistry.clear();
         vcvsCouplings.clear();
+        machineBindings.clear();
+        avgInverterBindings.clear();
     }
 
     /** Minimum parameter array length: solver stamps read slots up to [39]

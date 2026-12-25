@@ -36,9 +36,27 @@ jobs:
       - name: Build
         run: mvn clean install -DskipTests --no-transfer-progress
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
       - name: Run engine, MCP & REST API tests (gating)
         run: |
           mvn verify --no-transfer-progress -pl backend/gecko-simulation-core,backend/gecko-mcp,backend/gecko-rest-api -am
+
+      - name: Verify all bundled examples against REST engine (gating)
+        run: |
+          java -jar backend/gecko-rest-api/target/gecko-rest-api.jar --server.port=18080 &
+          SERVER_PID=$!
+          trap 'kill $SERVER_PID 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:18080/gecko/api/v1/circuits/catalog >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          python scripts/verify-examples.py --base-url http://127.0.0.1:18080
 
       - name: Upload REST API Engine JAR
         uses: actions/upload-artifact@v7
@@ -55,4 +73,29 @@ jobs:
           path: backend/gecko-mcp/target/gecko-mcp.jar
           retention-days: 30
           if-no-files-found: warn
+
+  frontend:
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Typecheck & unit tests (including cross-layer contracts)
+        working-directory: frontend
+        run: npm test -- --run
+
+      - name: Build production bundle
+        working-directory: frontend
+        run: npm run build
 

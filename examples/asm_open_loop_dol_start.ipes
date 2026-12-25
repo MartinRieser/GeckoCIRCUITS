@@ -1,0 +1,146 @@
+verbindungLeistungskreisANZAHL 4
+verbindungLK (0)
+<Verbindung>
+label g_a
+x[] 6 4 4 14 14 16
+y[] 4 4 2 2 7 7
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label g_b
+x[] 6 5 5 13 13 16
+y[] 8 8 6 6 8 8
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label g_c
+x[] 6 4 4 14 14 16
+y[] 12 12 14 14 9 9
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (3)
+<Verbindung>
+label 0
+x[] 10 11 11 10 11 11 10
+y[] 4 4 8 8 8 12 12
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungControlANZAHL 0
+elementANZAHL 4
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /g_a
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 8
+y 4
+parameter[] 402 325.27 50 0.0 0.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 325.27
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog V_A
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /g_b
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1002
+x 8
+y 8
+parameter[] 402 325.27 50 0.0 120 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 325.27
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog V_B
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /g_c
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1003
+x 8
+y 12
+parameter[] 402 325.27 50 0.0 -120 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 325.27
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog V_C
+<\ElementLK>
+
+e (3)
+<ElementLK>
+labelAnfangsKnoten[] /g_a/g_b/g_c
+labelEndKnoten[] 
+enabledShorted 1
+typ 18
+uniqueObjectIdentifier 1004
+x 18
+y 8
+parameter[] 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.15 0.001 0.008 0.0 2 1.2 0.008 0.008 0.0 0.0 0.0 0.0 0.0 1 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1 0.0 0.00015 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog M1
+<\ElementLK>
+
+controlANZAHL 0
+specialANZAHL 1
+s (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] 
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 5001
+x 24
+y 4
+orientierung 503
+idStringDialog NOTE.1
+boxWidth 38
+boxHeight 24
+<markdownText>
+# Induction Motor (ASM) DOL 50 Hz Start
+
+Three-phase squirrel-cage induction machine (`LK_MOTOR_IMA`, typ `18`) started direct-on-line on a **230 Vrms / 50 Hz** grid.
+
+- **Synchronous speed**: `ω_s = 2π·50 / 2 = 157.1 rad/s` (1500 rpm)
+- **Fan load**: `k₂ = 1.5e-4 N·m·s²/rad²` → steady slip ~2–6%
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.5
+dt 5e-05
+solverType 1
+FileVersion 1
+dataContainerSignals[] /M1.omega_m/M1.Te/M1.ia/M1.slip
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name ASM DOL 50 Hz Start
+numGraphs 4
+signals M1.omega_m,M1.Te,M1.ia,M1.slip
+signalGraphs M1.omega_m:1,M1.Te:2,M1.ia:3,M1.slip:4
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

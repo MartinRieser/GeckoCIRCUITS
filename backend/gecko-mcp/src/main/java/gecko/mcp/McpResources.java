@@ -145,13 +145,13 @@ public final class McpResources {
     private static SyncResourceSpecification controlBlocksReferenceResource() {
         String uri = "gecko://reference/control-blocks";
         McpSchema.Resource resource = McpSchema.Resource.builder(uri, "Native Control Block Reference")
-                .description("Executable control blocks (typ 1000-1058) with parameter slots, terminal geometry, "
+                .description("Executable control blocks (typ 1000-1067) with parameter slots, terminal geometry, "
                         + "wiring rules and the canonical bang-bang regulated buck pattern")
                 .mimeType("text/markdown")
                 .build();
 
         String doc = """
-                # Native Control Blocks (web catalog, typ 1000-1058)
+                # Native Control Blocks (web catalog, typ 1000-1067)
 
                 The headless engine executes these blocks natively. Chain them with CONTROL wires;
                 combine with SCRIPT_BLOCK (1016) for anything more complex than the blocks below.
@@ -167,7 +167,7 @@ public final class McpResources {
                 | SIGNAL_SOURCE | 1004 | 0              | 1 | 0=waveform (402 sin, 403 triangle, 404 rectangle, 405 random), 1=amplitude, 2=freq Hz, 3=offset, 4=phase rad, 5=duty |
                 | CONSTANT      | 1005 | 0              | 1 | 0=value |
                 | GAIN          | 1006 | 1              | 1 | 0=k |
-                | PI            | 1007 | 1              | 1 | 0=Kp, 1=Ti [s] (series form y = Kp*(u + 1/Ti*integral(u))); Ti<=0 -> P-only |
+                | PI            | 1007 | 1              | 1 | 0=Kp, 1=Ti [s] (Ti<=0 -> P-only), 2=y_min, 3=y_max, 4=antiwindup (0=off, 1=clamp, 2=none/unsupported back-calc), 5=sample_freq_hz [Hz] |
                 | PT1           | 1008 | 1              | 1 | 0=tau [s], unity DC gain |
                 | INTEGRATOR    | 1009 | 1 (+reset)     | 1 | 0=initial value; input 2 = reset (>=1 resets, unwired = off) |
                 | COMPARATOR    | 1010 | 2 (plus,minus) | 1 | out = 1 while plus > minus |
@@ -219,6 +219,15 @@ public final class McpResources {
                 | SPACE_VECTOR  | 1055 | 9              | 0 | space vector display sink |
                 | SDFT          | 1056 | 1              | 1 | sliding discrete Fourier transform analyzer |
                 | SPARSEMATRIX  | 1058 | 8              | 9 | indirect sparse matrix converter modulator |
+                | PWM_3PH       | 1059 | 3 (dU,dV,dW)   | 8 | 3-phase carrier PWM (triangle/sawtooth), dead-time, ADC trigger & single-shunt dual triggers |
+                | ADC_SENSOR    | 1060 | 2 (sig,trig)   | 1 | quantized ADC sampler with RC anti-aliasing filter, gain/offset error, noise & trigger hold |
+                | ENCODER       | 1061 | 2 (theta,trig) | 6 | incremental ABZ / Hall 120 / Absolute / Resolver / Ideal encoder with aliasing-free count |
+                | MECH_LOAD     | 1062 | 3 (w,th,aux)   | 3 | composable load suite (Constant, Fan, Water Pump, Heat Pump Compressor, Washer, EV Traction) |
+                | FLUX_OBSERVER | 1065 | 7              | 4 | Ortega active-flux / ASM rotor-flux observer + PLL (angle, mechanical speed, flux) |
+                | SIGNAL_GOTO   | 1066 | 1              | 0 | wireless net alias source (signalTag) |
+                | SIGNAL_FROM   | 1067 | 0              | 1 | wireless net alias sink (signalTag) |
+                | SVPWM_DUTY    | 1063 | 4 (a,b,th,Vdc) | 5 | dq/alpha-beta/abc to SVPWM/SPWM duty ratios [0..1], modulation index & overmodulation flag |
+                | RAMP_LIMIT    | 1064 | 1 (ref)        | 1 | asymmetric slew-rate / ramp limiter (rise_rate, fall_rate, initial_value) |
 
                 Legacy classic-editor numbers 1..6 map to 1001,1002,1005,1004,1003,1000 respectively.
 
@@ -460,6 +469,22 @@ public final class McpResources {
                 - Always check `warnings` and `metadata.parameterOverridesUnmatched` for typos in override keys.
                 - Validate pass/fail margins with `gecko_check_specs` and numerical convergence with `gecko_verify_simulation`.
 
+                ## Cookbook 9: Electric Motor Drives & PMSM Control Loops (Sensored & Sensorless)
+
+                - Pair `AVG_INVERTER` (`54`, pins `[dc_pos, dc_neg, u, v, w]`) with `PMSM_MOTOR` (`15`, pins `[u, v, w]`)
+                  and `duty_signals: ["d_u", "d_v", "d_w"]` for fast SIL motor control (`dt = 20..100 us`), or use a
+                  6-switch `MOSFET` inverter driven by `PWM_3PH` (`1059`) for switching-ripple & loss studies (`dt = 1..2 us`).
+                - **Sensored FOC**: bind `ENCODER` (`1061`, `parameters: {"machine_name": "M1"}`) or `MOTOR_PROBE`
+                  (`type: "MOTOR_PROBE", target_component: "M1", signal_key: "omega_m" | "theta_e" | "ia" | "ib" | "ic"`).
+                - **Sensorless FOC**: measure only DC-link voltage (`VOLTMETER` on `dc_pos`/`dc_neg`) and 3 phase shunt
+                  resistors (`AMMETER` on `R_SH_U/V/W`) into the native `FLUX_OBSERVER` (`1065`, Ortega active flux +
+                  PLL for PMSM, or rotor-flux mode for ASM); distribute `theta_est`/`w_est` with `SIGNAL_GOTO` (`1066`)
+                  and `SIGNAL_FROM` (`1067`) instead of crossing wires.
+                - **Pure Graphical Block-Diagram FOC** (no script block): chain `ABCDQ` -> native `PI` (1 input, with
+                  `y_min`/`y_max` anti-windup) -> `SVPWM_DUTY` (`1063`) -> `AVG_INVERTER` duty signals, plus `RAMP_LIMIT` (`1064`).
+                - Record machine channels directly as `M1.omega_m`, `M1.n_rpm`, `M1.theta_e`, `M1.Te`, `M1.id`, `M1.iq`,
+                  `M1.ia`, `M1.ib`, `M1.ic`, `M1.P_cu`, `M1.T_stator_w`, `M1.fault_overtemp`.
+
                 ## Coupled Inductors & Transformer Polarity
 
                 - Coupling factor `k` in `coupled_inductors` is always positive (`0 < k <= 1.0`).
@@ -492,7 +517,7 @@ public final class McpResources {
                   or let the engine auto-resolve.
                 - Keep wire polylines of different nets disjoint (no shared grid points).
                 - Transformers are 4-terminal: nodes order [p1, p2, s1, s2].
-                - Motors ship with `parameters_raw` presets; copy slot vectors from datasheets.
+                - All 8 electric machine types (`14, 15, 16, 17, 18, 20, 21, 51`) and `AVG_INVERTER` (`54`) are natively executable headlessly and accept named catalog parameters (with optional `parameters_raw` overrides).
                 """;
 
         return new SyncResourceSpecification(resource, (exchange, req) ->

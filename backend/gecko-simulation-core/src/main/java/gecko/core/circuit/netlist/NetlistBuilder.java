@@ -220,6 +220,52 @@ public class NetlistBuilder {
                     rotatePinOffset(comp, 0, -2)
             };
         }
+        if (comp.getType() == CircuitTypCore.LK_MOTOR_PMSM.getTypeNumber()
+                || comp.getType() == CircuitTypCore.LK_MOTOR_IMA.getTypeNumber()
+                || comp.getType() == CircuitTypCore.LK_MOTOR_IMC.getTypeNumber()
+                || comp.getType() == CircuitTypCore.LK_MOTOR_IMSAT.getTypeNumber()) {
+            final GridPoint pU = rotatePinOffset(comp, -2, 1);
+            final GridPoint pV = rotatePinOffset(comp, -2, 0);
+            final GridPoint pW = rotatePinOffset(comp, -2, -1);
+            final double[] mp = gecko.core.machine.PmsmParameters.extractArray(comp);
+            if (gecko.core.machine.PmsmParameters.windingConnection(mp)
+                    == gecko.core.machine.WindingConnection.STAR_NEUTRAL) {
+                return new GridPoint[]{pU, pV, pW, rotatePinOffset(comp, 2, 0)};
+            }
+            return new GridPoint[]{pU, pV, pW};
+        }
+        if (comp.getType() == CircuitTypCore.LK_MOTOR_SMSALIENT.getTypeNumber()
+                || comp.getType() == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber()) {
+            final GridPoint pU = rotatePinOffset(comp, -2, 1);
+            final GridPoint pV = rotatePinOffset(comp, -2, 0);
+            final GridPoint pW = rotatePinOffset(comp, -2, -1);
+            final GridPoint pFp = rotatePinOffset(comp, 2, 1);
+            final GridPoint pFm = rotatePinOffset(comp, 2, -1);
+            final double[] mp = gecko.core.machine.SynchronousMachineParameters.extractArray(comp);
+            if (gecko.core.machine.SynchronousMachineParameters.windingConnection(mp)
+                    == gecko.core.machine.WindingConnection.STAR_NEUTRAL) {
+                return new GridPoint[]{pU, pV, pW, pFp, pFm, rotatePinOffset(comp, 2, 0)};
+            }
+            return new GridPoint[]{pU, pV, pW, pFp, pFm};
+        }
+        if (comp.getType() == CircuitTypCore.LK_MOTOR.getTypeNumber()
+                && gecko.core.machine.DcMachineParameters.isFourPinSeparate(comp)) {
+            return new GridPoint[]{
+                    rotatePinOffset(comp, -2, 1),
+                    rotatePinOffset(comp, -2, -1),
+                    rotatePinOffset(comp, 2, 1),
+                    rotatePinOffset(comp, 2, -1)
+            };
+        }
+        if (comp.getType() == CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
+            return new GridPoint[]{
+                    rotatePinOffset(comp, -2, 1),
+                    rotatePinOffset(comp, -2, -1),
+                    rotatePinOffset(comp, 2, 1),
+                    rotatePinOffset(comp, 2, 0),
+                    rotatePinOffset(comp, 2, -1)
+            };
+        }
         return computeComponentTerminals(comp);
     }
 
@@ -580,6 +626,33 @@ public class NetlistBuilder {
                     if (t == 0) pinLabels = xl.length > 0 ? new String[]{xl[0]} : new String[0];
                     else if (t == 1) pinLabels = xl.length > 1 ? new String[]{xl[1]} : new String[0];
                     else pinLabels = yl.length > 0 ? new String[]{yl[0]} : new String[0];
+                } else if (typ == CircuitTypCore.LK_MOTOR_PMSM.getTypeNumber()
+                        || typ == CircuitTypCore.LK_MOTOR_IMA.getTypeNumber()
+                        || typ == CircuitTypCore.LK_MOTOR_IMC.getTypeNumber()
+                        || typ == CircuitTypCore.LK_MOTOR_IMSAT.getTypeNumber()) {
+                    String[] xl = comp.getTerminalXLabels();
+                    String[] yl = comp.getTerminalYLabels();
+                    if (t < 3) pinLabels = xl.length > t ? new String[]{xl[t]} : new String[0];
+                    else pinLabels = yl.length > 0 ? new String[]{yl[0]} : new String[0];
+                } else if (typ == CircuitTypCore.LK_MOTOR_SMSALIENT.getTypeNumber()
+                        || typ == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber()) {
+                    String[] xl = comp.getTerminalXLabels();
+                    String[] yl = comp.getTerminalYLabels();
+                    if (t < 3) pinLabels = xl.length > t ? new String[]{xl[t]} : new String[0];
+                    else if (t == 3) pinLabels = yl.length > 0 ? new String[]{yl[0]} : new String[0];
+                    else if (t == 4) pinLabels = yl.length > 1 ? new String[]{yl[1]} : new String[0];
+                    else pinLabels = yl.length > 2 ? new String[]{yl[2]} : new String[0];
+                } else if (typ == CircuitTypCore.LK_MOTOR.getTypeNumber()
+                        && gecko.core.machine.DcMachineParameters.isFourPinSeparate(comp)) {
+                    String[] xl = comp.getTerminalXLabels();
+                    String[] yl = comp.getTerminalYLabels();
+                    if (t < 2) pinLabels = xl.length > t ? new String[]{xl[t]} : new String[0];
+                    else pinLabels = yl.length > (t - 2) ? new String[]{yl[t - 2]} : new String[0];
+                } else if (typ == CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
+                    String[] xl = comp.getTerminalXLabels();
+                    String[] yl = comp.getTerminalYLabels();
+                    if (t < 2) pinLabels = xl.length > t ? new String[]{xl[t]} : new String[0];
+                    else pinLabels = yl.length > (t - 2) ? new String[]{yl[t - 2]} : new String[0];
                 } else {
                     pinLabels = t == 0 ? comp.getTerminalXLabels() : comp.getTerminalYLabels();
                 }
@@ -633,7 +706,16 @@ public class NetlistBuilder {
                     && typ != CircuitTypCore.LK_BJT.getTypeNumber()
                     && typ != CircuitTypCore.TH_MODUL.getTypeNumber()
                     && typ != CircuitTypCore.LK_OPV1.getTypeNumber()
-                    && typ != CircuitTypCore.LK_LISN.getTypeNumber()) {
+                    && typ != CircuitTypCore.LK_LISN.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR_PERM.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR_PMSM.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR_SMSALIENT.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR_IMA.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR_IMC.getTypeNumber()
+                    && typ != CircuitTypCore.LK_MOTOR_IMSAT.getTypeNumber()
+                    && typ != CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
                 branchComponents.add(comp);
             }
         }
@@ -641,6 +723,11 @@ public class NetlistBuilder {
         List<CircuitModel.ComponentData> thermalModules = new ArrayList<>();
         List<CircuitModel.ComponentData> opAmps = new ArrayList<>();
         List<CircuitModel.ComponentData> lisns = new ArrayList<>();
+        List<CircuitModel.ComponentData> pmsms = new ArrayList<>();
+        List<CircuitModel.ComponentData> woundSms = new ArrayList<>();
+        List<CircuitModel.ComponentData> inductionMotors = new ArrayList<>();
+        List<CircuitModel.ComponentData> dcMotors = new ArrayList<>();
+        List<CircuitModel.ComponentData> avgInvs = new ArrayList<>();
         for (CircuitModel.ComponentData comp : components) {
             if (comp.getType() == CircuitTypCore.TH_MODUL.getTypeNumber()) {
                 thermalModules.add(comp);
@@ -648,6 +735,20 @@ public class NetlistBuilder {
                 opAmps.add(comp);
             } else if (comp.getType() == CircuitTypCore.LK_LISN.getTypeNumber()) {
                 lisns.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR_PMSM.getTypeNumber()) {
+                pmsms.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR_SMSALIENT.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber()) {
+                woundSms.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR_IMA.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_IMC.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_IMSAT.getTypeNumber()) {
+                inductionMotors.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_PERM.getTypeNumber()) {
+                dcMotors.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
+                avgInvs.add(comp);
             }
         }
 
@@ -855,11 +956,15 @@ public class NetlistBuilder {
             }
         }
 
-        // ===== TH_MODUL, LK_OPV1, and LK_LISN subcircuit expansions =====
+        // ===== TH_MODUL, LK_OPV1, LK_LISN, and LK_MOTOR_PMSM subcircuit expansions =====
         List<int[]> opVcvsPairs = new ArrayList<>();
         List<Double> opVcvsGains = new ArrayList<>();
         Map<String, Integer> extraSignalLabels = new LinkedHashMap<>();
-        if (!thermalModules.isEmpty() || !opAmps.isEmpty() || !lisns.isEmpty()) {
+        List<CircuitNetlist.MachineBinding> machineBindings = new ArrayList<>();
+        List<CircuitNetlist.AvgInverterBinding> avgInverterBindings = new ArrayList<>();
+        if (!thermalModules.isEmpty() || !opAmps.isEmpty() || !lisns.isEmpty()
+                || !pmsms.isEmpty() || !woundSms.isEmpty() || !inductionMotors.isEmpty()
+                || !dcMotors.isEmpty() || !avgInvs.isEmpty()) {
             int[] nextNodeRef = new int[]{Math.max(nextNode, maxNodeIndex + 1)};
             SubcircuitExpansionState st = new SubcircuitExpansionState(
                     types, nodeX, nodeY, voltageSourceNumbers, params,
@@ -887,6 +992,65 @@ public class NetlistBuilder {
                 st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
                 appendLisnSubcircuit(st, lisn, lineNode, eutNode, extraSignalLabels);
             }
+            for (CircuitModel.ComponentData motor : pmsms) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                int nU = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nV = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nW = resolveOrAllocateWireNode(terms[2], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nN = terms.length > 3
+                        ? resolveOrAllocateWireNode(terms[3], wireNets, pointDs, rootToNode, nextNodeRef)
+                        : -1;
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendPmsmSubcircuit(st, motor, nU, nV, nW, nN));
+            }
+            for (CircuitModel.ComponentData motor : woundSms) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                int nU = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nV = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nW = resolveOrAllocateWireNode(terms[2], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nFp = resolveOrAllocateWireNode(terms[3], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nFm = resolveOrAllocateWireNode(terms[4], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nN = terms.length > 5
+                        ? resolveOrAllocateWireNode(terms[5], wireNets, pointDs, rootToNode, nextNodeRef)
+                        : -1;
+                final boolean roundRotor = motor.getType() == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber();
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendWoundRotorSmSubcircuit(st, motor, nU, nV, nW, nFp, nFm, nN, roundRotor));
+            }
+            for (CircuitModel.ComponentData motor : inductionMotors) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                int nU = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nV = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nW = resolveOrAllocateWireNode(terms[2], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nN = terms.length > 3
+                        ? resolveOrAllocateWireNode(terms[3], wireNets, pointDs, rootToNode, nextNodeRef)
+                        : -1;
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendInductionMotorSubcircuit(st, motor, nU, nV, nW, nN));
+            }
+            for (CircuitModel.ComponentData motor : dcMotors) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                int nA1 = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nA2 = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nFp = terms.length > 2
+                        ? resolveOrAllocateWireNode(terms[2], wireNets, pointDs, rootToNode, nextNodeRef)
+                        : -1;
+                int nFm = terms.length > 3
+                        ? resolveOrAllocateWireNode(terms[3], wireNets, pointDs, rootToNode, nextNodeRef)
+                        : -1;
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendDcMotorSubcircuit(st, motor, nA1, nA2, nFp, nFm));
+            }
+            for (CircuitModel.ComponentData inv : avgInvs) {
+                GridPoint[] terms = computeComponentTerminalsAny(inv);
+                int nDcP = resolveOrAllocateWireNode(terms[0], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nDcM = resolveOrAllocateWireNode(terms[1], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nU = resolveOrAllocateWireNode(terms[2], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nV = resolveOrAllocateWireNode(terms[3], wireNets, pointDs, rootToNode, nextNodeRef);
+                int nW = resolveOrAllocateWireNode(terms[4], wireNets, pointDs, rootToNode, nextNodeRef);
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                avgInverterBindings.add(appendAvgInverterSubcircuit(st, inv, nDcP, nDcM, nU, nV, nW));
+            }
             types = st.types;
             nodeX = st.nodeX;
             nodeY = st.nodeY;
@@ -907,6 +1071,12 @@ public class NetlistBuilder {
 
         for (int i = 0; i < opVcvsPairs.size(); i++) {
             netlist.registerVcvs(opVcvsPairs.get(i)[0], opVcvsPairs.get(i)[1], opVcvsGains.get(i));
+        }
+        for (CircuitNetlist.MachineBinding mb : machineBindings) {
+            netlist.registerMachineBinding(mb);
+        }
+        for (CircuitNetlist.AvgInverterBinding ib : avgInverterBindings) {
+            netlist.registerAvgInverterBinding(ib);
         }
         for (Map.Entry<String, Integer> entry : extraSignalLabels.entrySet()) {
             netlist.getLabelResolver().addLabel(entry.getKey(), entry.getValue());
@@ -986,8 +1156,17 @@ public class NetlistBuilder {
     private static boolean hasNonStandardPinComponents(List<CircuitModel.ComponentData> components) {
         if (components == null) return false;
         for (CircuitModel.ComponentData comp : components) {
-            // LK_OPV1 uses 3-pin schematic geometry (+, -, out) with optional 4th-pin ref label fallback
-            if (comp.getType() == CircuitTypCore.LK_OPV1.getTypeNumber()) {
+            // LK_OPV1, LK_MOTOR_PMSM, and LK_INV_AVG use multi-pin schematic geometry
+            if (comp.getType() == CircuitTypCore.LK_OPV1.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_PMSM.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_SMSALIENT.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_IMA.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_IMC.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_IMSAT.getTypeNumber()
+                    || (comp.getType() == CircuitTypCore.LK_MOTOR.getTypeNumber()
+                        && gecko.core.machine.DcMachineParameters.isFourPinSeparate(comp))
+                    || comp.getType() == CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
                 return true;
             }
         }
@@ -1436,6 +1615,570 @@ public class NetlistBuilder {
     }
 
     /**
+     * Expands one {@code LK_MOTOR_PMSM} (type 15) into three Thevenin/companion
+     * stator phase branches ({@code R_s} + constant stamped {@code L_base} +
+     * dynamic back-EMF voltage source {@code e_k}) in Star-Floating, Star-Neutral,
+     * or Delta topology.
+     */
+    private static CircuitNetlist.MachineBinding appendPmsmSubcircuit(
+            SubcircuitExpansionState st,
+            CircuitModel.ComponentData motor,
+            int nU, int nV, int nW, int nN) {
+        final double[] mp = gecko.core.machine.PmsmParameters.extractArray(motor);
+        final double rs = gecko.core.machine.PmsmParameters.rs(mp);
+        final String lutCsv = gecko.core.machine.PmsmParameters.extractLutCsv(motor);
+        final double lBase = gecko.core.machine.PmsmParameters.computeBaseInductance(mp, lutCsv);
+        final double ia0 = gecko.core.machine.PmsmParameters.ia0(mp);
+        final double ib0 = gecko.core.machine.PmsmParameters.ib0(mp);
+        final double[] i0 = {ia0, ib0, -(ia0 + ib0)};
+        final double psiM = gecko.core.machine.PmsmParameters.fluxLinkage(mp);
+        final int p = gecko.core.machine.PmsmParameters.polePairs(mp);
+        final double omegaE0 = gecko.core.machine.PmsmParameters.omega0(mp) * p;
+        final double thetaE0 = gecko.core.machine.PmsmParameters.theta0(mp) * p;
+        final gecko.core.machine.BackEmfProfile bemf = gecko.core.machine.PmsmParameters.createBackEmfProfile(mp);
+        final double[] f0 = bemf.normalizedPhaseEmf(thetaE0);
+        final gecko.core.machine.WindingConnection conn = gecko.core.machine.PmsmParameters.windingConnection(mp);
+
+        final String name = motor.getName() != null ? motor.getName() : "PMSM";
+        final long origUid = motor.getUniqueObjectIdentifier();
+        final String[] phaseSuffix = {"a", "b", "c"};
+
+        final int[] startNodes;
+        final int[] endNodes;
+        final boolean addBleed;
+        if (conn == gecko.core.machine.WindingConnection.DELTA) {
+            startNodes = new int[]{nU, nV, nW};
+            endNodes = new int[]{nV, nW, nU};
+            addBleed = false;
+        } else if (conn == gecko.core.machine.WindingConnection.STAR_NEUTRAL && nN >= 0) {
+            startNodes = new int[]{nU, nV, nW};
+            endNodes = new int[]{nN, nN, nN};
+            addBleed = false;
+        } else {
+            final int nStar = ++st.maxNodeIndex;
+            startNodes = new int[]{nU, nV, nW};
+            endNodes = new int[]{nStar, nStar, nStar};
+            addBleed = true;
+        }
+
+        st.ensureCapacity(addBleed ? 10 : 9);
+        final int[] rIndices = new int[3];
+        final int[] lIndices = new int[3];
+        final int[] eIndices = new int[3];
+
+        for (int k = 0; k < 3; k++) {
+            final int nMid1 = ++st.maxNodeIndex;
+            final int nMid2 = ++st.maxNodeIndex;
+
+            final int rIdx = st.elementCount++;
+            st.types[rIdx] = CircuitTypCore.LK_R;
+            st.nodeX[rIdx] = startNodes[k];
+            st.nodeY[rIdx] = nMid1;
+            st.voltageSourceNumbers[rIdx] = -1;
+            st.params[rIdx] = new double[40];
+            st.params[rIdx][ResistorParameters.INDEX_RESISTANCE] = rs;
+            st.extraUids.add(k == 0 && origUid != 0 ? origUid : st.syntheticUid++);
+            st.extraNames.add(k == 0 ? name : name + " R" + phaseSuffix[k]);
+            rIndices[k] = rIdx;
+
+            final int lIdx = st.elementCount++;
+            st.types[lIdx] = CircuitTypCore.LK_L;
+            st.nodeX[lIdx] = nMid1;
+            st.nodeY[lIdx] = nMid2;
+            st.voltageSourceNumbers[lIdx] = -1;
+            st.params[lIdx] = new double[40];
+            st.params[lIdx][0] = lBase;
+            st.params[lIdx][1] = i0[k];
+            st.params[lIdx][3] = i0[k];
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " L" + phaseSuffix[k]);
+            lIndices[k] = lIdx;
+
+            final int eIdx = st.elementCount++;
+            st.types[eIdx] = CircuitTypCore.LK_U;
+            st.nodeX[eIdx] = nMid2;
+            st.nodeY[eIdx] = endNodes[k];
+            st.voltageSourceNumbers[eIdx] = ++st.voltageSourceCount;
+            st.params[eIdx] = new double[40];
+            st.params[eIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_DC;
+            st.params[eIdx][SourceParameters.INDEX_VALUE_DC] = omegaE0 * psiM * f0[k];
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " E" + phaseSuffix[k]);
+            eIndices[k] = eIdx;
+        }
+
+        if (addBleed) {
+            // High-value bleed resistor keeps the internal star node well-conditioned
+            // when all inverter switches are open during dead-time or fault tests.
+            final int bIdx = st.elementCount++;
+            st.types[bIdx] = CircuitTypCore.LK_R;
+            st.nodeX[bIdx] = endNodes[0];
+            st.nodeY[bIdx] = 0;
+            st.voltageSourceNumbers[bIdx] = -1;
+            st.params[bIdx] = new double[40];
+            st.params[bIdx][ResistorParameters.INDEX_RESISTANCE] = 1.0e9;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " Rbleed");
+        }
+
+        final String[] ps = motor.getParameterStrings();
+        final String extTorque = cleanOptLabelOrParam(ps, 0, motor, "extTorqueSignal");
+        final String extLock = cleanOptLabelOrParam(ps, 1, motor, "extLockSignal");
+
+        return new CircuitNetlist.MachineBinding(
+                name, origUid, CircuitTypCore.LK_MOTOR_PMSM,
+                rIndices, lIndices, eIndices,
+                startNodes, endNodes, conn, extTorque, extLock);
+    }
+
+    /**
+     * Expands one 3-phase asynchronous / induction machine ({@code LK_MOTOR_IMA} [18],
+     * {@code LK_MOTOR_IMC} [20], or {@code LK_MOTOR_IMSAT} [21]) into three companion
+     * stator phase branches ({@code R_s} + constant stamped {@code L_base} + dynamic
+     * residual-flux EMF source {@code e_k}) in Star-Floating, Star-Neutral, or Delta topology.
+     */
+    private static CircuitNetlist.MachineBinding appendInductionMotorSubcircuit(
+            SubcircuitExpansionState st,
+            CircuitModel.ComponentData motor,
+            int nU, int nV, int nW, int nN) {
+        final double[] mp = gecko.core.machine.InductionMachineParameters.extractArray(motor);
+        final double rs = gecko.core.machine.InductionMachineParameters.rs(mp);
+        final double lBase = gecko.core.machine.InductionMachineParameters.baseStatorInductance(mp);
+        final double ia0 = gecko.core.machine.InductionMachineParameters.ia0(mp);
+        final double ib0 = gecko.core.machine.InductionMachineParameters.ib0(mp);
+        final double[] i0 = {ia0, ib0, -(ia0 + ib0)};
+        final gecko.core.machine.WindingConnection conn =
+                gecko.core.machine.InductionMachineParameters.windingConnection(mp);
+        final CircuitTypCore motorTyp = CircuitTypCore.fromTypeNumber(motor.getType());
+
+        final String name = motor.getName() != null ? motor.getName() : "IM";
+        final long origUid = motor.getUniqueObjectIdentifier();
+        final String[] phaseSuffix = {"a", "b", "c"};
+
+        final int[] startNodes;
+        final int[] endNodes;
+        final boolean addBleed;
+        if (conn == gecko.core.machine.WindingConnection.DELTA) {
+            startNodes = new int[]{nU, nV, nW};
+            endNodes = new int[]{nV, nW, nU};
+            addBleed = false;
+        } else if (conn == gecko.core.machine.WindingConnection.STAR_NEUTRAL && nN >= 0) {
+            startNodes = new int[]{nU, nV, nW};
+            endNodes = new int[]{nN, nN, nN};
+            addBleed = false;
+        } else {
+            final int nStar = ++st.maxNodeIndex;
+            startNodes = new int[]{nU, nV, nW};
+            endNodes = new int[]{nStar, nStar, nStar};
+            addBleed = true;
+        }
+
+        st.ensureCapacity(addBleed ? 10 : 9);
+        final int[] rIndices = new int[3];
+        final int[] lIndices = new int[3];
+        final int[] eIndices = new int[3];
+
+        for (int k = 0; k < 3; k++) {
+            final int nMid1 = ++st.maxNodeIndex;
+            final int nMid2 = ++st.maxNodeIndex;
+
+            final int rIdx = st.elementCount++;
+            st.types[rIdx] = CircuitTypCore.LK_R;
+            st.nodeX[rIdx] = startNodes[k];
+            st.nodeY[rIdx] = nMid1;
+            st.voltageSourceNumbers[rIdx] = -1;
+            st.params[rIdx] = new double[40];
+            st.params[rIdx][ResistorParameters.INDEX_RESISTANCE] = rs;
+            st.extraUids.add(k == 0 && origUid != 0 ? origUid : st.syntheticUid++);
+            st.extraNames.add(k == 0 ? name : name + " R" + phaseSuffix[k]);
+            rIndices[k] = rIdx;
+
+            final int lIdx = st.elementCount++;
+            st.types[lIdx] = CircuitTypCore.LK_L;
+            st.nodeX[lIdx] = nMid1;
+            st.nodeY[lIdx] = nMid2;
+            st.voltageSourceNumbers[lIdx] = -1;
+            st.params[lIdx] = new double[40];
+            st.params[lIdx][0] = lBase;
+            st.params[lIdx][1] = i0[k];
+            st.params[lIdx][3] = i0[k];
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " L" + phaseSuffix[k]);
+            lIndices[k] = lIdx;
+
+            final int eIdx = st.elementCount++;
+            st.types[eIdx] = CircuitTypCore.LK_U;
+            st.nodeX[eIdx] = nMid2;
+            st.nodeY[eIdx] = endNodes[k];
+            st.voltageSourceNumbers[eIdx] = ++st.voltageSourceCount;
+            st.params[eIdx] = new double[40];
+            st.params[eIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_DC;
+            st.params[eIdx][SourceParameters.INDEX_VALUE_DC] = 0.0;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " E" + phaseSuffix[k]);
+            eIndices[k] = eIdx;
+        }
+
+        if (addBleed) {
+            final int bIdx = st.elementCount++;
+            st.types[bIdx] = CircuitTypCore.LK_R;
+            st.nodeX[bIdx] = endNodes[0];
+            st.nodeY[bIdx] = 0;
+            st.voltageSourceNumbers[bIdx] = -1;
+            st.params[bIdx] = new double[40];
+            st.params[bIdx][ResistorParameters.INDEX_RESISTANCE] = 1.0e9;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " Rbleed");
+        }
+
+        final String[] ps = motor.getParameterStrings();
+        final String extTorque = cleanOptLabelOrParam(ps, 0, motor, "extTorqueSignal");
+        final String extLock = cleanOptLabelOrParam(ps, 1, motor, "extLockSignal");
+
+        return new CircuitNetlist.MachineBinding(
+                name, origUid, motorTyp,
+                rIndices, lIndices, eIndices,
+                startNodes, endNodes, conn, extTorque, extLock);
+    }
+
+    /**
+     * Expands one brushed DC or universal AC/DC motor ({@code LK_MOTOR} [14] or
+     * {@code LK_MOTOR_PERM} [51]) into 1 branch (PM, Series, Universal AC) or
+     * 2 branches (Separately Excited 4-pin or Shunt parallel 2-pin), plus an
+     * optional parallel core-loss resistor {@code R_fe} across AC terminals in
+     * {@code UNIVERSAL_AC} mode.
+     */
+    private static CircuitNetlist.MachineBinding appendDcMotorSubcircuit(
+            SubcircuitExpansionState st,
+            CircuitModel.ComponentData motor,
+            int nA1, int nA2, int nFp, int nFm) {
+        final boolean pmType = motor.getType() == CircuitTypCore.LK_MOTOR_PERM.getTypeNumber();
+        final double[] mp = gecko.core.machine.DcMachineParameters.extractArray(motor);
+        final int mode = gecko.core.machine.DcMachineParameters.excitationMode(mp, pmType);
+        final boolean isSeriesOrUniv = mode == gecko.core.machine.DcMachineParameters.MODE_SERIES_DC
+                || mode == gecko.core.machine.DcMachineParameters.MODE_UNIVERSAL_AC;
+        final boolean twoBranches = mode == gecko.core.machine.DcMachineParameters.MODE_SEPARATE
+                || mode == gecko.core.machine.DcMachineParameters.MODE_SHUNT_DC;
+        final int nBranches = twoBranches ? 2 : 1;
+
+        final double ra = gecko.core.machine.DcMachineParameters.ra(mp);
+        final double rf = gecko.core.machine.DcMachineParameters.rf(mp, mode);
+        final double r0 = isSeriesOrUniv ? (ra + rf) : ra;
+        final double lBase0 = gecko.core.machine.DcMachineParameters.baseArmatureInductance(mp, pmType);
+        final double lBase1 = gecko.core.machine.DcMachineParameters.baseFieldInductance(mp);
+        final double ia0 = gecko.core.machine.DcMachineParameters.ia0(mp);
+        final double if0 = isSeriesOrUniv ? ia0 : gecko.core.machine.DcMachineParameters.if0(mp);
+        final double rc = gecko.core.machine.DcMachineParameters.coreLossRc(mp);
+        final boolean addParallelRc = mode == gecko.core.machine.DcMachineParameters.MODE_UNIVERSAL_AC && rc > 0.0;
+
+        final CircuitTypCore motorTyp = CircuitTypCore.fromTypeNumber(motor.getType());
+        final String name = motor.getName() != null ? motor.getName() : "M_DC";
+        final long origUid = motor.getUniqueObjectIdentifier();
+
+        final int[] startNodes;
+        final int[] endNodes;
+        if (mode == gecko.core.machine.DcMachineParameters.MODE_SEPARATE && nFp >= 0 && nFm >= 0) {
+            startNodes = new int[]{nA1, nFp};
+            endNodes = new int[]{nA2, nFm};
+        } else if (mode == gecko.core.machine.DcMachineParameters.MODE_SHUNT_DC) {
+            startNodes = new int[]{nA1, nA1};
+            endNodes = new int[]{nA2, nA2};
+        } else {
+            startNodes = new int[]{nA1};
+            endNodes = new int[]{nA2};
+        }
+
+        st.ensureCapacity(nBranches * 3 + (addParallelRc ? 1 : 0));
+        final int[] rIndices = new int[nBranches];
+        final int[] lIndices = new int[nBranches];
+        final int[] eIndices = new int[nBranches];
+
+        for (int k = 0; k < nBranches; k++) {
+            final int nMid1 = ++st.maxNodeIndex;
+            final int nMid2 = ++st.maxNodeIndex;
+            final String suffix = k == 0 ? "a" : "f";
+            final double rVal = k == 0 ? r0 : rf;
+            final double lVal = k == 0 ? lBase0 : lBase1;
+            final double iInit = k == 0 ? ia0 : if0;
+
+            final int rIdx = st.elementCount++;
+            st.types[rIdx] = CircuitTypCore.LK_R;
+            st.nodeX[rIdx] = startNodes[k];
+            st.nodeY[rIdx] = nMid1;
+            st.voltageSourceNumbers[rIdx] = -1;
+            st.params[rIdx] = new double[40];
+            st.params[rIdx][ResistorParameters.INDEX_RESISTANCE] = rVal;
+            st.extraUids.add(k == 0 && origUid != 0 ? origUid : st.syntheticUid++);
+            st.extraNames.add(k == 0 ? name : name + " R" + suffix);
+            rIndices[k] = rIdx;
+
+            final int lIdx = st.elementCount++;
+            st.types[lIdx] = CircuitTypCore.LK_L;
+            st.nodeX[lIdx] = nMid1;
+            st.nodeY[lIdx] = nMid2;
+            st.voltageSourceNumbers[lIdx] = -1;
+            st.params[lIdx] = new double[40];
+            st.params[lIdx][0] = lVal;
+            st.params[lIdx][1] = iInit;
+            st.params[lIdx][3] = iInit;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " L" + suffix);
+            lIndices[k] = lIdx;
+
+            final int eIdx = st.elementCount++;
+            st.types[eIdx] = CircuitTypCore.LK_U;
+            st.nodeX[eIdx] = nMid2;
+            st.nodeY[eIdx] = endNodes[k];
+            st.voltageSourceNumbers[eIdx] = ++st.voltageSourceCount;
+            st.params[eIdx] = new double[40];
+            st.params[eIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_DC;
+            st.params[eIdx][SourceParameters.INDEX_VALUE_DC] = 0.0;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " E" + suffix);
+            eIndices[k] = eIdx;
+        }
+
+        if (addParallelRc) {
+            final int rcIdx = st.elementCount++;
+            st.types[rcIdx] = CircuitTypCore.LK_R;
+            st.nodeX[rcIdx] = nA1;
+            st.nodeY[rcIdx] = nA2;
+            st.voltageSourceNumbers[rcIdx] = -1;
+            st.params[rcIdx] = new double[40];
+            st.params[rcIdx][ResistorParameters.INDEX_RESISTANCE] = rc;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " Rfe");
+        }
+
+        final String[] ps = motor.getParameterStrings();
+        final String extTorque = cleanOptLabelOrParam(ps, 0, motor, "extTorqueSignal");
+        final String extLock = cleanOptLabelOrParam(ps, 1, motor, "extLockSignal");
+
+        return new CircuitNetlist.MachineBinding(
+                name, origUid, motorTyp,
+                rIndices, lIndices, eIndices,
+                startNodes, endNodes, gecko.core.machine.WindingConnection.STAR_FLOATING,
+                extTorque, extLock);
+    }
+
+    /**
+     * Expands one 5-terminal wound-rotor synchronous machine ({@code LK_MOTOR_SMSALIENT} [16]
+     * or {@code LK_MOTOR_SMROUND} [17]) into three stator phase branches plus a 4th rotor
+     * field branch ({@code F+ -> F-}).
+     */
+    private static CircuitNetlist.MachineBinding appendWoundRotorSmSubcircuit(
+            SubcircuitExpansionState st,
+            CircuitModel.ComponentData motor,
+            int nU, int nV, int nW, int nFp, int nFm, int nN,
+            boolean roundRotor) {
+        final double[] mp = gecko.core.machine.SynchronousMachineParameters.extractArray(motor);
+        final double rs = gecko.core.machine.SynchronousMachineParameters.rs(mp);
+        final double lBaseS = gecko.core.machine.SynchronousMachineParameters.computeStatorBaseInductance(mp, roundRotor);
+        final double rf = gecko.core.machine.SynchronousMachineParameters.rf(mp);
+        final double lBaseF = gecko.core.machine.SynchronousMachineParameters.computeFieldBaseInductance(mp);
+        final double ia0 = gecko.core.machine.SynchronousMachineParameters.ia0(mp);
+        final double ib0 = gecko.core.machine.SynchronousMachineParameters.ib0(mp);
+        final double if0 = gecko.core.machine.SynchronousMachineParameters.if0(mp);
+        final double[] i0 = {ia0, ib0, -(ia0 + ib0), if0};
+        final gecko.core.machine.WindingConnection conn =
+                gecko.core.machine.SynchronousMachineParameters.windingConnection(mp);
+
+        final String name = motor.getName() != null ? motor.getName() : "SM";
+        final long origUid = motor.getUniqueObjectIdentifier();
+        final String[] suffix = {"a", "b", "c", "f"};
+
+        final int[] startNodes = new int[4];
+        final int[] endNodes = new int[4];
+        final boolean addBleed;
+        startNodes[0] = nU;
+        startNodes[1] = nV;
+        startNodes[2] = nW;
+        startNodes[3] = nFp;
+        endNodes[3] = nFm;
+        if (conn == gecko.core.machine.WindingConnection.DELTA) {
+            endNodes[0] = nV;
+            endNodes[1] = nW;
+            endNodes[2] = nU;
+            addBleed = false;
+        } else if (conn == gecko.core.machine.WindingConnection.STAR_NEUTRAL && nN >= 0) {
+            endNodes[0] = nN;
+            endNodes[1] = nN;
+            endNodes[2] = nN;
+            addBleed = false;
+        } else {
+            final int nStar = ++st.maxNodeIndex;
+            endNodes[0] = nStar;
+            endNodes[1] = nStar;
+            endNodes[2] = nStar;
+            addBleed = true;
+        }
+
+        st.ensureCapacity(addBleed ? 13 : 12);
+        final int[] rIndices = new int[4];
+        final int[] lIndices = new int[4];
+        final int[] eIndices = new int[4];
+
+        for (int k = 0; k < 4; k++) {
+            final int nMid1 = ++st.maxNodeIndex;
+            final int nMid2 = ++st.maxNodeIndex;
+            final double rVal = k == 3 ? rf : rs;
+            final double lVal = k == 3 ? lBaseF : lBaseS;
+
+            final int rIdx = st.elementCount++;
+            st.types[rIdx] = CircuitTypCore.LK_R;
+            st.nodeX[rIdx] = startNodes[k];
+            st.nodeY[rIdx] = nMid1;
+            st.voltageSourceNumbers[rIdx] = -1;
+            st.params[rIdx] = new double[40];
+            st.params[rIdx][ResistorParameters.INDEX_RESISTANCE] = rVal;
+            st.extraUids.add(k == 0 && origUid != 0 ? origUid : st.syntheticUid++);
+            st.extraNames.add(k == 0 ? name : name + " R" + suffix[k]);
+            rIndices[k] = rIdx;
+
+            final int lIdx = st.elementCount++;
+            st.types[lIdx] = CircuitTypCore.LK_L;
+            st.nodeX[lIdx] = nMid1;
+            st.nodeY[lIdx] = nMid2;
+            st.voltageSourceNumbers[lIdx] = -1;
+            st.params[lIdx] = new double[40];
+            st.params[lIdx][0] = lVal;
+            st.params[lIdx][1] = i0[k];
+            st.params[lIdx][3] = i0[k];
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " L" + suffix[k]);
+            lIndices[k] = lIdx;
+
+            final int eIdx = st.elementCount++;
+            st.types[eIdx] = CircuitTypCore.LK_U;
+            st.nodeX[eIdx] = nMid2;
+            st.nodeY[eIdx] = endNodes[k];
+            st.voltageSourceNumbers[eIdx] = ++st.voltageSourceCount;
+            st.params[eIdx] = new double[40];
+            st.params[eIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_DC;
+            st.params[eIdx][SourceParameters.INDEX_VALUE_DC] = 0.0;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " E" + suffix[k]);
+            eIndices[k] = eIdx;
+        }
+
+        if (addBleed) {
+            final int bIdx = st.elementCount++;
+            st.types[bIdx] = CircuitTypCore.LK_R;
+            st.nodeX[bIdx] = endNodes[0];
+            st.nodeY[bIdx] = 0;
+            st.voltageSourceNumbers[bIdx] = -1;
+            st.params[bIdx] = new double[40];
+            st.params[bIdx][ResistorParameters.INDEX_RESISTANCE] = 1.0e9;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " Rbleed");
+        }
+
+        final String[] ps = motor.getParameterStrings();
+        final String extTorque = cleanOptLabelOrParam(ps, 0, motor, "extTorqueSignal");
+        final String extLock = cleanOptLabelOrParam(ps, 1, motor, "extLockSignal");
+
+        return new CircuitNetlist.MachineBinding(
+                name, origUid,
+                roundRotor ? CircuitTypCore.LK_MOTOR_SMROUND : CircuitTypCore.LK_MOTOR_SMSALIENT,
+                rIndices, lIndices, eIndices,
+                startNodes, endNodes, conn, extTorque, extLock);
+    }
+
+    /**
+     * Expands one {@code LK_INV_AVG} (type 54) into three duty-controlled phase
+     * voltage sources ({@code d_k * V_dc}) with series on-resistance {@code rOn}
+     * and one power-conserving DC-link current source ({@code sum d_k * i_k}).
+     */
+    private static CircuitNetlist.AvgInverterBinding appendAvgInverterSubcircuit(
+            SubcircuitExpansionState st,
+            CircuitModel.ComponentData inv,
+            int nDcP, int nDcM, int nU, int nV, int nW) {
+        final double[] p = extractComponentParameters(inv);
+        final double rOn = (p.length > 0 && Double.isFinite(p[0]) && p[0] > 0.0) ? p[0] : 1.0e-3;
+        final double deadTime = (p.length > 1 && Double.isFinite(p[1]) && p[1] >= 0.0) ? p[1] : 0.0;
+        final double fPwm = (p.length > 2 && Double.isFinite(p[2]) && p[2] > 0.0) ? p[2] : 10_000.0;
+
+        final String name = inv.getName() != null ? inv.getName() : "INV_AVG";
+        final long origUid = inv.getUniqueObjectIdentifier();
+        final int[] phaseNodes = {nU, nV, nW};
+        final String[] suffix = {"U", "V", "W"};
+
+        st.ensureCapacity(7);
+        final int[] eIndices = new int[3];
+        final int[] rIndices = new int[3];
+
+        for (int k = 0; k < 3; k++) {
+            final int nMid = ++st.maxNodeIndex;
+
+            final int eIdx = st.elementCount++;
+            st.types[eIdx] = CircuitTypCore.LK_U;
+            st.nodeX[eIdx] = nMid;
+            st.nodeY[eIdx] = nDcM;
+            st.voltageSourceNumbers[eIdx] = ++st.voltageSourceCount;
+            st.params[eIdx] = new double[40];
+            st.params[eIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_DC;
+            st.params[eIdx][SourceParameters.INDEX_VALUE_DC] = 0.0;
+            st.extraUids.add(st.syntheticUid++);
+            st.extraNames.add(name + " E" + suffix[k]);
+            eIndices[k] = eIdx;
+
+            final int rIdx = st.elementCount++;
+            st.types[rIdx] = CircuitTypCore.LK_R;
+            st.nodeX[rIdx] = nMid;
+            st.nodeY[rIdx] = phaseNodes[k];
+            st.voltageSourceNumbers[rIdx] = -1;
+            st.params[rIdx] = new double[40];
+            st.params[rIdx][ResistorParameters.INDEX_RESISTANCE] = rOn;
+            st.extraUids.add(k == 0 && origUid != 0 ? origUid : st.syntheticUid++);
+            st.extraNames.add(k == 0 ? name : name + " R" + suffix[k]);
+            rIndices[k] = rIdx;
+        }
+
+        final int iDcIdx = st.elementCount++;
+        st.types[iDcIdx] = CircuitTypCore.LK_I;
+        st.nodeX[iDcIdx] = nDcP;
+        st.nodeY[iDcIdx] = nDcM;
+        st.voltageSourceNumbers[iDcIdx] = -1;
+        st.params[iDcIdx] = new double[40];
+        st.params[iDcIdx][SourceParameters.INDEX_SOURCE_TYPE] = SourceType.QUELLE_DC;
+        st.params[iDcIdx][SourceParameters.INDEX_VALUE_DC] = 0.0;
+        st.extraUids.add(st.syntheticUid++);
+        st.extraNames.add(name + " Idc");
+
+        final String[] ps = inv.getParameterStrings();
+        final String dU = cleanOptLabelOrParam(ps, 0, inv, "dutySignalU");
+        final String dV = cleanOptLabelOrParam(ps, 1, inv, "dutySignalV");
+        final String dW = cleanOptLabelOrParam(ps, 2, inv, "dutySignalW");
+        final String en = cleanOptLabelOrParam(ps, 3, inv, "enableSignal");
+
+        return new CircuitNetlist.AvgInverterBinding(
+                name, origUid, eIndices, rIndices, iDcIdx, nDcP, nDcM, dU, dV, dW, en, rOn, deadTime, fPwm);
+    }
+
+    private static String cleanOptLabelOrParam(final String[] ps, final int idx,
+                                                 final CircuitModel.ComponentData comp,
+                                                 final String paramKey) {
+        final String fromPs = cleanOptLabel(ps, idx);
+        if (fromPs != null) {
+            return fromPs;
+        }
+        if (comp != null && comp.getParameters() != null) {
+            final Object val = comp.getParameters().get(paramKey);
+            if (val instanceof String s && isValidLabel(s)) {
+                return s.trim().replaceFirst("^/+", "");
+            }
+        }
+        return null;
+    }
+
+    private static String cleanOptLabel(final String[] ps, final int idx) {
+        if (ps == null || idx >= ps.length || !isValidLabel(ps[idx])) {
+            return null;
+        }
+        return ps[idx].trim().replaceFirst("^/+", "");
+    }
+
+    /**
      * Prevents degenerate grounded TH_AMBIENT elements (nodeX == 0 and nodeY == 0)
      * from creating a singular 0 - 0 = 0 voltage-source row in the MNA matrix, and
      * renumbers remaining voltage-source indices densely.
@@ -1532,6 +2275,11 @@ public class NetlistBuilder {
         List<CircuitModel.ComponentData> thermalModules = new ArrayList<>();
         List<CircuitModel.ComponentData> opAmps = new ArrayList<>();
         List<CircuitModel.ComponentData> lisns = new ArrayList<>();
+        List<CircuitModel.ComponentData> pmsms = new ArrayList<>();
+        List<CircuitModel.ComponentData> woundSms = new ArrayList<>();
+        List<CircuitModel.ComponentData> inductionMotors = new ArrayList<>();
+        List<CircuitModel.ComponentData> dcMotors = new ArrayList<>();
+        List<CircuitModel.ComponentData> avgInvs = new ArrayList<>();
         for (CircuitModel.ComponentData comp : components) {
             if (comp.getType() == CircuitTypCore.TH_MODUL.getTypeNumber()) {
                 thermalModules.add(comp);
@@ -1539,6 +2287,20 @@ public class NetlistBuilder {
                 opAmps.add(comp);
             } else if (comp.getType() == CircuitTypCore.LK_LISN.getTypeNumber()) {
                 lisns.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR_PMSM.getTypeNumber()) {
+                pmsms.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR_SMSALIENT.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber()) {
+                woundSms.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR_IMA.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_IMC.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_IMSAT.getTypeNumber()) {
+                inductionMotors.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_MOTOR.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.LK_MOTOR_PERM.getTypeNumber()) {
+                dcMotors.add(comp);
+            } else if (comp.getType() == CircuitTypCore.LK_INV_AVG.getTypeNumber()) {
+                avgInvs.add(comp);
             } else if (!isNonBranchComponent(comp.getType())) {
                 branchComponents.add(comp);
             }
@@ -1660,6 +2422,58 @@ public class NetlistBuilder {
                 }
             }
             for (String label : lisn.getTerminalYLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+        }
+        // Register labels from LK_MOTOR_PMSM terminals (U, V, W + optional N)
+        for (CircuitModel.ComponentData motor : pmsms) {
+            for (String label : motor.getTerminalXLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+            for (String label : motor.getTerminalYLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+        }
+        // Register labels from induction motor terminals (U, V, W + optional N)
+        for (CircuitModel.ComponentData motor : inductionMotors) {
+            for (String label : motor.getTerminalXLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+            for (String label : motor.getTerminalYLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+        }
+        // Register labels from DC / Universal motor terminals (A1, A2 + optional F+, F-)
+        for (CircuitModel.ComponentData motor : dcMotors) {
+            for (String label : motor.getTerminalXLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+            for (String label : motor.getTerminalYLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+        }
+        // Register labels from LK_INV_AVG terminals (DC+, DC-, U, V, W)
+        for (CircuitModel.ComponentData inv : avgInvs) {
+            for (String label : inv.getTerminalXLabels()) {
+                if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
+                    labelToNode.put(label, nextNode++);
+                }
+            }
+            for (String label : inv.getTerminalYLabels()) {
                 if (isValidLabel(label) && !isGroundLabel(label) && !labelToNode.containsKey(label)) {
                     labelToNode.put(label, nextNode++);
                 }
@@ -1850,14 +2664,18 @@ public class NetlistBuilder {
             maxNodeIndex = Math.max(maxNodeIndex, Math.max(nodeX[i], nodeY[i]));
         }
 
-        // Expand TH_MODUL (42), LK_OPV1 (22), and LK_LISN (13) subcircuits
+        // Expand TH_MODUL (42), LK_OPV1 (22), LK_LISN (13), and LK_MOTOR_PMSM (15) subcircuits
         List<Long> extraUidsList = new ArrayList<>();
         List<String> extraNamesList = new ArrayList<>();
         long syntheticUid = nextSyntheticUid(components);
         List<int[]> opVcvsPairs = new ArrayList<>();
         List<Double> opVcvsGains = new ArrayList<>();
         Map<String, Integer> extraSignalLabels = new LinkedHashMap<>();
-        if (!thermalModules.isEmpty() || !opAmps.isEmpty() || !lisns.isEmpty()) {
+        List<CircuitNetlist.MachineBinding> machineBindings = new ArrayList<>();
+        List<CircuitNetlist.AvgInverterBinding> avgInverterBindings = new ArrayList<>();
+        if (!thermalModules.isEmpty() || !opAmps.isEmpty() || !lisns.isEmpty()
+                || !pmsms.isEmpty() || !woundSms.isEmpty() || !inductionMotors.isEmpty()
+                || !dcMotors.isEmpty() || !avgInvs.isEmpty()) {
             int[] nextNodeRef = new int[]{Math.max(nextNode, maxNodeIndex + 1)};
             SubcircuitExpansionState st = new SubcircuitExpansionState(
                     types, nodeX, nodeY, voltageSourceNumbers, params,
@@ -1893,6 +2711,82 @@ public class NetlistBuilder {
                 int eutNode = resolvePinNode(terms[1], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
                 st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
                 appendLisnSubcircuit(st, lisn, lineNode, eutNode, extraSignalLabels);
+            }
+            for (CircuitModel.ComponentData motor : pmsms) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                String[] xl = motor.getTerminalXLabels();
+                String[] yl = motor.getTerminalYLabels();
+                int nU = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nV = resolvePinNode(terms[1], xl.length > 1 ? xl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nW = resolvePinNode(terms[2], xl.length > 2 ? xl[2] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nN = terms.length > 3
+                        ? resolvePinNode(terms[3], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef)
+                        : -1;
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendPmsmSubcircuit(st, motor, nU, nV, nW, nN));
+            }
+            for (CircuitModel.ComponentData motor : woundSms) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                String[] xl = motor.getTerminalXLabels();
+                String[] yl = motor.getTerminalYLabels();
+                int nU = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nV = resolvePinNode(terms[1], xl.length > 1 ? xl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nW = resolvePinNode(terms[2], xl.length > 2 ? xl[2] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nFp = resolvePinNode(terms[3], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nFm = resolvePinNode(terms[4], yl.length > 1 ? yl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nN = terms.length > 5
+                        ? resolvePinNode(terms[5], yl.length > 2 ? yl[2] : null, wireNets, rootToNode, labelToNode, nextNodeRef)
+                        : -1;
+                final boolean roundRotor = motor.getType() == CircuitTypCore.LK_MOTOR_SMROUND.getTypeNumber();
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendWoundRotorSmSubcircuit(st, motor, nU, nV, nW, nFp, nFm, nN, roundRotor));
+            }
+            for (CircuitModel.ComponentData motor : inductionMotors) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                String[] xl = motor.getTerminalXLabels();
+                String[] yl = motor.getTerminalYLabels();
+                int nU = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nV = resolvePinNode(terms[1], xl.length > 1 ? xl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nW = resolvePinNode(terms[2], xl.length > 2 ? xl[2] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nN = terms.length > 3
+                        ? resolvePinNode(terms[3], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef)
+                        : -1;
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendInductionMotorSubcircuit(st, motor, nU, nV, nW, nN));
+            }
+            for (CircuitModel.ComponentData motor : dcMotors) {
+                GridPoint[] terms = computeComponentTerminalsAny(motor);
+                String[] xl = motor.getTerminalXLabels();
+                String[] yl = motor.getTerminalYLabels();
+                int nA1;
+                int nA2;
+                int nFp = -1;
+                int nFm = -1;
+                if (terms.length > 2) {
+                    // 4-pin Separately Excited: X = [A1, A2], Y = [F+, F-]
+                    nA1 = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                    nA2 = resolvePinNode(terms[1], xl.length > 1 ? xl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                    nFp = resolvePinNode(terms[2], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                    nFm = resolvePinNode(terms[3], yl.length > 1 ? yl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                } else {
+                    // 2-pin: X = [A1], Y = [A2]
+                    nA1 = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                    nA2 = resolvePinNode(terms[1], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                }
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                machineBindings.add(appendDcMotorSubcircuit(st, motor, nA1, nA2, nFp, nFm));
+            }
+            for (CircuitModel.ComponentData inv : avgInvs) {
+                GridPoint[] terms = computeComponentTerminalsAny(inv);
+                String[] xl = inv.getTerminalXLabels();
+                String[] yl = inv.getTerminalYLabels();
+                int nDcP = resolvePinNode(terms[0], xl.length > 0 ? xl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nDcM = resolvePinNode(terms[1], xl.length > 1 ? xl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nU = resolvePinNode(terms[2], yl.length > 0 ? yl[0] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nV = resolvePinNode(terms[3], yl.length > 1 ? yl[1] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                int nW = resolvePinNode(terms[4], yl.length > 2 ? yl[2] : null, wireNets, rootToNode, labelToNode, nextNodeRef);
+                st.maxNodeIndex = Math.max(st.maxNodeIndex, nextNodeRef[0] - 1);
+                avgInverterBindings.add(appendAvgInverterSubcircuit(st, inv, nDcP, nDcM, nU, nV, nW));
             }
             types = st.types;
             nodeX = st.nodeX;
@@ -1937,6 +2831,12 @@ public class NetlistBuilder {
 
         for (int i = 0; i < opVcvsPairs.size(); i++) {
             netlist.registerVcvs(opVcvsPairs.get(i)[0], opVcvsPairs.get(i)[1], opVcvsGains.get(i));
+        }
+        for (CircuitNetlist.MachineBinding mb : machineBindings) {
+            netlist.registerMachineBinding(mb);
+        }
+        for (CircuitNetlist.AvgInverterBinding ib : avgInverterBindings) {
+            netlist.registerAvgInverterBinding(ib);
         }
 
         for (Map.Entry<String, Integer> entry : extraSignalLabels.entrySet()) {

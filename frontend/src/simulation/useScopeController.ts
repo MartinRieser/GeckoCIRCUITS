@@ -239,11 +239,43 @@ export function useScopeController({
     setMathChannels((prev) => prev.filter((ch) => ch.id !== id));
   }, []);
 
-  // Reset view and cursors on new simulation run results
+  const lastViewResultsRef = useRef<Record<string, number[]> | null | undefined>(undefined);
+  const lastViewRegIdRef = useRef<string | undefined>(undefined);
+
+  // Reset view on new simulation run results, or apply the newly selected
+  // GraphRegister's saved default zoom window (without clobbering manual zoom
+  // when unrelated tab properties change on the same tab).
   useEffect(() => {
-    setView(null);
+    const resultsChanged = results !== lastViewResultsRef.current;
+    const regId = graphRegister?.id;
+    const regSwitched = regId !== lastViewRegIdRef.current;
+    if (!resultsChanged && !regSwitched) {
+      return;
+    }
+    lastViewResultsRef.current = results;
+    lastViewRegIdRef.current = regId;
+
+    const t0 = timeArray.length ? timeArray[0] : 0;
+    const t1 = timeArray.length ? timeArray[timeArray.length - 1] : 0;
+    const ds = graphRegister?.defaultTStart;
+    const de = graphRegister?.defaultTEnd;
+    if (
+      results &&
+      timeArray.length > 0 &&
+      typeof ds === 'number' &&
+      typeof de === 'number' &&
+      Number.isFinite(ds) &&
+      Number.isFinite(de) &&
+      de > ds &&
+      ds < t1 &&
+      de > t0
+    ) {
+      setView({ start: Math.max(t0, ds), end: Math.min(t1, de) });
+    } else {
+      setView(null);
+    }
     setYView(null);
-  }, [results]);
+  }, [results, graphRegister?.id, graphRegister?.defaultTStart, graphRegister?.defaultTEnd, timeArray.length]);
 
   const lastSyncedHiddenRef = useRef<string | undefined>(undefined);
   const lastScopeNameRef = useRef<string | undefined>(undefined);

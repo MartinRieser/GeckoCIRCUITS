@@ -7,7 +7,7 @@
  */
 import { allTerminals, terminalPositions } from './geometry';
 import { denseCellsOf } from '../canvas/WireRouter';
-import { LkComponentType, SENTINEL_UNSET } from './constants';
+import { ControlComponentType, LkComponentType, SENTINEL_UNSET } from './constants';
 import {
   isVoltmeterComponent,
   isAmmeterComponent,
@@ -998,6 +998,250 @@ export function buildCircuitDiagnostics(
       },
     });
   });
+
+  // Normalize a net/signal tag to bare lowercase form (strip leading slashes).
+  const normalizeTag = (raw: unknown): string => {
+    if (raw === null || raw === undefined) return '';
+    const cleaned = String(raw).trim().replace(/^\/+/, '');
+    if (!cleaned || cleaned === SENTINEL_UNSET) return '';
+    return cleaned.toLowerCase();
+  };
+
+  // Safety DRC: inspect every CTRL_PWM_3PH with dead_time > 0 and scope to the
+  // switches actually driven by that PWM block (falling back to all gated LK_S
+  // only when the schematic has zero control wires and empty PWM output labels).
+  const pwmsWithDeadTime = components.filter(
+    (c) =>
+      c.family === 'CONTROL' &&
+      c.type === ControlComponentType.PWM_3PH &&
+      Number(c.parameters?.param2 ?? 0) > 0,
+  );
+  const fromBlocks = components.filter(
+    (c) => c.family === 'CONTROL' && c.type === ControlComponentType.SIGNAL_FROM,
+  );
+
+  const makeUnionFind = () => {
+    const parent = new Map<string, string>();
+    const find = (k: string): string => {
+      let root = k;
+      while (parent.has(root) && parent.get(root) !== root) {
+        root = parent.get(root)!;
+      }
+      let cur = k;
+      while (cur !== root && parent.has(cur)) {
+        const next = parent.get(cur)!;
+        parent.set(cur, root);
+        cur = next;
+      }
+      return root;
+    };
+    const union = (a: string, b: string) => {
+      const ra = find(a);
+      const rb = find(b);
+      if (ra !== rb) parent.set(ra, rb);
+    };
+    const ensure = (k: string) => {
+      if (!parent.has(k)) parent.set(k, k);
+    };
+    return { find, union, ensure };
+  };
+
+  // Power-net union-find is built lazily only when dead-time DRC needs diode topology.
+  const powerNets = makeUnionFind();
+  const compNetPair = (c: ComponentLike): [string, string] | null => {
+    const t = terminalPositions(c);
+    const p0 = t.input[0];
+    const p1 = t.output[0];
+    const lbl0 = normalizeTag(c.inputLabels?.[0]);
+    const lbl1 = normalizeTag(c.outputLabels?.[0]);
+    const n0 = lbl0 ? powerNets.find(`L:${lbl0}`) : p0 ? powerNets.find(`P:${p0.x},${p0.y}`) : '';
+    const n1 = lbl1 ? powerNets.find(`L:${lbl1}`) : p1 ? powerNets.find(`P:${p1.x},${p1.y}`) : '';
+    if (!n0 || !n1) return null;
+    return [n0, n1];
+  };
+  if (pwmsWithDeadTime.length > 0) {
+    const lkWires = wires.filter((w) => w.type !== 'CONTROL');
+    for (let i = 0; i < lkWires.length; i++) {
+      const w = lkWires[i];
+      const wid = `LW${i}`;
+      powerNets.ensure(wid);
+      const lbl = normalizeTag((w as { label?: string }).label);
+      if (lbl) powerNets.union(wid, `L:${lbl}`);
+      for (const pt of w.points ?? []) {
+        const pk = `P:${pt[0]},${pt[1]}`;
+        powerNets.ensure(pk);
+        powerNets.union(wid, pk);
+      }
+    }
+  }
+
+  // Build control-net union-find once when needed by either dead-time DRC or
+  // orphaned CTRL_FROM DRC (so producer-backed labeled CONTROL wires match the backend).
+  const ctrlWires = pwmsWithDeadTime.length > 0 || fromBlocks.length > 0
+    ? wires.filter((w) => w.type === 'CONTROL')
+    : [];
+  const ctrlNets = makeUnionFind();
+  if (pwmsWithDeadTime.length > 0 || fromBlocks.length > 0) {
+    for (let i = 0; i < ctrlWires.length; i++) {
+      const w = ctrlWires[i];
+      const wid = `CW${i}`;
+      ctrlNets.ensure(wid);
+      const lbl = normalizeTag((w as { label?: string }).label);
+      if (lbl) ctrlNets.union(wid, `CL:${lbl}`);
+      for (const pt of w.points ?? []) {
+        const pk = `CP:${pt[0]},${pt[1]}`;
+        ctrlNets.ensure(pk);
+        ctrlNets.union(wid, pk);
+      }
+    }
+    for (const c of components) {
+      if (c.family !== 'CONTROL') continue;
+      if (c.type === ControlComponentType.SIGNAL_GOTO) {
+        const tag = normalizeTag(c.parameters?.signalTag ?? c.inputLabels?.[0]);
+        const pin = terminalPositions(c).input[0];
+        if (tag && pin) ctrlNets.union(`CL:${tag}`, `CP:${pin.x},${pin.y}`);
+      } else if (c.type === ControlComponentType.SIGNAL_FROM) {
+        const tag = normalizeTag(c.parameters?.signalTag ?? c.outputLabels?.[0]);
+        const pin = terminalPositions(c).output[0];
+        if (tag && pin) ctrlNets.union(`CL:${tag}`, `CP:${pin.x},${pin.y}`);
+      } else {
+        const t = terminalPositions(c);
+        c.outputLabels?.forEach((l, j) => {
+          const norm = normalizeTag(l);
+          const pin = t.output[j];
+          if (norm && pin) ctrlNets.union(`CL:${norm}`, `CP:${pin.x},${pin.y}`);
+        });
+        c.inputLabels?.forEach((l, i) => {
+          const norm = normalizeTag(l);
+          const pin = t.input[i];
+          if (norm && pin) ctrlNets.union(`CL:${norm}`, `CP:${pin.x},${pin.y}`);
+        });
+      }
+    }
+  }
+
+  if (pwmsWithDeadTime.length > 0) {
+    const idealSwitches = components.filter(
+      (c) => c.family !== 'CONTROL' && c.type === LkComponentType.IDEAL_SWITCH,
+    );
+    const diodes = components.filter(
+      (c) => c.family !== 'CONTROL' && c.type === LkComponentType.DIODE,
+    );
+    const diodePairs = diodes
+      .map((d) => compNetPair(d))
+      .filter((pair): pair is [string, string] => pair !== null);
+    const hasDiodeForSwitch = (sw: ComponentLike): boolean => {
+      const pair = compNetPair(sw);
+      if (!pair) return false;
+      const [a, b] = pair;
+      return diodePairs.some(([da, db]) => (da === a && db === b) || (da === b && db === a));
+    };
+
+    const gateComponents = components.filter((c) =>
+      isGateDriver(c as unknown as Parameters<typeof isGateDriver>[0]),
+    );
+
+    for (const pwm of pwmsWithDeadTime) {
+      const pwmOuts = terminalPositions(pwm).output.slice(0, 6);
+      const pwmOutLabels = (pwm.outputLabels ?? []).slice(0, 6).map(normalizeTag).filter(Boolean);
+      const useFallback = ctrlWires.length === 0 && pwmOutLabels.length === 0;
+      const pwmRoots = new Set<string>();
+      for (const pin of pwmOuts) {
+        pwmRoots.add(ctrlNets.find(`CP:${pin.x},${pin.y}`));
+      }
+      for (const lbl of pwmOutLabels) {
+        pwmRoots.add(ctrlNets.find(`CL:${lbl}`));
+      }
+
+      const targetSwitchNames = new Set<string>();
+      for (const g of gateComponents) {
+        const target = getCoupledComponentName(g as unknown as Parameters<typeof getCoupledComponentName>[0]);
+        if (!target) continue;
+        if (useFallback) {
+          targetSwitchNames.add(target);
+          continue;
+        }
+        const gPin = terminalPositions(g).input[0];
+        const gLbl = normalizeTag(g.inputLabels?.[0]);
+        const hitsPin = gPin && pwmRoots.has(ctrlNets.find(`CP:${gPin.x},${gPin.y}`));
+        const hitsLbl = gLbl && pwmRoots.has(ctrlNets.find(`CL:${gLbl}`));
+        if (hitsPin || hitsLbl) {
+          targetSwitchNames.add(target);
+        }
+      }
+
+      const risky = idealSwitches.filter((sw) => targetSwitchNames.has(sw.name) && !hasDiodeForSwitch(sw));
+      if (risky.length > 0) {
+        const diagId =
+          pwmsWithDeadTime.length === 1
+            ? 'drc-ideal-switch-deadtime'
+            : `drc-ideal-switch-deadtime-${pwm.name}`;
+        items.push({
+          id: diagId,
+          severity: 'warning',
+          category: 'drc',
+          title: `Dead-Time on Diode-Less Ideal Switch${risky.length > 1 ? 'es' : ''}`,
+          detail: `${pwm.name} has dead_time > 0 driving ideal switch(es) (${risky.map((s) => s.name).join(', ')}) without anti-parallel freewheeling diodes. Inductive loads will spike during dead-time — set dead_time = 0, add parallel diodes, or use MOSFET (u_forward > 0).`,
+          componentName: pwm.name,
+          coord: getCompCoord(pwm),
+          quickFix: {
+            label: `Select ${pwm.name}`,
+            action: 'select-component',
+            componentName: pwm.name,
+          },
+        });
+      }
+    }
+  }
+
+  // Orphaned CTRL_FROM wireless signal tags: collect only real control drivers
+  // (CTRL_GOTO tags, non-FROM control output labels, and labeled CONTROL wires
+  // connected to a non-FROM control output), normalized bare lowercase.
+  if (fromBlocks.length > 0) {
+    const controlDriverTags = new Set<string>();
+    const producerRoots = new Set<string>();
+    for (const c of components) {
+      if (c.family !== 'CONTROL') continue;
+      if (c.type === ControlComponentType.SIGNAL_GOTO) {
+        const tag = normalizeTag(c.parameters?.signalTag ?? c.inputLabels?.[0]);
+        if (tag) controlDriverTags.add(tag);
+      } else if (c.type !== ControlComponentType.SIGNAL_FROM) {
+        for (const l of c.outputLabels ?? []) {
+          const norm = normalizeTag(l);
+          if (norm) controlDriverTags.add(norm);
+        }
+        for (const pin of terminalPositions(c).output) {
+          producerRoots.add(ctrlNets.find(`CP:${pin.x},${pin.y}`));
+        }
+      }
+    }
+    for (let i = 0; i < ctrlWires.length; i++) {
+      const lbl = normalizeTag((ctrlWires[i] as { label?: string }).label);
+      if (lbl && producerRoots.has(ctrlNets.find(`CW${i}`))) {
+        controlDriverTags.add(lbl);
+      }
+    }
+    for (const c of fromBlocks) {
+      const rawTag = String(c.parameters?.signalTag ?? c.outputLabels?.[0] ?? '').trim().replace(/^\/+/, '');
+      const norm = normalizeTag(rawTag);
+      if (norm && !controlDriverTags.has(norm)) {
+        items.push({
+          id: `drc-orphan-from-${c.name}`,
+          severity: 'warning',
+          category: 'drc',
+          title: `Orphaned Signal From Flag (${c.name})`,
+          detail: `${c.name} reads tag '${rawTag}', which has no matching Signal Goto flag or labeled driver net (outputs 0).`,
+          componentName: c.name,
+          coord: getCompCoord(c),
+          quickFix: {
+            label: `Select ${c.name}`,
+            action: 'select-component',
+            componentName: c.name,
+          },
+        });
+      }
+    }
+  }
 
   return items;
 }

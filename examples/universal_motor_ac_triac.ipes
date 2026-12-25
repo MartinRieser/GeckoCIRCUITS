@@ -1,0 +1,259 @@
+verbindungLeistungskreisANZAHL 5
+verbindungLK (0)
+<Verbindung>
+label v_ac
+x[] 6 10
+y[] 6 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label v_ac
+x[] 8 8 10
+y[] 6 2 2
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label mot_p
+x[] 14 18
+y[] 6 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (3)
+<Verbindung>
+label mot_p
+x[] 14 16 16
+y[] 2 2 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (4)
+<Verbindung>
+label 0
+x[] 6 18
+y[] 10 10
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungControlANZAHL 3
+verbindungCONTROL (0)
+<Verbindung>
+label v_grid
+x[] 10 16
+y[] 18 18
+enabled true
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (1)
+<Verbindung>
+label g_pos
+x[] 20 24
+y[] 18 18
+enabled true
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (2)
+<Verbindung>
+label g_neg
+x[] 20 22 22 24
+y[] 19 19 23 23
+enabled true
+connectorType 1
+<\Verbindung>
+
+elementANZAHL 4
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /v_ac
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 6
+y 8
+parameter[] 402 325.27 50 0.0 0.0 0.5 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 325.27
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog V_GRID
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /v_ac
+labelEndKnoten[] /mot_p
+enabledShorted 1
+typ 8
+uniqueObjectIdentifier 1002
+x 12
+y 6
+parameter[] 10000000 1 0.02 10000000 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1
+parameterString[] /G_POS/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog T_POS
+coupledReferenceID[] 2005
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /mot_p
+labelEndKnoten[] /v_ac
+enabledShorted 1
+typ 8
+uniqueObjectIdentifier 1003
+x 12
+y 2
+parameter[] 10000000 1 0.02 10000000 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1
+parameterString[] /G_NEG/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 504
+idStringDialog T_NEG
+coupledReferenceID[] 2006
+<\ElementLK>
+
+e (3)
+<ElementLK>
+labelAnfangsKnoten[] /mot_p
+labelEndKnoten[] /0
+enabledShorted 1
+typ 14
+uniqueObjectIdentifier 1004
+x 18
+y 8
+parameter[] 2 0.01 0.045 2 2.5 0.04 0.0 0.0 0.0002 0.0008 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1.8 0.05 0.0 1 6 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1 0.0 1.5e-05 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog M1
+<\ElementLK>
+
+controlANZAHL 4
+c (0)
+<ElementCONTROL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] /v_grid
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 2001
+x 8
+y 18
+parameter[] 0.0
+parameterString[] /v_ac/0/0
+nameOpt[] null
+orientierung 503
+idStringDialog VM_AC
+<\ElementCONTROL>
+
+c (1)
+<ElementCONTROL>
+labelAnfangsKnoten[] /v_grid
+labelEndKnoten[] /g_pos/g_neg
+enabledShorted 1
+typ 61
+uniqueObjectIdentifier 2002
+x 18
+y 18
+parameter[] 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog CTRL_TRIAC
+anzXIN 1
+anzYOUT 2
+showName true
+<staticVariables>
+double t_zc = 0.0; double prev_v = 0.0; int pol = 1;
+<\staticVariables>
+<sourceCode>
+double v = xIN[0]; if (prev_v <= 0.0 && v > 0.0) { t_zc = t; pol = 1; } if (prev_v >= 0.0 && v < 0.0) { t_zc = t; pol = -1; } prev_v = v; double delay = 0.003333; double pulse = 0.0010; double dt_zc = t - t_zc; double fire = (dt_zc >= delay && dt_zc <= delay + pulse) ? 1.0 : 0.0; yOUT[0] = (pol > 0) ? fire : 0.0; yOUT[1] = (pol < 0) ? fire : 0.0; return yOUT;
+<\sourceCode>
+<\ElementCONTROL>
+
+c (2)
+<ElementCONTROL>
+labelAnfangsKnoten[] /g_pos
+labelEndKnoten[] 
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 2005
+x 26
+y 18
+parameter[] 0.0
+parameterString[] /T_POS/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog G_POS
+coupledReferenceID[] 1002
+<\ElementCONTROL>
+
+c (3)
+<ElementCONTROL>
+labelAnfangsKnoten[] /g_neg
+labelEndKnoten[] 
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 2006
+x 26
+y 23
+parameter[] 0.0
+parameterString[] /T_NEG/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog G_NEG
+coupledReferenceID[] 1003
+<\ElementCONTROL>
+
+specialANZAHL 1
+s (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] 
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 5001
+x 32
+y 4
+orientierung 503
+idStringDialog NOTE.1
+boxWidth 38
+boxHeight 24
+<markdownText>
+# Universal AC/DC Motor + TRIAC Dimmer
+
+**230 Vrms / 50 Hz** series-excited universal motor (`LK_MOTOR`, mode `2`) with anti-parallel thyristor TRIAC phase-angle control (`α = 60°`).
+
+- **Nonlinearity**: Froelich B–H saturation (`i_sat = 6 A`) + `1.8 V` brush drop
+- **Load**: Quadratic fan (`k₂ = 1.5e-5 N·m·s²/rad²`)
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.3
+dt 2e-05
+solverType 0
+FileVersion 1
+dataContainerSignals[] /V(v_ac)/M1.ia/M1.Te/M1.omega_m
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name Universal Motor TRIAC (230 Vrms)
+numGraphs 4
+signals V(v_ac),M1.ia,M1.Te,M1.omega_m
+signalGraphs V(v_ac):1,M1.ia:2,M1.Te:3,M1.omega_m:4
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

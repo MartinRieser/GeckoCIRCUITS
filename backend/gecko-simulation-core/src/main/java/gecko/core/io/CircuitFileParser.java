@@ -631,6 +631,7 @@ public class CircuitFileParser {
                         comp.getParameters().put(primaryKey, params[0]);
                     }
                 }
+                ComponentNamedParams.applyLegacyStrings(comp);
                 if (paramStrings != null && paramStrings.length > 0 && paramStrings[0] != null) {
                     String first = paramStrings[0].trim();
                     if (first.startsWith("/")) {
@@ -724,12 +725,35 @@ public class CircuitFileParser {
                     }
                 }
 
+                // Named string parameters (multiline LUT CSV etc.)
+                String namedBlock = elementBlock.createSubBlock(
+                        ComponentNamedParams.BLOCK_START, ComponentNamedParams.BLOCK_END);
+                if (namedBlock != null && !namedBlock.isBlank()) {
+                    for (String namedLine : namedBlock.split("\\R")) {
+                        String[] decoded = ComponentNamedParams.decodeLine(namedLine.trim());
+                        if (decoded != null) {
+                            comp.setParameter(decoded[0], decoded[1]);
+                        }
+                    }
+                }
+
                 // Preserve extra block lines (e.g. XML parameters, loss models, etc.)
                 if (elementBlock.asciiLines != null) {
                     boolean inMarkdown = false;
+                    boolean inNamedParams = false;
                     for (String blockLine : elementBlock.asciiLines) {
                         String trimmed = blockLine.trim();
                         if (trimmed.isEmpty()) {
+                            continue;
+                        }
+                        if (trimmed.startsWith(ComponentNamedParams.BLOCK_START)) {
+                            inNamedParams = true;
+                            continue;
+                        }
+                        if (inNamedParams) {
+                            if (trimmed.startsWith(ComponentNamedParams.BLOCK_END)) {
+                                inNamedParams = false;
+                            }
                             continue;
                         }
                         if (trimmed.startsWith("<markdownText>")) {
@@ -824,6 +848,8 @@ public class CircuitFileParser {
         List<String> hiddenSignals = new ArrayList<>();
         String yScaleMode = "auto";
         boolean cursorsEnabled = false;
+        Double defaultTStart = null;
+        Double defaultTEnd = null;
 
         for (String line : content.split("\n")) {
             String trimmed = line.trim();
@@ -887,10 +913,27 @@ public class CircuitFileParser {
                 }
                 case "yScaleMode" -> yScaleMode = val;
                 case "cursorsEnabled" -> cursorsEnabled = Boolean.parseBoolean(val);
+                case "defaultTStart" -> {
+                    try {
+                        double d = Double.parseDouble(val);
+                        if (Double.isFinite(d)) {
+                            defaultTStart = d;
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
+                case "defaultTEnd" -> {
+                    try {
+                        double d = Double.parseDouble(val);
+                        if (Double.isFinite(d)) {
+                            defaultTEnd = d;
+                        }
+                    } catch (NumberFormatException ignored) {}
+                }
             }
         }
 
-        return new GraphRegisterData(id, name, numGraphs, signals, signalGraphs, hiddenSignals, yScaleMode, cursorsEnabled);
+        return new GraphRegisterData(id, name, numGraphs, signals, signalGraphs, hiddenSignals,
+                yScaleMode, cursorsEnabled, defaultTStart, defaultTEnd);
     }
 
     private void synthesizeFallbackGraphRegisters(CircuitModel model) {

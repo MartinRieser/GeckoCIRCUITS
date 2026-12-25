@@ -1,0 +1,265 @@
+verbindungLeistungskreisANZAHL 4
+verbindungLK (0)
+<Verbindung>
+label dc_p
+x[] 6 10
+y[] 6 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label sw
+x[] 14 16 18
+y[] 6 6 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label arm_p
+x[] 22 26
+y[] 6 6
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (3)
+<Verbindung>
+label 0
+x[] 6 16 26
+y[] 10 10 10
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungControlANZAHL 3
+verbindungCONTROL (0)
+<Verbindung>
+label i_a
+x[] 10 13 13 16
+y[] 18 18 22 22
+enabled true
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (1)
+<Verbindung>
+label w_m
+x[] 10 14 14 16
+y[] 28 28 23 23
+enabled true
+connectorType 1
+<\Verbindung>
+
+verbindungCONTROL (2)
+<Verbindung>
+label pwm
+x[] 20 24
+y[] 22 22
+enabled true
+connectorType 1
+<\Verbindung>
+
+elementANZAHL 5
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /dc_p
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 6
+y 8
+parameter[] 401 48 50 0.0 0.0 0.5 0.0 48 0.0 -48 0.0 1 1e+308 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog V_DC
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /dc_p
+labelEndKnoten[] /sw
+enabledShorted 1
+typ 7
+uniqueObjectIdentifier 1002
+x 12
+y 6
+parameter[] 10000000 0.02 10000000 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1
+parameterString[] /G_Q1/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog Q1
+coupledReferenceID[] 2005
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /0
+labelEndKnoten[] /sw
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 1003
+x 16
+y 8
+parameter[] 10000000 0.7 0.02 10000000 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 1
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 501
+idStringDialog D1
+<\ElementLK>
+
+e (3)
+<ElementLK>
+labelAnfangsKnoten[] /sw
+labelEndKnoten[] /arm_p
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1004
+x 20
+y 6
+parameter[] 0.001
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_SH
+<\ElementLK>
+
+e (4)
+<ElementLK>
+labelAnfangsKnoten[] /arm_p
+labelEndKnoten[] /0
+enabledShorted 1
+typ 51
+uniqueObjectIdentifier 1005
+x 26
+y 8
+parameter[] 0.4 0.004 0.15 0.0 0.0 0.0 0.0 0.0 0.0002 0.001 0.6 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog M1
+<\ElementLK>
+
+controlANZAHL 4
+c (0)
+<ElementCONTROL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] /i_a
+enabledShorted 1
+typ 2
+uniqueObjectIdentifier 2001
+x 8
+y 18
+parameter[] 0.0
+parameterString[] /R_SH/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog AM_IA
+coupledReferenceID[] 1004
+<\ElementCONTROL>
+
+c (1)
+<ElementCONTROL>
+labelAnfangsKnoten[] /NIX_NIX_NIX/NIX_NIX_NIX
+labelEndKnoten[] /enc_a/enc_b/enc_z/enc_cnt/th_m/w_m
+enabledShorted 1
+typ 1061
+uniqueObjectIdentifier 2002
+x 8
+y 23
+parameter[] 4 1024 4 1 0.0 0.0 0.0 14 0.0 0.0 0.0 0.0
+parameterString[] /M1/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog ENC1
+<\ElementCONTROL>
+
+c (2)
+<ElementCONTROL>
+labelAnfangsKnoten[] /i_a/w_m
+labelEndKnoten[] /pwm/duty
+enabledShorted 1
+typ 61
+uniqueObjectIdentifier 2003
+x 18
+y 22
+parameter[] 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog CTRL_DC
+anzXIN 2
+anzYOUT 2
+showName true
+<staticVariables>
+double int_w = 0.0; double int_i = 0.0; double ph = 0.0; double d_cmd = 0.0;
+<\staticVariables>
+<sourceCode>
+double ia = xIN[0]; double wm = xIN[1]; double w_err = 200.0 - wm; double iu = 0.5 * w_err + int_w; double i_ref = max(0.0, min(15.0, iu)); if (iu == i_ref) { int_w = max(0.0, min(15.0, int_w + 10.0 * w_err * dt)); } double i_err = i_ref - ia; double du = 0.12 * i_err + int_i; d_cmd = max(0.0, min(0.95, du)); if (du == d_cmd) { int_i = max(0.0, min(0.95, int_i + 12.0 * i_err * dt)); } ph = ph + 20000.0 * dt; if (ph >= 1.0) { ph = ph - 1.0; } yOUT[0] = (ph < d_cmd) ? 1.0 : 0.0; yOUT[1] = d_cmd; return yOUT;
+<\sourceCode>
+<\ElementCONTROL>
+
+c (3)
+<ElementCONTROL>
+labelAnfangsKnoten[] /pwm
+labelEndKnoten[] 
+enabledShorted 1
+typ 6
+uniqueObjectIdentifier 2005
+x 26
+y 22
+parameter[] 0.0
+parameterString[] /Q1/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog G_Q1
+coupledReferenceID[] 1002
+<\ElementCONTROL>
+
+specialANZAHL 1
+s (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] 
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 5001
+x 32
+y 4
+orientierung 503
+idStringDialog NOTE.1
+boxWidth 38
+boxHeight 24
+<markdownText>
+# PM DC Motor Cascade Speed & Current Control
+
+48 V **20 kHz buck chopper** driving a PM DC motor with cascaded outer speed PI and inner current-limited PI (12 A limit).
+
+- **Reference**: **200 rad/s** under **0.6 N·m** load
+- **Feedback**: `AM_IA` shunt current + coupled `ENCODER` (`1061`)
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.25
+dt 2e-06
+solverType 0
+FileVersion 1
+dataContainerSignals[] /M1.omega_m/M1.Te/i_a/duty
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name PM DC Cascade Control (48 V)
+numGraphs 4
+signals M1.omega_m,M1.Te,i_a,duty
+signalGraphs M1.omega_m:1,M1.Te:2,i_a:3,duty:4
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

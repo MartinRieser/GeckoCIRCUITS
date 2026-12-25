@@ -1,4 +1,4 @@
-# NativeC Blocks — C/C++ Firmware-in-the-Loop
+# NativeC Blocks — C/C++ Software-in-the-Loop (SIL)
 
 The **C Library Block** (control block, typ 88) lets you run your real
 microcontroller control code inside a GeckoCIRCUITS simulation *before* flashing
@@ -20,12 +20,13 @@ The repository ships the header [`gecko_c_block.h`](https://github.com/MartinRie
 Include it in your project; it provides the `GECKO_EXPORT` macro and the
 `extern "C"` guards so the same file works from C and C++.
 
-You implement up to three functions:
+You implement up to four functions:
 
 | Function | Required | Called |
 |----------|----------|--------|
 | `gecko_init(void)` | optional | once when a simulation run starts — reset controller state |
-| `gecko_step(const double* xIN, int n_in, double* yOUT, int n_out, double t, double dt)` | **yes** | once per simulation timestep |
+| `gecko_step(const double* xIN, int n_in, double* yOUT, int n_out, double t, double dt)` | **yes** | fast control ISR (every step, fixed Hz, or external PWM/ADC trigger) |
+| `gecko_slow_step(const double* xIN, int n_in, double* yOUT, int n_out, double t, double dt_slow)` | optional | slow outer-loop task (disabled, fixed Hz, or divider `M` of fast ISR) |
 | `gecko_deinit(void)` | optional | once when the simulation run ends |
 
 `xIN[0..n_in-1]` carries the block's input signals, `yOUT[0..n_out-1]` is where
@@ -58,6 +59,17 @@ GECKO_EXPORT void gecko_init(void);
 GECKO_EXPORT void gecko_step(const double* xIN, int n_in,
                              double* yOUT, int n_out,
                              double t, double dt);
+
+/*
+ * Optional. Slow outer-loop control task (e.g. speed PI / state machine).
+ * Configured via slowTaskMode (Fixed Hz or Divider M of fast ISR).
+ * When both gecko_slow_step and gecko_step fire on the same tick,
+ * gecko_slow_step runs BEFORE gecko_step so updated references take effect
+ * immediately in the fast loop.
+ */
+GECKO_EXPORT void gecko_slow_step(const double* xIN, int n_in,
+                                  double* yOUT, int n_out,
+                                  double t, double dt_slow);
 
 GECKO_EXPORT void gecko_deinit(void);
 
@@ -182,6 +194,25 @@ Behavior details worth knowing:
   (`%LOCALAPPDATA%\com.geckocircuits.desktop\logs\engine\` on Windows) |
 
 Engine logs are described in the [Desktop App guide](desktop-app.md).
+
+## Dual-Rate ISR Scheduling & PWM-Synchronized Triggering
+
+The NativeC block supports realistic microcontroller scheduling without extra glue logic:
+
+- **Fast ISR (`gecko_step`) execution mode (`execMode`)**:
+  - `0` **Every Step**: executes on every simulation timestep `dt`.
+  - `1` **Fixed Frequency**: executes at a configured control rate `f_isr` [Hz].
+  - `2` **External Trigger**: executes on rising edges of the last input pin (`adc_trig` from `CTRL_PWM_3PH`), with optional `triggerDivider` (every `N` PWM periods) and `pipelineDelaySteps` (ADC/DMA/shadow-register latency).
+- **Slow outer loop (`gecko_slow_step`) scheduling (`slowTaskMode`)**:
+  - `0` **Disabled**: only `gecko_step` is invoked.
+  - `1` **Fixed Hz**: executes at a configured outer-loop rate `f_slow` [Hz].
+  - `2` **Divider `M`**: executes every `M` invocations of the fast ISR.
+- **Shared-tick ordering**: whenever both `gecko_slow_step` and `gecko_step` fire on the same tick, `gecko_slow_step` executes **immediately before** `gecko_step` so updated speed/torque references take effect in the same fast control cycle.
+
+## C Header Generator & Reference Project
+
+- Use the **Generate .h...** button in the NativeC properties panel to export a deterministic `*_pins.h` header and C99 starter skeleton matching the block's exact input/output pin counts and trigger index. See the [header generator contract](api/nativec-header-contract.md).
+- For a complete C99 PMSM field-oriented control (FOC) DLL example with dual-rate speed/current loops and CMake/MinGW build scripts, see [`examples/nativec/pmsm_foc_c/README.md`](../examples/nativec/pmsm_foc_c/README.md).
 
 ## Security & MCP notes
 

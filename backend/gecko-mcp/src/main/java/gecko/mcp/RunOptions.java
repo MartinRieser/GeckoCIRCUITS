@@ -81,15 +81,63 @@ final class RunOptions {
      * argument map of a simulate-family tool call.
      */
     static SimulationConfig buildConfig(Path circuit, Map<String, Object> args) {
-        Map<String, Object> effectiveArgs = resolveCatalogOverridesForCircuit(circuit, args);
+        CircuitModel model = null;
+        if (circuit != null && Files.isRegularFile(circuit)) {
+            boolean missingDuration = !hasFinitePositive(args, "duration")
+                    && !hasFinitePositive(args, "simulation_time");
+            boolean missingDt = !hasFinitePositive(args, "dt");
+            boolean hasOverrides = args.get("parameter_overrides") instanceof Map<?, ?> raw && !raw.isEmpty();
+            boolean needsModel = missingDuration || missingDt || hasOverrides;
+            if (needsModel) {
+                try {
+                    model = new CircuitFileParser().parse(circuit.toString());
+                } catch (Exception ignored) {
+                    model = null;
+                }
+            }
+        }
+        Map<String, Object> effectiveArgs = resolveCatalogOverridesForModel(model, args);
+        double defaultDuration = (model != null && Double.isFinite(model.getSimulationDuration())
+                && model.getSimulationDuration() > 0.0)
+                ? model.getSimulationDuration() : DEFAULT_DURATION;
+        double defaultDt = (model != null && Double.isFinite(model.getTimeStep())
+                && model.getTimeStep() > 0.0)
+                ? model.getTimeStep() : DEFAULT_DT;
         SimulationConfig.Builder builder = SimulationConfig.builder()
                 .circuitFile(circuit.toString())
                 .solverType(solver(str(effectiveArgs, "solver", "be")))
-                .stepWidth(optionalDouble(effectiveArgs, "dt", DEFAULT_DT))
+                .stepWidth(optionalDouble(effectiveArgs, "dt", defaultDt))
                 .simulationDuration(optionalDouble(effectiveArgs, "duration",
-                        optionalDouble(effectiveArgs, "simulation_time", DEFAULT_DURATION)));
+                        optionalDouble(effectiveArgs, "simulation_time", defaultDuration)));
         applyOptions(builder, effectiveArgs);
         return builder.build();
+    }
+
+    /**
+     * Telemetry keys actually emitted by the machine model for the bound
+     * component type (mirrors each model's {@code getSupportedSignalKeys()}).
+     */
+    private static String[] machineSignalKeys(gecko.core.circuit.circuitcomponents.CircuitTypCore type) {
+        if (type == null) {
+            return gecko.core.machine.PmsmMachineModel.supportedSignalKeys();
+        }
+        return switch (type) {
+            case LK_MOTOR_IMA, LK_MOTOR_IMC, LK_MOTOR_IMSAT ->
+                    gecko.core.machine.InductionMachineModel.supportedSignalKeys();
+            case LK_MOTOR, LK_MOTOR_PERM ->
+                    gecko.core.machine.DcAndUniversalMachineModel.supportedSignalKeys();
+            case LK_MOTOR_SMSALIENT, LK_MOTOR_SMROUND ->
+                    gecko.core.machine.WoundRotorSmMachineModel.supportedSignalKeys();
+            default -> gecko.core.machine.PmsmMachineModel.supportedSignalKeys();
+        };
+    }
+
+    private static boolean hasFinitePositive(Map<String, Object> args, String key) {
+        if (args == null) {
+            return false;
+        }
+        Object v = args.get(key);
+        return v instanceof Number n && Double.isFinite(n.doubleValue()) && n.doubleValue() > 0.0;
     }
 
     /**
@@ -98,16 +146,10 @@ final class RunOptions {
      * (such as control-block parameters like {@code CTRL_LIMITER} or {@code CTRL_PT1})
      * into its canonical {@code Comp.param<slot>} form.
      */
-    private static Map<String, Object> resolveCatalogOverridesForCircuit(Path circuit, Map<String, Object> args) {
-        if (circuit == null || !Files.isRegularFile(circuit)
+    private static Map<String, Object> resolveCatalogOverridesForModel(CircuitModel model, Map<String, Object> args) {
+        if (model == null
                 || !(args.get("parameter_overrides") instanceof Map<?, ?> rawOverrides)
                 || rawOverrides.isEmpty()) {
-            return args;
-        }
-        CircuitModel model;
-        try {
-            model = new CircuitFileParser().parse(circuit.toString());
-        } catch (Exception e) {
             return args;
         }
         Map<String, Object> resolved = new LinkedHashMap<>();
@@ -507,6 +549,15 @@ final class RunOptions {
         if (netlist.getLabelResolver() != null) {
             for (String label : netlist.getLabelResolver().getAllLabels()) {
                 signals.add(signal(label, "node_label", "power net label voltage"));
+            }
+        }
+        for (CircuitNetlist.MachineBinding mb : netlist.getMachineBindings()) {
+            String mName = mb.name();
+            if (mName == null || mName.isBlank()) {
+                continue;
+            }
+            for (String key : machineSignalKeys(mb.type())) {
+                signals.add(signal(mName + "." + key, "machine", "electric machine telemetry signal"));
             }
         }
 

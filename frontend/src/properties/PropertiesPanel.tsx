@@ -16,6 +16,8 @@ import {
   useScriptBlockEditorState,
 } from './scriptBlockShared';
 import { ScriptCodeEditor } from './ScriptCodeEditor';
+import { FemFluxMapModal } from './FemFluxMapModal';
+import { NativeCHeaderModal } from './NativeCHeaderModal';
 import {
   CTRL_TYPE,
   getComponentMeta,
@@ -50,7 +52,7 @@ import { CHANNEL_TRACE_COLORS, CHANNEL_TRACE_COLORS_LIGHT } from '../simulation/
 import { terminalPositions } from '../model/geometry';
 import { SymbolPreview } from '../canvas/symbols';
 import { computeCurrentDirectionHint } from '../canvas/sheetGuides';
-import { SENTINEL_UNSET, SCRIPT_TERMINAL_LIMIT } from '../model/constants';
+import { LkComponentType, SENTINEL_UNSET, SCRIPT_TERMINAL_LIMIT } from '../model/constants';
 import { stepEngineeringValue, type StepMode } from './valueStep';
 import { groupComponentParameters } from './paramGroups';
 
@@ -167,6 +169,7 @@ export function PropertiesPanel({
   useEffect(() => {
     setName(component?.name ?? '');
   }, [component?.name]);
+  const [femModalOpen, setFemModalOpen] = useState(false);
 
   useEffect(() => {
     if (!focusNameSeq) return;
@@ -647,6 +650,458 @@ export function PropertiesPanel({
             </div>
           </div>
         )}
+
+        {/* Brushed DC & Universal AC/DC Motor Presets & Hybrid Coupling */}
+        {(component.type === LkComponentType.MOTOR_DC ||
+          component.type === LkComponentType.MOTOR_DC_PERM) &&
+          component.family !== 'CONTROL' && (() => {
+            const isPm = component.type === LkComponentType.MOTOR_DC_PERM;
+            const dcPresets: Array<{ label: string; values: Record<string, number> }> = isPm
+              ? [
+                  {
+                    label: '24 V PM DC Servo',
+                    values: { param0: 0.8, param1: 0.002, param2: 0.12, param20: 1.0, param8: 0.0005, param9: 0.001, param10: 0.5 },
+                  },
+                  {
+                    label: '12 V Toy / Actuator DC',
+                    values: { param0: 1.5, param1: 0.0008, param2: 0.03, param20: 0.6, param8: 0.0001, param9: 0.0001, param10: 0.05 },
+                  },
+                  { label: 'Custom', values: {} },
+                ]
+              : [
+                  {
+                    label: '230 V Universal Appliance',
+                    values: { param3: 2, param0: 3.5, param1: 0.025, param2: 0.08, param4: 4.0, param5: 0.08, param20: 2.0, param23: 1, param24: 4.0, param31: 1200, param8: 0.0002, param9: 0.001, param33: 1, param35: 2e-6 },
+                  },
+                  {
+                    label: '12 V Series Starter DC',
+                    values: { param3: 1, param0: 0.08, param1: 0.0005, param2: 0.003, param4: 0.06, param5: 0.001, param20: 0.8, param23: 1, param24: 60.0, param8: 0.001, param9: 0.004 },
+                  },
+                  {
+                    label: '220 V Shunt DC',
+                    values: { param3: 3, param0: 1.2, param1: 0.01, param2: 0.8, param4: 180.0, param5: 1.5, param20: 2.0, param23: 3, param8: 0.001, param9: 0.02 },
+                  },
+                  {
+                    label: 'Separately Excited Lab DC',
+                    values: { param3: 0, param0: 0.6, param1: 0.008, param2: 0.5, param4: 25.0, param5: 0.4, param20: 1.5, param23: 1, param24: 3.0, param8: 0.001, param9: 0.015 },
+                  },
+                  { label: 'Custom', values: {} },
+                ];
+            return (
+              <div className="prop-section coupling-section" data-testid="dc-presets">
+                <div className="prop-section-title">
+                  <span>DC &amp; Universal Motor Presets</span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                  {dcPresets.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => {
+                        for (const [k, v] of Object.entries(p.values)) {
+                          onSetParameter(component.name, k, v);
+                        }
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="prop-field">
+                  <label className="prop-label" htmlFor="dc-ext-torque">External Load Torque Signal (T_load)</label>
+                  <input
+                    id="dc-ext-torque"
+                    type="text"
+                    className="prop-input"
+                    value={String(component.parameters?.extTorqueSignal ?? '')}
+                    placeholder="Optional control signal name"
+                    onChange={(e) => onSetParameter(component.name, 'extTorqueSignal', e.target.value)}
+                  />
+                </div>
+                <div className="prop-field">
+                  <label className="prop-label" htmlFor="dc-ext-lock">External Rotor Lock Signal (lock_cmd)</label>
+                  <input
+                    id="dc-ext-lock"
+                    type="text"
+                    className="prop-input"
+                    value={String(component.parameters?.extLockSignal ?? '')}
+                    placeholder="Optional control signal (>0.5 locks)"
+                    onChange={(e) => onSetParameter(component.name, 'extLockSignal', e.target.value)}
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
+        {/* Induction Motor Presets & Hybrid Coupling */}
+        {(component.type === LkComponentType.MOTOR_IM_CAGE ||
+          component.type === LkComponentType.MOTOR_IM ||
+          component.type === LkComponentType.MOTOR_IM_SAT) &&
+          component.family !== 'CONTROL' && (() => {
+            const imPresets: Array<{ label: string; values: Record<string, number> }> = [
+              {
+                label: '2.2 kW 4-Pole Cage IM',
+                values: { param12: 2.5, param13: 0.012, param14: 0.012, param7: 0.24, param20: 1.8, param21: 0, param22: 0, param23: 1, param11: 2, param9: 0.012, param8: 0.0015 },
+              },
+              {
+                label: '15 kW Deep-Bar IM',
+                values: { param12: 0.35, param13: 0.003, param14: 0.004, param7: 0.065, param20: 0.25, param21: 0.9, param22: 0.0018, param23: 1, param11: 2, param9: 0.12, param8: 0.004 },
+              },
+              {
+                label: 'Saturable IM (Main-Flux Sat.)',
+                values: { param12: 1.2, param13: 0.008, param14: 0.008, param7: 0.15, param20: 1.0, param21: 0, param22: 0, param23: 2, param24: 0.85, param25: 0.045, param11: 2, param9: 0.02, param8: 0.001 },
+              },
+              {
+                label: 'Custom',
+                values: {},
+              },
+            ];
+            return (
+              <div className="prop-section coupling-section" data-testid="im-presets">
+                <div className="prop-section-title">
+                  <span>Induction Motor Presets &amp; Hybrid Coupling</span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                  {imPresets.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => {
+                        for (const [k, v] of Object.entries(p.values)) {
+                          onSetParameter(component.name, k, v);
+                        }
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="prop-field">
+                  <label className="prop-label" htmlFor="im-ext-torque">External Load Torque Signal (T_load)</label>
+                  <input
+                    id="im-ext-torque"
+                    type="text"
+                    className="prop-input"
+                    value={String(component.parameters?.extTorqueSignal ?? '')}
+                    placeholder="Optional control signal name"
+                    onChange={(e) => onSetParameter(component.name, 'extTorqueSignal', e.target.value)}
+                  />
+                </div>
+                <div className="prop-field">
+                  <label className="prop-label" htmlFor="im-ext-lock">External Rotor Lock Signal (lock_cmd)</label>
+                  <input
+                    id="im-ext-lock"
+                    type="text"
+                    className="prop-input"
+                    value={String(component.parameters?.extLockSignal ?? '')}
+                    placeholder="Optional control signal (>0.5 locks)"
+                    onChange={(e) => onSetParameter(component.name, 'extLockSignal', e.target.value)}
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
+        {/* PMSM Motor Presets, Hybrid Signal Coupling & 2D LUT CSV */}
+        {component.type === LkComponentType.MOTOR_PMSM && component.family !== 'CONTROL' && (() => {
+          const satMode = Math.round(Number(component.parameters?.param20 ?? 0));
+          const pmsmPresets: Array<{ label: string; values: Record<string, number> }> = [
+            {
+              label: '2.2 kW SPMSM',
+              values: { param12: 0.5, param13: 0.002, param14: 0.002, param7: 0.15, param11: 4, param9: 0.002, param8: 0.001, param20: 0, param26: 0 },
+            },
+            {
+              label: 'EV IPMSM',
+              values: { param12: 0.04, param13: 0.0003, param14: 0.0007, param7: 0.08, param11: 4, param9: 0.05, param8: 0.002, param20: 1, param21: 0.00022, param22: 0.00045, param23: 150, param24: 150, param25: 0.1, param26: 0 },
+            },
+            {
+              label: 'Appliance BLDC',
+              values: { param12: 1.2, param13: 0.0015, param14: 0.0015, param7: 0.06, param11: 4, param9: 0.0003, param8: 0.0005, param20: 0, param26: 1 },
+            },
+            {
+              label: 'SynRM (Saturable)',
+              values: { param12: 0.8, param13: 0.018, param14: 0.003, param7: 0.0, param11: 2, param9: 0.004, param8: 0.001, param20: 1, param21: 0.006, param22: 0.0022, param23: 25, param24: 25, param25: 0.15, param26: 0 },
+            },
+            {
+              label: 'Custom',
+              values: { param20: 0, param26: 0 },
+            },
+          ];
+          return (
+            <div className="prop-section coupling-section" data-testid="pmsm-presets">
+              <div className="prop-section-title">
+                <span>Motor Presets &amp; Hybrid Coupling</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                {pmsmPresets.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    onClick={() => {
+                      for (const [k, v] of Object.entries(p.values)) {
+                        onSetParameter(component.name, k, v);
+                      }
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div className="prop-field">
+                <label className="prop-label" htmlFor="pmsm-ext-torque">External Load Torque Signal (T_load)</label>
+                <input
+                  id="pmsm-ext-torque"
+                  type="text"
+                  className="prop-input"
+                  value={String(component.parameters?.extTorqueSignal ?? '')}
+                  placeholder="Optional control signal name"
+                  onChange={(e) => onSetParameter(component.name, 'extTorqueSignal', e.target.value)}
+                />
+              </div>
+              <div className="prop-field">
+                <label className="prop-label" htmlFor="pmsm-ext-lock">External Rotor Lock Signal (lock_cmd)</label>
+                <input
+                  id="pmsm-ext-lock"
+                  type="text"
+                  className="prop-input"
+                  value={String(component.parameters?.extLockSignal ?? '')}
+                  placeholder="Optional control signal (>0.5 locks)"
+                  onChange={(e) => onSetParameter(component.name, 'extLockSignal', e.target.value)}
+                />
+              </div>
+              {satMode === 2 && (
+                <div className="prop-field">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                    <label className="prop-label" htmlFor="pmsm-lut-csv" style={{ margin: 0 }}>2D Flux/Inductance LUT (CSV)</label>
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => setFemModalOpen(true)}
+                    >
+                      FEM Import &amp; Preview...
+                    </button>
+                  </div>
+                  <textarea
+                    id="pmsm-lut-csv"
+                    className="prop-input"
+                    rows={4}
+                    value={String(component.parameters?.lutCsv ?? '')}
+                    placeholder="id,iq,psi_d,psi_q"
+                    onChange={(e) => onSetParameter(component.name, 'lutCsv', e.target.value)}
+                  />
+                  {femModalOpen && (
+                    <FemFluxMapModal
+                      key={`${component.name}:${String(component.parameters?.lutCsv ?? '')}`}
+                      initialCsv={String(component.parameters?.lutCsv ?? '')}
+                      onApply={(csv) => onSetParameter(component.name, 'lutCsv', csv)}
+                      onClose={() => setFemModalOpen(false)}
+                    />
+                  )}
+                </div>
+              )}
+              <div className="prop-field" style={{ marginTop: 6 }}>
+                <label className="prop-label" htmlFor="pmsm-thermal-preset">3-Node Electro-Thermal Preset</label>
+                <select
+                  id="pmsm-thermal-preset"
+                  className="prop-input"
+                  value={Math.round(Number(component.parameters?.param55 ?? 0))}
+                  onChange={(e) => onSetParameter(component.name, 'param55', Number(e.target.value))}
+                >
+                  <option value={0}>Disabled (Static T_stator / T_rotor)</option>
+                  <option value={1}>TEFC 2.2 kW Industrial (Class F, 155 °C)</option>
+                  <option value={2}>EV Water-Cooled Traction (Class H, 180 °C)</option>
+                  <option value={3}>Appliance Fan-Cooled (Class B, 130 °C)</option>
+                </select>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Wound-Rotor / Electrically Excited Synchronous Machine Presets & Coupling */}
+        {(component.type === LkComponentType.MOTOR_SM_SALIENT || component.type === LkComponentType.MOTOR_SM_ROUND) &&
+          component.family !== 'CONTROL' && (() => {
+            const smPresets: Array<{ label: string; values: Record<string, number> }> = [
+              {
+                label: 'EV EESM 100 kW',
+                values: { param12: 0.03, param13: 0.0025, param14: 0.0018, param7: 0.015, param20: 2.5, param21: 0.08, param11: 2, param9: 0.06, param8: 0.002 },
+              },
+              {
+                label: 'Industrial 10 kW Salient',
+                values: { param12: 0.5, param13: 0.012, param14: 0.006, param7: 0.08, param20: 10.0, param21: 0.5, param11: 2, param9: 0.1, param8: 0.005, param23: 1.0, param24: 0.005, param26: 1.0, param27: 0.005 },
+              },
+              {
+                label: 'Turbo Round-Rotor',
+                values: { param12: 0.4, param13: 0.01, param14: 0.01, param7: 0.06, param20: 8.0, param21: 0.4, param11: 1, param9: 0.2, param8: 0.003 },
+              },
+              {
+                label: 'Custom',
+                values: {},
+              },
+            ];
+            return (
+              <div className="prop-section coupling-section" data-testid="sm-presets">
+                <div className="prop-section-title">
+                  <span>Synchronous Machine Presets</span>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                  {smPresets.map((p) => (
+                    <button
+                      key={p.label}
+                      type="button"
+                      className="btn-secondary"
+                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      onClick={() => {
+                        for (const [k, v] of Object.entries(p.values)) {
+                          onSetParameter(component.name, k, v);
+                        }
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="prop-field">
+                  <label className="prop-label" htmlFor="sm-ext-torque">External Load Torque Signal (T_load)</label>
+                  <input
+                    id="sm-ext-torque"
+                    type="text"
+                    className="prop-input"
+                    value={String(component.parameters?.extTorqueSignal ?? '')}
+                    placeholder="Optional control signal name"
+                    onChange={(e) => onSetParameter(component.name, 'extTorqueSignal', e.target.value)}
+                  />
+                </div>
+                <div className="prop-field">
+                  <label className="prop-label" htmlFor="sm-ext-lock">External Rotor Lock Signal (lock_cmd)</label>
+                  <input
+                    id="sm-ext-lock"
+                    type="text"
+                    className="prop-input"
+                    value={String(component.parameters?.extLockSignal ?? '')}
+                    placeholder="Optional control signal (>0.5 locks)"
+                    onChange={(e) => onSetParameter(component.name, 'extLockSignal', e.target.value)}
+                  />
+                </div>
+              </div>
+            );
+          })()}
+
+        {/* Average 3-Phase Inverter Duty & Enable Signal Bindings */}
+        {component.type === LkComponentType.INV_AVG && component.family !== 'CONTROL' && (
+          <div className="prop-section coupling-section" data-testid="inv-avg-bindings">
+            <div className="prop-section-title">
+              <span>Duty &amp; Enable Signals</span>
+            </div>
+            {(['dutySignalU', 'dutySignalV', 'dutySignalW', 'enableSignal'] as const).map((key) => (
+              <div className="prop-field" key={key}>
+                <label className="prop-label" htmlFor={`inv-avg-${key}`}>{key}</label>
+                <input
+                  id={`inv-avg-${key}`}
+                  type="text"
+                  className="prop-input"
+                  value={String(component.parameters?.[key] ?? '')}
+                  placeholder={key === 'enableSignal' ? 'Optional (>0.5 enables)' : 'Control signal name'}
+                  onChange={(e) => onSetParameter(component.name, key, e.target.value)}
+                />
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Standalone Mechanical Load Shaft Coupling & Presets */}
+        {component.type === CTRL_TYPE.MECH_LOAD && component.family === 'CONTROL' && (() => {
+          const motors = (allComponents || []).filter(
+            (c) => c.family !== 'CONTROL' && [14, 15, 16, 17, 18, 20, 21, 51].includes(c.type),
+          );
+          const currentMachine = String(component.parameters?.machineName ?? '');
+          const loadPresets: Array<{ label: string; values: Record<string, number> }> = [
+            { label: 'Fan', values: { param0: 1, param1: 1, param2: 1, param4: 0.05, param5: 0.002, param6: 5e-5 } },
+            { label: 'Centrifugal Pump', values: { param0: 2, param1: 1, param2: 1, param4: 0, param5: 10, param6: 1e-3, param7: 5e5, param8: 5e5, param9: 0.7 } },
+            { label: 'Heat Pump', values: { param0: 3, param1: 1, param2: 1, param4: 0, param5: 3.0, param6: 4.0, param7: 18.0 } },
+            { label: 'Washing Machine', values: { param0: 4, param1: 10, param2: 0.92, param3: 0.8, param4: 1.5, param5: 0.05, param6: 0.5, param7: 0.25 } },
+            { label: 'EV Traction', values: { param0: 5, param1: 9, param2: 0.96, param4: 1600, param5: 0.32, param6: 0.01, param7: 0.28, param8: 2.3 } },
+          ];
+          return (
+            <div className="prop-section coupling-section" data-testid="mech-load-coupling">
+              <div className="prop-section-title">
+                <span>Mechanical Load Presets &amp; Shaft Coupling</span>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                {loadPresets.map((p) => (
+                  <button
+                    key={p.label}
+                    type="button"
+                    className="btn-secondary"
+                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    onClick={() => {
+                      for (const [k, v] of Object.entries(p.values)) {
+                        onSetParameter(component.name, k, v);
+                      }
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                ))}
+              </div>
+              <div className="prop-field">
+                <label className="prop-label" htmlFor="mech-load-machine-name">Motor Shaft Name</label>
+                <select
+                  id="mech-load-machine-name"
+                  className="prop-input"
+                  value={currentMachine}
+                  onChange={(e) => onSetParameter(component.name, 'machineName', e.target.value)}
+                >
+                  <option value="">-- Use Wired w_m / th_m Inputs --</option>
+                  {motors.map((m) => (
+                    <option key={m.name} value={m.name}>{m.name}</option>
+                  ))}
+                  {currentMachine && !motors.some((m) => m.name === currentMachine) && (
+                    <option value={currentMachine}>{currentMachine} (custom)</option>
+                  )}
+                </select>
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Encoder Coupled Motor Shaft Selector */}
+        {component.type === CTRL_TYPE.ENCODER && component.family === 'CONTROL' && (() => {
+          const motors = (allComponents || []).filter(
+            (c) => c.family !== 'CONTROL' && [14, 15, 16, 17, 18, 20, 21, 51].includes(c.type),
+          );
+          const currentMachine = String(component.parameters?.machineName ?? '');
+          return (
+            <div className="prop-section coupling-section" data-testid="encoder-shaft-coupling">
+              <div className="prop-section-title">
+                <span>Mechanical Shaft Coupling</span>
+              </div>
+              <div className="prop-field">
+                <label className="prop-label" htmlFor="encoder-machine-name">Motor Name</label>
+                <select
+                  id="encoder-machine-name"
+                  className="prop-input"
+                  value={currentMachine}
+                  onChange={(e) => onSetParameter(component.name, 'machineName', e.target.value)}
+                >
+                  <option value="">-- Select Motor Shaft --</option>
+                  {motors.map((m) => (
+                    <option key={m.name} value={m.name}>{m.name}</option>
+                  ))}
+                  {currentMachine && !motors.some((m) => m.name === currentMachine) && (
+                    <option value={currentMachine}>{currentMachine} (custom)</option>
+                  )}
+                </select>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Non-linear Reluctance (NONLIN_REL) Core Presets & Live Permeance / Knee MMF */}
         {isNonlinRel && (() => {
@@ -2462,6 +2917,7 @@ function NativeCBlockEditor({
   const [outCount, setOutCount] = useState(outputCount);
   const [isSaved, setIsSaved] = useState(false);
   const [attachFeedback, setAttachFeedback] = useState(false);
+  const [headerModalOpen, setHeaderModalOpen] = useState(false);
   const libFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -2485,7 +2941,27 @@ function NativeCBlockEditor({
 
   return (
     <div className="prop-section">
-      <div className="prop-section-title">Native C/C++ Shared Library</div>
+      <div className="prop-section-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <span>Native C/C++ Shared Library</span>
+        <button
+          type="button"
+          className="btn-secondary"
+          style={{ fontSize: 11, padding: '2px 8px' }}
+          onClick={() => setHeaderModalOpen(true)}
+        >
+          Generate .h...
+        </button>
+      </div>
+      {headerModalOpen && (
+        <NativeCHeaderModal
+          blockName={component.name}
+          inputLabels={Array.from({ length: inCount }, (_, i) => component.inputLabels?.[i] || `pin${i}`)}
+          outputLabels={Array.from({ length: outCount }, (_, j) => component.outputLabels?.[j] || `out${j}`)}
+          execMode={Math.round(Number(component.parameters?.execMode ?? component.parameters?.param3 ?? 0))}
+          slowTaskMode={Math.round(Number(component.parameters?.slowTaskMode ?? component.parameters?.param7 ?? 0))}
+          onClose={() => setHeaderModalOpen(false)}
+        />
+      )}
 
       <div className="prop-fields-list" style={{ marginBottom: '8px' }}>
         <div className="prop-field">
@@ -2582,9 +3058,104 @@ function NativeCBlockEditor({
         </div>
       </div>
 
+      {/* Multi-Rate Microcontroller SIL Scheduling */}
+      <div className="prop-fields-list" style={{ marginBottom: '8px', borderTop: '1px solid rgba(148,163,184,0.2)', paddingTop: '8px' }}>
+        <div className="prop-field">
+          <label className="prop-label" htmlFor="nativec-exec-mode">Fast ISR Trigger (gecko_step)</label>
+          <select
+            id="nativec-exec-mode"
+            className="prop-input"
+            value={Math.round(Number(component.parameters?.execMode ?? 0))}
+            onChange={(e) => onSetParameter(component.name, 'execMode', parseInt(e.target.value, 10))}
+          >
+            <option value={0}>Every Simulation Step</option>
+            <option value={1}>Fixed Frequency [Hz]</option>
+            <option value={2}>External Trigger (last xIN pin)</option>
+          </select>
+        </div>
+        {Math.round(Number(component.parameters?.execMode ?? 0)) === 1 && (
+          <div className="prop-field">
+            <label className="prop-label" htmlFor="nativec-ctrl-freq">Fast ISR Frequency (Hz)</label>
+            <input
+              id="nativec-ctrl-freq"
+              type="number"
+              className="prop-input"
+              min={1}
+              value={Number(component.parameters?.ctrlFreqHz ?? 10000)}
+              onChange={(e) => onSetParameter(component.name, 'ctrlFreqHz', parseFloat(e.target.value) || 0)}
+            />
+          </div>
+        )}
+        {Math.round(Number(component.parameters?.execMode ?? 0)) === 2 && (
+          <div className="prop-field">
+            <label className="prop-label" htmlFor="nativec-trig-div">Trigger Divider (N)</label>
+            <input
+              id="nativec-trig-div"
+              type="number"
+              className="prop-input"
+              min={1}
+              value={Math.round(Number(component.parameters?.triggerDivider ?? 1))}
+              onChange={(e) => onSetParameter(component.name, 'triggerDivider', Math.max(1, parseInt(e.target.value, 10) || 1))}
+            />
+          </div>
+        )}
+        <div className="prop-field">
+          <label className="prop-label" htmlFor="nativec-pipeline-delay">Pipeline Delay (ISR steps)</label>
+          <select
+            id="nativec-pipeline-delay"
+            className="prop-input"
+            value={Math.round(Number(component.parameters?.pipelineDelaySteps ?? 0))}
+            onChange={(e) => onSetParameter(component.name, 'pipelineDelaySteps', parseInt(e.target.value, 10))}
+          >
+            <option value={0}>0 (Same-Step Output)</option>
+            <option value={1}>1 (Next-ISR Shadow Reload)</option>
+          </select>
+        </div>
+
+        <div className="prop-field">
+          <label className="prop-label" htmlFor="nativec-slow-mode">Slow Task (gecko_slow_step)</label>
+          <select
+            id="nativec-slow-mode"
+            className="prop-input"
+            value={Math.round(Number(component.parameters?.slowTaskMode ?? 0))}
+            onChange={(e) => onSetParameter(component.name, 'slowTaskMode', parseInt(e.target.value, 10))}
+          >
+            <option value={0}>Disabled</option>
+            <option value={1}>Fixed Frequency [Hz]</option>
+            <option value={2}>Divider M of Fast ISR</option>
+          </select>
+        </div>
+        {Math.round(Number(component.parameters?.slowTaskMode ?? 0)) === 1 && (
+          <div className="prop-field">
+            <label className="prop-label" htmlFor="nativec-slow-freq">Slow Task Frequency (Hz)</label>
+            <input
+              id="nativec-slow-freq"
+              type="number"
+              className="prop-input"
+              min={1}
+              value={Number(component.parameters?.slowFreqHz ?? 1000)}
+              onChange={(e) => onSetParameter(component.name, 'slowFreqHz', parseFloat(e.target.value) || 0)}
+            />
+          </div>
+        )}
+        {Math.round(Number(component.parameters?.slowTaskMode ?? 0)) === 2 && (
+          <div className="prop-field">
+            <label className="prop-label" htmlFor="nativec-slow-div">Slow Divider (M × Fast ISR)</label>
+            <input
+              id="nativec-slow-div"
+              type="number"
+              className="prop-input"
+              min={1}
+              value={Math.round(Number(component.parameters?.slowDividerM ?? 10))}
+              onChange={(e) => onSetParameter(component.name, 'slowDividerM', Math.max(1, parseInt(e.target.value, 10) || 1))}
+            />
+          </div>
+        )}
+      </div>
+
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <span style={{ fontSize: '11px', color: '#94a3b8' }}>
-          ABI: <code>gecko_init</code>, <code>gecko_step</code>, <code>gecko_deinit</code>
+          ABI: <code>gecko_init</code>, <code>gecko_step</code>, <code>gecko_slow_step</code> (opt), <code>gecko_deinit</code>
         </span>
         <button
           type="button"

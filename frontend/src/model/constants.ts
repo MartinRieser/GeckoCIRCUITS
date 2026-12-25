@@ -44,6 +44,13 @@ export enum LkComponentType {
   IGBT = 10,
   COUPLED_INDUCTOR = 12,
   LISN = 13,
+  MOTOR_DC = 14,
+  MOTOR_PMSM = 15,
+  MOTOR_SM_SALIENT = 16,
+  MOTOR_SM_ROUND = 17,
+  MOTOR_IM_CAGE = 18,
+  MOTOR_IM = 20,
+  MOTOR_IM_SAT = 21,
   OPAMP = 22,
   TRANSFORMER = 23,
   RELUCTANCE = 24,
@@ -59,7 +66,9 @@ export enum LkComponentType {
   THERMAL_RTH = 46,
   THERMAL_CTH = 47,
   THERMAL_AMBIENT = 48,
+  MOTOR_DC_PERM = 51,
   NONLINEAR_RELUCTANCE = 52,
+  INV_AVG = 54,
 }
 
 /**
@@ -200,6 +209,24 @@ export enum ControlComponentType {
   SDFT = 1056,
   /** Sparse state-space matrix block (CTRL_SPARSEMATRIX). */
   SPARSEMATRIX = 1058,
+  /** Three-phase PWM peripheral block (CTRL_PWM_3PH). */
+  PWM_3PH = 1059,
+  /** ADC and analog sensor front-end block (CTRL_ADC_SENSOR). */
+  ADC_SENSOR = 1060,
+  /** Rotor position sensor / encoder block (CTRL_ENCODER). */
+  ENCODER = 1061,
+  /** Standalone composable mechanical load block (CTRL_MECH_LOAD). */
+  MECH_LOAD = 1062,
+  /** Three-phase SVPWM / SPWM duty-cycle modulator block (CTRL_SVPWM_DUTY). */
+  SVPWM_DUTY = 1063,
+  /** Asymmetric slew-rate / ramp limiter block (CTRL_RAMP_LIMIT). */
+  RAMP_LIMIT = 1064,
+  /** Native nonlinear active flux observer + PLL block (CTRL_FLUX_OBSERVER). */
+  FLUX_OBSERVER = 1065,
+  /** Wireless control signal Goto flag (CTRL_GOTO). */
+  SIGNAL_GOTO = 1066,
+  /** Wireless control signal From flag (CTRL_FROM). */
+  SIGNAL_FROM = 1067,
 
   /** Legacy ROUND block code. */
   LEGACY_ROUND = 33,
@@ -336,6 +363,15 @@ export const CTRL_TYPE = {
   SPACE_VECTOR: ControlComponentType.SPACE_VECTOR,
   SDFT: ControlComponentType.SDFT,
   SPARSEMATRIX: ControlComponentType.SPARSEMATRIX,
+  PWM_3PH: ControlComponentType.PWM_3PH,
+  ADC_SENSOR: ControlComponentType.ADC_SENSOR,
+  ENCODER: ControlComponentType.ENCODER,
+  MECH_LOAD: ControlComponentType.MECH_LOAD,
+  SVPWM_DUTY: ControlComponentType.SVPWM_DUTY,
+  RAMP_LIMIT: ControlComponentType.RAMP_LIMIT,
+  FLUX_OBSERVER: ControlComponentType.FLUX_OBSERVER,
+  SIGNAL_GOTO: ControlComponentType.SIGNAL_GOTO,
+  SIGNAL_FROM: ControlComponentType.SIGNAL_FROM,
   LEGACY_ROUND: ControlComponentType.LEGACY_ROUND,
   LEGACY_SIN: ControlComponentType.LEGACY_SIN,
   LEGACY_ASIN: ControlComponentType.LEGACY_ASIN,

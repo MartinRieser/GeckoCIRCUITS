@@ -33,6 +33,19 @@ import {
   THREE_LIMB_ECORE_RELUCTANCE_IPES,
   EMC_SATURABLE_BUCK_THERMAL_IPES,
   ALL_DOMAINS_SMART_BUCK_BENCH_IPES,
+  PMSM_OPEN_LOOP_VF_IPES,
+  PMSM_CLOSED_LOOP_FOC_SENSORED_IPES,
+  PMSM_CLOSED_LOOP_FOC_SENSORLESS_IPES,
+  ASM_OPEN_LOOP_DOL_START_IPES,
+  ASM_OPEN_LOOP_VF_INVERTER_IPES,
+  ASM_CLOSED_LOOP_SLIP_SPEED_IPES,
+  DC_MOTOR_OPEN_LOOP_STEP_IPES,
+  DC_MOTOR_CLOSED_LOOP_CASCADE_IPES,
+  UNIVERSAL_MOTOR_AC_TRIAC_IPES,
+  SYNRM_OPEN_LOOP_RELUCTANCE_IPES,
+  SYNRM_CLOSED_LOOP_MTPA_IPES,
+  EESM_CLOSED_LOOP_FIELD_FOC_IPES,
+  PMSM_6SWITCH_SHUNT_FLUX_OBSERVER_IPES,
 } from '../src/model/examples';
 import { findPlacementConflict } from '../src/model/geometry';
 import { extractAvailableSignals } from '../src/model/componentSchema';
@@ -117,6 +130,19 @@ describe('Circuit Examples (.ipes templates)', () => {
       THREE_LIMB_ECORE_RELUCTANCE_IPES,
       EMC_SATURABLE_BUCK_THERMAL_IPES,
       ALL_DOMAINS_SMART_BUCK_BENCH_IPES,
+      PMSM_OPEN_LOOP_VF_IPES,
+      PMSM_CLOSED_LOOP_FOC_SENSORED_IPES,
+      PMSM_CLOSED_LOOP_FOC_SENSORLESS_IPES,
+      ASM_OPEN_LOOP_DOL_START_IPES,
+      ASM_OPEN_LOOP_VF_INVERTER_IPES,
+      ASM_CLOSED_LOOP_SLIP_SPEED_IPES,
+      DC_MOTOR_OPEN_LOOP_STEP_IPES,
+      DC_MOTOR_CLOSED_LOOP_CASCADE_IPES,
+      UNIVERSAL_MOTOR_AC_TRIAC_IPES,
+      SYNRM_OPEN_LOOP_RELUCTANCE_IPES,
+      SYNRM_CLOSED_LOOP_MTPA_IPES,
+      EESM_CLOSED_LOOP_FIELD_FOC_IPES,
+      PMSM_6SWITCH_SHUNT_FLUX_OBSERVER_IPES,
     ];
 
     for (const t of templates) {
@@ -128,7 +154,7 @@ describe('Circuit Examples (.ipes templates)', () => {
   });
 
   it('provides a catalog of curated educational examples in EXAMPLES registry', () => {
-    expect(EXAMPLES.length).toBe(31);
+    expect(EXAMPLES.length).toBe(44);
 
     const ids = new Set<string>();
     for (const eg of EXAMPLES) {

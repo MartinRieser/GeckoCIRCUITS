@@ -103,6 +103,9 @@ public enum CircuitTypCore {
     // Non-linear reluctance
     NONLIN_REL(52),    // Non-linear reluctance
 
+    // Average-value 3-phase inverter
+    LK_INV_AVG(54),    // Average-value 3-phase voltage-source inverter
+
     // Control-domain blocks — IDs in 1000+ range to avoid collision with LK/THERM
     CTRL_GATE(1000),       // Gate driver
     CTRL_VOLT(1001),       // Voltage measurement
@@ -162,6 +165,15 @@ public enum CircuitTypCore {
     CTRL_SPACE_VECTOR(1055), // Space Vector display
     CTRL_SDFT(1056),       // Sliding Discrete Fourier Transform harmonic analyzer
     CTRL_SPARSEMATRIX(1058), // Indirect Sparse Matrix Converter modulator
+    CTRL_PWM_3PH(1059),    // 3-phase PWM peripheral with dead-time and ADC trigger
+    CTRL_ADC_SENSOR(1060), // Realistic ADC / analog sensor front-end
+    CTRL_ENCODER(1061),    // Rotor position encoder (ABZ / Hall / Absolute / Resolver)
+    CTRL_MECH_LOAD(1062),  // Standalone composable mechanical load block
+    CTRL_SVPWM_DUTY(1063), // 3-phase SVPWM/SPWM voltage-to-duty modulator (dq/alpha-beta/abc -> du/dv/dw)
+    CTRL_RAMP_LIMIT(1064), // Asymmetric slew-rate / ramp limiter for reference trajectories
+    CTRL_FLUX_OBSERVER(1065), // Native nonlinear active flux observer + PLL (PMSM / ASM)
+    CTRL_GOTO(1066),       // Wireless control signal Goto flag (net alias source)
+    CTRL_FROM(1067),       // Wireless control signal From flag (net alias sink)
     C_JAVA_FUNCTION(61),   // Classic Java function block
     C_NATIVE_C_FUNCTION(88), // NativeC shared library (DLL/SO/DYLIB) control block
 
@@ -346,7 +358,11 @@ public enum CircuitTypCore {
      * @return true if this component undergoes subcircuit macro-expansion
      */
     public boolean isSubcircuitExpansionTarget() {
-        return this == LK_BJT || this == LK_TRANS || this == TH_MODUL || this == LK_OPV1 || this == LK_LISN;
+        return this == LK_BJT || this == LK_TRANS || this == TH_MODUL || this == LK_OPV1 || this == LK_LISN
+                || this == LK_MOTOR || this == LK_MOTOR_PERM
+                || this == LK_MOTOR_PMSM || this == LK_MOTOR_SMSALIENT || this == LK_MOTOR_SMROUND
+                || this == LK_MOTOR_IMA || this == LK_MOTOR_IMC || this == LK_MOTOR_IMSAT
+                || this == LK_INV_AVG;
     }
 
     /**
@@ -355,7 +371,10 @@ public enum CircuitTypCore {
      * @return true if this component has 3 or more pins
      */
     public boolean isMultiTerminal() {
-        return this == LK_BJT || this == LK_TRANS || this == LK_OPV1;
+        return this == LK_BJT || this == LK_TRANS || this == LK_OPV1
+                || this == LK_MOTOR_PMSM || this == LK_MOTOR_SMSALIENT || this == LK_MOTOR_SMROUND
+                || this == LK_MOTOR_IMA || this == LK_MOTOR_IMC || this == LK_MOTOR_IMSAT
+                || this == LK_INV_AVG;
     }
 
     /**

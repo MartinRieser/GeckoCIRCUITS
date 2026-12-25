@@ -227,11 +227,73 @@ public final class ComponentCatalog {
         register(new ComponentDef(
                 "PMSM_MOTOR", "Permanent Magnet Synchronous Motor", "POWER_LK", 15, "PMSM",
                 List.of("uA", "uB", "uC"),
-                List.of(),
-                "Three-terminal permanent magnet synchronous motor (all pins on the input side). "
-                        + "GUI-only block (no headless MNA stamper yet). For headless drive simulations, "
-                        + "model each phase with RESISTOR (R_s) + INDUCTOR (L_s) + VOLTAGE_SOURCE_AC (back-EMF).",
-                3, false
+                List.of(
+                        new ParameterDef("flux_linkage", "number", "Wb", 0.15, 7, "Permanent magnet flux linkage per phase (0 for SynRM)"),
+                        new ParameterDef("friction", "number", "N*m*s/rad", 2e-4, 8, "Viscous damping coefficient"),
+                        new ParameterDef("inertia", "number", "kg*m^2", 4e-4, 9, "Total shaft moment of inertia"),
+                        new ParameterDef("load_torque", "number", "N*m", 0.0, 10, "Constant mechanical load torque"),
+                        new ParameterDef("pole_pairs", "number", "", 1.0, 11, "Number of magnetic pole pairs"),
+                        new ParameterDef("rs", "number", "Ohm", 0.5, 12, "Stator phase resistance at T_ref"),
+                        new ParameterDef("ld", "number", "H", 2e-3, 13, "Unsaturated d-axis inductance"),
+                        new ParameterDef("lq", "number", "H", 2e-3, 14, "Unsaturated q-axis inductance"),
+                        new ParameterDef("ia0", "number", "A", 0.0, 15, "Initial phase A current"),
+                        new ParameterDef("ib0", "number", "A", 0.0, 16, "Initial phase B current"),
+                        new ParameterDef("omega0", "number", "rad/s", 0.0, 17, "Initial mechanical angular speed"),
+                        new ParameterDef("theta0", "number", "rad", 0.0, 18, "Initial mechanical rotor angle"),
+                        new ParameterDef("winding_connection", "number", "", 0.0, 19, "0=Floating Star (Y), 1=Star+Neutral (Y-N), 2=Delta"),
+                        new ParameterDef("sat_mode", "number", "", 0.0, 20, "0=Linear, 1=Parametric Saturation, 2=2D CSV LUT"),
+                        new ParameterDef("ld_sat", "number", "H", 2e-3, 21, "Saturated d-axis inductance"),
+                        new ParameterDef("lq_sat", "number", "H", 2e-3, 22, "Saturated q-axis inductance"),
+                        new ParameterDef("id_knee", "number", "A", 20.0, 23, "d-axis saturation knee current"),
+                        new ParameterDef("iq_knee", "number", "A", 20.0, 24, "q-axis saturation knee current"),
+                        new ParameterDef("cross_coupling", "number", "", 0.0, 25, "Cross-saturation coupling factor (0..1)"),
+                        new ParameterDef("bemf_mode", "number", "", 0.0, 26, "0=Sinusoidal, 1=Trapezoidal 120 deg (BLDC), 2=Custom Harmonics"),
+                        new ParameterDef("h5", "number", "", 0.0, 27, "Relative 5th harmonic back-EMF amplitude"),
+                        new ParameterDef("h7", "number", "", 0.0, 28, "Relative 7th harmonic back-EMF amplitude"),
+                        new ParameterDef("cogging_amp", "number", "N*m", 0.0, 29, "Peak cogging torque ripple"),
+                        new ParameterDef("cogging_order", "number", "", 0.0, 30, "Cogging cycles per mechanical revolution"),
+                        new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Parallel core-loss resistance (0=disabled)"),
+                        new ParameterDef("coulomb_friction", "number", "N*m", 0.0, 32, "Smoothed Coulomb friction torque"),
+                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Heat Pump Compressor, 5=Washing Machine, 6=EV Traction"),
+                        new ParameterDef("load_k1", "number", "", 0.0, 34, "Linear fan load coefficient"),
+                        new ParameterDef("load_k2", "number", "", 0.0, 35, "Quadratic fan load coefficient"),
+                        new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
+                        new ParameterDef("lock_angle_deg", "number", "deg", 0.0, 37, "Target lock angle in degrees"),
+                        new ParameterDef("lock_angle_elec", "number", "", 0.0, 38, "0=Mechanical deg, 1=Electrical deg"),
+                        new ParameterDef("lock_time", "number", "s", 0.0, 39, "Time when rotor lock engages"),
+                        new ParameterDef("lock_hold_torque", "number", "N*m", 0.0, 40, "Max holding torque (0=rigid lock)"),
+                        new ParameterDef("alpha_cu", "number", "1/K", 0.00393, 41, "Copper temperature coefficient"),
+                        new ParameterDef("alpha_pm", "number", "1/K", -0.0012, 42, "PM flux temperature coefficient"),
+                        new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
+                        new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Operating stator temperature"),
+                        new ParameterDef("t_rotor", "number", "degC", 25.0, 45, "Operating rotor temperature"),
+                        new ParameterDef("load_p0", "number", "", 0.0, 46, "Load model parameter 0 (mode-dependent)"),
+                        new ParameterDef("load_p1", "number", "", 0.0, 47, "Load model parameter 1 (mode-dependent)"),
+                        new ParameterDef("load_p2", "number", "", 0.0, 48, "Load model parameter 2 (mode-dependent)"),
+                        new ParameterDef("load_p3", "number", "", 0.0, 49, "Load model parameter 3 (mode-dependent)"),
+                        new ParameterDef("load_p4", "number", "", 0.0, 50, "Load model parameter 4 (mode-dependent)"),
+                        new ParameterDef("load_p5", "number", "", 0.0, 51, "Load model parameter 5 (mode-dependent)"),
+                        new ParameterDef("load_p6", "number", "", 0.0, 52, "Load model parameter 6 (mode-dependent)"),
+                        new ParameterDef("load_p7", "number", "", 0.0, 53, "Load model parameter 7 (mode-dependent)"),
+                        new ParameterDef("load_p8", "number", "", 0.0, 54, "Load model parameter 8 (mode-dependent)")
+                ),
+                "MNA-coupled three-phase Permanent Magnet Synchronous Machine (SPMSM, IPMSM, BLDC, SynRM) "
+                        + "with dq flux-linkage core, saturation, harmonics, core loss, rotor lock, and thermal hooks. "
+                        + "Exposes <name>.ia/ib/ic/id/iq/psi_d/psi_q/omega_m/n_rpm/theta_m/theta_e/Te/Tload/P_elec/P_mech/P_cu/P_fe.",
+                3, true
+        ));
+
+        register(new ComponentDef(
+                "AVG_INVERTER", "Average 3-Phase Inverter", "POWER_LK", 54, "INV",
+                List.of("dc_pos", "dc_neg", "u", "v", "w"),
+                List.of(
+                        new ParameterDef("r_on", "number", "Ohm", 1e-3, 0, "Per-phase conduction on-resistance"),
+                        new ParameterDef("dead_time", "number", "s", 0.0, 1, "Optional dead-time voltage error approximation"),
+                        new ParameterDef("f_pwm", "number", "Hz", 10000.0, 2, "Equivalent switching frequency for dead-time error")
+                ),
+                "Power-conserving average-value 3-phase inverter (DC+, DC- to U, V, W) with i_dc = sum(d_k * i_k) "
+                        + "for fast SIL simulations using the same C DLL as a 6-switch inverter.",
+                2, true
         ));
 
         register(new ComponentDef(
@@ -282,53 +344,138 @@ public final class ComponentCatalog {
 
         register(new ComponentDef(
                 "DC_MOTOR", "DC Motor (Separately Excited)", "POWER_LK", 14, "M_DC",
-                List.of("a1", "a2"),
+                List.of("a1", "a2", "f_pos", "f_neg"),
                 List.of(
                         new ParameterDef("r_armature", "number", "Ohm", 0.5, 0, "Armature circuit resistance in Ohms"),
-                        new ParameterDef("l_armature", "number", "H", 0.01, 1, "Armature circuit inductance in Henrys")
+                        new ParameterDef("l_armature", "number", "H", 0.01, 1, "Armature circuit inductance in Henrys"),
+                        new ParameterDef("k_field", "number", "H", 0.05, 2, "Unsaturated field mutual constant Kf"),
+                        new ParameterDef("excitation_mode", "number", "", 0.0, 3, "0=Separate (4-pin), 1=Series DC (2-pin), 2=Universal AC (2-pin), 3=Shunt DC (2-pin)"),
+                        new ParameterDef("r_field", "number", "Ohm", 20.0, 4, "Field winding resistance in Ohms"),
+                        new ParameterDef("l_field", "number", "H", 0.05, 5, "Unsaturated field winding inductance in Henrys"),
+                        new ParameterDef("if0", "number", "A", 0.0, 6, "Initial field current in A"),
+                        new ParameterDef("friction", "number", "N*m*s/rad", 1e-3, 8, "Viscous damping coefficient"),
+                        new ParameterDef("inertia", "number", "kg*m^2", 0.005, 9, "Total shaft moment of inertia"),
+                        new ParameterDef("load_torque", "number", "N*m", 0.0, 10, "Constant mechanical load torque"),
+                        new ParameterDef("ia0", "number", "A", 0.0, 15, "Initial armature current"),
+                        new ParameterDef("omega0", "number", "rad/s", 0.0, 17, "Initial mechanical speed"),
+                        new ParameterDef("theta0", "number", "rad", 0.0, 18, "Initial mechanical angle"),
+                        new ParameterDef("v_brush", "number", "V", 0.0, 20, "Total two-brush voltage drop"),
+                        new ParameterDef("i_brush_eps", "number", "A", 0.05, 21, "Brush tanh smoothing current"),
+                        new ParameterDef("armature_reaction", "number", "1/A", 0.0, 22, "Armature reaction demagnetization factor"),
+                        new ParameterDef("sat_curve", "number", "", 0.0, 23, "0=Auto (Froelich on Universal), 1=Froelich, 2=Tanh, 3=Linear"),
+                        new ParameterDef("i_sat", "number", "A", 5.0, 24, "Field saturation knee current"),
+                        new ParameterDef("field_leakage_frac", "number", "", 0.1, 25, "Linear leakage fraction of L_f"),
+                        new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Iron-loss resistance (parallel across A1-A2 in Universal AC mode)"),
+                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                        new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
+                        new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
+                        new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Field winding temperature"),
+                        new ParameterDef("t_rotor", "number", "degC", 25.0, 45, "Armature winding temperature")
                 ),
-                "GUI-only separately or series excited DC machine (no headless MNA stamper yet). For headless simulations, model armature with RESISTOR + INDUCTOR + VOLTAGE_SOURCE_DC (back-EMF).",
-                1, false
+                "MNA-coupled brushed DC & Universal AC/DC motor supporting Separately Excited (4-pin), Series DC, Universal AC/DC, and Shunt DC topologies with nonlinear B-H saturation, brush drop, armature reaction, and iron loss.",
+                2, true
         ));
+
+        List<ParameterDef> smParams = List.of(
+                new ParameterDef("mf", "number", "H", 0.05, 7, "Field-to-stator d-axis mutual inductance"),
+                new ParameterDef("friction", "number", "N*m*s/rad", 1e-3, 8, "Viscous damping coefficient"),
+                new ParameterDef("inertia", "number", "kg*m^2", 0.05, 9, "Total shaft moment of inertia"),
+                new ParameterDef("load_torque", "number", "N*m", 0.0, 10, "Constant mechanical load torque"),
+                new ParameterDef("pole_pairs", "number", "", 2.0, 11, "Number of magnetic pole pairs"),
+                new ParameterDef("rs", "number", "Ohm", 0.5, 12, "Stator phase resistance at T_ref"),
+                new ParameterDef("ld", "number", "H", 8e-3, 13, "Direct-axis synchronous inductance"),
+                new ParameterDef("lq", "number", "H", 4e-3, 14, "Quadrature-axis synchronous inductance (ignored on round rotor)"),
+                new ParameterDef("ia0", "number", "A", 0.0, 15, "Initial phase A current"),
+                new ParameterDef("ib0", "number", "A", 0.0, 16, "Initial phase B current"),
+                new ParameterDef("omega0", "number", "rad/s", 0.0, 17, "Initial mechanical speed"),
+                new ParameterDef("theta0", "number", "rad", 0.0, 18, "Initial mechanical angle"),
+                new ParameterDef("winding_connection", "number", "", 0.0, 19, "0=Floating Star (Y), 1=Star+Neutral (Y-N), 2=Delta"),
+                new ParameterDef("rf", "number", "Ohm", 5.0, 20, "Rotor field resistance"),
+                new ParameterDef("lf", "number", "H", 0.5, 21, "Rotor field self-inductance"),
+                new ParameterDef("if0", "number", "A", 0.0, 22, "Initial rotor field current"),
+                new ParameterDef("rkd", "number", "Ohm", 0.0, 23, "d-axis damper resistance (0=disabled)"),
+                new ParameterDef("lkd", "number", "H", 0.0, 24, "d-axis damper inductance"),
+                new ParameterDef("mkd", "number", "H", 0.0, 25, "d-axis damper mutual (0=auto)"),
+                new ParameterDef("rkq", "number", "Ohm", 0.0, 26, "q-axis damper resistance (0=disabled)"),
+                new ParameterDef("lkq", "number", "H", 0.0, 27, "q-axis damper inductance"),
+                new ParameterDef("mkq", "number", "H", 0.0, 28, "q-axis damper mutual (0=auto)"),
+                new ParameterDef("mfkd", "number", "H", 0.0, 29, "Field-to-kd mutual (0=auto)"),
+                new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Parallel core-loss resistance (0=disabled)"),
+                new ParameterDef("coulomb_friction", "number", "N*m", 0.0, 32, "Coulomb friction torque"),
+                new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
+                new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
+                new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Operating stator temperature"),
+                new ParameterDef("t_rotor", "number", "degC", 25.0, 45, "Operating rotor temperature")
+        );
 
         register(new ComponentDef(
                 "SYNC_MOTOR_SALIENT", "Synchronous Motor (Salient Pole)", "POWER_LK", 16, "SM",
-                List.of("uA", "uB", "uC"),
-                List.of(),
-                "GUI-only three-phase salient-pole synchronous machine (no headless MNA stamper yet). For headless simulations, use per-phase RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
-                3, false
+                List.of("uA", "uB", "uC", "f_pos", "f_neg"),
+                smParams,
+                "MNA-coupled 5-winding salient-pole electrically excited synchronous machine (EESM) with external rotor field (F+, F-) and optional d/q damper windings.",
+                3, true
         ));
 
         register(new ComponentDef(
                 "SYNC_MOTOR_ROUND", "Synchronous Motor (Round Rotor)", "POWER_LK", 17, "SM",
-                List.of("uA", "uB", "uC"),
-                List.of(),
-                "GUI-only three-phase round-rotor synchronous machine (no headless MNA stamper yet). For headless simulations, use per-phase RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
-                3, false
+                List.of("uA", "uB", "uC", "f_pos", "f_neg"),
+                smParams,
+                "MNA-coupled 5-winding round-rotor electrically excited synchronous machine (Ld=Lq) with external rotor field (F+, F-) and optional d/q damper windings.",
+                3, true
         ));
+
+        List<ParameterDef> imParams = List.of(
+                new ParameterDef("lm", "number", "H", 0.15, 7, "Unsaturated magnetizing inductance L_m0"),
+                new ParameterDef("friction", "number", "N*m*s/rad", 1e-3, 8, "Viscous damping coefficient"),
+                new ParameterDef("inertia", "number", "kg*m^2", 0.02, 9, "Total shaft moment of inertia"),
+                new ParameterDef("load_torque", "number", "N*m", 0.0, 10, "Constant mechanical load torque"),
+                new ParameterDef("pole_pairs", "number", "", 2.0, 11, "Number of magnetic pole pairs"),
+                new ParameterDef("rs", "number", "Ohm", 1.2, 12, "Stator phase resistance at T_ref"),
+                new ParameterDef("lls", "number", "H", 8e-3, 13, "Stator leakage inductance"),
+                new ParameterDef("llr", "number", "H", 8e-3, 14, "Primary rotor cage leakage inductance"),
+                new ParameterDef("ia0", "number", "A", 0.0, 15, "Initial phase A current"),
+                new ParameterDef("ib0", "number", "A", 0.0, 16, "Initial phase B current"),
+                new ParameterDef("omega0", "number", "rad/s", 0.0, 17, "Initial mechanical speed"),
+                new ParameterDef("theta0", "number", "rad", 0.0, 18, "Initial mechanical angle"),
+                new ParameterDef("winding_connection", "number", "", 0.0, 19, "0=Floating Star (Y), 1=Star+Neutral (Y-N), 2=Delta"),
+                new ParameterDef("rr", "number", "Ohm", 1.0, 20, "Primary rotor cage resistance"),
+                new ParameterDef("rr2", "number", "Ohm", 0.0, 21, "Optional 2nd/deep-bar cage resistance (0=disabled)"),
+                new ParameterDef("llr2", "number", "H", 0.0, 22, "Optional 2nd/deep-bar cage leakage inductance"),
+                new ParameterDef("sat_mode", "number", "", 0.0, 23, "0=Auto (on for IMSAT), 1=Linear, 2=Saturated"),
+                new ParameterDef("psi_sat", "number", "Wb", 0.85, 24, "Main-flux saturation knee flux linkage"),
+                new ParameterDef("lm_sat", "number", "H", 0.0, 25, "Deep-saturation magnetizing inductance (0=auto 0.3*L_m0)"),
+                new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Parallel core-loss resistance (0=disabled)"),
+                new ParameterDef("coulomb_friction", "number", "N*m", 0.0, 32, "Coulomb friction torque"),
+                new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
+                new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
+                new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Operating stator temperature"),
+                new ParameterDef("t_rotor", "number", "degC", 25.0, 45, "Operating rotor temperature")
+        );
 
         register(new ComponentDef(
                 "INDUCTION_MOTOR_CAGE", "Induction Motor (Cage Type A)", "POWER_LK", 18, "IM",
                 List.of("uA", "uB", "uC"),
-                List.of(),
-                "GUI-only three-phase squirrel-cage induction machine (no headless MNA stamper yet). For headless simulations, use per-phase equivalent RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
-                3, false
+                imParams,
+                "MNA-coupled three-phase squirrel-cage induction machine in stationary alpha-beta flux coordinates with optional double-cage rotor and thermal scaling.",
+                3, true
         ));
 
         register(new ComponentDef(
                 "INDUCTION_MOTOR", "Induction Motor (Generic)", "POWER_LK", 20, "IM",
                 List.of("uA", "uB", "uC"),
-                List.of(),
-                "GUI-only generic three-phase induction machine (no headless MNA stamper yet). For headless simulations, use per-phase equivalent RESISTOR + INDUCTOR + VOLTAGE_SOURCE_AC.",
-                3, false
+                imParams,
+                "MNA-coupled generic three-phase induction machine supporting single- or double-cage (deep-bar) rotors, Star/Star-N/Delta, and rotor lock.",
+                3, true
         ));
 
         register(new ComponentDef(
                 "INDUCTION_MOTOR_SAT", "Induction Motor with Saturation", "POWER_LK", 21, "IM",
                 List.of("uA", "uB", "uC"),
-                List.of(),
-                "GUI-only three-phase induction machine with saturation (no headless MNA stamper yet). For headless simulations, use per-phase RESISTOR + NONLINEAR_INDUCTOR + VOLTAGE_SOURCE_AC.",
-                3, false
+                imParams,
+                "MNA-coupled three-phase induction machine with nonlinear main-flux saturation L_m(|psi_m|), optional double-cage rotor, and thermal scaling.",
+                3, true
         ));
 
         register(new ComponentDef(
@@ -418,9 +565,21 @@ public final class ComponentCatalog {
                 List.of(
                         new ParameterDef("r_armature", "number", "Ohm", 0.5, 0, "Armature circuit resistance in Ohms"),
                         new ParameterDef("l_armature", "number", "H", 2e-3, 1, "Armature circuit inductance in Henrys"),
-                        new ParameterDef("k_torque", "number", "N*m/A", 0.1, 2, "Back-EMF and torque constant Km in N*m/A (or V*s/rad)")
+                        new ParameterDef("k_torque", "number", "N*m/A", 0.1, 2, "Back-EMF and torque constant Km in N*m/A (or V*s/rad)"),
+                        new ParameterDef("friction", "number", "N*m*s/rad", 1e-3, 8, "Viscous damping coefficient"),
+                        new ParameterDef("inertia", "number", "kg*m^2", 0.005, 9, "Total shaft moment of inertia"),
+                        new ParameterDef("load_torque", "number", "N*m", 0.0, 10, "Constant mechanical load torque"),
+                        new ParameterDef("v_brush", "number", "V", 0.0, 20, "Total two-brush voltage drop"),
+                        new ParameterDef("i_brush_eps", "number", "A", 0.05, 21, "Brush tanh smoothing current"),
+                        new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Rotational iron-loss resistance (0=disabled)"),
+                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                        new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
+                        new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
+                        new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Magnet temperature"),
+                        new ParameterDef("t_rotor", "number", "degC", 25.0, 45, "Armature winding temperature")
                 ),
-                "Permanent magnet DC machine with armature resistance, inductance, and back-EMF torque constant."
+                "MNA-coupled permanent magnet DC machine with brush voltage drop, rotor lock, load presets, core loss, and thermal scaling.",
+                1, true
         ));
 
         register(new ComponentDef(
@@ -517,9 +676,13 @@ public final class ComponentCatalog {
                 List.of("in", "out"),
                 List.of(
                         new ParameterDef("kp", "number", "", 1.0, 0, "Proportional gain Kp"),
-                        new ParameterDef("ti", "number", "s", 0.01, 1, "Integration time Ti in seconds; series form y = Kp*(u + (1/Ti)*integral(u)dt). Non-positive Ti degrades to P-only.")
+                        new ParameterDef("ti", "number", "s", 0.01, 1, "Integration time Ti in seconds; series form y = Kp*(u + (1/Ti)*integral(u)dt). Non-positive Ti degrades to P-only."),
+                        new ParameterDef("y_min", "number", "", 0.0, 2, "Lower output saturation limit (active when y_max > y_min)"),
+                        new ParameterDef("y_max", "number", "", 0.0, 3, "Upper output saturation limit (active when y_max > y_min)"),
+                        new ParameterDef("anti_windup", "number", "", 1.0, 4, "0=Off, 1=Conditional integration clamping, 2=None (back-calculation unsupported)"),
+                        new ParameterDef("sample_freq_hz", "number", "Hz", 0.0, 5, "Discrete ZOH update rate in Hz (0=continuous)")
                 ),
-                "PI controller in series (reset-time) form with trapezoidal integration."
+                "PI controller in series (reset-time) form with trapezoidal integration, optional output limits, anti-windup clamping, and discrete ZOH rate."
         ));
 
         register(new ComponentDef(
@@ -613,10 +776,152 @@ public final class ComponentCatalog {
                 "NATIVE_C", "C Library Block (NativeC)", "CONTROL", 88, "CNATC",
                 List.of("xIN", "yOUT"),
                 List.of(),
-                "Firmware-in-the-loop block binding a self-built host shared library (dll/so/dylib) "
-                        + "implementing the gecko_c_block.h contract (gecko_init/gecko_step/gecko_deinit). "
-                        + "Read-only via MCP (inspect, validate, simulate, export); create/configure in the GUI.",
+                "Software-in-the-loop (SIL) block binding a self-built host shared library (dll/so/dylib) "
+                        + "implementing the gecko_c_block.h contract (gecko_init/gecko_step/gecko_deinit + optional "
+                        + "gecko_slow_step). Supports scheduling parameters execMode, ctrlFreqHz, triggerDivider, "
+                        + "pipelineDelaySteps, slowTaskMode, slowFreqHz, slowDividerM.",
                 1, true
+        ));
+
+        register(new ComponentDef(
+                "PWM_3PH", "3-Phase PWM Peripheral", "CONTROL", 1059, "PWM3",
+                List.of("d_u", "d_v", "d_w", "en", "phi_s1", "phi_s2",
+                        "GH_U", "GL_U", "GH_V", "GL_V", "GH_W", "GL_W", "trig", "trig2"),
+                List.of(
+                        new ParameterDef("f_pwm", "number", "Hz", 10000.0, 0, "Carrier PWM frequency in Hz"),
+                        new ParameterDef("carrier_mode", "number", "", 0.0, 1, "0=Center-aligned triangle, 1=Sawtooth"),
+                        new ParameterDef("dead_time", "number", "s", 1e-6, 2, "Complementary turn-on dead-time in seconds"),
+                        new ParameterDef("sample_phase_preset", "number", "", 0.0, 3, "0=Valley (V7 high-side ON), 1=Peak (V0 low-side ON), 2=Valley & Peak, 3=Custom, 4=Single-Shunt Dual"),
+                        new ParameterDef("sample_phase", "number", "", 0.0, 4, "Custom normalized sample phase 1 in [0, 1)"),
+                        new ParameterDef("trigger_every_n", "number", "", 1.0, 5, "Trigger prescaler divider N (1, 2, 3, ...)"),
+                        new ParameterDef("duty_update_mode", "number", "", 0.0, 6, "0=Next Valley, 1=Next Peak, 2=Valley & Peak, 3=Immediate"),
+                        new ParameterDef("sample_phase_2", "number", "", 0.75, 7, "Default normalized sample phase 2 in [0, 1) for single-shunt dual mode"),
+                        new ParameterDef("compare_polarity", "number", "", 0.0, 8, "0=Active High (Valley=V7, Peak=V0), 1=Active Low (Valley=V0, Peak=V7)")
+                ),
+                "Microcontroller 3-phase PWM timer peripheral with dead-time, shadow-register duty reload, compare polarity, and PWM-synced single/dual (single-shunt) ADC triggers.",
+                6, true
+        ));
+
+        register(new ComponentDef(
+                "FLUX_OBSERVER", "Nonlinear Flux Observer", "CONTROL", 1065, "OBS",
+                List.of("i_a", "i_b", "i_c", "u0", "u1", "u2", "v_dc",
+                        "theta_est", "w_est", "psi_alpha", "psi_beta"),
+                List.of(
+                        new ParameterDef("mode", "number", "", 0.0, 0, "0=PMSM Ortega Active Flux, 1=ASM Rotor Flux"),
+                        new ParameterDef("rs_est", "number", "Ohm", 0.285, 1, "Estimated stator resistance"),
+                        new ParameterDef("ls_est", "number", "H", 1.5e-3, 2, "Estimated synchronous/transient inductance"),
+                        new ParameterDef("psi_m_est", "number", "Wb", 0.045, 3, "Nominal magnet / rotor flux linkage"),
+                        new ParameterDef("pole_pairs", "number", "", 4.0, 4, "Number of magnetic pole pairs"),
+                        new ParameterDef("gamma", "number", "", 50000.0, 5, "Ortega nonlinear correction gain"),
+                        new ParameterDef("pll_bw_hz", "number", "Hz", 24.0, 6, "Normalized PLL natural frequency in Hz"),
+                        new ParameterDef("voltage_input_mode", "number", "", 0.0, 7, "0=Duties+Vdc, 1=Direct abc voltages"),
+                        new ParameterDef("init_angle_rad", "number", "rad", 0.0, 8, "Initial electrical angle"),
+                        new ParameterDef("max_speed_rads", "number", "rad/s", 500.0, 9, "Mechanical speed clamp magnitude"),
+                        new ParameterDef("lr_lm_ratio", "number", "", 1.05, 10, "Lr/Lm rotor-flux scaling factor for ASM mode")
+                ),
+                "Native graphical nonlinear active flux observer with normalized cross-product PLL for zero-script sensorless PMSM and ASM FOC.",
+                7, true
+        ));
+
+        register(new ComponentDef(
+                "SIGNAL_GOTO", "Signal Goto Flag", "CONTROL", 1066, "GOTO",
+                List.of("in"),
+                List.of(),
+                "Wireless control signal Goto flag aliasing its input net to the named signalTag (parameterString[0] or signalTag parameter).",
+                1, true
+        ));
+
+        register(new ComponentDef(
+                "SIGNAL_FROM", "Signal From Flag", "CONTROL", 1067, "FROM",
+                List.of("out"),
+                List.of(),
+                "Wireless control signal From flag driving its output from the matching CTRL_GOTO signalTag.",
+                0, true
+        ));
+
+        register(new ComponentDef(
+                "MECH_LOAD", "Mechanical Load", "CONTROL", 1062, "LOAD",
+                List.of("w_m", "th_m", "aux_in", "T_load", "aux_out", "P_load"),
+                List.of(
+                        new ParameterDef("load_type", "number", "", 1.0, 0, "0=Constant, 1=Fan, 2=Pump, 3=Compressor, 4=Washing Machine, 5=EV Traction"),
+                        new ParameterDef("gear_ratio", "number", "", 0.0, 1, "Reduction ratio G=omega_m/omega_load (0=model default)"),
+                        new ParameterDef("gear_efficiency", "number", "", 0.0, 2, "Gear/belt efficiency in (0,1] (0=model default)"),
+                        new ParameterDef("load_inertia", "number", "kg*m^2", 0.0, 3, "Additional load-side inertia"),
+                        new ParameterDef("load_p0", "number", "", 0.0, 4, "Load parameter 0"),
+                        new ParameterDef("load_p1", "number", "", 0.0, 5, "Load parameter 1"),
+                        new ParameterDef("load_p2", "number", "", 0.0, 6, "Load parameter 2"),
+                        new ParameterDef("load_p3", "number", "", 0.0, 7, "Load parameter 3"),
+                        new ParameterDef("load_p4", "number", "", 0.0, 8, "Load parameter 4"),
+                        new ParameterDef("load_p5", "number", "", 0.0, 9, "Load parameter 5"),
+                        new ParameterDef("load_p6", "number", "", 0.0, 10, "Load parameter 6"),
+                        new ParameterDef("load_p7", "number", "", 0.0, 11, "Load parameter 7")
+                ),
+                "Standalone composable mechanical load (Fan, Pump, Heat Pump Compressor, Washing Machine Drum, EV Traction) with optional motor shaft name coupling.",
+                3, true
+        ));
+
+        register(new ComponentDef(
+                "SVPWM_DUTY", "SVPWM / SPWM Duty Modulator", "CONTROL", 1063, "SVPWM",
+                List.of("in0", "in1", "in2", "v_dc", "d_u", "d_v", "d_w", "m", "ovm"),
+                List.of(
+                        new ParameterDef("input_mode", "number", "", 0.0, 0, "0=dq+theta_e, 1=alpha-beta, 2=abc"),
+                        new ParameterDef("mod_scheme", "number", "", 0.0, 1, "0=SVPWM (min-max), 1=SPWM (sine)"),
+                        new ParameterDef("max_mod_index", "number", "", 1.0, 2, "Circular voltage clamp factor")
+                ),
+                "Pure block-diagram 3-phase modulator converting dq+theta_e, alpha-beta, or abc voltage commands into normalized [0..1] duty cycles for CTRL_PWM_3PH or LK_INV_AVG.",
+                4, true
+        ));
+
+        register(new ComponentDef(
+                "RAMP_LIMIT", "Ramp / Slew-Rate Limiter", "CONTROL", 1064, "RAMP",
+                List.of("in", "out"),
+                List.of(
+                        new ParameterDef("rise_rate", "number", "1/s", 1000.0, 0, "Maximum positive slope"),
+                        new ParameterDef("fall_rate", "number", "1/s", 0.0, 1, "Maximum negative slope (0=symmetric)"),
+                        new ParameterDef("initial_value", "number", "", 0.0, 2, "Initial output at t=0")
+                ),
+                "Asymmetric slew-rate limiter for smooth speed, torque, or V/f motor references without Script blocks.",
+                1, true
+        ));
+
+        register(new ComponentDef(
+                "ADC_SENSOR", "ADC & Analog Sensor", "CONTROL", 1060, "ADC",
+                List.of("in", "trig", "out"),
+                List.of(
+                        new ParameterDef("bit_depth", "number", "", 12.0, 0, "ADC bit depth (0=ideal continuous)"),
+                        new ParameterDef("output_mode", "number", "", 0.0, 1, "0=Engineering units, 1=Raw unsigned ADC counts"),
+                        new ParameterDef("fs_min", "number", "", -50.0, 2, "Full-scale minimum"),
+                        new ParameterDef("fs_max", "number", "", 50.0, 3, "Full-scale maximum"),
+                        new ParameterDef("offset", "number", "", 0.0, 4, "Additive DC offset"),
+                        new ParameterDef("gain_error", "number", "", 0.0, 5, "Relative gain error"),
+                        new ParameterDef("noise_std", "number", "", 0.0, 6, "Gaussian noise standard deviation"),
+                        new ParameterDef("rc_filter_hz", "number", "Hz", 0.0, 7, "1st-order RC anti-aliasing cutoff (0=off)"),
+                        new ParameterDef("sample_on_trigger", "number", "", 1.0, 8, "1=Triggered S&H, 0=Continuous"),
+                        new ParameterDef("seed", "number", "", 42.0, 9, "Deterministic RNG seed")
+                ),
+                "Realistic analog sensor and ADC front-end with anti-aliasing filter, triggered S&H, offset/gain/noise, and quantization.",
+                2, true
+        ));
+
+        register(new ComponentDef(
+                "ENCODER", "Rotor Position Sensor / Encoder", "CONTROL", 1061, "ENC",
+                List.of("th_m", "trig", "A", "B", "Z", "cnt", "th", "w"),
+                List.of(
+                        new ParameterDef("sensor_mode", "number", "", 0.0, 0, "0=ABZ, 1=Hall 120, 2=Absolute, 3=Resolver, 4=Ideal, 5=Sensorless"),
+                        new ParameterDef("ppr", "number", "", 1024.0, 1, "Pulses per mechanical revolution"),
+                        new ParameterDef("quadrature_mode", "number", "", 4.0, 2, "Quadrature decoding: 1, 2, or 4"),
+                        new ParameterDef("pole_pairs", "number", "", 1.0, 3, "Motor pole pairs (for Hall sectors)"),
+                        new ParameterDef("index_offset_rad", "number", "rad", 0.0, 4, "Z-index offset angle"),
+                        new ParameterDef("align_offset_rad", "number", "rad", 0.0, 5, "Alignment offset angle"),
+                        new ParameterDef("speed_method", "number", "", 2.0, 6, "0=M-method, 1=T-method, 2=M/T hybrid"),
+                        new ParameterDef("abs_bit_depth", "number", "", 14.0, 7, "Absolute encoder resolution in bits"),
+                        new ParameterDef("noise_std", "number", "rad", 0.0, 8, "Angle noise standard deviation"),
+                        new ParameterDef("fault_mode", "number", "", 0.0, 9, "0=None, 1=Open Ch A, 2=Stuck Outputs, 3=Missed Pulse"),
+                        new ParameterDef("latch_on_trigger", "number", "", 1.0, 10, "1=Latch on adc_trig, 0=Continuous"),
+                        new ParameterDef("require_z_home", "number", "", 0.0, 11, "1=Hold count at 0 until first Z pulse")
+                ),
+                "Aliasing-free rotor position and speed sensor (ABZ, Hall, Absolute, Resolver, Sensorless) with adc_trig latching.",
+                2, true
         ));
 
         register(new ComponentDef(
@@ -1290,6 +1595,21 @@ public final class ComponentCatalog {
         alias("JAVA_FUNCTION", "JAVA_BLOCK");
         alias("CNATC", "NATIVE_C");
         alias("C_BLOCK", "NATIVE_C");
+        alias("LK_INV_AVG", "AVG_INVERTER");
+        alias("INV_AVG", "AVG_INVERTER");
+        alias("CTRL_INV_AVG", "AVG_INVERTER");
+        alias("CTRL_PWM_3PH", "PWM_3PH");
+        alias("CTRL_FLUX_OBSERVER", "FLUX_OBSERVER");
+        alias("FLUX_OBS", "FLUX_OBSERVER");
+        alias("CTRL_GOTO", "SIGNAL_GOTO");
+        alias("GOTO", "SIGNAL_GOTO");
+        alias("CTRL_FROM", "SIGNAL_FROM");
+        alias("FROM", "SIGNAL_FROM");
+        alias("CTRL_ADC_SENSOR", "ADC_SENSOR");
+        alias("CTRL_ENCODER", "ENCODER");
+        alias("ROTOR_SENSOR", "ENCODER");
+        alias("CTRL_MECH_LOAD", "MECH_LOAD");
+        alias("MECHANICAL_LOAD", "MECH_LOAD");
         alias("DEADTIME_GENERATOR", "DEADTIME");
         alias("DEAD_TIME", "DEADTIME");
         alias("DT", "DEADTIME");

@@ -69,6 +69,17 @@ GECKO_EXPORT void gecko_step(const double* xIN, int n_in,
                              double t, double dt);
 
 /*
+ * Optional. Slow outer-loop control task (e.g. speed PI / state machine).
+ * Configured via slowTaskMode (Fixed Hz or Divider M of fast ISR).
+ * When both gecko_slow_step and gecko_step fire on the same tick,
+ * gecko_slow_step runs BEFORE gecko_step so updated references take effect
+ * immediately in the fast loop.
+ */
+GECKO_EXPORT void gecko_slow_step(const double* xIN, int n_in,
+                                  double* yOUT, int n_out,
+                                  double t, double dt_slow);
+
+/*
  * Optional. Called once when the simulation run ends. Release any resources
  * your implementation allocated.
  */

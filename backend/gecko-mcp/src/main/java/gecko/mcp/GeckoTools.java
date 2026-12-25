@@ -239,8 +239,8 @@ final class GeckoTools {
                         + "directly on simulation results without streaming massive raw time-series over stdio.",
                 objectSchema(properties(
                         Map.of("circuit_path", str("Path to the .ipes file")),
-                        Map.of("duration", num("Simulation duration (s); default 20e-3")),
-                        Map.of("dt", num("Time step (s); default 1e-6")),
+                        Map.of("duration", num("Simulation duration (s); default: circuit tDURATION (fallback 20e-3)")),
+                        Map.of("dt", num("Time step (s); default: circuit dt (fallback 1e-6)")),
                         Map.of("start_time", num("Start time for steady-state analysis window (s); default last 50%")),
                         Map.of("end_time", num("Optional end time for steady-state analysis window (s)")),
                         Map.of("signals", arrayOf("Optional list of specific probe signal names to calculate statistics for", "string")),
@@ -430,8 +430,8 @@ final class GeckoTools {
                         + "steady-state P_out / P_in for conduction-accurate efficiency.",
                 objectSchema(properties(
                         Map.of("circuit_path", str("Path to the .ipes file")),
-                        Map.of("duration", num("Simulation duration (s); default 20e-3")),
-                        Map.of("dt", num("Time step (s); default 1e-6")),
+                        Map.of("duration", num("Simulation duration (s); default: circuit tDURATION (fallback 20e-3)")),
+                        Map.of("dt", num("Time step (s); default: circuit dt (fallback 1e-6)")),
                         Map.of("solver", str("Solver: be | trz | gs (default be)")),
                         Map.of("signals", arrayOf("Signal names to record; default auto-resolved", "string")),
                         Map.of("parameter_overrides", objectOf("Parameter overrides applied before the run, "
@@ -513,8 +513,8 @@ final class GeckoTools {
                         + "overrides, matrix solver, adaptive stepping, thermal/magnetic domains).",
                 objectSchema(properties(
                         Map.of("circuit_path", str("Path to the .ipes file")),
-                        Map.of("duration", num("Simulation duration (s); default 20e-3")),
-                        Map.of("dt", num("Time step (s); default 1e-6")),
+                        Map.of("duration", num("Simulation duration (s); default: circuit tDURATION (fallback 20e-3)")),
+                        Map.of("dt", num("Time step (s); default: circuit dt (fallback 1e-6)")),
                         Map.of("start_time", num("Optional analysis start time (s); slices returned waveforms, statistics, and steady-state metrics to t >= start_time")),
                         Map.of("end_time", num("Optional analysis end time (s); slices returned waveforms, statistics, and steady-state metrics to t <= end_time")),
                         Map.of("max_points", num("Downsampling target (default 2000)")),

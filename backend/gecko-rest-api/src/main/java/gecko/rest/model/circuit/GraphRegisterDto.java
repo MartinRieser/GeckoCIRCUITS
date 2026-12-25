@@ -45,5 +45,25 @@ public record GraphRegisterDto(
     String yScaleMode,
 
     @Schema(description = "Whether measurement cursors are active")
-    boolean cursorsEnabled
-) {}
+    boolean cursorsEnabled,
+
+    @Schema(description = "Optional default visible time window start in seconds")
+    Double defaultTStart,
+
+    @Schema(description = "Optional default visible time window end in seconds")
+    Double defaultTEnd
+) {
+    /** Backward-compatible 8-argument constructor (no default zoom window). */
+    public GraphRegisterDto(
+            String id,
+            String name,
+            int numGraphs,
+            List<String> signals,
+            Map<String, Integer> signalGraphs,
+            List<String> hiddenSignals,
+            String yScaleMode,
+            boolean cursorsEnabled
+    ) {
+        this(id, name, numGraphs, signals, signalGraphs, hiddenSignals, yScaleMode, cursorsEnabled, null, null);
+    }
+}

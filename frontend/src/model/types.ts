@@ -123,6 +123,10 @@ export interface GraphRegister {
   yScaleMode: ScopeYScaleMode;
   /** Whether measurement cursors A & B are active on this register. */
   cursorsEnabled: boolean;
+  /** Optional default visible time window start in seconds (null/undefined = fit full run). */
+  defaultTStart?: number | null;
+  /** Optional default visible time window end in seconds (null/undefined = fit full run). */
+  defaultTEnd?: number | null;
 }
 
 /**

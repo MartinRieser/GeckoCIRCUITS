@@ -299,10 +299,10 @@ describe('symbols: SymbolPreview and SymbolByType fallback', () => {
     const { container: resCont } = render(<svg><SymbolByType type={LkComponentType.RESISTOR} u={10} family="LK" /></svg>);
     expect(resCont.querySelector('rect')).toBeTruthy();
 
-    // Motor: circle with centered M
+    // Motor: circle with centered DC badge
     const { container: motCont } = render(<svg><SymbolByType type={14} u={10} family="LK" /></svg>);
     expect(motCont.querySelector('circle')).toBeTruthy();
-    expect(motCont.textContent?.trim()).toBe('M');
+    expect(motCont.textContent?.trim()).toBe('DC');
 
     // Voltage source: circle with + and −
     const { container: vsrcCont } = render(<svg><SymbolByType type={LkComponentType.VOLTAGE_SOURCE} u={10} family="LK" /></svg>);

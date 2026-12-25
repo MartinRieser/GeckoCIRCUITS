@@ -246,6 +246,74 @@ ASSERTIONS = {
         ("T_amb", 0.2, _mean, 29.5, 30.5, "ambient pinned to 30 C"),
         ("Tj_M1", 0.2, _mean, 31.0, 95.0, "MOSFET junction rises above 30 C"),
     ],
+    # ------------------------------------------------------------------
+    # Motor Drives suite (13 examples: PMSM, ASM, DC/Universal, SynRM/EESM)
+    # ------------------------------------------------------------------
+    "pmsm-6switch-shunt-flux-observer": [
+        ("M1.omega_m", 0.2, _mean, 114.0, 126.0, "6-switch sensorless FOC tracks 120 rad/s"),
+        ("w_est", 0.2, _mean, 114.0, 126.0, "Ortega flux observer PLL tracks true speed"),
+        ("M1.Te", 0.2, _mean, 0.38, 0.68, "balances 0.50 Nm constant load + friction"),
+        ("id_meas", 0.2, _mean, -0.5, 0.5, "d-axis current regulated near 0 A"),
+        ("psi_a_est", 0.2, _pp, 0.075, 0.105, "observed rotor flux ~2*0.045 = 0.090 Wb pp"),
+        ("psi_b_est", 0.2, _pp, 0.075, 0.105, "observed rotor flux ~2*0.045 = 0.090 Wb pp"),
+        ("V(dc_bus)", 0.2, _mean, 46.5, 49.5, "48 V DC bus voltage"),
+        ("V(ph_u)", 0.2, _pp, 42.0, 52.0, "full 0..48 V switching phase-leg voltage"),
+        ("V(sh_u)", 0.2, _pp, 0.05, 0.50, "low-side 50 mOhm shunt drop"),
+    ],
+    "pmsm-open-loop-vf": [
+        ("M1.omega_m", 0.2, _mean, 92.0, 108.0, "SPMSM reaches ~100 rad/s under open-loop I/f"),
+        ("M1.Te", 0.2, _mean, 0.05, 1.0, "positive fan load torque"),
+    ],
+    "pmsm-closed-loop-foc-sensored": [
+        ("M1.omega_m", 0.2, _mean, 114.0, 126.0, "sensored FOC tracks 120 rad/s"),
+        ("M1.id", 0.2, _mean, -0.5, 0.5, "id regulated near 0 A"),
+        ("M1.Te", 0.2, _mean, 0.45, 0.80, "electromagnetic torque balances 0.6 Nm load"),
+    ],
+    "pmsm-closed-loop-foc-sensorless": [
+        ("M1.omega_m", 0.2, _mean, 142.0, 158.0, "sensorless back-EMF PLL tracks 150 rad/s"),
+        ("w_est", 0.2, _mean, 142.0, 158.0, "PLL speed estimate tracks true speed"),
+        ("M1.Te", 0.2, _mean, 1.6, 2.5, "balances 2.0 Nm load"),
+    ],
+    "asm-open-loop-dol-start": [
+        ("M1.omega_m", 0.2, _mean, 130.0, 158.0, "4-pole IM settles just below 157.1 rad/s sync"),
+        ("M1.slip", 0.2, _mean, 0.001, 0.20, "positive motoring slip"),
+        ("M1.Te", 0.2, _mean, 1.0, 6.0, "balances quadratic fan load"),
+    ],
+    "asm-open-loop-vf-inverter": [
+        ("M1.omega_m", 0.2, _mean, 105.0, 128.0, "IM follows 40 Hz V/f (~125.7 rad/s sync)"),
+        ("f_cmd", 0.2, _mean, 39.0, 41.0, "ramped to 40 Hz"),
+    ],
+    "asm-closed-loop-slip-speed": [
+        ("M1.omega_m", 0.2, _mean, 112.0, 128.0, "slip-compensated loop tracks 120 rad/s"),
+        ("M1.Te", 0.2, _mean, 3.0, 5.2, "balances 4.0 Nm constant load"),
+    ],
+    "dc-motor-open-loop-step": [
+        ("M1.omega_m", 0.2, _mean, 165.0, 200.0, "24 V PM DC motor settles near ~185 rad/s"),
+        ("M1.Te", 0.2, _mean, 0.30, 0.58, "balances 0.4 Nm load + friction"),
+    ],
+    "dc-motor-closed-loop-cascade": [
+        ("M1.omega_m", 0.2, _mean, 185.0, 215.0, "cascade PI chopper tracks 200 rad/s"),
+        ("M1.Te", 0.2, _mean, 0.45, 0.85, "balances 0.6 Nm load + friction"),
+    ],
+    "universal-motor-ac-triac": [
+        ("V(v_ac)", 0.5, _pp, 630.0, 670.0, "230 Vrms 50 Hz mains (~650 Vpp)"),
+        ("M1.omega_m", 0.2, _mean, 40.0, 500.0, "universal motor accelerates under 60 deg TRIAC"),
+        ("M1.Te", 0.2, _mean, 0.05, 5.0, "positive average motoring torque"),
+    ],
+    "synrm-open-loop-reluctance": [
+        ("M1.omega_m", 0.2, _mean, 92.0, 108.0, "SynRM tracks 100 rad/s on pure reluctance torque"),
+        ("M1.Te", 0.2, _mean, 0.7, 1.5, "balances 1.0 Nm load"),
+    ],
+    "synrm-closed-loop-mtpa": [
+        ("M1.omega_m", 0.2, _mean, 114.0, 126.0, "SynRM MTPA closed loop tracks 120 rad/s"),
+        ("M1.id", 0.2, _mean, 2.0, 20.0, "positive magnetizing d-axis current"),
+        ("M1.Te", 0.2, _mean, 1.5, 2.6, "balances 2.0 Nm load"),
+    ],
+    "eesm-closed-loop-field-foc": [
+        ("M1.omega_m", 0.2, _mean, 114.0, 126.0, "EESM stator FOC tracks 120 rad/s"),
+        ("M1.if", 0.2, _mean, 4.5, 7.5, "24 V DC field excitation ~6 A"),
+        ("M1.Te", 0.2, _mean, 1.9, 3.2, "balances 2.5 Nm load"),
+    ],
 }
 
 

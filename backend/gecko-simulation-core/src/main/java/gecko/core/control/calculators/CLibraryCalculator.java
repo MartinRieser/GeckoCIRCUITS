@@ -16,6 +16,8 @@ import java.lang.invoke.MethodHandle;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
@@ -45,34 +47,86 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
 
     private static final Logger LOGGER = LogManager.getLogger(CLibraryCalculator.class);
 
+    public static final int EXEC_EVERY_STEP = 0;
+    public static final int EXEC_FIXED_FREQUENCY = 1;
+    public static final int EXEC_EXTERNAL_TRIGGER = 2;
+
+    public static final int SLOW_DISABLED = 0;
+    public static final int SLOW_FIXED_FREQUENCY = 1;
+    public static final int SLOW_DIVIDER_OF_FAST = 2;
+
+    /**
+     * Optional multi-rate scheduling configuration for microcontroller SIL execution.
+     *
+     * <p>When {@code execMode == EXEC_EXTERNAL_TRIGGER}, the last input pin
+     * ({@code xIN[n_in - 1]}) acts as the rising-edge trigger (typically wired
+     * from {@code CTRL_PWM_3PH.adc_trig}).</p>
+     */
+    public record ScheduleConfig(
+            int execMode,
+            double fastFreqHz,
+            int triggerDivider,
+            int pipelineDelaySteps,
+            int slowTaskMode,
+            double slowFreqHz,
+            int slowDividerM
+    ) {
+        /** Default backward-compatible configuration: invoke {@code gecko_step} every timestep. */
+        public static ScheduleConfig everyStep() {
+            return new ScheduleConfig(EXEC_EVERY_STEP, 0.0, 1, 0, SLOW_DISABLED, 0.0, 1);
+        }
+    }
+
     private final String libraryPath;
     private final String circuitFilePath;
     private final String nativeLibraryDir;
+    private final ScheduleConfig schedule;
     private final Arena arena;
     private MemorySegment xSegment;
     private MemorySegment ySegment;
     private MethodHandle stepHandle;
+    private MethodHandle slowStepHandle;
     private Runnable initHook;
     private Runnable deinitHook;
     private String loadError;
     private boolean initCalled;
 
+    // Scheduling state
+    private boolean fastInitialized;
+    private boolean slowInitialized;
+    private boolean prevTrig;
+    private long trigEdgeCount;
+    private long fastCallCount;
+    private long nextFastTick;
+    private long nextSlowTick;
+    private double lastFastTime;
+    private double lastSlowTime;
+    private Deque<double[]> outputPipeline;
+
     public CLibraryCalculator(final int noInputs, final int noOutputs, final String libraryPath) {
-        this(noInputs, noOutputs, libraryPath, null, null);
+        this(noInputs, noOutputs, libraryPath, null, null, ScheduleConfig.everyStep());
     }
 
     public CLibraryCalculator(final int noInputs, final int noOutputs,
                               final String libraryPath, final String circuitFilePath) {
-        this(noInputs, noOutputs, libraryPath, circuitFilePath, null);
+        this(noInputs, noOutputs, libraryPath, circuitFilePath, null, ScheduleConfig.everyStep());
     }
 
     public CLibraryCalculator(final int noInputs, final int noOutputs,
                               final String libraryPath, final String circuitFilePath,
                               final String nativeLibraryDir) {
+        this(noInputs, noOutputs, libraryPath, circuitFilePath, nativeLibraryDir, ScheduleConfig.everyStep());
+    }
+
+    public CLibraryCalculator(final int noInputs, final int noOutputs,
+                              final String libraryPath, final String circuitFilePath,
+                              final String nativeLibraryDir,
+                              final ScheduleConfig schedule) {
         super(noInputs, noOutputs);
         this.libraryPath = libraryPath;
         this.circuitFilePath = circuitFilePath;
         this.nativeLibraryDir = nativeLibraryDir;
+        this.schedule = schedule != null ? schedule : ScheduleConfig.everyStep();
         this.arena = Arena.ofAuto();
     }
 
@@ -83,6 +137,21 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
 
     @Override
     public void initializeAtSimulationStart(final double deltaT) {
+        fastInitialized = false;
+        slowInitialized = false;
+        prevTrig = false;
+        trigEdgeCount = 0L;
+        fastCallCount = 0L;
+        nextFastTick = 0L;
+        nextSlowTick = 0L;
+        lastFastTime = 0.0;
+        lastSlowTime = 0.0;
+        int delay = Math.max(0, Math.min(64, schedule.pipelineDelaySteps()));
+        outputPipeline = new ArrayDeque<>();
+        int nOut = Math.max(1, _outputSignal.length);
+        for (int i = 0; i < delay; i++) {
+            outputPipeline.addLast(new double[nOut]);
+        }
         if (libraryPath == null || libraryPath.isBlank()) {
             loadError = "no library path configured";
             LOGGER.warn("NativeC block has no library path - outputs hold at initial value");
@@ -159,10 +228,18 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         if (step.isEmpty()) {
             throw new IllegalArgumentException("required symbol gecko_step not found");
         }
-        stepHandle = linker.downcallHandle(step.get(), FunctionDescriptor.ofVoid(
+        final FunctionDescriptor stepDesc = FunctionDescriptor.ofVoid(
                 ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
-                ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE));
+                ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE);
+        stepHandle = linker.downcallHandle(step.get(), stepDesc);
+
+        final Optional<MemorySegment> slowStep = symbols.find("gecko_slow_step");
+        slowStepHandle = slowStep.map(seg -> linker.downcallHandle(seg, stepDesc)).orElse(null);
+        if (schedule.slowTaskMode() != SLOW_DISABLED && slowStepHandle == null) {
+            LOGGER.warn("NativeC slow task mode {} configured but library '{}' exports no gecko_slow_step; slow task disabled",
+                    schedule.slowTaskMode(), libraryPath);
+        }
 
         initHook = optionalVoid(symbols, linker, "gecko_init");
         deinitHook = optionalVoid(symbols, linker, "gecko_deinit");
@@ -199,25 +276,152 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
             // failure contract: outputs hold at their initial values
             return;
         }
+        final double t = getSimulationTime();
         final int nIn = _inputSignal.length;
+
+        final boolean fastDue = isFastDue(t, nIn);
+        final boolean slowDue = isSlowDue(t, fastDue);
+        if (!fastDue && !slowDue) {
+            return;
+        }
+
         for (int i = 0; i < nIn; i++) {
             final double[] in = _inputSignal[i];
             xSegment.setAtIndex(ValueLayout.JAVA_DOUBLE, i,
                     in != null && in.length > 0 ? in[0] : 0.0);
         }
-        try {
-            stepHandle.invokeExact(xSegment, nIn, ySegment, _outputSignal.length,
-                    getSimulationTime(), deltaT);
-        } catch (Throwable t) {
-            LOGGER.warn("gecko_step invocation failed: {}", t.getMessage(), t);
-            return;
+
+        // Slow outer-loop callback runs BEFORE fast inner-loop on shared ticks
+        if (slowDue && slowStepHandle != null) {
+            final double dtSlow = (slowInitialized && t > lastSlowTime)
+                    ? (t - lastSlowTime)
+                    : defaultSlowPeriod(deltaT);
+            try {
+                slowStepHandle.invokeExact(xSegment, nIn, ySegment, _outputSignal.length, t, dtSlow);
+            } catch (Throwable ex) {
+                LOGGER.warn("gecko_slow_step invocation failed: {}", ex.getMessage(), ex);
+            }
+            lastSlowTime = t;
+            slowInitialized = true;
         }
-        for (int i = 0; i < _outputSignal.length; i++) {
-            final double[] out = _outputSignal[i];
-            if (out != null && out.length > 0) {
-                out[0] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
+
+        if (fastDue) {
+            final double dtFast = (fastInitialized && t > lastFastTime)
+                    ? (t - lastFastTime)
+                    : defaultFastPeriod(deltaT);
+            try {
+                stepHandle.invokeExact(xSegment, nIn, ySegment, _outputSignal.length, t, dtFast);
+            } catch (Throwable ex) {
+                LOGGER.warn("gecko_step invocation failed: {}", ex.getMessage(), ex);
+                return;
+            }
+            lastFastTime = t;
+            fastCallCount++;
+            fastInitialized = true;
+        }
+
+        final int delay = Math.max(0, Math.min(64, schedule.pipelineDelaySteps()));
+        if (delay > 0) {
+            if (fastDue) {
+                final double[] nextVals = new double[outputPipeline.isEmpty() ? _outputSignal.length : outputPipeline.peekFirst().length];
+                final int count = Math.min(nextVals.length, _outputSignal.length);
+                for (int i = 0; i < count; i++) {
+                    nextVals[i] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
+                }
+                outputPipeline.addLast(nextVals);
+                final double[] emitted = outputPipeline.removeFirst();
+                for (int i = 0; i < _outputSignal.length && i < emitted.length; i++) {
+                    final double[] out = _outputSignal[i];
+                    if (out != null && out.length > 0) {
+                        out[0] = emitted[i];
+                    }
+                }
+            }
+        } else {
+            for (int i = 0; i < _outputSignal.length; i++) {
+                final double[] out = _outputSignal[i];
+                if (out != null && out.length > 0) {
+                    out[0] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
+                }
             }
         }
+    }
+
+    private boolean isFastDue(final double t, final int nIn) {
+        return switch (schedule.execMode()) {
+            case EXEC_FIXED_FREQUENCY -> {
+                if (schedule.fastFreqHz() <= 0.0) {
+                    yield true;
+                }
+                final double period = 1.0 / schedule.fastFreqHz();
+                if (!fastInitialized || t + 1e-12 >= nextFastTick * period) {
+                    nextFastTick = (long) Math.floor(t / period + 1e-9) + 1L;
+                    yield true;
+                }
+                yield false;
+            }
+            case EXEC_EXTERNAL_TRIGGER -> {
+                if (nIn <= 0) {
+                    yield false;
+                }
+                final double[] lastIn = _inputSignal[nIn - 1];
+                final boolean trig = lastIn != null && lastIn.length > 0 && lastIn[0] > 0.5;
+                final boolean rising = trig && !prevTrig;
+                prevTrig = trig;
+                if (!rising) {
+                    yield false;
+                }
+                final int div = Math.max(1, schedule.triggerDivider());
+                final boolean fire = (trigEdgeCount % div) == 0L;
+                trigEdgeCount++;
+                yield fire;
+            }
+            default -> true; // EXEC_EVERY_STEP
+        };
+    }
+
+    private boolean isSlowDue(final double t, final boolean fastDue) {
+        if (slowStepHandle == null) {
+            return false;
+        }
+        return switch (schedule.slowTaskMode()) {
+            case SLOW_FIXED_FREQUENCY -> {
+                if (schedule.slowFreqHz() <= 0.0) {
+                    yield false;
+                }
+                final double period = 1.0 / schedule.slowFreqHz();
+                if (!slowInitialized || t + 1e-12 >= nextSlowTick * period) {
+                    nextSlowTick = (long) Math.floor(t / period + 1e-9) + 1L;
+                    yield true;
+                }
+                yield false;
+            }
+            case SLOW_DIVIDER_OF_FAST -> {
+                if (!fastDue) {
+                    yield false;
+                }
+                final int divM = Math.max(1, schedule.slowDividerM());
+                yield (fastCallCount % divM) == 0L;
+            }
+            default -> false;
+        };
+    }
+
+    private double defaultFastPeriod(final double deltaT) {
+        if (schedule.execMode() == EXEC_FIXED_FREQUENCY && schedule.fastFreqHz() > 0.0) {
+            return 1.0 / schedule.fastFreqHz();
+        }
+        return deltaT;
+    }
+
+    private double defaultSlowPeriod(final double deltaT) {
+        if (schedule.slowTaskMode() == SLOW_FIXED_FREQUENCY && schedule.slowFreqHz() > 0.0) {
+            return 1.0 / schedule.slowFreqHz();
+        }
+        if (schedule.slowTaskMode() == SLOW_DIVIDER_OF_FAST) {
+            return defaultFastPeriod(deltaT) * Math.max(1, schedule.slowDividerM());
+        }
+        return deltaT;
     }
 
     /** Releases the loaded library; safe to call multiple times. */

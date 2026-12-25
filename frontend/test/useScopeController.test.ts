@@ -385,5 +385,110 @@ describe('useScopeController hook', () => {
     });
     expect(onUpdateGraphRegister).toHaveBeenCalledWith({ cursorsEnabled: false });
   });
+
+  it('applies GraphRegister defaultTStart / defaultTEnd zoom window and resets on fit()', () => {
+    const results = {
+      time: [0, 0.05, 0.1, 0.2, 0.20025, 0.2005, 0.25],
+      sig: [0, 1, 2, 3, 4, 5, 6],
+    };
+    const { result } = renderHook(() =>
+      useScopeController({
+        results,
+        graphRegister: {
+          id: 'osci_3',
+          name: 'Switching',
+          numGraphs: 1,
+          signals: ['sig'],
+          signalGraphs: { sig: 1 },
+          hiddenSignals: [],
+          yScaleMode: 'auto',
+          cursorsEnabled: false,
+          defaultTStart: 0.2,
+          defaultTEnd: 0.2005,
+        },
+      }),
+    );
+
+    expect(result.current.view).toEqual({ start: 0.2, end: 0.2005 });
+
+    act(() => {
+      result.current.fit();
+    });
+    expect(result.current.view).toBeNull();
+  });
+
+  it('preserves manual zoom when same-tab GraphRegister properties change', () => {
+    const results = {
+      time: [0, 0.05, 0.1, 0.2, 0.25],
+      sig: [0, 1, 2, 3, 4],
+    };
+    const { result, rerender } = renderHook(
+      ({ hiddenSignals }) =>
+        useScopeController({
+          results,
+          graphRegister: {
+            id: 'osci_3',
+            name: 'Switching',
+            numGraphs: 1,
+            signals: ['sig'],
+            signalGraphs: { sig: 1 },
+            hiddenSignals,
+            yScaleMode: 'auto',
+            cursorsEnabled: false,
+            defaultTStart: 0.2,
+            defaultTEnd: 0.25,
+          },
+        }),
+      { initialProps: { hiddenSignals: [] as string[] } },
+    );
+
+    act(() => {
+      result.current.setView({ start: 0.05, end: 0.1 });
+    });
+    expect(result.current.view).toEqual({ start: 0.05, end: 0.1 });
+
+    rerender({ hiddenSignals: ['sig'] });
+    expect(result.current.view).toEqual({ start: 0.05, end: 0.1 });
+  });
+
+  it('resets view to full fit when switching to a tab without a saved default zoom window', () => {
+    const results = {
+      time: [0, 0.05, 0.1, 0.2, 0.25],
+      sig: [0, 1, 2, 3, 4],
+    };
+    const tabWithDefault = {
+      id: 'osci_switching',
+      name: 'Switching',
+      numGraphs: 1 as const,
+      signals: ['sig'],
+      signalGraphs: { sig: 1 as const },
+      hiddenSignals: [] as string[],
+      yScaleMode: 'auto' as const,
+      cursorsEnabled: false,
+      defaultTStart: 0.2 as number | undefined,
+      defaultTEnd: 0.25 as number | undefined,
+    };
+    const tabWithoutDefault = {
+      id: 'osci_overview',
+      name: 'Overview',
+      numGraphs: 1 as const,
+      signals: ['sig'],
+      signalGraphs: { sig: 1 as const },
+      hiddenSignals: [] as string[],
+      yScaleMode: 'auto' as const,
+      cursorsEnabled: false,
+      defaultTStart: undefined as number | undefined,
+      defaultTEnd: undefined as number | undefined,
+    };
+    const { result, rerender } = renderHook(
+      ({ graphRegister }) => useScopeController({ results, graphRegister }),
+      { initialProps: { graphRegister: tabWithDefault } },
+    );
+
+    expect(result.current.view).toEqual({ start: 0.2, end: 0.25 });
+
+    rerender({ graphRegister: tabWithoutDefault });
+    expect(result.current.view).toBeNull();
+  });
 });
 

@@ -224,12 +224,12 @@ describe('componentSchema', () => {
     });
   });
 
-  it('marks motors and unsimulated thermal modules as disabled', () => {
+  it('marks no simulated components as disabled', () => {
     const disabledTypes = Object.values(COMPONENT_METAS)
       .filter((m) => m.disabled)
       .map((m) => m.type)
       .sort((a, b) => a - b);
-    expect(disabledTypes).toEqual([14, 15, 16, 17, 18, 20, 21, 51]);
+    expect(disabledTypes).toEqual([]);
 
     const simulated = new Set([1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 13, 22, 23, 24, 25, 26, 28, 33, 41, 42, 44, 45, 46, 47, 48, 52]);
     for (const meta of Object.values(COMPONENT_METAS)) {

@@ -118,6 +118,9 @@ class NativeControlBlockTest {
         assertEquals(1052, CircuitTypCore.CTRL_PMSM_CONTROL.getTypeNumber());
         assertEquals(1053, CircuitTypCore.CTRL_PMSM_MODULATOR.getTypeNumber());
         assertEquals(1054, CircuitTypCore.CTRL_DEMUX.getTypeNumber());
+        assertEquals(1059, CircuitTypCore.CTRL_PWM_3PH.getTypeNumber());
+        assertEquals(1060, CircuitTypCore.CTRL_ADC_SENSOR.getTypeNumber());
+        assertEquals(1061, CircuitTypCore.CTRL_ENCODER.getTypeNumber());
         assertEquals(1055, CircuitTypCore.CTRL_SPACE_VECTOR.getTypeNumber());
         assertEquals(1056, CircuitTypCore.CTRL_SDFT.getTypeNumber());
         assertEquals(1058, CircuitTypCore.CTRL_SPARSEMATRIX.getTypeNumber());

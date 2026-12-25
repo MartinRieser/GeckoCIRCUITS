@@ -1,5 +1,96 @@
 [
   {
+    "id": "pmsm-6switch-shunt-flux-observer",
+    "name": "PMSM 6-Switch Inverter with Low-Side Shunts, Flux Observer & FOC (48 V)",
+    "category": "Motor Drives",
+    "description": "Full 6-ideal-switch 48 V 3-phase inverter (no Average Inverter block) with 3 low-side 50 mOhm shunts, Peak-synced 12-bit ADCs, Ortega active flux observer + PLL, and pure graphical PI speed/current loops + SVPWM.",
+    "filename": "pmsm_6switch_shunt_flux_observer.ipes"
+  },
+  {
+    "id": "pmsm-open-loop-vf",
+    "name": "PMSM Open-Loop I/f Ramp Start (400 V)",
+    "category": "Motor Drives",
+    "description": "400 V SPMSM accelerated open-loop from standstill to 100 rad/s using +d current alignment and a synchronous I/f ramp with quadratic fan load.",
+    "filename": "pmsm_open_loop_vf.ipes"
+  },
+  {
+    "id": "pmsm-closed-loop-foc-sensored",
+    "name": "PMSM Closed-Loop Sensored FOC (48 V, Encoder)",
+    "category": "Motor Drives",
+    "description": "48 V IPMSM under closed-loop sensored Field-Oriented Control (id = 0) with coupled ENCODER block regulating 120 rad/s under 0.6 N\u00b7m load.",
+    "filename": "pmsm_closed_loop_foc_sensored.ipes"
+  },
+  {
+    "id": "pmsm-closed-loop-foc-sensorless",
+    "name": "PMSM Closed-Loop Sensorless FOC (400 V, Back-EMF PLL)",
+    "category": "Motor Drives",
+    "description": "400 V salient IPMSM sensorless FOC using only DC-bus voltage and two shunt currents: +d I-f startup handing over to a back-EMF PLL regulating 150 rad/s.",
+    "filename": "pmsm_closed_loop_foc_sensorless.ipes"
+  },
+  {
+    "id": "asm-open-loop-dol-start",
+    "name": "Induction Motor (ASM) Direct-On-Line (DOL) 50 Hz Start",
+    "category": "Motor Drives",
+    "description": "4-pole squirrel-cage induction motor started direct-on-line on 230 Vrms / 50 Hz with quadratic fan load showing inrush current, torque transient, and slip.",
+    "filename": "asm_open_loop_dol_start.ipes"
+  },
+  {
+    "id": "asm-open-loop-vf-inverter",
+    "name": "Induction Motor (ASM) Open-Loop V/f Inverter Drive (560 V)",
+    "category": "Motor Drives",
+    "description": "560 V average-value inverter driving a 4-pole squirrel-cage induction motor with open-loop V/f ramp (5 to 40 Hz) and low-speed IR boost.",
+    "filename": "asm_open_loop_vf_inverter.ipes"
+  },
+  {
+    "id": "asm-closed-loop-slip-speed",
+    "name": "Induction Motor (ASM) Closed-Loop Slip-Compensated Speed Control (560 V)",
+    "category": "Motor Drives",
+    "description": "560 V induction motor drive with ENCODER speed feedback and PI slip-frequency compensation regulating 120 rad/s under 4.0 N\u00b7m constant load.",
+    "filename": "asm_closed_loop_slip_speed.ipes"
+  },
+  {
+    "id": "dc-motor-open-loop-step",
+    "name": "PM DC Motor Open-Loop Armature Step & Load Droop (24 V)",
+    "category": "Motor Drives",
+    "description": "24 V permanent-magnet brushed DC motor direct step startup showing armature inrush current, electromagnetic torque, and steady-state load speed droop.",
+    "filename": "dc_motor_open_loop_step.ipes"
+  },
+  {
+    "id": "dc-motor-closed-loop-cascade",
+    "name": "PM DC Motor Closed-Loop Cascade Speed & Current Control (48 V)",
+    "category": "Motor Drives",
+    "description": "48 V 20 kHz buck-chopper PM DC drive with cascaded outer speed PI and inner current-limiting PI regulating 200 rad/s with ENCODER feedback.",
+    "filename": "dc_motor_closed_loop_cascade.ipes"
+  },
+  {
+    "id": "universal-motor-ac-triac",
+    "name": "Universal AC/DC Series Motor with 50 Hz TRIAC Phase-Angle Control (230 Vrms)",
+    "category": "Motor Drives",
+    "description": "230 Vrms / 50 Hz universal series motor with anti-parallel thyristor TRIAC control (60 deg firing angle), Froelich saturation, brush drop, and fan load.",
+    "filename": "universal_motor_ac_triac.ipes"
+  },
+  {
+    "id": "synrm-open-loop-reluctance",
+    "name": "Synchronous Reluctance Motor (SynRM, Zero PM) Open-Loop Drive (400 V)",
+    "category": "Motor Drives",
+    "description": "400 V magnet-free SynRM (Ld = 12 mH, Lq = 3 mH, psi_m = 0) accelerated open-loop to 100 rad/s on pure reluctance torque at a 45 deg MTPA current vector.",
+    "filename": "synrm_open_loop_reluctance.ipes"
+  },
+  {
+    "id": "synrm-closed-loop-mtpa",
+    "name": "SynRM Closed-Loop MTPA Speed Control (400 V, Encoder)",
+    "category": "Motor Drives",
+    "description": "400 V magnet-free SynRM under closed-loop MTPA FOC (i_d = max(3 A, |i_q|)) regulating 120 rad/s under 2.0 N\u00b7m load with ENCODER feedback.",
+    "filename": "synrm_closed_loop_mtpa.ipes"
+  },
+  {
+    "id": "eesm-closed-loop-field-foc",
+    "name": "Wound-Rotor Synchronous Motor (EESM) Closed-Loop Speed & Field Excitation (400 V)",
+    "category": "Motor Drives",
+    "description": "400 V magnet-free electrically-excited synchronous motor (LK_MOTOR_SMSALIENT) with 24 V DC field excitation and closed-loop stator FOC regulating 120 rad/s.",
+    "filename": "eesm_closed_loop_field_foc.ipes"
+  },
+  {
     "id": "all-domains-smart-buck-bench",
     "name": "All-Domains Smart Buck (LISN + Saturable L + Thermal + Op-Amp Sense)",
     "category": "Power Electronics",
@@ -129,7 +220,7 @@
     "id": "spwm-inverter-deadtime",
     "name": "Closed-Loop SPWM Inverter with Dead-Time (50 Hz)",
     "category": "Power Electronics",
-    "description": "Full-bridge 50 Hz inverter with PI regulator and 1.0 µs dead-time shoot-through prevention.",
+    "description": "Full-bridge 50 Hz inverter with PI regulator and 1.0 \u00b5s dead-time shoot-through prevention.",
     "filename": "spwm_inverter_deadtime.ipes"
   },
   {

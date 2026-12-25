@@ -167,6 +167,52 @@ class CircuitBuilderMultiTerminalTest {
     }
 
     @Test
+    void namedMotorParametersArePreservedInGeneratedIpes() throws Exception {
+        Path output = build("motors_named.ipes", Map.of(
+                "simulation", Map.of("duration", 0.01, "dt", 1e-5),
+                "components", List.of(
+                        Map.of("name", "M_PMSM", "type", "PMSM_MOTOR",
+                                "nodes", List.of("a", "b", "c"),
+                                "parameters", Map.of(
+                                        "flux_linkage", 0.085,
+                                        "pole_pairs", 4.0,
+                                        "rs", 0.25,
+                                        "ld", 1.2e-3,
+                                        "lq", 2.4e-3,
+                                        "winding_connection", 2.0,
+                                        "sat_mode", 1.0)),
+                        Map.of("name", "M_IM", "type", "INDUCTION_MOTOR_CAGE",
+                                "nodes", List.of("a", "b", "c"),
+                                "parameters", Map.of("rs", 0.42, "pole_pairs", 2.0)),
+                        Map.of("name", "M_DC", "type", "DC_MOTOR",
+                                "nodes", List.of("a1", "a2", "f1", "f2"),
+                                "parameters", Map.of("r_armature", 0.85, "l_armature", 3.5e-3)))));
+
+        CircuitModel model = new CircuitFileParser().parse(
+                new ByteArrayInputStream(Files.readAllBytes(output)), "motors_named.ipes");
+
+        double[] pmsmParams = model.getAllComponents().stream()
+                .filter(c -> "M_PMSM".equals(c.getName())).findFirst().orElseThrow().getRawParameters();
+        assertEquals(0.085, pmsmParams[7], 1e-12);
+        assertEquals(4.0, pmsmParams[11], 1e-12);
+        assertEquals(0.25, pmsmParams[12], 1e-12);
+        assertEquals(1.2e-3, pmsmParams[13], 1e-12);
+        assertEquals(2.4e-3, pmsmParams[14], 1e-12);
+        assertEquals(2.0, pmsmParams[19], 1e-12, "winding_connection must not be clobbered to -1");
+        assertEquals(1.0, pmsmParams[20], 1e-12, "sat_mode must not be clobbered to -1");
+
+        double[] imParams = model.getAllComponents().stream()
+                .filter(c -> "M_IM".equals(c.getName())).findFirst().orElseThrow().getRawParameters();
+        assertEquals(0.42, imParams[12], 1e-12);
+        assertEquals(2.0, imParams[11], 1e-12);
+
+        double[] dcParams = model.getAllComponents().stream()
+                .filter(c -> "M_DC".equals(c.getName())).findFirst().orElseThrow().getRawParameters();
+        assertEquals(0.85, dcParams[0], 1e-12);
+        assertEquals(3.5e-3, dcParams[1], 1e-12);
+    }
+
+    @Test
     void twoTerminalComponentsStillWriteSingleLabels() throws IOException {
         Path output = build("rlc.ipes", Map.of(
                 "components", List.of(

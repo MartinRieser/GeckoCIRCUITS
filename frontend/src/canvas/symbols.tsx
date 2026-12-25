@@ -83,9 +83,19 @@ export function ComponentSymbol({
   dpix: number;
 }) {
   const u = dpix;
-  const isTransformer =
-    (component.family === 'LK' || !component.family) &&
-    (component.type === 23 || component.type === LkComponentType.TRANSFORMER);
+  const isClassicMultiPin =
+    component.family !== 'CONTROL' &&
+    (component.type === 23 ||
+      component.type === LkComponentType.TRANSFORMER ||
+      component.type === LkComponentType.MOTOR_PMSM ||
+      component.type === LkComponentType.MOTOR_SM_SALIENT ||
+      component.type === LkComponentType.MOTOR_SM_ROUND ||
+      component.type === LkComponentType.MOTOR_IM_CAGE ||
+      component.type === LkComponentType.MOTOR_IM ||
+      component.type === LkComponentType.MOTOR_IM_SAT ||
+      (component.type === LkComponentType.MOTOR_DC &&
+        Math.round(Number(component.parameters?.param3 ?? 0)) === 0) ||
+      component.type === LkComponentType.INV_AVG);
   const isGlobalTerminal =
     component.family !== 'CONTROL' &&
     (component.type === 31 ||
@@ -94,7 +104,7 @@ export function ComponentSymbol({
       component.type === LkComponentType.GLOBAL_TERMINAL);
   const angle = component.family === 'CONTROL' || isGlobalTerminal
     ? controlOrientationAngle(component.orientation)
-    : isTransformer
+    : isClassicMultiPin
       ? transformerOrientationAngle(component.orientation)
       : orientationAngle(component.orientation);
   const { inputCount, outputCount } = resolveComponentPinCounts(component);
@@ -133,6 +143,15 @@ export function ComponentSymbol({
         outputCount={outputCount}
         inLabels={inLabels}
         outLabels={outLabels}
+        hasNeutral={
+          (component.type === LkComponentType.MOTOR_PMSM ||
+            component.type === LkComponentType.MOTOR_SM_SALIENT ||
+            component.type === LkComponentType.MOTOR_SM_ROUND ||
+            component.type === LkComponentType.MOTOR_IM_CAGE ||
+            component.type === LkComponentType.MOTOR_IM ||
+            component.type === LkComponentType.MOTOR_IM_SAT) &&
+          Math.round(Number(component.parameters?.param19 ?? 0)) === 1
+        }
       />
     </g>
   );
@@ -253,6 +272,7 @@ export function SymbolByType({
   outputCount = 1,
   inLabels,
   outLabels,
+  hasNeutral = false,
 }: {
   type: number;
   u: number;
@@ -261,6 +281,7 @@ export function SymbolByType({
   outputCount?: number;
   inLabels?: string[];
   outLabels?: string[];
+  hasNeutral?: boolean;
 }) {
   if (type === 2001 || family === 'SPECIAL' || family === 'ANNOTATION') {
     return <TextboxPreviewSymbol u={u} />;
@@ -442,6 +463,52 @@ export function SymbolByType({
       case 59:
       case 1058:
         return <ScriptFunctionBlockSymbol u={u} inCount={inputCount} outCount={outputCount} label="SPM" inLabels={inLabels} outLabels={outLabels} />;
+      case 1059:
+        return <ScriptFunctionBlockSymbol u={u} inCount={inputCount} outCount={outputCount} label="PWM 3~" inLabels={inLabels} outLabels={outLabels} />;
+      case 1060:
+        return <ScriptFunctionBlockSymbol u={u} inCount={inputCount} outCount={outputCount} label="ADC" inLabels={inLabels} outLabels={outLabels} />;
+      case 1061:
+        return <ScriptFunctionBlockSymbol u={u} inCount={inputCount} outCount={outputCount} label="ENC" inLabels={inLabels} outLabels={outLabels} />;
+      case 1062:
+        return <ScriptFunctionBlockSymbol u={u} inCount={inputCount} outCount={outputCount} label="LOAD" inLabels={inLabels} outLabels={outLabels} />;
+      case 1065:
+        return <ScriptFunctionBlockSymbol u={u} inCount={inputCount} outCount={outputCount} label="FLUX OBS" inLabels={inLabels} outLabels={outLabels} />;
+      case 1066: {
+        // Pointed wireless signal Goto flag (input on left at -2*u)
+        const s = Math.max(u, 8);
+        return (
+          <g className="sym-goto-flag" strokeLinecap="round" strokeLinejoin="round">
+            <line x1={-2 * u} y1={0} x2={-1.15 * u} y2={0} stroke="currentColor" strokeWidth={1.6} />
+            <polygon
+              points={`${-1.15 * u},${-0.55 * s} ${0.75 * u},${-0.55 * s} ${1.35 * u},0 ${0.75 * u},${0.55 * s} ${-1.15 * u},${0.55 * s}`}
+              fill="rgba(56, 189, 248, 0.16)"
+              stroke="currentColor"
+              strokeWidth={1.4}
+            />
+            <text x={-0.1 * u} y={0} textAnchor="middle" dominantBaseline="central" fontSize={Math.max(8, s * 0.62)} fill="currentColor" stroke="none">
+              G
+            </text>
+          </g>
+        );
+      }
+      case 1067: {
+        // Pointed wireless signal From flag (output on right at +2*u)
+        const s = Math.max(u, 8);
+        return (
+          <g className="sym-from-flag" strokeLinecap="round" strokeLinejoin="round">
+            <line x1={1.15 * u} y1={0} x2={2 * u} y2={0} stroke="currentColor" strokeWidth={1.6} />
+            <polygon
+              points={`${-1.35 * u},${-0.55 * s} ${0.75 * u},${-0.55 * s} ${1.15 * u},0 ${0.75 * u},${0.55 * s} ${-1.35 * u},${0.55 * s} ${-0.85 * u},0`}
+              fill="rgba(52, 211, 153, 0.16)"
+              stroke="currentColor"
+              strokeWidth={1.4}
+            />
+            <text x={0.05 * u} y={0} textAnchor="middle" dominantBaseline="central" fontSize={Math.max(8, s * 0.62)} fill="currentColor" stroke="none">
+              F
+            </text>
+          </g>
+        );
+      }
       case CTRL_TYPE.LEGACY_JAVA_FUNCTION:
       case CTRL_TYPE.NATIVE_C:
       case CTRL_TYPE.SCRIPT: {
@@ -485,15 +552,24 @@ export function SymbolByType({
       return <InductorCoupled u={u} />;
     case 13:
       return <LISNSymbol u={u} />;
-    case 14:
     case 15:
+      return <PmsmMotorSymbol u={u} hasNeutral={!!hasNeutral} />;
     case 16:
+      return <SyncMotorSymbol u={u} hasNeutral={!!hasNeutral} badge="SM-S" />;
     case 17:
+      return <SyncMotorSymbol u={u} hasNeutral={!!hasNeutral} badge="SM-R" />;
     case 18:
+      return <PmsmMotorSymbol u={u} hasNeutral={!!hasNeutral} badge="IM-C" />;
     case 20:
+      return <PmsmMotorSymbol u={u} hasNeutral={!!hasNeutral} badge="IM" />;
     case 21:
+      return <PmsmMotorSymbol u={u} hasNeutral={!!hasNeutral} badge="IM-S" />;
+    case 53:
+      return <AvgInverterSymbol u={u} />;
+    case 14:
+      return <DcMotorSymbol u={u} badge="DC" />;
     case 51:
-      return <Motor u={u} />;
+      return <DcMotorSymbol u={u} badge="PM-DC" />;
     case 22:
       return <OpAmp u={u} />;
     case 23:
@@ -834,21 +910,118 @@ function Transformer({ u }: { u: number }) {
   );
 }
 
-function Motor({ u }: { u: number }) {
+function DcMotorSymbol({ u, badge }: { u: number; badge: string }) {
   return (
     <g>
       {leads(u)}
-      <circle r={0.85 * u} />
+      <circle r={0.95 * u} />
       <text
         x={0}
-        y={0.26 * u}
-        fontSize={0.72 * u}
+        y={0.18 * u}
+        fontSize={0.42 * u}
         fill="currentColor"
         stroke="none"
         textAnchor="middle"
         fontWeight="bold"
       >
-        M
+        {badge}
+      </text>
+    </g>
+  );
+}
+
+function PmsmMotorSymbol({ u, hasNeutral, badge = 'PMSM' }: { u: number; hasNeutral: boolean; badge?: string }) {
+  return (
+    <g>
+      {/* 3-phase stator leads matching classicPinOffset (-2, 1/0/-1) -> SVG y = -posY */}
+      <line x1={-2 * u} y1={-1 * u} x2={-0.9 * u} y2={-1 * u} />
+      <line x1={-0.9 * u} y1={-1 * u} x2={-0.75 * u} y2={-0.65 * u} />
+      <line x1={-2 * u} y1={0} x2={-0.95 * u} y2={0} />
+      <line x1={-2 * u} y1={1 * u} x2={-0.9 * u} y2={1 * u} />
+      <line x1={-0.9 * u} y1={1 * u} x2={-0.75 * u} y2={0.65 * u} />
+      {/* Optional neutral lead matching (2, 0) */}
+      {hasNeutral && <line x1={0.95 * u} y1={0} x2={2 * u} y2={0} />}
+      <circle r={0.95 * u} />
+      <text
+        x={0}
+        y={0.18 * u}
+        fontSize={0.44 * u}
+        fill="currentColor"
+        stroke="none"
+        textAnchor="middle"
+        fontWeight="bold"
+      >
+        {badge}
+      </text>
+    </g>
+  );
+}
+
+function SyncMotorSymbol({ u, hasNeutral, badge }: { u: number; hasNeutral: boolean; badge: string }) {
+  return (
+    <g>
+      {/* Stator 3-phase leads at (-2, -1/0/+1) */}
+      <line x1={-2 * u} y1={-1 * u} x2={-0.9 * u} y2={-1 * u} />
+      <line x1={-0.9 * u} y1={-1 * u} x2={-0.75 * u} y2={-0.65 * u} />
+      <line x1={-2 * u} y1={0} x2={-0.95 * u} y2={0} />
+      <line x1={-2 * u} y1={1 * u} x2={-0.9 * u} y2={1 * u} />
+      <line x1={-0.9 * u} y1={1 * u} x2={-0.75 * u} y2={0.65 * u} />
+      {/* Rotor field leads F+ / F- at (+2, -1/+1) */}
+      <line x1={0.9 * u} y1={-1 * u} x2={2 * u} y2={-1 * u} />
+      <line x1={0.75 * u} y1={-0.65 * u} x2={0.9 * u} y2={-1 * u} />
+      <line x1={0.9 * u} y1={1 * u} x2={2 * u} y2={1 * u} />
+      <line x1={0.75 * u} y1={0.65 * u} x2={0.9 * u} y2={1 * u} />
+      {/* Optional neutral lead matching (2, 0) */}
+      {hasNeutral && <line x1={0.95 * u} y1={0} x2={2 * u} y2={0} />}
+      <circle r={0.95 * u} />
+      <text
+        x={0}
+        y={0.18 * u}
+        fontSize={0.42 * u}
+        fill="currentColor"
+        stroke="none"
+        textAnchor="middle"
+        fontWeight="bold"
+      >
+        {badge}
+      </text>
+    </g>
+  );
+}
+
+function AvgInverterSymbol({ u }: { u: number }) {
+  return (
+    <g>
+      {/* DC+ / DC- leads at (-2, ±1) */}
+      <line x1={-2 * u} y1={-1 * u} x2={-1.1 * u} y2={-1 * u} />
+      <line x1={-2 * u} y1={1 * u} x2={-1.1 * u} y2={1 * u} />
+      {/* U / V / W leads at (+2, -1/0/+1) */}
+      <line x1={1.1 * u} y1={-1 * u} x2={2 * u} y2={-1 * u} />
+      <line x1={1.1 * u} y1={0} x2={2 * u} y2={0} />
+      <line x1={1.1 * u} y1={1 * u} x2={2 * u} y2={1 * u} />
+      <rect x={-1.1 * u} y={-1.4 * u} width={2.2 * u} height={2.8 * u} rx={2} fill="rgba(255,255,255,0.05)" />
+      <line x1={-1.1 * u} y1={1.4 * u} x2={1.1 * u} y2={-1.4 * u} strokeWidth={1.1} opacity={0.6} />
+      <text
+        x={-0.55 * u}
+        y={-0.45 * u}
+        fontSize={0.46 * u}
+        fill="currentColor"
+        stroke="none"
+        textAnchor="middle"
+        fontWeight="bold"
+      >
+        =
+      </text>
+      <text
+        x={0.5 * u}
+        y={0.85 * u}
+        fontSize={0.46 * u}
+        fill="currentColor"
+        stroke="none"
+        textAnchor="middle"
+        fontWeight="bold"
+      >
+        3~
       </text>
     </g>
   );

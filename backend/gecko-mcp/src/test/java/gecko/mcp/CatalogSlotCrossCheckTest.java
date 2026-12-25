@@ -113,6 +113,28 @@ class CatalogSlotCrossCheckTest {
         assertEquals(BjtParameters.INDEX_BETA_F, slotOf("BJT", "beta_f"));
         assertEquals(BjtParameters.INDEX_BETA_B, slotOf("BJT", "beta_b"));
 
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_FLUX_LINKAGE, slotOf("PMSM_MOTOR", "flux_linkage"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_FRICTION, slotOf("PMSM_MOTOR", "friction"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_INERTIA, slotOf("PMSM_MOTOR", "inertia"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_LOAD_TORQUE, slotOf("PMSM_MOTOR", "load_torque"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_POLE_PAIRS, slotOf("PMSM_MOTOR", "pole_pairs"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_RS, slotOf("PMSM_MOTOR", "rs"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_LD, slotOf("PMSM_MOTOR", "ld"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_LQ, slotOf("PMSM_MOTOR", "lq"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_WINDING_CONN, slotOf("PMSM_MOTOR", "winding_connection"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_SAT_MODE, slotOf("PMSM_MOTOR", "sat_mode"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_BEMF_MODE, slotOf("PMSM_MOTOR", "bemf_mode"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_LOCK_MODE, slotOf("PMSM_MOTOR", "lock_mode"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_T_ROTOR, slotOf("PMSM_MOTOR", "t_rotor"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_LOAD_P0, slotOf("PMSM_MOTOR", "load_p0"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_LOAD_P8, slotOf("PMSM_MOTOR", "load_p8"));
+        assertEquals(7, slotOf("PWM_3PH", "sample_phase_2"));
+        assertEquals(gecko.core.machine.SynchronousMachineParameters.INDEX_MFD, slotOf("SYNC_MOTOR_SALIENT", "mf"));
+        assertEquals(gecko.core.machine.SynchronousMachineParameters.INDEX_RF, slotOf("SYNC_MOTOR_SALIENT", "rf"));
+        assertEquals(gecko.core.machine.SynchronousMachineParameters.INDEX_LF, slotOf("SYNC_MOTOR_SALIENT", "lf"));
+        assertEquals(gecko.core.machine.SynchronousMachineParameters.INDEX_RKD, slotOf("SYNC_MOTOR_ROUND", "rkd"));
+        assertEquals(0, slotOf("MECH_LOAD", "load_type"));
+
         assertEquals(ResistorParameters.INDEX_RESISTANCE, slotOf("TH_RTH", "r_th"));
         assertEquals(0, slotOf("TH_CTH", "c_th"));
         assertEquals(1, slotOf("TH_CTH", "t_init"));
@@ -191,6 +213,10 @@ class CatalogSlotCrossCheckTest {
         expected.put("SPACE_VECTOR", CircuitTypCore.CTRL_SPACE_VECTOR);
         expected.put("SDFT", CircuitTypCore.CTRL_SDFT);
         expected.put("SPARSEMATRIX", CircuitTypCore.CTRL_SPARSEMATRIX);
+        expected.put("PWM_3PH", CircuitTypCore.CTRL_PWM_3PH);
+        expected.put("ADC_SENSOR", CircuitTypCore.CTRL_ADC_SENSOR);
+        expected.put("ENCODER", CircuitTypCore.CTRL_ENCODER);
+        expected.put("MECH_LOAD", CircuitTypCore.CTRL_MECH_LOAD);
         expected.put("MUL", CircuitTypCore.CTRL_MUL);
         expected.put("DIV", CircuitTypCore.CTRL_DIV);
         expected.put("ABS", CircuitTypCore.CTRL_ABS);
@@ -241,6 +267,7 @@ class CatalogSlotCrossCheckTest {
         expected.put("LISN", CircuitTypCore.LK_LISN);
         expected.put("DC_MOTOR", CircuitTypCore.LK_MOTOR);
         expected.put("PMSM_MOTOR", CircuitTypCore.LK_MOTOR_PMSM);
+        expected.put("AVG_INVERTER", CircuitTypCore.LK_INV_AVG);
         expected.put("SYNC_MOTOR_SALIENT", CircuitTypCore.LK_MOTOR_SMSALIENT);
         expected.put("SYNC_MOTOR_ROUND", CircuitTypCore.LK_MOTOR_SMROUND);
         expected.put("INDUCTION_MOTOR_CAGE", CircuitTypCore.LK_MOTOR_IMA);
@@ -331,11 +358,7 @@ class CatalogSlotCrossCheckTest {
                 .defaultValue();
         assertEquals(0.0, defaultUf, 1e-12, "MOSFET body diode default must remain 0.0 for compatibility");
 
-        for (String guiOnly : List.of("PMSM_MOTOR", "DC_MOTOR")) {
-            assertTrue(!ComponentCatalog.get(guiOnly).headlessExecutable(),
-                    guiOnly + " has no headless stamper and must be flagged headlessExecutable=false");
-        }
-        for (String executable : List.of("RESISTOR", "MOSFET", "DIODE", "TRANSFORMER", "BJT", "OPAMP", "LISN", "RELUCTANCE_COIL")) {
+        for (String executable : List.of("RESISTOR", "MOSFET", "DIODE", "TRANSFORMER", "BJT", "OPAMP", "LISN", "RELUCTANCE_COIL", "PMSM_MOTOR", "SYNC_MOTOR_SALIENT", "SYNC_MOTOR_ROUND", "INDUCTION_MOTOR_CAGE", "INDUCTION_MOTOR", "INDUCTION_MOTOR_SAT", "DC_MOTOR", "DC_MOTOR_PERM", "AVG_INVERTER")) {
             assertTrue(ComponentCatalog.get(executable).headlessExecutable(),
                     executable + " must be flagged headlessExecutable=true");
         }

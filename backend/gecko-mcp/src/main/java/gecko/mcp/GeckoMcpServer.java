@@ -58,7 +58,7 @@ public final class GeckoMcpServer {
                         gecko_simulate / gecko_sweep (parameter_overrides) -> gecko_fft_analysis / gecko_measure_metrics ->
                         gecko_plot_waveforms_png / gecko_export_report.
                         Key physics & modeling notes:
-                        - Check `headless_executable` in `gecko_catalog` (only electric motors/machines such as PMSM_MOTOR and DC_MOTOR are GUI-only; LISN, OPAMP, RELUCTANCE_COIL, NONLINEAR_RELUCTANCE, TH_AMBIENT, TH_PvCHIP, and TH_MODUL run natively headlessly).
+                        - Check `headless_executable` in `gecko_catalog` (all power-electronics and electric-machine components — including PMSM, SM, IM, DC/Universal motors, LISN, OPAMP, RELUCTANCE_COIL, NONLINEAR_RELUCTANCE, TH_AMBIENT, TH_PvCHIP, and TH_MODUL — run natively headlessly).
                         - `MOSFET` conducts bidirectionally when gated ON; set `u_forward > 0` (slot 1) to enable its reverse body diode during dead time.
                         - `P_loss_*` / `P_cond_*` reflect piecewise-linear conduction losses (`r_on`, `u_forward`). `P_sw_*` uses a generic default switching-energy preset unless custom device loss models are configured — rely on `P_cond_*` and steady-state `P_out / P_in` for conduction-accurate efficiency.
                         - Native `control.blocks` support both explicit `wires` (auto-routed collision-free or manual `x`/`y`) and label-based `in_signals` matched to `output_label`.

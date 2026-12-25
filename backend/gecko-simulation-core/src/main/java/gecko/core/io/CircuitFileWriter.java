@@ -306,8 +306,9 @@ public final class CircuitFileWriter {
             sb.append("\nparameter");
             SerializationUtils.appendDoubleArray(sb, comp.getRawParameters());
 
+            final String[] effectiveParameterStrings = ComponentNamedParams.effectiveParameterStrings(comp);
             sb.append("\nparameterString");
-            SerializationUtils.appendStringArray(sb, comp.getParameterStrings());
+            SerializationUtils.appendStringArray(sb, effectiveParameterStrings);
 
             sb.append("\nnameOpt");
             SerializationUtils.appendStringArray(sb, comp.getNameOpt());
@@ -339,6 +340,21 @@ public final class CircuitFileWriter {
                 appendIntParam(sb, parameters, "anzXIN");
                 appendIntParam(sb, parameters, "anzYOUT");
                 emittedTerminalCounts = true;
+            }
+
+            // Persist named string parameters that do not fit cleanly into
+            // parameterString[] (notably multiline FEM LUT CSVs).
+            List<String[]> namedEntries = ComponentNamedParams.persistedEntries(comp);
+            if (!namedEntries.isEmpty()) {
+                boolean namedInExtraLines = comp.getExtraLines().stream()
+                        .anyMatch(line -> line.trim().startsWith(ComponentNamedParams.BLOCK_START));
+                if (!namedInExtraLines) {
+                    sb.append("\n").append(ComponentNamedParams.BLOCK_START);
+                    for (String[] entry : namedEntries) {
+                        sb.append("\n").append(ComponentNamedParams.encodeLine(entry[0], entry[1]));
+                    }
+                    sb.append("\n").append(ComponentNamedParams.BLOCK_END);
+                }
             }
 
             // NativeC C-library block (typ 88): emit libraryPath and terminal counts
@@ -515,6 +531,12 @@ public final class CircuitFileWriter {
                 sb.append("\nhiddenSignals ").append(String.join(",", reg.hiddenSignals()));
                 sb.append("\nyScaleMode ").append(reg.yScaleMode());
                 sb.append("\ncursorsEnabled ").append(reg.cursorsEnabled());
+                if (reg.defaultTStart() != null && reg.defaultTEnd() != null
+                        && Double.isFinite(reg.defaultTStart()) && Double.isFinite(reg.defaultTEnd())
+                        && reg.defaultTEnd() > reg.defaultTStart()) {
+                    sb.append("\ndefaultTStart ").append(reg.defaultTStart());
+                    sb.append("\ndefaultTEnd ").append(reg.defaultTEnd());
+                }
                 sb.append("\n<\\graphRegister>");
             }
             sb.append("\n<\\graphRegisters>");

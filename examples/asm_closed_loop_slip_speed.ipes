@@ -1,0 +1,264 @@
+verbindungLeistungskreisANZAHL 8
+verbindungLK (0)
+<Verbindung>
+label dc_p
+x[] 6 12 12
+y[] 6 6 7
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (1)
+<Verbindung>
+label 0
+x[] 6 12 12
+y[] 10 10 9
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (2)
+<Verbindung>
+label u_inv
+x[] 16 17 17 18
+y[] 7 7 4 4
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (3)
+<Verbindung>
+label u_m
+x[] 22 25 25 26
+y[] 4 4 7 7
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (4)
+<Verbindung>
+label v_inv
+x[] 16 19
+y[] 8 8
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (5)
+<Verbindung>
+label v_m
+x[] 23 26
+y[] 8 8
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (6)
+<Verbindung>
+label w_inv
+x[] 16 17 17 18
+y[] 9 9 12 12
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungLK (7)
+<Verbindung>
+label w_m
+x[] 22 25 25 26
+y[] 12 12 9 9
+enabled true
+connectorType 0
+<\Verbindung>
+
+verbindungControlANZAHL 1
+verbindungCONTROL (0)
+<Verbindung>
+label w_m
+x[] 10 14 14 16
+y[] 27 27 22 22
+enabled true
+connectorType 1
+<\Verbindung>
+
+elementANZAHL 6
+e (0)
+<ElementLK>
+labelAnfangsKnoten[] /dc_p
+labelEndKnoten[] /0
+enabledShorted 1
+typ 4
+uniqueObjectIdentifier 1001
+x 6
+y 8
+parameter[] 401 560 50 0.0 0.0 0.5 0.0 560 0.0 -560 0.0 1 1e+308 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog V_DC
+<\ElementLK>
+
+e (1)
+<ElementLK>
+labelAnfangsKnoten[] /dc_p/0
+labelEndKnoten[] /u_inv/v_inv/w_inv
+enabledShorted 1
+typ 54
+uniqueObjectIdentifier 1002
+x 14
+y 8
+parameter[] 0.001 0.0 10000
+parameterString[] /d_u/d_v/d_w/NIX_NIX_NIX
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog INV
+<\ElementLK>
+
+e (2)
+<ElementLK>
+labelAnfangsKnoten[] /u_inv
+labelEndKnoten[] /u_m
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1003
+x 20
+y 4
+parameter[] 0.001
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_SH_U
+<\ElementLK>
+
+e (3)
+<ElementLK>
+labelAnfangsKnoten[] /v_inv
+labelEndKnoten[] /v_m
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1004
+x 21
+y 8
+parameter[] 0.001
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_SH_V
+<\ElementLK>
+
+e (4)
+<ElementLK>
+labelAnfangsKnoten[] /w_inv
+labelEndKnoten[] /w_m
+enabledShorted 1
+typ 1
+uniqueObjectIdentifier 1005
+x 20
+y 12
+parameter[] 0.001
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 502
+idStringDialog R_SH_W
+<\ElementLK>
+
+e (5)
+<ElementLK>
+labelAnfangsKnoten[] /u_m/v_m/w_m
+labelEndKnoten[] 
+enabledShorted 1
+typ 18
+uniqueObjectIdentifier 1006
+x 28
+y 8
+parameter[] 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.15 0.001 0.006 4 2 1.2 0.008 0.008 0.0 0.0 0.0 0.0 0.0 1 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] /NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX/NIX_NIX_NIX
+orientierung 503
+idStringDialog M1
+<\ElementLK>
+
+controlANZAHL 2
+c (0)
+<ElementCONTROL>
+labelAnfangsKnoten[] /NIX_NIX_NIX/NIX_NIX_NIX
+labelEndKnoten[] /enc_a/enc_b/enc_z/enc_cnt/th_m/w_m
+enabledShorted 1
+typ 1061
+uniqueObjectIdentifier 2001
+x 8
+y 22
+parameter[] 4 1024 4 1 0.0 0.0 0.0 14 0.0 0.0 0.0 0.0
+parameterString[] /M1/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog ENC1
+<\ElementCONTROL>
+
+c (1)
+<ElementCONTROL>
+labelAnfangsKnoten[] /w_m
+labelEndKnoten[] /d_u/d_v/d_w/f_slip
+enabledShorted 1
+typ 61
+uniqueObjectIdentifier 2002
+x 18
+y 22
+parameter[] 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0 0.0
+parameterString[] /NIX_NIX_NIX/NIX_NIX_NIX/0
+nameOpt[] null
+orientierung 503
+idStringDialog CTRL_SLIP
+anzXIN 1
+anzYOUT 4
+showName true
+<staticVariables>
+double theta = 0.0; double int_w = 0.0;
+<\staticVariables>
+<sourceCode>
+double w_m = xIN[0]; double w_ref = min(120.0, 120.0 * (t / 0.15)); double err = w_ref - w_m; double f_u = 0.12 * err + int_w; double f_slip = max(-6.0, min(6.0, f_u)); if (f_u == f_slip) { int_w = max(-6.0, min(6.0, int_w + 1.2 * err * dt)); } double f_e = max(2.0, min(60.0, (2.0 * w_m) / 6.283185307179586 + f_slip)); theta = theta + 6.283185307179586 * f_e * dt; double v_pk = min(325.0, 22.0 + (325.0 - 22.0) * (f_e / 50.0)); double va = v_pk * sin(theta); double vb = v_pk * sin(theta - 2.0943951023931953); double vc = v_pk * sin(theta + 2.0943951023931953); double vhi = max(va, max(vb, vc)); double vlo = min(va, min(vb, vc)); double v0 = -0.5 * (vhi + vlo); yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0)); yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0)); yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0)); yOUT[3] = f_slip; return yOUT;
+<\sourceCode>
+<\ElementCONTROL>
+
+specialANZAHL 1
+s (0)
+<ElementSPECIAL>
+labelAnfangsKnoten[] 
+labelEndKnoten[] 
+enabledShorted 1
+typ 2001
+uniqueObjectIdentifier 5001
+x 34
+y 4
+orientierung 503
+idStringDialog NOTE.1
+boxWidth 38
+boxHeight 24
+<markdownText>
+# ASM Closed-Loop Slip-Compensated Speed Control
+
+PI speed controller commanding slip frequency `f_slip` added directly to measured rotor electrical frequency: `f_e = p·ω_m/(2π) + f_slip`.
+
+- **Load**: Constant **4.0 N·m** shaft torque
+- **Regulation**: Tracks **120 rad/s** with zero steady-state speed droop
+<\markdownText>
+<\ElementSPECIAL>
+
+tDURATION 0.45
+dt 5e-05
+solverType 1
+FileVersion 1
+dataContainerSignals[] /M1.omega_m/M1.Te/M1.ia/f_slip
+<graphRegisters>
+count 1
+<graphRegister>
+id osci_1
+name ASM Closed-Loop Slip Speed
+numGraphs 4
+signals M1.omega_m,M1.Te,M1.ia,f_slip
+signalGraphs M1.omega_m:1,M1.Te:2,M1.ia:3,f_slip:4
+hiddenSignals 
+yScaleMode auto
+cursorsEnabled false
+<\graphRegister>
+<\graphRegisters>

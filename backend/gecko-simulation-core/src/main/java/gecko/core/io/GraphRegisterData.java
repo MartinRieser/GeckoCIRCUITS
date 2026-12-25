@@ -30,12 +30,28 @@ public record GraphRegisterData(
         Map<String, Integer> signalGraphs, // signalName -> 1, 2, or 3
         List<String> hiddenSignals,
         String yScaleMode, // "auto" | "fixed"
-        boolean cursorsEnabled
+        boolean cursorsEnabled,
+        Double defaultTStart, // optional per-tab default zoom window start [s]
+        Double defaultTEnd    // optional per-tab default zoom window end [s]
 ) {
     public static final String BLOCK_START = "<graphRegisters>";
     public static final String BLOCK_END = "<\\graphRegisters>";
     public static final String ENTRY_START = "<graphRegister>";
     public static final String ENTRY_END = "<\\graphRegister>";
+
+    /** Backward-compatible 8-argument constructor (no default zoom window). */
+    public GraphRegisterData(
+            String id,
+            String name,
+            int numGraphs,
+            List<String> signals,
+            Map<String, Integer> signalGraphs,
+            List<String> hiddenSignals,
+            String yScaleMode,
+            boolean cursorsEnabled
+    ) {
+        this(id, name, numGraphs, signals, signalGraphs, hiddenSignals, yScaleMode, cursorsEnabled, null, null);
+    }
 
     public GraphRegisterData {
         id = (id == null || id.isBlank()) ? "osci_1" : id.trim();
@@ -45,9 +61,15 @@ public record GraphRegisterData(
         signalGraphs = (signalGraphs == null) ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(signalGraphs));
         hiddenSignals = (hiddenSignals == null) ? List.of() : List.copyOf(hiddenSignals);
         yScaleMode = ("fixed".equalsIgnoreCase(yScaleMode)) ? "fixed" : "auto";
+        if (defaultTStart == null || defaultTEnd == null
+                || !Double.isFinite(defaultTStart) || !Double.isFinite(defaultTEnd)
+                || defaultTEnd <= defaultTStart) {
+            defaultTStart = null;
+            defaultTEnd = null;
+        }
     }
 
     public static GraphRegisterData defaultRegister(String id, String name) {
-        return new GraphRegisterData(id, name, 1, List.of(), Map.of(), List.of(), "auto", false);
+        return new GraphRegisterData(id, name, 1, List.of(), Map.of(), List.of(), "auto", false, null, null);
     }
 }

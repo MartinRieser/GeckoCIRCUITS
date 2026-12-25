@@ -29,8 +29,9 @@ Run simulations with one keystroke (`F5` or the toolbar button) and immediately 
 - **Multi-domain simulation** -- electrical + closed-loop thermal (`TH_AMBIENT`, `TH_PvCHIP`, `TH_MODUL`, Foster/Cauer) + magnetic (shared-core `REL_INDUCTOR` mutual-EMF coupling, `NONLIN_REL` Froelich/Tanh/Arctan/PWL saturation) + analog (`LK_OPV1` op-amp macro-model with slew-rate limit) + conducted EMI (`LK_LISN` CISPR 16-1-2 / CISPR 25 / MIL-STD-461 & CISPR-16 `dBµV` FFT) in a single environment
 - **Fast simulation engine** -- MNA-based solvers (Backward Euler, Trapezoidal, Gear-Shichman) with auto dense/sparse linear solvers, adaptive step control, and piecewise-linear + Shockley Newton-Raphson semiconductor models
 - **Visual circuit editor** -- drag-and-drop schematic capture, live DRC diagnostics drawer, built-in multi-channel oscilloscope (FFT, statistics, power & losses), interactive MCP Setup modal, and live AI edit lock
-- **64+ control blocks** -- PI/PID, integrators, limiters, lookup tables, state machines, and more
-- **Firmware-in-the-loop (NativeC)** -- run real C/C++ microcontroller firmware directly in the simulation
+- **Electric machines & motor drives** -- MNA-coupled PMSM / IPMSM / BLDC / SynRM (`15`), wound-rotor EESM (`16`, `17`), 3-phase induction cage / double-cage / saturable (`18`, `20`, `21`), brushed DC & universal AC/DC motors (`14`, `51`), average-value 3-phase inverter (`53`), 5 mechanical load profiles (fan, water pump, heat-pump compressor, washing machine drum, EV traction), rotor-lock stall testing, 2D FEM flux-map import, 3-node electro-thermal presets, and pure graphical block-diagram FOC/DC control
+- **70+ control blocks** -- discrete/anti-windup PI/PID, integrators, limiters, `CTRL_PWM_3PH`, `CTRL_ADC_SENSOR`, `CTRL_ENCODER`, `CTRL_MECH_LOAD`, `CTRL_SVPWM_DUTY`, `CTRL_RAMP_LIMIT`, lookup tables, state machines, and more
+- **Software-in-the-Loop (NativeC SIL)** -- run real C/C++ microcontroller firmware directly in the simulation with dual-rate fast/slow ISR scheduling (`gecko_step` + `gecko_slow_step`), PWM-synchronized ADC triggers, and a built-in C Header Generator (`Generate .h...`)
 - **Thermal & loss analysis** -- junction temperature, Foster/Cauer networks, heatsink design, and configurable per-device switching losses
 - **EMI filter design** -- common-mode/differential-mode filter analysis and IEC 61000-3-2 harmonic checks
 - **Scriptable** -- built-in `SCRIPT` blocks (`ScriptBlockCalculator` with `for`/`while` loops, 1D arrays, persistent state, and compile/divide-by-zero diagnostics), C/C++ firmware (`NativeC`), REST API, and Python SDK (`geckopy`)
@@ -76,7 +77,7 @@ editor in a standalone app window:
 
 ## Examples
 
-The [`examples/`](examples/README.md) directory ships **31 curated quick-open circuits** accessible from **File > Open Example...** — including buck/boost/flyback/LLC converters, coupled electro-thermal stacks, conducted-EMC LISN benches, multi-op-amp analog filters, nonlinear magnetics, and full multi-domain showcases. Additional educational circuits live in `resources/`:
+The [`examples/`](examples/README.md) directory ships **44 curated quick-open circuits** accessible from **File > Open Example...** — including **13 Motor Drives examples** (a full 6-switch inverter with low-side shunts, flux observer & graphical FOC, plus open- and closed-loop PMSM, ASM/induction, brushed DC/universal TRIAC, SynRM, and wound-rotor EESM), buck/boost/flyback/LLC converters, coupled electro-thermal stacks, conducted-EMC LISN benches, multi-op-amp analog filters, nonlinear magnetics, and full multi-domain showcases. Additional educational circuits live in `resources/`:
 
 | Example | Description | Location |
 |---------|-------------|----------|

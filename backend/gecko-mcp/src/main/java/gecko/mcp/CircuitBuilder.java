@@ -170,16 +170,38 @@ public final class CircuitBuilder {
             if ((def.typeNumber() == 31 || def.typeNumber() == 32) && nodes.size() > 1) {
                 nodes = new ArrayList<>(List.of(nodes.get(0)));
             }
-            int expectedPins = def.pins().isEmpty() ? 2 : def.pins().size();
-            if (nodes.size() != expectedPins) {
-                throw new IllegalArgumentException("Component " + typeStr + " expects "
-                        + expectedPins + " nodes " + def.pins() + ", got " + nodes.size());
-            }
-
             Object pObj = c.get("parameters");
             if (pObj == null) pObj = c.get("params");
             @SuppressWarnings("unchecked")
             Map<String, Object> params = (pObj instanceof Map) ? (Map<String, Object>) pObj : Map.of();
+            int expectedPins = def.pins().isEmpty() ? 2 : def.pins().size();
+            boolean isThreePhMotor = def.typeNumber() == 15 || def.typeNumber() == 18
+                    || def.typeNumber() == 20 || def.typeNumber() == 21;
+            boolean isWoundSm = def.typeNumber() == 16 || def.typeNumber() == 17;
+            boolean validPinCount;
+            if (def.typeNumber() == 14) {
+                int mode = getInt(params, "excitation_mode", getInt(params, "param3", 0));
+                int expected = mode == 0 ? 4 : 2;
+                validPinCount = nodes.size() == expected;
+                if (!validPinCount) {
+                    throw new IllegalArgumentException("Component " + typeStr + " with excitation_mode=" + mode
+                            + " expects " + expected + " nodes, got " + nodes.size());
+                }
+            } else if (isThreePhMotor || isWoundSm) {
+                int winding = getInt(params, "winding_connection", getInt(params, "param19", 0));
+                int expected = isWoundSm && winding == 1 ? 6 : (isWoundSm ? 5 : (winding == 1 ? 4 : 3));
+                validPinCount = nodes.size() == expected;
+                if (!validPinCount) {
+                    throw new IllegalArgumentException("Component " + typeStr + " with winding_connection="
+                            + winding + " expects " + expected + " nodes, got " + nodes.size());
+                }
+            } else {
+                validPinCount = nodes.size() == expectedPins;
+            }
+            if (!validPinCount) {
+                throw new IllegalArgumentException("Component " + typeStr + " expects "
+                        + expectedPins + " nodes " + def.pins() + ", got " + nodes.size());
+            }
             collectUnknownParamWarnings(warnings, (String) c.getOrDefault("name", typeStr), def, params);
 
             boolean hasExplicitOrient = c.containsKey("orientation");
@@ -279,8 +301,9 @@ public final class CircuitBuilder {
             maxRowY = Math.max(maxRowY, posY + 2);
 
             // multi-pin split: X side = def.xPinCount pins, Y side = the rest
-            List<String> xNodes = nodes.subList(0, def.xPinCount());
-            List<String> yNodes = nodes.subList(def.xPinCount(), nodes.size());
+            int xSplit = Math.min(def.xPinCount(), nodes.size());
+            List<String> xNodes = nodes.subList(0, xSplit);
+            List<String> yNodes = nodes.subList(xSplit, nodes.size());
             List<Point> termA;
             List<Point> termB;
             if (def.typeNumber() == 31 || def.typeNumber() == 32) {
@@ -305,6 +328,45 @@ public final class CircuitBuilder {
                         rotatePinOffset(posX, posY, orient, 1, 2),
                         rotatePinOffset(posX, posY, orient, -1, 2));
                 termB = List.of(rotatePinOffset(posX, posY, orient, 0, -2));
+            } else if (def.typeNumber() == 15 || def.typeNumber() == 18
+                    || def.typeNumber() == 20 || def.typeNumber() == 21) {
+                // Exact NetlistBuilder pin offsets for PMSM and Induction motors
+                termA = List.of(
+                        rotatePinOffset(posX, posY, orient, -2, 1),
+                        rotatePinOffset(posX, posY, orient, -2, 0),
+                        rotatePinOffset(posX, posY, orient, -2, -1));
+                termB = yNodes.isEmpty() ? List.of() : List.of(rotatePinOffset(posX, posY, orient, 2, 0));
+            } else if (def.typeNumber() == 16 || def.typeNumber() == 17) {
+                // Exact NetlistBuilder pin offsets for wound-rotor synchronous machines
+                termA = List.of(
+                        rotatePinOffset(posX, posY, orient, -2, 1),
+                        rotatePinOffset(posX, posY, orient, -2, 0),
+                        rotatePinOffset(posX, posY, orient, -2, -1));
+                termB = yNodes.size() >= 3
+                        ? List.of(
+                                rotatePinOffset(posX, posY, orient, 2, 1),
+                                rotatePinOffset(posX, posY, orient, 2, -1),
+                                rotatePinOffset(posX, posY, orient, 2, 0))
+                        : List.of(
+                                rotatePinOffset(posX, posY, orient, 2, 1),
+                                rotatePinOffset(posX, posY, orient, 2, -1));
+            } else if (def.typeNumber() == 14 && nodes.size() == 4) {
+                // Exact NetlistBuilder pin offsets for 4-pin separately excited DC motor
+                termA = List.of(
+                        rotatePinOffset(posX, posY, orient, -2, 1),
+                        rotatePinOffset(posX, posY, orient, -2, -1));
+                termB = List.of(
+                        rotatePinOffset(posX, posY, orient, 2, 1),
+                        rotatePinOffset(posX, posY, orient, 2, -1));
+            } else if (def.typeNumber() == 54) {
+                // Exact NetlistBuilder pin offsets for AVG_INVERTER (dc+, dc- -> u, v, w)
+                termA = List.of(
+                        rotatePinOffset(posX, posY, orient, -2, 1),
+                        rotatePinOffset(posX, posY, orient, -2, -1));
+                termB = List.of(
+                        rotatePinOffset(posX, posY, orient, 2, 1),
+                        rotatePinOffset(posX, posY, orient, 2, 0),
+                        rotatePinOffset(posX, posY, orient, 2, -1));
             } else {
                 termA = spreadTerminals(getTerminalA(posX, posY, orient), posX, posY, xNodes.size());
                 termB = spreadTerminals(getTerminalB(posX, posY, orient), posX, posY, yNodes.size());
@@ -329,6 +391,9 @@ public final class CircuitBuilder {
             comp.setTerminalXLabels(xNodes.toArray(new String[0]));
             comp.setTerminalYLabels(yNodes.isEmpty() ? (def.typeNumber() == 31 || def.typeNumber() == 32 ? xNodes.toArray(new String[0]) : new String[0]) : yNodes.toArray(new String[0]));
             comp.setParameterStrings(new String[]{"NIX_NIX_NIX", "NIX_NIX_NIX", "0"});
+            if (def.typeNumber() == 54) {
+                applyAvgInverterSignals(comp, c, params);
+            }
             comp.setUniqueObjectIdentifier(uid);
             applyNonlinearInductorSettings(comp, c);
             model.addCircuitComponent(comp);
@@ -462,6 +527,35 @@ public final class CircuitBuilder {
         for (Map<String, Object> p : probeList(control)) {
             String name = name(p, "PROBE." + nextCtrlId);
             String type = (String) p.getOrDefault("type", "VOLTMETER");
+            String signal = (String) p.getOrDefault("signal_name",
+                    p.getOrDefault("signal", name.toLowerCase(Locale.ROOT)));
+            int px = getInt(p, "x", 8);
+            int py = getInt(p, "y", probeY);
+            long uid = nextCtrlId++;
+
+            if ("MOTOR_PROBE".equalsIgnoreCase(type) || "VIEWMOT".equalsIgnoreCase(type)) {
+                String motorName = firstNonBlank(p, "target_component", "machine_name");
+                if (motorName == null) motorName = firstNonBlank(p, "motor", "target");
+                String sigKey = firstNonBlank(p, "signal_key", "motor_signal");
+                if (sigKey == null) sigKey = firstNonBlank(p, "quantity", "channel");
+                if (motorName == null || sigKey == null) {
+                    throw new IllegalArgumentException(
+                            "MOTOR_PROBE '" + name + "' requires target_component (motor name) and signal_key (e.g. 'omega_m', 'theta_e', 'Te').");
+                }
+                if (signal != null) {
+                    ctrlNetToPoints.computeIfAbsent(signal, k -> new LinkedHashSet<>()).add(new Point(px + 2, py));
+                }
+                PlacedControl placed = new PlacedControl(name, 62, uid, px, py, 503,
+                        List.of("NIX_NIX_NIX"), List.of(signal != null ? signal : "NIX_NIX_NIX"),
+                        motorName + "." + sigKey, 0L, Map.of(), Map.of());
+                controlsByName.put(name, placed);
+                model.addControlComponent(placed.toComponentData());
+                if (!p.containsKey("x") && !p.containsKey("y")) {
+                    probeY += 3;
+                }
+                continue;
+            }
+
             String targetName = (String) p.getOrDefault("target_component",
                     p.getOrDefault("target", p.get("component")));
             Long targetUid = targetName != null ? componentIdMap.get(targetName) : null;
@@ -481,15 +575,9 @@ public final class CircuitBuilder {
                         "Probe " + name + " requires either target_component (an existing power/thermal component name) "
                                 + "or node_a / node_b (net labels); got target_component='" + targetName + "'");
             }
-            String signal = (String) p.getOrDefault("signal_name",
-                    p.getOrDefault("signal", name.toLowerCase(Locale.ROOT)));
             int typeNum = "AMMETER".equalsIgnoreCase(type) || "AMP".equalsIgnoreCase(type)
                     ? TYP_PROBE_AMP : TYP_PROBE_VOLT;
 
-            int px = getInt(p, "x", 8);
-            int py = getInt(p, "y", probeY);
-
-            long uid = nextCtrlId++;
             if (signal != null) {
                 ctrlNetToPoints.computeIfAbsent(signal, k -> new LinkedHashSet<>()).add(new Point(px + 2, py));
             }
@@ -655,17 +743,23 @@ public final class CircuitBuilder {
             int orientation = getInt(b, "orientation", 503);
 
             long uid = nextCtrlId++;
+            Map<String, Object> strParams = controlStringParams(b);
+            if (strParams.isEmpty() && !params.isEmpty()) {
+                strParams = controlStringParams(params);
+            }
             PlacedControl placed = new PlacedControl(name(b, def.defaultPrefix() + "." + uid),
                     def.typeNumber(), uid, posX, posY, orientation,
                     inLabels, outLabels,
                     null, 0L, normalizeControlParams(def, params),
-                    controlStringParams(b));
+                    strParams);
             collectUnknownParamWarnings(warnings, placed.name(), def, params);
             controlsByName.put(placed.name(), placed);
             model.addControlComponent(placed.toComponentData());
             if (!b.containsKey("x") && !b.containsKey("y")) {
-                blockY += CONTROL_BLOCK_STRIDE;
-                if (blockY > ctrlY + 40) {
+                int pinSpan = Math.max(Math.max(1, def.xPinCount()),
+                        Math.max(1, def.pins().size() - def.xPinCount()));
+                blockY += Math.max(CONTROL_BLOCK_STRIDE, pinSpan + 3);
+                if (blockY > ctrlY + 48) {
                     blockY = ctrlY;
                     blockX += CONTROL_BLOCK_COLUMN_STRIDE;
                 }
@@ -807,6 +901,25 @@ public final class CircuitBuilder {
         if ("VOLTAGE_SOURCE_AC".equals(def.id()) || "CURRENT_SOURCE_AC".equals(def.id())) {
             valid.add("phase");
         }
+        if ("AVG_INVERTER".equals(def.id())) {
+            for (String k : List.of("duty_signals", "duty_signal_u", "duty_signal_v", "duty_signal_w",
+                    "enable_signal", "dutySignalU", "dutySignalV", "dutySignalW", "enableSignal")) {
+                valid.add(k);
+                valid.add(k.toLowerCase(Locale.ROOT));
+            }
+        }
+        if ("ENCODER".equals(def.id()) || "MECH_LOAD".equals(def.id())) {
+            for (String k : List.of("machine_name", "machineName", "target_motor", "target_component", "motor")) {
+                valid.add(k);
+                valid.add(k.toLowerCase(Locale.ROOT));
+            }
+        }
+        if ("SIGNAL_GOTO".equals(def.id()) || "SIGNAL_FROM".equals(def.id())) {
+            for (String k : List.of("signalTag", "signal_tag")) {
+                valid.add(k);
+                valid.add(k.toLowerCase(Locale.ROOT));
+            }
+        }
         for (String key : inputParams.keySet()) {
             if (!valid.contains(key) && !valid.contains(key.toLowerCase(Locale.ROOT))) {
                 List<String> knownNames = def.parameters().stream()
@@ -907,9 +1020,11 @@ public final class CircuitBuilder {
                 || b.containsKey("out_signals") || b.containsKey("in_signal"))) {
             return true;
         }
-        if (t.equals("PI") && (b.containsKey("anti_windup") || b.containsKey("limit_min")
-                || b.containsKey("limit_max") || b.containsKey("in_signals") || b.containsKey("in_signal"))) {
-            return true;
+        if (t.equals("PI")) {
+            List<String> inSigs = stringList(b, "in_signals", "inputs", "input_signals");
+            boolean hasLegacyKeys = b.containsKey("anti_windup") || b.containsKey("limit_min")
+                    || b.containsKey("limit_max") || b.containsKey("ki") || b.containsKey("in_signal");
+            return inSigs.size() >= 2 || hasLegacyKeys;
         }
         return false;
     }
@@ -1391,13 +1506,50 @@ public final class CircuitBuilder {
         return sb;
     }
 
-    /** Semantic control parameters (coupled component, measurement node pair). */
+    /** Binds optional duty/enable control signal labels onto an {@code AVG_INVERTER} (type 54). */
+    private static void applyAvgInverterSignals(CircuitModel.ComponentData comp,
+                                                Map<String, Object> spec,
+                                                Map<String, Object> params) {
+        List<String> duties = stringList(spec, "duty_signals");
+        if (duties.isEmpty()) {
+            duties = stringList(params, "duty_signals");
+        }
+        String dU = duties.size() >= 1 ? duties.get(0) : firstNonBlank(params, "duty_signal_u", "dutySignalU");
+        if (dU == null) dU = firstNonBlank(spec, "duty_signal_u", "dutySignalU");
+        String dV = duties.size() >= 2 ? duties.get(1) : firstNonBlank(params, "duty_signal_v", "dutySignalV");
+        if (dV == null) dV = firstNonBlank(spec, "duty_signal_v", "dutySignalV");
+        String dW = duties.size() >= 3 ? duties.get(2) : firstNonBlank(params, "duty_signal_w", "dutySignalW");
+        if (dW == null) dW = firstNonBlank(spec, "duty_signal_w", "dutySignalW");
+        String en = firstNonBlank(params, "enable_signal", "enableSignal");
+        if (en == null) en = firstNonBlank(spec, "enable_signal", "enableSignal");
+
+        comp.setParameterStrings(new String[]{
+                dU != null ? dU : "NIX_NIX_NIX",
+                dV != null ? dV : "NIX_NIX_NIX",
+                dW != null ? dW : "NIX_NIX_NIX",
+                en != null ? en : "NIX_NIX_NIX"
+        });
+        if (dU != null) comp.setParameter("dutySignalU", dU);
+        if (dV != null) comp.setParameter("dutySignalV", dV);
+        if (dW != null) comp.setParameter("dutySignalW", dW);
+        if (en != null) comp.setParameter("enableSignal", en);
+    }
+
+    /** Semantic control parameters (coupled component, measurement node pair, motor coupling). */
     private static Map<String, Object> controlStringParams(Map<String, Object> spec) {
         Map<String, Object> strings = new LinkedHashMap<>();
-        for (String key : new String[]{"coupledComponent", "nodeA", "nodeB"}) {
+        for (String key : new String[]{"coupledComponent", "nodeA", "nodeB", "machineName",
+                "signalTag", "signal_tag"}) {
             Object value = spec.get(key);
             if (value != null) {
-                strings.put(key, String.valueOf(value));
+                strings.put("signal_tag".equals(key) ? "signalTag" : key, String.valueOf(value));
+            }
+        }
+        if (!strings.containsKey("machineName")) {
+            String mName = firstNonBlank(spec, "machine_name", "target_motor");
+            if (mName == null) mName = firstNonBlank(spec, "motor", "target_component");
+            if (mName != null) {
+                strings.put("machineName", mName);
             }
         }
         return strings;
@@ -2448,7 +2600,13 @@ public final class CircuitBuilder {
     }
 
     private static double[] normalizeParams(ComponentCatalog.ComponentDef def, Map<String, Object> inputParams) {
-        double[] out = new double[22]; // Allocate plenty of slots (0..21)
+        int maxSlot = 21; // Allocate at least slots 0..21 for legacy compatibility
+        for (ComponentCatalog.ParameterDef p : def.parameters()) {
+            if (p.targetSlot() > maxSlot) {
+                maxSlot = p.targetSlot();
+            }
+        }
+        double[] out = new double[maxSlot + 1];
         Arrays.fill(out, 0.0);
 
         // Fill defaults first
@@ -2522,14 +2680,9 @@ public final class CircuitBuilder {
                 out[3] = rOff;
             }
             case "PMSM_MOTOR" -> {
-                // Typical 10 kW machine preset copied verbatim from the
-                // verified reference circuit dq_control_pmsm.ipes; every
-                // slot stays overridable via parameters_raw.
-                double[] preset = {
-                        7.552931615989641, -11.45789154912143, 3.904959933131788, 314.1492380776522,
-                        2999.9042465166613, 15.944421290389943, 10.012972849851, 0.191, 2.1e-4, 4.0e-4,
-                        10.0, 3.0, 1.0, 0.005, 0.005, 0.0, 0.0, 0.0, 0.0, -1.0, -1.0};
-                System.arraycopy(preset, 0, out, 0, preset.length);
+                // Use ComponentCatalog defaults (e.g. load_torque = 0.0) and
+                // user-provided named parameters directly without injecting
+                // unrelated 10 kW preset values into omitted slots.
             }
         }
 
@@ -2611,6 +2764,10 @@ public final class CircuitBuilder {
                 String nA = String.valueOf(stringParams.get("nodeA"));
                 String nB = String.valueOf(stringParams.getOrDefault("nodeB", "0"));
                 comp.setParameterStrings(new String[]{"/" + nA, "/" + nB, "0"});
+            } else if (stringParams.containsKey("machineName")) {
+                comp.setParameterStrings(new String[]{String.valueOf(stringParams.get("machineName"))});
+            } else if (stringParams.containsKey("signalTag")) {
+                comp.setParameterStrings(new String[]{String.valueOf(stringParams.get("signalTag"))});
             }
             if (!inNodes.isEmpty() && !inNodes.get(0).equals("NIX_NIX_NIX")) {
                 comp.setTerminalXLabels(inNodes.toArray(new String[0]));

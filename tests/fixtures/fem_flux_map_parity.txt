@@ -1,0 +1,67 @@
+# Shared backend (Java) and frontend (TypeScript) parity fixtures for FEM flux map CSV parsing.
+# Format:
+# === <name> | valid=<true|false> | dup=<true|false> | ind=<true|false> | grid=<D>x<Q> ===
+# <raw CSV body>
+
+=== valid_basic | valid=true | dup=false | ind=false | grid=2x2 ===
+id,iq,psi_d,psi_q
+0,0,0,0
+0,10,0,0.04
+10,0,0.02,0
+10,10,0.02,0.04
+
+=== valid_titled_with_ideal_word | valid=true | dup=false | ind=false | grid=2x2 ===
+Ideal PMSM export table
+id,iq,psi_d,psi_q
+0,0,0,0
+0,10,0,0.04
+10,0,0.02,0
+10,10,0.02,0.04
+
+=== valid_ansys_units | valid=true | dup=false | ind=false | grid=2x2 ===
+Id [A], Iq [A], Psi_d [Wb], Psi_q [Wb]
+0,0,0,0
+0,10,0,0.05
+10,0,0.03,0
+10,10,0.03,0.05
+
+=== valid_inductance_units | valid=true | dup=false | ind=true | grid=2x2 ===
+Id (A), Iq (A), Ld [H], Lq [H]
+0,0,0.002,0.004
+0,10,0.002,0.004
+10,0,0.002,0.004
+10,10,0.002,0.004
+
+=== sparse_missing_cell | valid=false | dup=false | ind=false | grid=0x0 ===
+id,iq,psi_d,psi_q
+0,0,0,0
+0,10,0,0.04
+10,0,0.02,0
+
+=== sparse_masked_by_duplicate | valid=false | dup=true | ind=false | grid=0x0 ===
+id,iq,psi_d,psi_q
+0,0,0,0
+0,0,0,0
+0,10,0,0.04
+10,0,0.02,0
+
+=== complete_with_duplicate | valid=true | dup=true | ind=false | grid=2x2 ===
+id,iq,psi_d,psi_q
+0,0,0,0
+0,0,0,0.001
+0,10,0,0.04
+10,0,0.02,0
+10,10,0.02,0.04
+
+=== blank_cell_row_rejected | valid=false | dup=false | ind=false | grid=0x0 ===
+id,iq,psi_d,psi_q
+0,10,0,0.04
+10,0,0.02,0
+10,10,0.02,0.04
+ , ,0,0
+
+=== empty_csv | valid=false | dup=false | ind=false | grid=0x0 ===
+
+=== single_row_csv | valid=false | dup=false | ind=false | grid=0x0 ===
+id,iq,psi_d,psi_q
+0,0,0,0

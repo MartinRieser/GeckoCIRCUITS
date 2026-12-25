@@ -910,7 +910,7 @@ class CircuitValidatorTest {
     }
 
     @Test
-    void warnsOnGuiOnlyMotorComponentWhileStayingValid() {
+    void dcMotorIsHeadlessExecutableWithNoGuiOnlyWarning() {
         String ipes = """
                 ElementLKAnzahl 3
                 c (0)
@@ -926,7 +926,7 @@ class CircuitValidatorTest {
                 <ElementLK>
                 labelAnfangsKnoten[] /vin
                 labelEndKnoten[] /eut
-                typ 15
+                typ 14
                 uniqueObjectIdentifier 102
                 idStringDialog M1
                 parameter[]
@@ -941,15 +941,14 @@ class CircuitValidatorTest {
                 parameter[] 50.0
                 <\\ElementLK>
                 """;
-        Map<String, Object> result = CircuitValidator.validateContent(ipes, "test_motor_warn");
-        assertTrue((Boolean) result.get("valid"), "Warning should not mark circuit invalid");
+        Map<String, Object> result = CircuitValidator.validateContent(ipes, "test_motor_exec");
+        assertTrue((Boolean) result.get("valid"), "Circuit should be valid");
         @SuppressWarnings("unchecked")
         List<Map<String, String>> diags = (List<Map<String, String>>) result.get("diagnostics");
-        assertTrue(diags.stream().anyMatch(d ->
-                        "WARNING".equals(d.get("level"))
-                                && "NON_EXECUTABLE_HEADLESS".equals(d.get("rule"))
+        assertTrue(diags.stream().noneMatch(d ->
+                        "NON_EXECUTABLE_HEADLESS".equals(d.get("rule"))
                                 && "M1".equals(d.get("component"))),
-                "Expected NON_EXECUTABLE_HEADLESS warning for M1, got: " + diags);
+                "DC motor (typ 14) is now headless-executable and must not emit NON_EXECUTABLE_HEADLESS, got: " + diags);
     }
 
     @Test

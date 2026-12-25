@@ -297,6 +297,21 @@ public class CircuitEditService {
             int beforeOrientation = comp.getOrientation();
             String beforeName = comp.getName();
             double[] beforeParams = comp.getRawParameters().clone();
+            Map<String, Object> beforeParameters = new LinkedHashMap<>(comp.getParameters());
+            String[] beforeParamStrings = comp.getParameterStrings() != null
+                    ? comp.getParameterStrings().clone() : new String[0];
+            String[] beforeRawX = comp.getRawTerminalXLabels() != null
+                    ? comp.getRawTerminalXLabels().clone() : new String[0];
+            String[] beforeRawY = comp.getRawTerminalYLabels() != null
+                    ? comp.getRawTerminalYLabels().clone() : new String[0];
+            String[] beforeSemX = comp.getTerminalXLabels() != null
+                    ? comp.getTerminalXLabels().clone() : new String[0];
+            String[] beforeSemY = comp.getTerminalYLabels() != null
+                    ? comp.getTerminalYLabels().clone() : new String[0];
+            boolean signalTagPatch = request.parameters() != null && request.parameters().containsKey("signalTag");
+            List<ComponentStateSnapshot> portalSnapshots = signalTagPatch
+                    ? snapshotSignalPortals(model) : List.of();
+            List<String> beforeWireLabels = signalTagPatch ? snapshotConnectionLabels(model) : List.of();
 
             int newX = request.x() != null ? snap(request.x()) : beforePosition[0];
             int newY = request.y() != null ? snap(request.y()) : beforePosition[1];
@@ -353,6 +368,15 @@ public class CircuitEditService {
             state.recordEdit(
                     () -> {
                         restoreComponent(comp, beforePosition, beforeOrientation, beforeName, beforeParams);
+                        comp.getParameters().clear();
+                        comp.getParameters().putAll(beforeParameters);
+                        comp.setParameterStrings(beforeParamStrings);
+                        comp.setRawTerminalXLabels(beforeRawX);
+                        comp.setRawTerminalYLabels(beforeRawY);
+                        comp.setTerminalXLabels(beforeSemX);
+                        comp.setTerminalYLabels(beforeSemY);
+                        restoreComponentSnapshots(portalSnapshots);
+                        restoreConnectionLabels(model, beforeWireLabels);
                         restoreNameReferences(refEdits);
                         for (WirePointRef ref : wireEdits) {
                             if (ref.connectionIndex < model.getConnections().size()) {
@@ -372,9 +396,6 @@ public class CircuitEditService {
                         if (!refEdits.isEmpty()) {
                             remapNameReferences(model, beforeName, newName);
                         }
-                        if (request.parameters() != null && !request.parameters().isEmpty()) {
-                            applyParameterMap(comp, request.parameters(), model);
-                        }
                         for (WirePointRef ref : wireEdits) {
                             if (ref.connectionIndex < model.getConnections().size()) {
                                 int[][] pts = model.getConnections().get(ref.connectionIndex).getPoints();
@@ -383,6 +404,9 @@ public class CircuitEditService {
                                     pts[ref.pointIndex][1] = ref.newY;
                                 }
                             }
+                        }
+                        if (request.parameters() != null && !request.parameters().isEmpty()) {
+                            applyParameterMap(comp, request.parameters(), model);
                         }
                     });
             return change(state, circuitId, "patchComponent",
@@ -744,7 +768,9 @@ public class CircuitEditService {
                             reg.signalGraphs(),
                             reg.hiddenSignals(),
                             reg.yScaleMode(),
-                            reg.cursorsEnabled()
+                            reg.cursorsEnabled(),
+                            reg.defaultTStart(),
+                            reg.defaultTEnd()
                     ));
                 }
             }
@@ -776,7 +802,9 @@ public class CircuitEditService {
                             dto.signalGraphs(),
                             dto.hiddenSignals(),
                             dto.yScaleMode(),
-                            dto.cursorsEnabled()
+                            dto.cursorsEnabled(),
+                            dto.defaultTStart(),
+                            dto.defaultTEnd()
                     ));
                 }
             }
@@ -848,11 +876,15 @@ public class CircuitEditService {
                 }
             }
             String[] pStrings = comp.getParameterStrings();
+            boolean isSignalPortal = comp.getType() == CircuitTypCore.CTRL_GOTO.getTypeNumber()
+                    || comp.getType() == CircuitTypCore.CTRL_FROM.getTypeNumber();
             if (pStrings != null && pStrings.length > 0 && pStrings[0] != null) {
                 String first = pStrings[0].trim();
                 if (first.startsWith("/")) first = first.substring(1);
                 if (!first.isEmpty() && !first.equalsIgnoreCase("NIX_NIX_NIX")) {
-                    if (comp.getType() == 1 || comp.getType() == 1001 || (comp.getName() != null && comp.getName().startsWith("VOLT"))) {
+                    if (isSignalPortal) {
+                        params.put("signalTag", first);
+                    } else if (comp.getType() == 1 || comp.getType() == 1001 || (comp.getName() != null && comp.getName().startsWith("VOLT"))) {
                         String second = pStrings.length > 1 && pStrings[1] != null ? pStrings[1].trim() : "";
                         if (second.startsWith("/")) second = second.substring(1);
                         if (!second.isEmpty() && !second.equalsIgnoreCase("NIX_NIX_NIX")) {
@@ -875,6 +907,14 @@ public class CircuitEditService {
             if (comp.getParameters().containsKey("coupledComponent")) {
                 params.put("coupledComponent", comp.getParameters().get("coupledComponent"));
             }
+            if (isSignalPortal) {
+                params.remove("coupledComponent");
+            }
+            if (comp.getParameters().containsKey("signalTag")) {
+                String tagVal = String.valueOf(comp.getParameters().get("signalTag")).trim().replaceFirst("^/+", "");
+                params.put("signalTag", tagVal);
+            }
+            gecko.core.io.ComponentNamedParams.appendToDtoParams(comp, params);
             target.add(new EditorModelResponse.Component(
                     comp.getType(), comp.getName(), comp.getUniqueObjectIdentifier(), family,
                     comp.getPosition(), comp.getOrientation(),
@@ -1235,7 +1275,9 @@ public class CircuitEditService {
             Integer idx = parameterIndex(key);
             if (idx != null) {
                 maxIndex = Math.max(maxIndex, idx);
-            } else if (!isNamedControlParameter(comp, key) && !isNamedAnnotationParameter(comp, key) && !"coupledComponent".equals(key)) {
+            } else if (!isNamedControlParameter(comp, key) && !isNamedAnnotationParameter(comp, key)
+                    && !"coupledComponent".equals(key)
+                    && !gecko.core.io.ComponentNamedParams.isAllowed(comp.getType(), key)) {
                 throw badRequest("Parameter keys must be 'param<index>', got: " + key);
             }
         }
@@ -1270,8 +1312,51 @@ public class CircuitEditService {
                 comp.setParameter(CircuitModel.ComponentData.resolveParameterKey(typ), raw[0]);
             }
         }
+        String oldSignalTag = null;
+        if (parameters.containsKey("signalTag")) {
+            oldSignalTag = currentSignalTag(comp);
+        }
+        try {
+            gecko.core.io.ComponentNamedParams.validateNumericPatch(parameters);
+        } catch (IllegalArgumentException e) {
+            throw badRequest(e.getMessage());
+        }
         parameters.forEach(comp::setParameter);
-        if (parameters.containsKey("nodeA") || parameters.containsKey("nodeB")
+        try {
+            gecko.core.io.ComponentNamedParams.applyPatch(comp, parameters);
+        } catch (IllegalArgumentException e) {
+            throw badRequest(e.getMessage());
+        }
+        if (parameters.containsKey("signalTag")) {
+            boolean isGoto = comp.getType() == CircuitTypCore.CTRL_GOTO.getTypeNumber();
+            boolean isFrom = comp.getType() == CircuitTypCore.CTRL_FROM.getTypeNumber();
+            Object rawTag = parameters.get("signalTag");
+            String tag = stripLeadingSlashes(rawTag == null ? "" : rawTag.toString());
+            if (tag.equalsIgnoreCase("NIX_NIX_NIX")) {
+                tag = "";
+            }
+            String storedLabel = tag.isEmpty() ? "NIX_NIX_NIX" : tag;
+            comp.setParameter("signalTag", tag);
+            comp.setParameterStrings(new String[]{storedLabel, "NIX_NIX_NIX", "0"});
+            if (isGoto) {
+                comp.setTerminalXLabels(new String[]{storedLabel});
+                comp.setRawTerminalXLabels(new String[]{storedLabel});
+            } else if (isFrom) {
+                comp.setTerminalYLabels(new String[]{storedLabel});
+                comp.setRawTerminalYLabels(new String[]{storedLabel});
+            }
+            if (model != null && (isGoto || isFrom)
+                    && oldSignalTag != null && !oldSignalTag.isEmpty()
+                    && !oldSignalTag.equalsIgnoreCase(tag)) {
+                // Renaming the source GOTO broadcasts the net rename to paired
+                // FROM flags; editing a FROM is a single-flag re-bind so it can
+                // be pointed at another existing GOTO without renaming that net.
+                if (isGoto) {
+                    renameMatchingPortals(model, comp, oldSignalTag, tag);
+                }
+                renameConnectedControlWireLabels(model, comp, oldSignalTag, tag);
+            }
+        } else if (parameters.containsKey("nodeA") || parameters.containsKey("nodeB")
                 || parameters.containsKey("positiveNode") || parameters.containsKey("negativeNode")) {
             // The inspector patches one field at a time, so a request usually
             // carries only nodeA or only nodeB. The omitted node must keep its
@@ -1374,7 +1459,116 @@ public class CircuitEditService {
      * conventional SCOPE/OSZI name prefix used by imported legacy files (the
      * same detection heuristic the frontend applies).
      */
+    private static String stripLeadingSlashes(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String trimmed = raw.trim();
+        while (trimmed.startsWith("/") && trimmed.length() > 1) {
+            trimmed = trimmed.substring(1).trim();
+        }
+        return trimmed.equals("/") ? "" : trimmed;
+    }
+
+    private static String currentSignalTag(CircuitModel.ComponentData comp) {
+        Object existing = comp.getParameters().get("signalTag");
+        if (existing != null) {
+            String cleaned = stripLeadingSlashes(existing.toString());
+            if (!cleaned.isEmpty() && !cleaned.equalsIgnoreCase("NIX_NIX_NIX")) {
+                return cleaned;
+            }
+        }
+        String[] ps = comp.getParameterStrings();
+        if (ps != null && ps.length > 0 && ps[0] != null) {
+            String cleaned = stripLeadingSlashes(ps[0]);
+            if (!cleaned.isEmpty() && !cleaned.equalsIgnoreCase("NIX_NIX_NIX")) {
+                return cleaned;
+            }
+        }
+        String[] labels = comp.getType() == CircuitTypCore.CTRL_GOTO.getTypeNumber()
+                ? comp.getRawTerminalXLabels()
+                : comp.getRawTerminalYLabels();
+        if (labels != null && labels.length > 0 && labels[0] != null) {
+            String cleaned = stripLeadingSlashes(labels[0]);
+            if (!cleaned.isEmpty() && !cleaned.equalsIgnoreCase("NIX_NIX_NIX")) {
+                return cleaned;
+            }
+        }
+        return "";
+    }
+
+    /**
+     * Propagates a portal tag rename to every matching {@code CTRL_GOTO}/
+     * {@code CTRL_FROM} portal so the paired flags never silently split.
+     */
+    private static void renameMatchingPortals(CircuitModel model, CircuitModel.ComponentData edited,
+                                              String oldTag, String newTag) {
+        String storedLabel = newTag == null || newTag.isEmpty() ? "NIX_NIX_NIX" : newTag;
+        for (CircuitModel.ComponentData comp : model.getControlComponents()) {
+            if (comp == edited) {
+                continue;
+            }
+            int type = comp.getType();
+            boolean isGoto = type == CircuitTypCore.CTRL_GOTO.getTypeNumber();
+            boolean isFrom = type == CircuitTypCore.CTRL_FROM.getTypeNumber();
+            if (!isGoto && !isFrom) {
+                continue;
+            }
+            String current = currentSignalTag(comp);
+            if (!oldTag.equalsIgnoreCase(current)) {
+                continue;
+            }
+            comp.setParameter("signalTag", newTag == null ? "" : newTag);
+            comp.setParameterStrings(new String[]{storedLabel, "NIX_NIX_NIX", "0"});
+            if (isGoto) {
+                comp.setTerminalXLabels(new String[]{storedLabel});
+                comp.setRawTerminalXLabels(new String[]{storedLabel});
+            } else {
+                comp.setTerminalYLabels(new String[]{storedLabel});
+                comp.setRawTerminalYLabels(new String[]{storedLabel});
+            }
+            renameConnectedControlWireLabels(model, comp, oldTag, newTag);
+        }
+    }
+
+    /**
+     * When a {@code CTRL_GOTO}/{@code CTRL_FROM} flag is renamed, also rename any
+     * directly attached CONTROL wire whose bare label matches the old tag so the
+     * stale tag does not remain aliased to the renamed net.
+     */
+    private static void renameConnectedControlWireLabels(CircuitModel model, CircuitModel.ComponentData comp,
+                                                         String oldTag, String newTag) {
+        if (model.getConnections() == null || model.getConnections().isEmpty()) {
+            return;
+        }
+        List<int[]> terminals = ComponentTerminals.terminalsOf(comp, comp.getPosition(), comp.getOrientation());
+        if (terminals.isEmpty()) {
+            return;
+        }
+        int[] termPt = terminals.get(0);
+        for (CircuitModel.ConnectionData conn : model.getConnections()) {
+            if (conn == null || !"CONTROL".equalsIgnoreCase(conn.getType()) || conn.getPoints() == null) {
+                continue;
+            }
+            String wireTag = stripLeadingSlashes(conn.getLabel());
+            if (!oldTag.equalsIgnoreCase(wireTag)) {
+                continue;
+            }
+            for (int[] pt : conn.getPoints()) {
+                if (pt != null && pt.length >= 2 && pt[0] == termPt[0] && pt[1] == termPt[1]) {
+                    conn.setLabel(newTag);
+                    break;
+                }
+            }
+        }
+    }
+
     private static boolean isNamedControlParameter(CircuitModel.ComponentData comp, String key) {
+        boolean isSignalPortal = comp.getType() == CircuitTypCore.CTRL_GOTO.getTypeNumber()
+                || comp.getType() == CircuitTypCore.CTRL_FROM.getTypeNumber();
+        if ("signalTag".equals(key)) {
+            return isSignalPortal;
+        }
         boolean isControlOrScope = "CONTROL".equalsIgnoreCase(comp.getFamily())
                 || comp.getType() == CircuitTypCore.CTRL_SCOPE.getTypeNumber()
                 || comp.getType() == LEGACY_CONTROL_SCOPE_TYPE
@@ -1424,6 +1618,71 @@ public class CircuitEditService {
         comp.setOrientation(orientation);
         comp.setName(name);
         comp.setRawParameters(params);
+    }
+
+    /** Full mutable state snapshot used for undo/redo of named/signal-tag edits. */
+    private record ComponentStateSnapshot(
+            CircuitModel.ComponentData component,
+            Map<String, Object> parameters,
+            String[] parameterStrings,
+            String[] rawX,
+            String[] rawY,
+            String[] semX,
+            String[] semY) {
+        static ComponentStateSnapshot of(CircuitModel.ComponentData comp) {
+            return new ComponentStateSnapshot(
+                    comp,
+                    new LinkedHashMap<>(comp.getParameters()),
+                    comp.getParameterStrings() != null ? comp.getParameterStrings().clone() : new String[0],
+                    comp.getRawTerminalXLabels() != null ? comp.getRawTerminalXLabels().clone() : new String[0],
+                    comp.getRawTerminalYLabels() != null ? comp.getRawTerminalYLabels().clone() : new String[0],
+                    comp.getTerminalXLabels() != null ? comp.getTerminalXLabels().clone() : new String[0],
+                    comp.getTerminalYLabels() != null ? comp.getTerminalYLabels().clone() : new String[0]);
+        }
+    }
+
+    private static List<ComponentStateSnapshot> snapshotSignalPortals(CircuitModel model) {
+        List<ComponentStateSnapshot> snapshots = new ArrayList<>();
+        for (CircuitModel.ComponentData c : model.getControlComponents()) {
+            int t = c.getType();
+            if (t == CircuitTypCore.CTRL_GOTO.getTypeNumber()
+                    || t == CircuitTypCore.CTRL_FROM.getTypeNumber()) {
+                snapshots.add(ComponentStateSnapshot.of(c));
+            }
+        }
+        return snapshots;
+    }
+
+    private static void restoreComponentSnapshots(List<ComponentStateSnapshot> snapshots) {
+        for (ComponentStateSnapshot snap : snapshots) {
+            CircuitModel.ComponentData c = snap.component();
+            c.getParameters().clear();
+            c.getParameters().putAll(snap.parameters());
+            c.setParameterStrings(snap.parameterStrings());
+            c.setRawTerminalXLabels(snap.rawX());
+            c.setRawTerminalYLabels(snap.rawY());
+            c.setTerminalXLabels(snap.semX());
+            c.setTerminalYLabels(snap.semY());
+        }
+    }
+
+    private static List<String> snapshotConnectionLabels(CircuitModel model) {
+        List<String> labels = new ArrayList<>();
+        if (model.getConnections() != null) {
+            for (CircuitModel.ConnectionData conn : model.getConnections()) {
+                labels.add(conn.getLabel());
+            }
+        }
+        return labels;
+    }
+
+    private static void restoreConnectionLabels(CircuitModel model, List<String> labels) {
+        if (model.getConnections() == null || labels.isEmpty()) {
+            return;
+        }
+        for (int i = 0; i < model.getConnections().size() && i < labels.size(); i++) {
+            model.getConnections().get(i).setLabel(labels.get(i));
+        }
     }
 
     /** Raw side arrays when raw is non-empty, otherwise the semantic arrays. */

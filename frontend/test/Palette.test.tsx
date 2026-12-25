@@ -131,7 +131,9 @@ describe('Palette Component', () => {
       { type: LkComponentType.RESISTOR, name: 'LK_R', family: 'LK' },
       { type: LkComponentType.CAPACITOR, name: 'LK_C', family: 'LK' },
       { type: 13, name: 'LK_LISN', family: 'LK' },
+      { type: 14, name: 'LK_MOTOR', family: 'LK' },
       { type: 15, name: 'LK_MOTOR_PMSM', family: 'LK' },
+      { type: 18, name: 'LK_MOTOR_IMA', family: 'LK' },
       { type: 22, name: 'LK_OPV1', family: 'LK' },
       { type: 41, name: 'TH_PvCHIP', family: 'THERM' },
     ];
@@ -139,9 +141,9 @@ describe('Palette Component', () => {
 
     expect(screen.getByText('Resistor')).not.toBeNull();
     expect(screen.getByText('Capacitor')).not.toBeNull();
-    expect(screen.queryByText('PMSM Motor')).toBeNull();
-    expect(screen.queryByText('DC Motor (Excited)')).toBeNull();
-    expect(screen.queryByText('Induction Motor (Cage)')).toBeNull();
+    expect(screen.getByText('PMSM Motor')).not.toBeNull();
+    expect(screen.getByText('DC Motor (Excited)')).not.toBeNull();
+    expect(screen.getByText('Induction Motor (Cage)')).not.toBeNull();
     expect(screen.queryByText('planned')).toBeNull();
 
     // Empty categories whose only items were unsupported should be omitted

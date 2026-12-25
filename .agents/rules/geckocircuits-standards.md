@@ -1,5 +1,13 @@
 # GeckoCIRCUITS Development & Build Standards
 
+## Pre-Handoff Mechanical Gate (Read First)
+Before declaring any multi-file, cross-layer, parser, solver, or persistence task done:
+1. Run `powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1` (backend core + MCP + REST tests, frontend `tsc --noEmit` + `vitest run` + `build:spring`, and headless `scripts/verify-examples.py` on an isolated ephemeral port). Use `-SkipExamples` only for quick intermediate iterations.
+2. Run a `git grep` whenever renaming any type ID, constant, or parameter key (catches stale comments, examples, and MCP markdown tables).
+3. For any parser/validator change, verify parity fixtures in `tests/fixtures/fem_flux_map_parity.txt` (empty, blank cell, duplicate+missing cell, preamble word collision, unit-bracket headers).
+4. For any stateful control/machine block, verify first step (`t = 0`), coarse `dt`, negative gain, and reset/init parity.
+5. For any multi-file or multi-commit change, read `.agents/skills/pre-handoff-review/SKILL.md` and run a **fresh-context read-only diff review subagent** before reporting completion.
+
 ## Compilation & Warning Standards
 - **Zero-Warning Goal**: All code modifications must compile with 0 javac warnings.
 - **Mandatory Final Cleanup Pass**: After making substantive code changes, refactorings, or completing tasks/phases, ALWAYS perform an explicit cleanup inspection on all modified files before handoff:

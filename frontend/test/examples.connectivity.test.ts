@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { EXAMPLES } from '../src/model/examples';
 import { terminalPositions } from '../src/model/geometry';
 import { LkComponentType } from '../src/model/constants';
+import { getComponentMeta } from '../src/model/componentSchema';
 
 /**
  * Wire-connectivity regression guard for the built-in examples.
@@ -50,6 +51,12 @@ function parseIpes(content: string): { components: ParsedComponent[]; wires: Par
     const ori = parseInt(/orientierung\s+(-?\d+)/.exec(block)?.[1] ?? '503', 10);
     const paramString = /parameterString\[\]\s*([^\n]*)/.exec(block)?.[1] ?? '';
     const paramStringTokens = paramString.trim().split(/\s+/)[0]?.split('/').filter(Boolean) ?? [];
+    const paramLine = /(^|\n)parameter\[\]\s*([^\n]*)/.exec(block)?.[2] ?? '';
+    const parameters: Record<string, number | string | boolean> = {};
+    paramLine.trim().split(/\s+/).filter(Boolean).forEach((tok, idx) => {
+      const n = Number(tok);
+      if (Number.isFinite(n)) parameters[`param${idx}`] = n;
+    });
     components.push({
       name,
       type: typ,
@@ -58,7 +65,7 @@ function parseIpes(content: string): { components: ParsedComponent[]; wires: Par
       orientation: ori,
       inputLabels: parseLabels(/labelAnfangsKnoten\[\][^\n]*/.exec(block)?.[0]),
       outputLabels: parseLabels(/labelEndKnoten\[\][^\n]*/.exec(block)?.[0]),
-      parameters: {},
+      parameters,
       paramStringTokens,
     });
   };
@@ -132,16 +139,36 @@ describe('Example wire connectivity (no visually broken schematics)', () => {
         const isProbe =
           c.family === 'CONTROL' &&
           (c.type === 1 || c.type === 2 || c.type === 1001 || c.type === 1002);
+        const isCoupledEncoder =
+          c.family === 'CONTROL' &&
+          c.type === 1061 &&
+          c.paramStringTokens.some((tok) => tok && tok !== 'NIX_NIX_NIX');
+        const isScriptBlock =
+          c.family === 'CONTROL' && (c.type === 61 || c.type === 1016);
+        const meta = c.family === 'CONTROL' ? getComponentMeta(c.type, c.family, c.name) : null;
         const t = terminalPositions(c);
-        for (const p of t.input) terminals.push({ comp: c.name, x: p.x, y: p.y });
-        for (const p of t.output) {
-          if (isProbe) {
+        t.input.forEach((p, idx) => {
+          if (isCoupledEncoder || meta?.terminals.input[idx]?.optional) {
             const key = `${p.x},${p.y}`;
-            const touched = wireCells.some((cells) => cells.has(key));
-            if (!touched) continue;
+            if (!wireCells.some((cells) => cells.has(key))) return;
+          }
+          if (isScriptBlock && (!c.inputLabels[idx] || c.inputLabels[idx] === 'NIX_NIX_NIX')) {
+            const key = `${p.x},${p.y}`;
+            if (!wireCells.some((cells) => cells.has(key))) return;
           }
           terminals.push({ comp: c.name, x: p.x, y: p.y });
-        }
+        });
+        t.output.forEach((p, idx) => {
+          if (isProbe || isCoupledEncoder || meta?.terminals.output[idx]?.optional) {
+            const key = `${p.x},${p.y}`;
+            if (!wireCells.some((cells) => cells.has(key))) return;
+          }
+          if (isScriptBlock && c.outputLabels[idx] && c.outputLabels[idx] !== 'NIX_NIX_NIX') {
+            const key = `${p.x},${p.y}`;
+            if (!wireCells.some((cells) => cells.has(key))) return;
+          }
+          terminals.push({ comp: c.name, x: p.x, y: p.y });
+        });
       }
 
       // 1. No diagonal wire segments

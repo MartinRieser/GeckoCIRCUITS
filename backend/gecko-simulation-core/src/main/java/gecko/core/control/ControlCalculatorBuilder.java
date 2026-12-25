@@ -41,8 +41,13 @@ import gecko.core.control.calculators.GreaterThanCalculator;
 import gecko.core.control.calculators.HysteresisCalculatorInternal;
 import gecko.core.control.calculators.InitializableAtSimulationStart;
 import gecko.core.control.calculators.IntegratorCalculation;
+import gecko.core.control.calculators.AdcSensorCalculator;
 import gecko.core.control.calculators.CLibraryCalculator;
+import gecko.core.control.calculators.EncoderCalculator;
+import gecko.core.control.calculators.FluxObserverCalculator;
 import gecko.core.control.calculators.LimitCalculatorInternal;
+import gecko.core.control.calculators.MechanicalLoadCalculator;
+import gecko.core.control.calculators.PwmThreePhaseCalculator;
 import gecko.core.control.calculators.LnCalculator;
 import gecko.core.control.calculators.MaxCalculatorTwoInputs;
 import gecko.core.control.calculators.MinCalculatorTwoInputs;
@@ -57,6 +62,7 @@ import gecko.core.control.calculators.PT2Calculator;
 import gecko.core.control.calculators.PmsmControlCalculator;
 import gecko.core.control.calculators.PmsmModulatorCalculator;
 import gecko.core.control.calculators.PowerCalculator;
+import gecko.core.control.calculators.RampLimiterCalculator;
 import gecko.core.control.calculators.RoundCalculator;
 import gecko.core.control.calculators.SampleHoldCalculator;
 import gecko.core.control.calculators.ScriptBlockCalculator;
@@ -69,6 +75,7 @@ import gecko.core.control.calculators.SignumCalculator;
 import gecko.core.control.calculators.SinCalculator;
 import gecko.core.control.calculators.SlidingDFTCalculator;
 import gecko.core.control.calculators.SparseMatrixCalculator;
+import gecko.core.control.calculators.SvpwmDutyCalculator;
 import gecko.core.control.calculators.SqrtCalculator;
 import gecko.core.control.calculators.SquareCalculator;
 import gecko.core.control.calculators.SubtractionTwoParameter;
@@ -87,6 +94,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -173,6 +181,7 @@ public final class ControlCalculatorBuilder {
     private static final int TYP_LEGACY_COUNTER = 53;
     private static final int TYP_LEGACY_TIME = 58;
     private static final int TYP_LEGACY_SPARSEMATRIX = 59;
+    private static final int TYP_LEGACY_VIEWMOT = 62;
     private static final int TYP_LEGACY_SPACE_VECTOR = 63;
     private static final int TYP_LEGACY_INT = 64;
     private static final int TYP_LEGACY_ABCDQ = 65;
@@ -247,6 +256,15 @@ public final class ControlCalculatorBuilder {
     private static final int TYP_SPACE_VECTOR = 1055;
     private static final int TYP_SDFT = 1056;
     private static final int TYP_SPARSEMATRIX = 1058;
+    private static final int TYP_PWM_3PH = 1059;
+    private static final int TYP_ADC_SENSOR = 1060;
+    private static final int TYP_ENCODER = 1061;
+    private static final int TYP_MECH_LOAD = 1062;
+    private static final int TYP_SVPWM_DUTY = 1063;
+    private static final int TYP_RAMP_LIMIT = 1064;
+    private static final int TYP_FLUX_OBSERVER = 1065;
+    private static final int TYP_GOTO = 1066;
+    private static final int TYP_FROM = 1067;
 
     // Parameter slot layouts of the web catalog control blocks
     /** CTRL_CONSTANT: constant output value. */
@@ -327,6 +345,7 @@ public final class ControlCalculatorBuilder {
             Map.entry(TYP_LEGACY_SPARSEMATRIX, new int[]{8, 9, 2}),
             Map.entry(TYP_LEGACY_SPACE_VECTOR, new int[]{9, 0, 2}),
             Map.entry(TYP_LEGACY_INT, new int[]{2, 1, 2}),
+            Map.entry(TYP_LEGACY_VIEWMOT, new int[]{0, 1, 2}),
             Map.entry(TYP_LEGACY_ABCDQ, new int[]{4, 2, 2}),
             Map.entry(TYP_LEGACY_DQABC, new int[]{3, 3, 2}),
             Map.entry(TYP_LEGACY_THYR_CTRL, new int[]{2, 6, 2}),
@@ -392,7 +411,24 @@ public final class ControlCalculatorBuilder {
             Map.entry(TYP_DEMUX, new int[]{1, 3, 2}),
             Map.entry(TYP_SPACE_VECTOR, new int[]{9, 0, 2}),
             Map.entry(TYP_SDFT, new int[]{1, 1, 2}),
-            Map.entry(TYP_SPARSEMATRIX, new int[]{8, 9, 2}));
+            Map.entry(TYP_SPARSEMATRIX, new int[]{8, 9, 2}),
+            Map.entry(TYP_PWM_3PH, new int[]{6, 8, 2}),
+            Map.entry(TYP_ADC_SENSOR, new int[]{2, 1, 2}),
+            Map.entry(TYP_ENCODER, new int[]{2, 6, 2}),
+            Map.entry(TYP_MECH_LOAD, new int[]{3, 3, 2}),
+            Map.entry(TYP_SVPWM_DUTY, new int[]{4, 5, 2}),
+            Map.entry(TYP_RAMP_LIMIT, new int[]{1, 1, 2}),
+            Map.entry(TYP_FLUX_OBSERVER, new int[]{7, 4, 2}),
+            Map.entry(TYP_GOTO, new int[]{1, 0, 2}),
+            Map.entry(TYP_FROM, new int[]{0, 1, 2}));
+
+    /** Coupling binding a {@code CTRL_ENCODER} block to a named {@code MachineRuntime}. */
+    public record EncoderBinding(String machineName, EncoderCalculator encoder) {
+    }
+
+    /** Coupling binding a {@code CTRL_MECH_LOAD} block to a named {@code MachineRuntime}. */
+    public record MechanicalLoadBinding(String machineName, MechanicalLoadCalculator loadCalculator) {
+    }
 
     /**
      * Wired control domain plus its LK couplings, ready to be driven by the
@@ -406,21 +442,64 @@ public final class ControlCalculatorBuilder {
             List<GateDrive> gateDrives,
             List<Probe> probes,
             List<SignalTap> signalTaps,
-            List<String> warnings) implements AutoCloseable {
+            List<String> warnings,
+            List<ViewMotorProbe> viewMotorProbes,
+            List<EncoderBinding> encoderBindings,
+            List<MechanicalLoadBinding> mechanicalLoadBindings) implements AutoCloseable {
 
         public ControlCoupling {
             warnings = warnings != null ? new ArrayList<>(warnings) : new ArrayList<>();
+            viewMotorProbes = viewMotorProbes != null ? new ArrayList<>(viewMotorProbes) : new ArrayList<>();
+            encoderBindings = encoderBindings != null ? new ArrayList<>(encoderBindings) : new ArrayList<>();
+            mechanicalLoadBindings = mechanicalLoadBindings != null
+                    ? new ArrayList<>(mechanicalLoadBindings) : new ArrayList<>();
         }
 
         /**
-         * Convenience constructor for couplings without build issues
-         * (empty control section, tests).
+         * Convenience constructor for couplings without mechanical load bindings.
+         */
+        public ControlCoupling(List<AbstractControlCalculatable> calculators,
+                               List<GateDrive> gateDrives,
+                               List<Probe> probes,
+                               List<SignalTap> signalTaps,
+                               List<String> warnings,
+                               List<ViewMotorProbe> viewMotorProbes,
+                               List<EncoderBinding> encoderBindings) {
+            this(calculators, gateDrives, probes, signalTaps, warnings, viewMotorProbes,
+                    encoderBindings, List.of());
+        }
+
+        /**
+         * Convenience constructor for couplings without build issues or ViewMotor probes.
          */
         public ControlCoupling(List<AbstractControlCalculatable> calculators,
                                List<GateDrive> gateDrives,
                                List<Probe> probes,
                                List<SignalTap> signalTaps) {
-            this(calculators, gateDrives, probes, signalTaps, List.of());
+            this(calculators, gateDrives, probes, signalTaps, List.of(), List.of(), List.of(), List.of());
+        }
+
+        /**
+         * Convenience constructor for couplings without ViewMotor probes.
+         */
+        public ControlCoupling(List<AbstractControlCalculatable> calculators,
+                               List<GateDrive> gateDrives,
+                               List<Probe> probes,
+                               List<SignalTap> signalTaps,
+                               List<String> warnings) {
+            this(calculators, gateDrives, probes, signalTaps, warnings, List.of(), List.of());
+        }
+
+        /**
+         * Convenience constructor for couplings without encoder bindings.
+         */
+        public ControlCoupling(List<AbstractControlCalculatable> calculators,
+                               List<GateDrive> gateDrives,
+                               List<Probe> probes,
+                               List<SignalTap> signalTaps,
+                               List<String> warnings,
+                               List<ViewMotorProbe> viewMotorProbes) {
+            this(calculators, gateDrives, probes, signalTaps, warnings, viewMotorProbes, List.of());
         }
 
         /** Prepares stateful calculators (periodic signal sources, NativeC libraries) for a run. */
@@ -563,11 +642,14 @@ public final class ControlCalculatorBuilder {
         }
     }
 
+    /** Classic {@code VIEWMOT} (typ 62) probe exposing a machine signal to CONTROL blocks. */
+    public record ViewMotorProbe(String machineName, String signalKey, String name,
+                                 AbstractControlCalculatable outputHolder) {
+    }
+
     /**
-     * A voltmeter or ammeter block: either attached to a power component via
-     * {@code coupledReferenceID} or a component name, or measuring between two
-     * node labels. Its output array is written from the solved circuit each
-     * step (voltage across the element / nodes, current through it).
+     * Resolved electrical measurement probe (voltmeter or ammeter) bound to a
+     * netlist element and exporting its value into the control domain.
      */
     public record Probe(int elementIndex, boolean current, String name, String componentName,
                         AbstractControlCalculatable outputHolder, int nodeX, int nodeY) {
@@ -636,6 +718,9 @@ public final class ControlCalculatorBuilder {
         Map<String, AbstractControlCalculatable> calculatorByComp = new LinkedHashMap<>();
         List<GateDrive> gateDrives = new ArrayList<>();
         List<Probe> probes = new ArrayList<>();
+        List<ViewMotorProbe> viewMotorProbes = new ArrayList<>();
+        List<EncoderBinding> encoderBindings = new ArrayList<>();
+        List<MechanicalLoadBinding> mechanicalLoadBindings = new ArrayList<>();
         List<SignalTap> signalTaps = new ArrayList<>();
         Set<String> usedTapNames = new HashSet<>();
         // Dropped gates/probes and unknown voltmeter nodes are user-visible
@@ -647,6 +732,10 @@ public final class ControlCalculatorBuilder {
             // scopes are pure display instruments with nothing to calculate —
             // skipping them is expected behavior, not degradation worth a warning
             if (isDisplayOnlyType(comp.getType())) {
+                continue;
+            }
+            // GOTO / FROM are pure net-aliasing portals handled in buildControlWireNets
+            if (isSignalPortalType(comp.getType())) {
                 continue;
             }
             AbstractControlCalculatable calculator = createCalculator(comp, model);
@@ -668,6 +757,38 @@ public final class ControlCalculatorBuilder {
                             + "' references an unknown or non-switch power component and never switches";
                     warnings.add(msg);
                     LOGGER.warn("Gate '{}' references unknown power component", comp.getName());
+                }
+            }
+            if (comp.getType() == TYP_LEGACY_VIEWMOT) {
+                ViewMotorProbe vmp = buildViewMotorProbe(comp, calculator);
+                if (vmp != null) {
+                    viewMotorProbes.add(vmp);
+                }
+            }
+            if (calculator instanceof EncoderCalculator enc) {
+                String machineName = getStringParam(comp, "machineName", "");
+                if (machineName.isBlank()) {
+                    String[] ps = comp.getParameterStrings();
+                    if (ps != null && ps.length > 0 && ps[0] != null && !ps[0].isBlank()
+                            && !"NIX_NIX_NIX".equalsIgnoreCase(ps[0].trim())) {
+                        machineName = ps[0].trim().replaceFirst("^/+", "");
+                    }
+                }
+                if (!machineName.isBlank()) {
+                    encoderBindings.add(new EncoderBinding(machineName, enc));
+                }
+            }
+            if (calculator instanceof MechanicalLoadCalculator mlc) {
+                String machineName = getStringParam(comp, "machineName", "");
+                if (machineName.isBlank()) {
+                    String[] ps = comp.getParameterStrings();
+                    if (ps != null && ps.length > 0 && ps[0] != null && !ps[0].isBlank()
+                            && !"NIX_NIX_NIX".equalsIgnoreCase(ps[0].trim())) {
+                        machineName = ps[0].trim().replaceFirst("^/+", "");
+                    }
+                }
+                if (!machineName.isBlank()) {
+                    mechanicalLoadBindings.add(new MechanicalLoadBinding(machineName, mlc));
                 }
             }
             if (isVoltageProbe(comp.getType()) || isCurrentProbe(comp.getType())) {
@@ -743,8 +864,67 @@ public final class ControlCalculatorBuilder {
             }
         }
 
+        // 4) Export GOTO tags as SignalTaps and warn on orphaned FROM tags
+        for (CircuitModel.ComponentData comp : controlComponents) {
+            if (comp.getType() == TYP_GOTO) {
+                String tag = signalTagOf(comp);
+                if (tag != null) {
+                    int[] pt = terminalPoint(comp, 0, -1, 2);
+                    Object[] producer = producerByNode.get(controlWireNets.netKey(pt[0], pt[1]));
+                    if (producer != null && usedTapNames.add(tag)) {
+                        signalTaps.add(new SignalTap(tag, (AbstractControlCalculatable) producer[0], (Integer) producer[1]));
+                    }
+                }
+            } else if (comp.getType() == TYP_FROM) {
+                String tag = signalTagOf(comp);
+                if (tag != null) {
+                    int[] pt = terminalPoint(comp, -1, 0, 2);
+                    if (producerByNode.get(controlWireNets.netKey(pt[0], pt[1])) == null) {
+                        String msg = "DRC_UNRESOLVED_SIGNAL: Signal From '" + comp.getName()
+                                + "' references tag '" + tag + "' which has no driver (reads 0)";
+                        warnings.add(msg);
+                        LOGGER.warn("{}", msg);
+                    }
+                }
+            }
+        }
+
         return new ControlCoupling(topologicalOrder(calculatorByComp), gateDrives, probes,
-                signalTaps, warnings);
+                signalTaps, warnings, viewMotorProbes, encoderBindings, mechanicalLoadBindings);
+    }
+
+    private static ViewMotorProbe buildViewMotorProbe(CircuitModel.ComponentData comp,
+                                                        AbstractControlCalculatable holder) {
+        String[] ps = comp.getParameterStrings();
+        if (ps == null || ps.length == 0 || ps[0] == null || ps[0].isBlank()) {
+            return null;
+        }
+        String raw = ps[0].trim();
+        while (raw.startsWith("/")) {
+            raw = raw.substring(1);
+        }
+        // Classic format: "PMSM.1.isa [A]" or "PMSM.1.n [rpm]" or "PMSM.1.theta [rad]"
+        int lastDot = raw.lastIndexOf('.');
+        if (lastDot <= 0 || lastDot >= raw.length() - 1) {
+            return null;
+        }
+        String machineName = raw.substring(0, lastDot).trim();
+        String suffix = raw.substring(lastDot + 1).trim();
+        String signalKey = switch (suffix) {
+            case "isa [A]", "ia" -> "ia";
+            case "isb [A]", "ib" -> "ib";
+            case "isc [A]", "ic" -> "ic";
+            case "omega", "omega_m" -> "omega_m";
+            case "n [rpm]", "n_rpm" -> "n_rpm";
+            case "theta [rad]", "theta_m" -> "theta_m";
+            case "theta_e" -> "theta_e";
+            case "Tel [Nm]", "Te" -> "Te";
+            case "Tload" -> "Tload";
+            case "id" -> "id";
+            case "iq" -> "iq";
+            default -> suffix;
+        };
+        return new ViewMotorProbe(machineName, signalKey, displayName(comp), holder);
     }
 
     /** Output terminal label ({@code labelEndKnoten}) or the block name fallback. */
@@ -985,6 +1165,14 @@ public final class ControlCalculatorBuilder {
         return TERMINALS_BY_TYPE.get(comp.getType());
     }
 
+    private static double getDoubleParam(CircuitModel.ComponentData comp, String key, double def) {
+        Object v = comp.getParameters().get(key);
+        if (v instanceof Number n && Double.isFinite(n.doubleValue())) {
+            return n.doubleValue();
+        }
+        return def;
+    }
+
     private static int getIntParam(CircuitModel.ComponentData comp, String key, int def) {
         Object v = comp.getParameters().get(key);
         if (v instanceof Number n) {
@@ -1016,8 +1204,17 @@ public final class ControlCalculatorBuilder {
         if (comp.getType() == TYP_NATIVE_C) {
             String circuitFilePath = model != null ? model.getFilePath() : null;
             String nativeLibraryDir = model != null ? model.getNativeLibraryDir() : null;
+            double[] np = comp.getRawParameters();
+            CLibraryCalculator.ScheduleConfig sched = new CLibraryCalculator.ScheduleConfig(
+                    getIntParam(comp, "execMode", (int) Math.round(paramOrDefault(np, 3, 0.0))),
+                    getDoubleParam(comp, "ctrlFreqHz", paramOrDefault(np, 4, 0.0)),
+                    getIntParam(comp, "triggerDivider", (int) Math.round(paramOrDefault(np, 5, 1.0))),
+                    getIntParam(comp, "pipelineDelaySteps", (int) Math.round(paramOrDefault(np, 6, 0.0))),
+                    getIntParam(comp, "slowTaskMode", (int) Math.round(paramOrDefault(np, 7, 0.0))),
+                    getDoubleParam(comp, "slowFreqHz", paramOrDefault(np, 8, 0.0)),
+                    getIntParam(comp, "slowDividerM", (int) Math.round(paramOrDefault(np, 9, 1.0))));
             return new CLibraryCalculator(layout[0], layout[1], nativeLibraryPath(comp),
-                    circuitFilePath, nativeLibraryDir);
+                    circuitFilePath, nativeLibraryDir, sched);
         }
         if (comp.getType() == TYP_JAVA_FUNCTION || comp.getType() == TYP_SCRIPT) {
             String sourceCode = getStringParam(comp, "sourceCode", "");
@@ -1030,6 +1227,67 @@ public final class ControlCalculatorBuilder {
         }
         double[] params = comp.getRawParameters();
         return switch (comp.getType()) {
+            case TYP_PWM_3PH -> new PwmThreePhaseCalculator(
+                    paramOrDefault(params, 0, 10_000.0),
+                    (int) Math.round(paramOrDefault(params, 1, 0.0)),
+                    paramOrDefault(params, 2, 1.0e-6),
+                    (int) Math.round(paramOrDefault(params, 3, 0.0)),
+                    paramOrDefault(params, 4, 0.0),
+                    (int) Math.round(paramOrDefault(params, 5, 1.0)),
+                    (int) Math.round(paramOrDefault(params, 6, 0.0)),
+                    paramOrDefault(params, 7, 0.75),
+                    (int) Math.round(paramOrDefault(params, 8, 0.0)));
+            case TYP_FLUX_OBSERVER -> new FluxObserverCalculator(
+                    (int) Math.round(paramOrDefault(params, 0, 0.0)),
+                    paramOrDefault(params, 1, 0.285),
+                    paramOrDefault(params, 2, 1.5e-3),
+                    paramOrDefault(params, 3, 0.045),
+                    paramOrDefault(params, 4, 4.0),
+                    paramOrDefault(params, 5, 50000.0),
+                    paramOrDefault(params, 6, 24.0),
+                    (int) Math.round(paramOrDefault(params, 7, 0.0)),
+                    paramOrDefault(params, 8, 0.0),
+                    paramOrDefault(params, 9, 500.0),
+                    paramOrDefault(params, 10, FluxObserverCalculator.DEFAULT_LR_LM_RATIO));
+            case TYP_MECH_LOAD -> MechanicalLoadCalculator.fromParameters(params);
+            case TYP_SVPWM_DUTY -> new SvpwmDutyCalculator(
+                    (int) Math.round(paramOrDefault(params, 0, 0.0)),
+                    (int) Math.round(paramOrDefault(params, 1, 0.0)),
+                    paramOrDefault(params, 2, 1.0));
+            case TYP_RAMP_LIMIT -> new RampLimiterCalculator(
+                    paramOrDefault(params, 0, 1000.0),
+                    paramOrDefault(params, 1, 0.0),
+                    paramOrDefault(params, 2, 0.0));
+            case TYP_ADC_SENSOR -> new AdcSensorCalculator(
+                    (int) Math.round(paramOrDefault(params, 0, 12.0)),
+                    (int) Math.round(paramOrDefault(params, 1, 0.0)),
+                    paramOrDefault(params, 2, -50.0),
+                    paramOrDefault(params, 3, 50.0),
+                    paramOrDefault(params, 4, 0.0),
+                    paramOrDefault(params, 5, 0.0),
+                    paramOrDefault(params, 6, 0.0),
+                    paramOrDefault(params, 7, 0.0),
+                    paramOrDefault(params, 8, 1.0) > 0.5,
+                    (long) Math.round(paramOrDefault(params, 9, 42.0)));
+            case TYP_ENCODER -> new EncoderCalculator(
+                    (int) Math.round(paramOrDefault(params, 0, 0.0)),
+                    (int) Math.round(paramOrDefault(params, 1, 1024.0)),
+                    (int) Math.round(paramOrDefault(params, 2, 4.0)),
+                    (int) Math.round(paramOrDefault(params, 3, 1.0)),
+                    paramOrDefault(params, 4, 0.0),
+                    paramOrDefault(params, 5, 0.0),
+                    (int) Math.round(paramOrDefault(params, 6, 2.0)),
+                    (int) Math.round(paramOrDefault(params, 7, 14.0)),
+                    paramOrDefault(params, 8, 0.0),
+                    (int) Math.round(paramOrDefault(params, 9, 0.0)),
+                    paramOrDefault(params, 10, 1.0) > 0.5,
+                    paramOrDefault(params, 11, 0.0) > 0.5);
+            case TYP_LEGACY_VIEWMOT -> new AbstractControlCalculatable(0, 1) {
+                @Override
+                public void calculateYOUT(final double deltaT) {
+                    // Value pushed directly from MachineRuntime each step.
+                }
+            };
             case TYP_CONSTANT -> new ConstantCalculator(paramOrDefault(params, 0, 1.0));
             case TYP_SIGNAL_SOURCE -> createSignalSource(params);
             case TYP_GATE -> new GateCalculator();
@@ -1193,7 +1451,18 @@ public final class ControlCalculatorBuilder {
         double proportionalGain = paramOrDefault(params, PI_PROPORTIONAL_GAIN, 1.0);
         double integrationTime = paramOrDefault(params, PI_INTEGRATION_TIME, 0.01);
         double integralGain = integrationTime > 0.0 ? proportionalGain / integrationTime : 0.0;
-        return new PICalculator(proportionalGain, integralGain);
+        double yMin = paramOrDefault(params, 2, 0.0);
+        double yMax = paramOrDefault(params, 3, 0.0);
+        boolean hasLimits = Double.isFinite(yMin) && Double.isFinite(yMax) && yMax > yMin;
+        if (!hasLimits && paramOrDefault(params, 5, 0.0) <= 0.0) {
+            return new PICalculator(proportionalGain, integralGain);
+        }
+        int awRaw = (int) Math.round(paramOrDefault(params, 4, hasLimits ? 1.0 : 0.0));
+        // 0=off, 1=conditional-integration clamp, 2=legacy back-calculation request
+        // (unsupported -> treated as off).
+        int antiWindup = awRaw == 1 ? PICalculator.ANTI_WINDUP_CLAMP : PICalculator.ANTI_WINDUP_NONE;
+        double sampleFreqHz = paramOrDefault(params, 5, 0.0);
+        return new PICalculator(proportionalGain, integralGain, yMin, yMax, antiWindup, sampleFreqHz);
     }
 
     /**
@@ -1374,22 +1643,71 @@ public final class ControlCalculatorBuilder {
             }
         }
         List<AbstractControlCalculatable> ordered = new ArrayList<>(calculable.size());
+        Set<AbstractControlCalculatable> placed = new HashSet<>();
+        drainReadyQueue(ready, producers, inDegree, placed, ordered);
+
+        // Deterministic cycle-breaking: prioritize time/trigger/sensor roots so e.g.
+        // CTRL_PWM_3PH always executes before triggered ADC_SENSOR / NativeC blocks
+        // regardless of .ipes declaration order. Only release tier 1 if unplaced nodes
+        // remain after releasing tier 0 and draining all newly ready downstream blocks.
+        if (ordered.size() < calculable.size()) {
+            for (int tier = 0; tier <= 1 && ordered.size() < calculable.size(); tier++) {
+                boolean releasedAny = false;
+                for (AbstractControlCalculatable calc : calculable) {
+                    if (!placed.contains(calc) && cycleBreakTier(calc) == tier) {
+                        ready.add(calc);
+                        inDegree.put(calc, 0);
+                        releasedAny = true;
+                    }
+                }
+                if (releasedAny) {
+                    drainReadyQueue(ready, producers, inDegree, placed, ordered);
+                }
+            }
+            // Any residual tight algebraic cycle appends in declaration order
+            for (AbstractControlCalculatable calc : calculable) {
+                if (placed.add(calc)) {
+                    ordered.add(calc);
+                }
+            }
+        }
+        return ordered;
+    }
+
+    private static void drainReadyQueue(
+            Deque<AbstractControlCalculatable> ready,
+            Map<AbstractControlCalculatable, List<AbstractControlCalculatable>> producers,
+            Map<AbstractControlCalculatable, Integer> inDegree,
+            Set<AbstractControlCalculatable> placed,
+            List<AbstractControlCalculatable> ordered) {
         while (!ready.isEmpty()) {
             AbstractControlCalculatable calc = ready.poll();
+            if (!placed.add(calc)) {
+                continue;
+            }
             ordered.add(calc);
             for (AbstractControlCalculatable consumer : producers.getOrDefault(calc, List.of())) {
-                if (inDegree.merge(consumer, -1, Integer::sum) == 0) {
+                if (!placed.contains(consumer) && inDegree.merge(consumer, -1, Integer::sum) == 0) {
                     ready.add(consumer);
                 }
             }
         }
-        // cycles (feedback loops) are valid in control circuits: append the rest
-        for (AbstractControlCalculatable calc : calculable) {
-            if (!ordered.contains(calc)) {
-                ordered.add(calc);
-            }
+    }
+
+    /** Priority tier for breaking feedback cycles (0 = peripheral/trigger roots, 1 = sampled/stateful blocks). */
+    private static int cycleBreakTier(AbstractControlCalculatable calc) {
+        if (calc instanceof PwmThreePhaseCalculator
+                || calc instanceof EncoderCalculator
+                || calc instanceof TimeCalculator) {
+            return 0;
         }
-        return ordered;
+        if (calc instanceof AdcSensorCalculator
+                || calc instanceof SampleHoldCalculator
+                || calc instanceof DelayCalculator
+                || calc instanceof IntegratorCalculation) {
+            return 1;
+        }
+        return 2;
     }
 
     private static boolean isSwitch(CircuitTypCore type) {
@@ -1410,6 +1728,35 @@ public final class ControlCalculatorBuilder {
     /** Display-only blocks: the classic scope type 5, the web catalog CTRL_SCOPE, and text annotations (70). */
     private static boolean isDisplayOnlyType(int type) {
         return type == TYP_SCOPE || type == TYP_SCOPE_WEB || type == 70;
+    }
+
+    /** Wireless control signal portal flags (GOTO / FROM), handled via net-label union-find. */
+    private static boolean isSignalPortalType(int type) {
+        return type == TYP_GOTO || type == TYP_FROM;
+    }
+
+    /** Resolves the signal tag name of a {@code CTRL_GOTO} or {@code CTRL_FROM} flag block. */
+    private static String signalTagOf(CircuitModel.ComponentData comp) {
+        String tag = getStringParam(comp, "signalTag", "");
+        if (isValidUserLabel(tag)) {
+            return bareControlLabel(tag);
+        }
+        String[] ps = comp.getParameterStrings();
+        if (ps != null && ps.length > 0 && isValidUserLabel(ps[0])) {
+            return bareControlLabel(ps[0]);
+        }
+        if (comp.getType() == TYP_GOTO) {
+            String[] xl = comp.getRawTerminalXLabels();
+            if (xl != null && xl.length > 0 && isValidUserLabel(xl[0])) {
+                return bareControlLabel(xl[0]);
+            }
+        } else if (comp.getType() == TYP_FROM) {
+            String[] yl = comp.getRawTerminalYLabels();
+            if (yl != null && yl.length > 0 && isValidUserLabel(yl[0])) {
+                return bareControlLabel(yl[0]);
+            }
+        }
+        return null;
     }
 
     private static boolean isValidUserLabel(String label) {
@@ -1531,6 +1878,10 @@ public final class ControlCalculatorBuilder {
             return root;
         }
 
+        private static String labelKey(String label) {
+            return "LABEL:" + label.toLowerCase(Locale.ROOT);
+        }
+
         public void unionLabel(String a, String b) {
             if (a == null || b == null) {
                 return;
@@ -1601,7 +1952,7 @@ public final class ControlCalculatorBuilder {
             for (int i = 0; i < wires.size(); i++) {
                 String wireLabel = bareControlLabel(wireLabels.get(i));
                 if (isValidUserLabel(wireLabel)) {
-                    nets.unionLabel("W" + nets.find(i), "LABEL:" + wireLabel);
+                    nets.unionLabel("W" + nets.find(i), ControlWireNets.labelKey(wireLabel));
                 }
             }
         }
@@ -1609,6 +1960,19 @@ public final class ControlCalculatorBuilder {
         if (controlComponents != null) {
             for (CircuitModel.ComponentData comp : controlComponents) {
                 if (comp == null || isDisplayOnlyType(comp.getType())) {
+                    continue;
+                }
+                if (isSignalPortalType(comp.getType())) {
+                    String tag = signalTagOf(comp);
+                    if (tag != null) {
+                        int[] pt = comp.getType() == TYP_GOTO
+                                ? terminalPoint(comp, 0, -1, 2)
+                                : terminalPoint(comp, -1, 0, 2);
+                        String pKey = pointKey(pt[0], pt[1]);
+                        Integer wireId = nets.pointToWireId.get(pKey);
+                        String rawKey = (wireId != null) ? ("W" + nets.find(wireId)) : ("P" + pKey);
+                        nets.unionLabel(rawKey, ControlWireNets.labelKey(tag));
+                    }
                     continue;
                 }
                 int[] layout = getTerminalLayout(comp);
@@ -1622,7 +1986,7 @@ public final class ControlCalculatorBuilder {
                         String pKey = pointKey(pt[0], pt[1]);
                         Integer wireId = nets.pointToWireId.get(pKey);
                         String rawKey = (wireId != null) ? ("W" + nets.find(wireId)) : ("P" + pKey);
-                        nets.unionLabel(rawKey, "LABEL:" + label);
+                        nets.unionLabel(rawKey, ControlWireNets.labelKey(label));
                     }
                 }
                 for (int i = 0; i < layout[0]; i++) {
@@ -1632,7 +1996,7 @@ public final class ControlCalculatorBuilder {
                         String pKey = pointKey(pt[0], pt[1]);
                         Integer wireId = nets.pointToWireId.get(pKey);
                         String rawKey = (wireId != null) ? ("W" + nets.find(wireId)) : ("P" + pKey);
-                        nets.unionLabel(rawKey, "LABEL:" + label);
+                        nets.unionLabel(rawKey, ControlWireNets.labelKey(label));
                     }
                 }
             }

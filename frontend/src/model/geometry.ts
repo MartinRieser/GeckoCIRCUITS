@@ -75,15 +75,17 @@ const CONTROL_OUTPUT_ONLY = new Set<number>([
   CTRL_TYPE.LEGACY_CONSTANT,
   CTRL_TYPE.CONSTANT,
   CTRL_TYPE.TIME,
+  CTRL_TYPE.SIGNAL_FROM,
   58,
 ]);
 
-/** CONTROL types carrying a single input terminal (gate, scope). */
+/** CONTROL types carrying a single input terminal (gate, scope, goto flag). */
 const CONTROL_INPUT_ONLY = new Set<number>([
   CTRL_TYPE.LEGACY_GATE,
   CTRL_TYPE.GATE,
   CTRL_TYPE.LEGACY_SCOPE,
   CTRL_TYPE.SCOPE,
+  CTRL_TYPE.SIGNAL_GOTO,
 ]);
 
 /**
@@ -286,6 +288,89 @@ function terminalPositionsWithPinMode(
     }));
 
     return { input: inputs, output: outputs };
+  }
+
+  // Separately Excited DC Motor (LK_MOTOR=14, param3 == 0): 4 pins
+  // A1/A2 at (-2, 1/-1) and F+/F- at (2, 1/-1). Other DC/Universal modes use 2 pins.
+  // Must stay in sync with ComponentTerminals.java and NetlistBuilder.java.
+  if (
+    component.type === LkComponentType.MOTOR_DC &&
+    family !== 'CONTROL' &&
+    Math.round(Number(component.parameters?.param3 ?? 0)) === 0
+  ) {
+    return {
+      input: [
+        classicPinOffset(center, component.orientation, -2, 1),
+        classicPinOffset(center, component.orientation, -2, -1),
+      ],
+      output: [
+        classicPinOffset(center, component.orientation, 2, 1),
+        classicPinOffset(center, component.orientation, 2, -1),
+      ],
+    };
+  }
+
+  // PMSM (15) & Induction Motors (18, 20, 21): 3 phase pins U/V/W at (-2, 1), (-2, 0), (-2, -1)
+  // plus optional neutral pin N at (2, 0) when param19 == 1 (STAR_NEUTRAL).
+  // Must stay in sync with ComponentTerminals.java and NetlistBuilder.java.
+  if (
+    (component.type === LkComponentType.MOTOR_PMSM ||
+      component.type === LkComponentType.MOTOR_IM_CAGE ||
+      component.type === LkComponentType.MOTOR_IM ||
+      component.type === LkComponentType.MOTOR_IM_SAT) &&
+    family !== 'CONTROL'
+  ) {
+    const isStarNeutral = Math.round(Number(component.parameters?.param19 ?? 0)) === 1;
+    return {
+      input: [
+        classicPinOffset(center, component.orientation, -2, 1),
+        classicPinOffset(center, component.orientation, -2, 0),
+        classicPinOffset(center, component.orientation, -2, -1),
+      ],
+      output: isStarNeutral ? [classicPinOffset(center, component.orientation, 2, 0)] : [],
+    };
+  }
+
+  // Wound-Rotor Synchronous Machines (LK_MOTOR_SMSALIENT=16, LK_MOTOR_SMROUND=17):
+  // 3 stator pins U/V/W at (-2, 1/0/-1), 2 field pins F+/F- at (2, 1/-1),
+  // plus optional neutral pin N at (2, 0) when param19 == 1 (STAR_NEUTRAL).
+  // Must stay in sync with ComponentTerminals.java and NetlistBuilder.java.
+  if (
+    (component.type === LkComponentType.MOTOR_SM_SALIENT ||
+      component.type === LkComponentType.MOTOR_SM_ROUND) &&
+    family !== 'CONTROL'
+  ) {
+    const isStarNeutral = Math.round(Number(component.parameters?.param19 ?? 0)) === 1;
+    const fieldPins = [
+      classicPinOffset(center, component.orientation, 2, 1),
+      classicPinOffset(center, component.orientation, 2, -1),
+    ];
+    return {
+      input: [
+        classicPinOffset(center, component.orientation, -2, 1),
+        classicPinOffset(center, component.orientation, -2, 0),
+        classicPinOffset(center, component.orientation, -2, -1),
+      ],
+      output: isStarNeutral
+        ? [...fieldPins, classicPinOffset(center, component.orientation, 2, 0)]
+        : fieldPins,
+    };
+  }
+
+  // Average 3-Phase Inverter (LK_INV_AVG=54): DC+/DC- on left, U/V/W on right.
+  // Must stay in sync with ComponentTerminals.java and NetlistBuilder.java.
+  if (component.type === LkComponentType.INV_AVG && family !== 'CONTROL') {
+    return {
+      input: [
+        classicPinOffset(center, component.orientation, -2, 1),
+        classicPinOffset(center, component.orientation, -2, -1),
+      ],
+      output: [
+        classicPinOffset(center, component.orientation, 2, 1),
+        classicPinOffset(center, component.orientation, 2, 0),
+        classicPinOffset(center, component.orientation, 2, -1),
+      ],
+    };
   }
 
   // Ideal Transformer (classic LK_TRANS): four pins — primary pair one grid

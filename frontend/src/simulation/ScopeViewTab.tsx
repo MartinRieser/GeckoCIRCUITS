@@ -953,6 +953,43 @@ export function ScopeViewTab({
               </button>
             )}
 
+            {/* Save / clear per-tab default zoom window on GraphRegister */}
+            {graphRegister && view && onUpdateGraphRegister && (
+              <button
+                type="button"
+                className="sim-mini-btn scope-ctrl-btn"
+                data-testid="scope-save-zoom-btn"
+                onClick={() =>
+                  onUpdateGraphRegister({
+                    defaultTStart: view.start,
+                    defaultTEnd: view.end,
+                  })
+                }
+                title="Save the current zoom window as this tab's default view"
+              >
+                Set Zoom Default
+              </button>
+            )}
+            {graphRegister &&
+              graphRegister.defaultTStart != null &&
+              graphRegister.defaultTEnd != null &&
+              onUpdateGraphRegister && (
+                <button
+                  type="button"
+                  className="sim-mini-btn scope-ctrl-btn"
+                  data-testid="scope-clear-zoom-btn"
+                  onClick={() =>
+                    onUpdateGraphRegister({
+                      defaultTStart: null,
+                      defaultTEnd: null,
+                    })
+                  }
+                  title="Clear this tab's saved default zoom window (fit full run)"
+                >
+                  Clear Default
+                </button>
+              )}
+
             {/* Waveform Math Toggle */}
             <button
               type="button"

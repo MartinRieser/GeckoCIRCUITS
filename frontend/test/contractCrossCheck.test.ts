@@ -23,7 +23,7 @@ describe('Cross-Layer Contract & Coordinate Parity', () => {
       // Verify parameters
       const seenIndices = new Set<number>();
       for (const param of meta.parameters) {
-        if (!['sourceCode', 'staticCode', 'staticVariables', 'anzXIN', 'anzYOUT', 'text', 'width', 'height', 'libraryPath'].includes(param.key)) {
+        if (!['sourceCode', 'staticCode', 'staticVariables', 'anzXIN', 'anzYOUT', 'text', 'width', 'height', 'libraryPath', 'signalTag'].includes(param.key)) {
           expect(param.key).toMatch(/^param\d+$/);
           expect(param.index).toBeGreaterThanOrEqual(0);
           expect(seenIndices.has(param.index)).toBe(false);

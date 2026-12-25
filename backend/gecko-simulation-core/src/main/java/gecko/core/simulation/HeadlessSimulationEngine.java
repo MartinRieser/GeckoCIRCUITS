@@ -169,6 +169,12 @@ public class HeadlessSimulationEngine {
     // Magnetically coupled networks resolved from the configuration
     private final List<MagneticRuntime> magneticRuntimes = new ArrayList<>();
 
+    // MNA-coupled electric machines (e.g. LK_MOTOR_PMSM)
+    private final List<MachineRuntime> machineRuntimes = new ArrayList<>();
+
+    // Average-value 3-phase inverters (LK_INV_AVG)
+    private final List<AvgInverterRuntime> avgInverterRuntimes = new ArrayList<>();
+
     /** Highest flux magnitude over all magnetic windings of the current run [Wb]. */
     private double peakFlux;
 
@@ -297,6 +303,11 @@ public class HeadlessSimulationEngine {
         initializeMagneticDomain(config, circuitModel);
         initializeSchematicMagneticBindings(circuitModel, settings.getSolverType());
 
+        // Electric machines (e.g. LK_MOTOR_PMSM): companion back-EMF / saliency / shaft runtimes
+        initializeMachineRuntimes(circuitModel, settings.getSolverType());
+        initializeAvgInverterRuntimes();
+        updateViewMotorProbes();
+
         // Re-initialize matrix solver with real netlist dimensions
         if (circuitNetlist.getElementCount() > 0) {
             matrixSolver.initializeMatrices(
@@ -329,6 +340,9 @@ public class HeadlessSimulationEngine {
         boolean[] signalIsMagnetic = new boolean[signalNames.length];
         int[] magneticSignalNetwork = new int[signalNames.length];
         String[] magneticSignalWinding = new String[signalNames.length];
+        boolean[] signalIsMachine = new boolean[signalNames.length];
+        int[] machineSignalIndex = new int[signalNames.length];
+        String[] machineSignalKey = new String[signalNames.length];
         for (int i = 0; i < signalNames.length; i++) {
             // 1. Virtual probes (meter-free SPICE syntax: I(<comp>), V(<comp>), V(<netA>|<netB>), V(<net>))
             signalVirtual[i] = VirtualSignal.resolve(signalNames[i], circuitModel, circuitNetlist);
@@ -379,13 +393,33 @@ public class HeadlessSimulationEngine {
                     }
                 }
             }
+            if (!signalIsThermal[i] && !signalIsMagnetic[i] && !machineRuntimes.isEmpty()
+                    && signalVirtual[i] == null && signalProbes[i] == null && signalTaps[i] == null) {
+                for (int m = 0; m < machineRuntimes.size(); m++) {
+                    final String prefix = machineRuntimes.get(m).binding.name() + ".";
+                    if (signalNames[i].startsWith(prefix)) {
+                        final String key = signalNames[i].substring(prefix.length());
+                        for (String supported : machineRuntimes.get(m).model.getSupportedSignalKeys()) {
+                            if (supported.equals(key)) {
+                                signalIsMachine[i] = true;
+                                machineSignalIndex[i] = m;
+                                machineSignalKey[i] = key;
+                                break;
+                            }
+                        }
+                        if (signalIsMachine[i]) {
+                            break;
+                        }
+                    }
+                }
+            }
 
             if (signalVirtual[i] == null && signalProbes[i] == null && signalTaps[i] == null && signalNodes[i] < 0 && lossEngine != null) {
                 signalIsLoss[i] = lossEngine.hasLossSignal(signalNames[i]);
             }
 
             if (signalVirtual[i] != null || signalNodes[i] >= 0 || signalProbes[i] != null || signalTaps[i] != null
-                    || signalIsLoss[i] || signalIsThermal[i] || signalIsMagnetic[i]) {
+                    || signalIsLoss[i] || signalIsThermal[i] || signalIsMagnetic[i] || signalIsMachine[i]) {
                 resolvedNames.add(signalNames[i]);
                 resolvedIndices.add(i);
             } else {
@@ -414,6 +448,9 @@ public class HeadlessSimulationEngine {
             boolean[] keptMagnetic = new boolean[signalNames.length];
             int[] keptMagneticNet = new int[signalNames.length];
             String[] keptMagneticWinding = new String[signalNames.length];
+            boolean[] keptMachine = new boolean[signalNames.length];
+            int[] keptMachineIdx = new int[signalNames.length];
+            String[] keptMachineKey = new String[signalNames.length];
             for (int k = 0; k < resolvedIndices.size(); k++) {
                 int i = resolvedIndices.get(k);
                 keptNodes[k] = signalNodes[i];
@@ -426,6 +463,9 @@ public class HeadlessSimulationEngine {
                 keptMagnetic[k] = signalIsMagnetic[i];
                 keptMagneticNet[k] = magneticSignalNetwork[i];
                 keptMagneticWinding[k] = magneticSignalWinding[i];
+                keptMachine[k] = signalIsMachine[i];
+                keptMachineIdx[k] = machineSignalIndex[i];
+                keptMachineKey[k] = machineSignalKey[i];
             }
             signalNodes = keptNodes;
             signalVirtual = keptVirtual;
@@ -437,6 +477,9 @@ public class HeadlessSimulationEngine {
             signalIsMagnetic = keptMagnetic;
             magneticSignalNetwork = keptMagneticNet;
             magneticSignalWinding = keptMagneticWinding;
+            signalIsMachine = keptMachine;
+            machineSignalIndex = keptMachineIdx;
+            machineSignalKey = keptMachineKey;
         }
 
         if (signalNames.length == 0 && circuitNetlist != null) {
@@ -537,6 +580,9 @@ public class HeadlessSimulationEngine {
             // Gate-driven switches: rewrite the switch resistance from the
             // current control signals before the matrix is built
             controlCoupling.applyGateSignals(circuitNetlist);
+            if (!avgInverterRuntimes.isEmpty()) {
+                applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
+            }
 
             // Step-start element state for adaptive rollback / shadow evaluation
             final double[][] preAttemptParameters = stepController != null && circuitNetlist != null
@@ -583,7 +629,11 @@ public class HeadlessSimulationEngine {
                                 && updateClampedVcvsStates(circuitNetlist, matrixSolver.getP());
                         boolean nonlinRelChanged = errorCounter <= 40
                                 && updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP());
-                        converged = !statesChanged && diodesConverged && !opAmpClampsChanged && !nonlinRelChanged;
+                        boolean machinesChanged = !machineRuntimes.isEmpty() && errorCounter <= 30
+                                && updateMachineCompanionSources(circuitNetlist, matrixSolver.getP(), attemptDt, currentTime, errorCounter);
+                        boolean avgInvChanged = !avgInverterRuntimes.isEmpty() && errorCounter <= 30
+                                && updateAvgInverterFeedback(circuitNetlist, matrixSolver.getP());
+                        converged = !statesChanged && diodesConverged && !opAmpClampsChanged && !nonlinRelChanged && !machinesChanged && !avgInvChanged;
                         if (converged) {
                             break;
                         }
@@ -661,6 +711,13 @@ public class HeadlessSimulationEngine {
                 if (!magneticRuntimes.isEmpty()) {
                     stepMagneticDomain(attemptDt);
                 }
+
+                // Closed electric-machine loop: commit converged currents/voltages,
+                // advance shaft ODE / rotor lock, and seed next-step companion EMF
+                if (!machineRuntimes.isEmpty()) {
+                    stepMachineRuntimes(attemptDt, currentTime);
+                    updateViewMotorProbes();
+                }
             }
 
             // Sample the CURRENT state for data logging AFTER the solve: like
@@ -675,6 +732,11 @@ public class HeadlessSimulationEngine {
                 if (signalIsMagnetic[sigIdx]) {
                     values[sigIdx] = (float) magneticRuntimes.get(magneticSignalNetwork[sigIdx])
                             .solver.getWindingFlux(magneticSignalWinding[sigIdx]);
+                    continue;
+                }
+                if (signalIsMachine[sigIdx]) {
+                    values[sigIdx] = (float) machineRuntimes.get(machineSignalIndex[sigIdx])
+                            .model.getSignalValue(machineSignalKey[sigIdx]);
                     continue;
                 }
                 if (signalIsLoss[sigIdx]) {
@@ -1540,6 +1602,366 @@ public class HeadlessSimulationEngine {
             }
         }
         return out;
+    }
+
+    private static final class MachineRuntime {
+        private final CircuitNetlist.MachineBinding binding;
+        private final gecko.core.machine.ElectricalMachineModel model;
+        private final ControlCalculatorBuilder.SignalTap externalTorqueTap;
+        private final ControlCalculatorBuilder.SignalTap externalLockTap;
+
+        MachineRuntime(final CircuitNetlist.MachineBinding binding,
+                       final gecko.core.machine.ElectricalMachineModel model,
+                       final ControlCalculatorBuilder.SignalTap externalTorqueTap,
+                       final ControlCalculatorBuilder.SignalTap externalLockTap) {
+            this.binding = binding;
+            this.model = model;
+            this.externalTorqueTap = externalTorqueTap;
+            this.externalLockTap = externalLockTap;
+        }
+    }
+
+    private void initializeMachineRuntimes(final CircuitModel model,
+                                           final gecko.core.allg.SolverType solverType) {
+        machineRuntimes.clear();
+        if (circuitNetlist == null || circuitNetlist.getMachineBindings().isEmpty()) {
+            return;
+        }
+        for (final CircuitNetlist.MachineBinding binding : circuitNetlist.getMachineBindings()) {
+            final boolean isPmsm = binding.type() == CircuitTypCore.LK_MOTOR_PMSM;
+            final boolean isSmSalient = binding.type() == CircuitTypCore.LK_MOTOR_SMSALIENT;
+            final boolean isSmRound = binding.type() == CircuitTypCore.LK_MOTOR_SMROUND;
+            final boolean isIm = binding.type() == CircuitTypCore.LK_MOTOR_IMA
+                    || binding.type() == CircuitTypCore.LK_MOTOR_IMC
+                    || binding.type() == CircuitTypCore.LK_MOTOR_IMSAT;
+            final boolean isImSat = binding.type() == CircuitTypCore.LK_MOTOR_IMSAT;
+            final boolean isDc = binding.type() == CircuitTypCore.LK_MOTOR
+                    || binding.type() == CircuitTypCore.LK_MOTOR_PERM;
+            final boolean isDcPm = binding.type() == CircuitTypCore.LK_MOTOR_PERM;
+            if (!isPmsm && !isSmSalient && !isSmRound && !isIm && !isDc) {
+                continue;
+            }
+            CircuitModel.ComponentData compData = null;
+            if (model != null) {
+                for (final CircuitModel.ComponentData c : model.getCircuitComponents()) {
+                    if ((binding.uid() != 0 && c.getUniqueObjectIdentifier() == binding.uid())
+                            || (binding.name() != null && binding.name().equals(c.getName()))) {
+                        compData = c;
+                        break;
+                    }
+                }
+            }
+            final ControlCalculatorBuilder.SignalTap torqueTap = findSignalTap(binding.externalTorqueLabel());
+            final ControlCalculatorBuilder.SignalTap lockTap = findSignalTap(binding.externalLockLabel());
+            final gecko.core.machine.ElectricalMachineModel machineModel;
+            final double[] initCurrents;
+            if (isPmsm) {
+                final double[] mp = gecko.core.machine.PmsmParameters.extractArray(compData);
+                final String lutCsv = gecko.core.machine.PmsmParameters.extractLutCsv(compData);
+                machineModel = gecko.core.machine.PmsmParameters.createModel(
+                        binding.name(), mp, lutCsv, torqueTap != null, solverType);
+                final double ia0 = gecko.core.machine.PmsmParameters.ia0(mp);
+                final double ib0 = gecko.core.machine.PmsmParameters.ib0(mp);
+                initCurrents = new double[]{ia0, ib0, -(ia0 + ib0)};
+            } else if (isIm) {
+                final double[] mp = gecko.core.machine.InductionMachineParameters.extractArray(compData);
+                machineModel = gecko.core.machine.InductionMachineParameters.createModel(
+                        binding.name(), mp, isImSat, torqueTap != null, solverType);
+                final double ia0 = gecko.core.machine.InductionMachineParameters.ia0(mp);
+                final double ib0 = gecko.core.machine.InductionMachineParameters.ib0(mp);
+                initCurrents = new double[]{ia0, ib0, -(ia0 + ib0)};
+            } else if (isDc) {
+                final double[] mp = gecko.core.machine.DcMachineParameters.extractArray(compData);
+                machineModel = gecko.core.machine.DcMachineParameters.createModel(
+                        binding.name(), mp, isDcPm, torqueTap != null, solverType);
+                final double ia0 = gecko.core.machine.DcMachineParameters.ia0(mp);
+                final double if0 = gecko.core.machine.DcMachineParameters.if0(mp);
+                initCurrents = machineModel.getBranchCount() > 1 ? new double[]{ia0, if0} : new double[]{ia0};
+            } else {
+                final double[] mp = gecko.core.machine.SynchronousMachineParameters.extractArray(compData);
+                machineModel = gecko.core.machine.SynchronousMachineParameters.createModel(
+                        binding.name(), mp, isSmRound, torqueTap != null, solverType);
+                final double ia0 = gecko.core.machine.SynchronousMachineParameters.ia0(mp);
+                final double ib0 = gecko.core.machine.SynchronousMachineParameters.ib0(mp);
+                final double if0 = gecko.core.machine.SynchronousMachineParameters.if0(mp);
+                initCurrents = new double[]{ia0, ib0, -(ia0 + ib0), if0};
+            }
+            machineRuntimes.add(new MachineRuntime(binding, machineModel, torqueTap, lockTap));
+            final double[] initEmf = machineModel.computeCompanionEmf(initCurrents, 0.0, 0.0);
+            final int nBranches = binding.rElemIndices().length;
+            for (int k = 0; k < nBranches; k++) {
+                final double[] rp = circuitNetlist.getParameter(binding.rElemIndices()[k]);
+                if (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE) {
+                    rp[ResistorParameters.INDEX_RESISTANCE] = machineModel.getBranchResistance(k);
+                }
+                final double[] ep = circuitNetlist.getParameter(binding.eElemIndices()[k]);
+                if (ep != null && k < initEmf.length
+                        && ep.length > gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                    ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = initEmf[k];
+                }
+            }
+        }
+    }
+
+    private static final class AvgInverterRuntime {
+        private final CircuitNetlist.AvgInverterBinding binding;
+        private final ControlCalculatorBuilder.SignalTap dutyUTap;
+        private final ControlCalculatorBuilder.SignalTap dutyVTap;
+        private final ControlCalculatorBuilder.SignalTap dutyWTap;
+        private final ControlCalculatorBuilder.SignalTap enableTap;
+        private final double[] duties = {0.5, 0.5, 0.5};
+        private boolean enabled = true;
+
+        AvgInverterRuntime(final CircuitNetlist.AvgInverterBinding binding,
+                           final ControlCalculatorBuilder.SignalTap dutyUTap,
+                           final ControlCalculatorBuilder.SignalTap dutyVTap,
+                           final ControlCalculatorBuilder.SignalTap dutyWTap,
+                           final ControlCalculatorBuilder.SignalTap enableTap) {
+            this.binding = binding;
+            this.dutyUTap = dutyUTap;
+            this.dutyVTap = dutyVTap;
+            this.dutyWTap = dutyWTap;
+            this.enableTap = enableTap;
+        }
+    }
+
+    private void initializeAvgInverterRuntimes() {
+        avgInverterRuntimes.clear();
+        if (circuitNetlist == null || circuitNetlist.getAvgInverterBindings().isEmpty()) {
+            return;
+        }
+        for (final CircuitNetlist.AvgInverterBinding b : circuitNetlist.getAvgInverterBindings()) {
+            avgInverterRuntimes.add(new AvgInverterRuntime(
+                    b,
+                    findSignalTap(b.dutyLabelU()),
+                    findSignalTap(b.dutyLabelV()),
+                    findSignalTap(b.dutyLabelW()),
+                    findSignalTap(b.enableLabel())));
+        }
+    }
+
+    private void applyAvgInverterDuties(final CircuitNetlist netlist, final double[] pVec) {
+        for (final AvgInverterRuntime rt : avgInverterRuntimes) {
+            rt.duties[0] = clamp01(readTapOrDefault(rt.dutyUTap, 0.5));
+            rt.duties[1] = clamp01(readTapOrDefault(rt.dutyVTap, 0.5));
+            rt.duties[2] = clamp01(readTapOrDefault(rt.dutyWTap, 0.5));
+            rt.enabled = rt.enableTap == null || readTapOrDefault(rt.enableTap, 1.0) > 0.5;
+            final double vDc = Math.max(0.0, nodeVoltage(pVec, rt.binding.dcPlusNode())
+                    - nodeVoltage(pVec, rt.binding.dcMinusNode()));
+            for (int k = 0; k < 3; k++) {
+                final double[] ep = netlist.getParameter(rt.binding.eElemIndices()[k]);
+                if (ep != null && ep.length > gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                    ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] =
+                            rt.enabled ? rt.duties[k] * vDc : 0.0;
+                }
+                final double[] rp = netlist.getParameter(rt.binding.rElemIndices()[k]);
+                if (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE) {
+                    rp[ResistorParameters.INDEX_RESISTANCE] = rt.enabled ? rt.binding.rOn() : 1.0e6;
+                }
+            }
+        }
+    }
+
+    private boolean updateAvgInverterFeedback(final CircuitNetlist netlist, final double[] pVec) {
+        if (pVec == null) {
+            return false;
+        }
+        boolean changed = false;
+        for (final AvgInverterRuntime rt : avgInverterRuntimes) {
+            final double vDc = Math.max(0.0, nodeVoltage(pVec, rt.binding.dcPlusNode())
+                    - nodeVoltage(pVec, rt.binding.dcMinusNode()));
+            double iDcTarget = 0.0;
+            for (int k = 0; k < 3; k++) {
+                final int rIdx = rt.binding.rElemIndices()[k];
+                final double[] rp = netlist.getParameter(rIdx);
+                final double rVal = (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE && rp[ResistorParameters.INDEX_RESISTANCE] > 0.0)
+                        ? rp[ResistorParameters.INDEX_RESISTANCE] : 1e-3;
+                final double iPhase = (nodeVoltage(pVec, netlist.getNodeX(rIdx))
+                        - nodeVoltage(pVec, netlist.getNodeY(rIdx))) / rVal;
+
+                final double vDead = (rt.enabled && rt.binding.deadTimeSec() > 0.0 && Math.abs(iPhase) > 1e-6)
+                        ? Math.signum(iPhase) * vDc * rt.binding.deadTimeSec() * rt.binding.fPwmHz()
+                        : 0.0;
+                final double eTarget = rt.enabled ? (rt.duties[k] * vDc - vDead) : 0.0;
+                final double[] ep = netlist.getParameter(rt.binding.eElemIndices()[k]);
+                if (ep != null && ep.length > gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                    final double prevE = ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC];
+                    if (Math.abs(eTarget - prevE) > 1e-6 + 1e-6 * Math.abs(eTarget)) {
+                        ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = eTarget;
+                        changed = true;
+                    }
+                }
+                if (rt.enabled && vDc > 1e-9) {
+                    // Use the effective phase-source voltage (including dead-time
+                    // compensation) so DC-link power equals AC-side power.
+                    iDcTarget += (eTarget / vDc) * iPhase;
+                }
+            }
+            final double[] ip = netlist.getParameter(rt.binding.dcCurrentElemIdx());
+            if (ip != null && ip.length > gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                final double prevI = ip[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC];
+                if (Math.abs(iDcTarget - prevI) > 1e-6 + 1e-6 * Math.abs(iDcTarget)) {
+                    ip[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = iDcTarget;
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private static double nodeVoltage(final double[] pVec, final int node) {
+        return (pVec != null && node > 0 && node < pVec.length) ? pVec[node] : 0.0;
+    }
+
+    private static double readTapOrDefault(final ControlCalculatorBuilder.SignalTap tap, final double def) {
+        if (tap == null || tap.source() == null || tap.outputIndex() >= tap.source()._outputSignal.length) {
+            return def;
+        }
+        final double v = tap.source()._outputSignal[tap.outputIndex()][0];
+        return Double.isFinite(v) ? v : def;
+    }
+
+    private static double clamp01(final double v) {
+        return Math.max(0.0, Math.min(1.0, v));
+    }
+
+    private void updateViewMotorProbes() {
+        if (controlCoupling == null || machineRuntimes.isEmpty()) {
+            return;
+        }
+        for (final ControlCalculatorBuilder.ViewMotorProbe vmp : controlCoupling.viewMotorProbes()) {
+            for (final MachineRuntime rt : machineRuntimes) {
+                if (rt.binding.name() != null && rt.binding.name().equals(vmp.machineName())) {
+                    vmp.outputHolder()._outputSignal[0][0] = rt.model.getSignalValue(vmp.signalKey());
+                    break;
+                }
+            }
+        }
+        for (final ControlCalculatorBuilder.EncoderBinding eb : controlCoupling.encoderBindings()) {
+            for (final MachineRuntime rt : machineRuntimes) {
+                if (rt.binding.name() != null && rt.binding.name().equals(eb.machineName())) {
+                    eb.encoder().setCoupledShaftState(
+                            rt.model.getSignalValue("theta_m"),
+                            rt.model.getSignalValue("omega_m"));
+                    break;
+                }
+            }
+        }
+        for (final ControlCalculatorBuilder.MechanicalLoadBinding lb : controlCoupling.mechanicalLoadBindings()) {
+            for (final MachineRuntime rt : machineRuntimes) {
+                if (rt.binding.name() != null && rt.binding.name().equals(lb.machineName())) {
+                    lb.loadCalculator().setCoupledShaftState(
+                            rt.model.getSignalValue("omega_m"),
+                            rt.model.getSignalValue("theta_m"));
+                    break;
+                }
+            }
+        }
+    }
+
+    private ControlCalculatorBuilder.SignalTap findSignalTap(final String label) {
+        if (label == null || label.isBlank() || controlCoupling == null) {
+            return null;
+        }
+        for (final ControlCalculatorBuilder.SignalTap tap : controlCoupling.signalTaps()) {
+            if (label.equals(tap.name())) {
+                return tap;
+            }
+        }
+        return null;
+    }
+
+    private boolean updateMachineCompanionSources(final CircuitNetlist netlist,
+                                                  final double[] pVec,
+                                                  final double dt,
+                                                  final double time,
+                                                  final int errorCounter) {
+        if (pVec == null) {
+            return false;
+        }
+        boolean changed = false;
+        final double relax = errorCounter > 10 ? 0.5 : 1.0;
+        for (final MachineRuntime rt : machineRuntimes) {
+            final int nBranches = rt.binding.rElemIndices().length;
+            final double[] currents = new double[nBranches];
+            for (int k = 0; k < nBranches; k++) {
+                final int rIdx = rt.binding.rElemIndices()[k];
+                final double[] rp = netlist.getParameter(rIdx);
+                final double rs = (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE && rp[ResistorParameters.INDEX_RESISTANCE] > 0.0)
+                        ? rp[ResistorParameters.INDEX_RESISTANCE] : 1e-3;
+                final int nx = netlist.getNodeX(rIdx);
+                final int ny = netlist.getNodeY(rIdx);
+                final double vx = (nx > 0 && nx < pVec.length) ? pVec[nx] : 0.0;
+                final double vy = (ny > 0 && ny < pVec.length) ? pVec[ny] : 0.0;
+                currents[k] = (vx - vy) / rs;
+            }
+            final double[] emf = rt.model.computeCompanionEmf(currents, dt, time);
+            for (int k = 0; k < nBranches; k++) {
+                final int eIdx = rt.binding.eElemIndices()[k];
+                final double[] ep = netlist.getParameter(eIdx);
+                if (ep == null || k >= emf.length
+                        || ep.length <= gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                    continue;
+                }
+                final double prev = ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC];
+                final double target = emf[k];
+                final double tol = 1e-6 + 1e-6 * Math.abs(target);
+                if (Math.abs(target - prev) > tol) {
+                    ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] =
+                            prev + relax * (target - prev);
+                    changed = true;
+                }
+            }
+        }
+        return changed;
+    }
+
+    private void stepMachineRuntimes(final double dt, final double time) {
+        final double[] pVec = matrixSolver.getP();
+        for (final MachineRuntime rt : machineRuntimes) {
+            final int nBranches = rt.binding.rElemIndices().length;
+            final double[] currents = new double[nBranches];
+            final double[] voltages = new double[nBranches];
+            for (int k = 0; k < nBranches; k++) {
+                final int rIdx = rt.binding.rElemIndices()[k];
+                final double[] rp = circuitNetlist.getParameter(rIdx);
+                final double rs = (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE && rp[ResistorParameters.INDEX_RESISTANCE] > 0.0)
+                        ? rp[ResistorParameters.INDEX_RESISTANCE] : 1e-3;
+                final int rx = circuitNetlist.getNodeX(rIdx);
+                final int ry = circuitNetlist.getNodeY(rIdx);
+                final double vrx = (rx > 0 && rx < pVec.length) ? pVec[rx] : 0.0;
+                final double vry = (ry > 0 && ry < pVec.length) ? pVec[ry] : 0.0;
+                currents[k] = (vrx - vry) / rs;
+
+                final int sn = rt.binding.phaseNodeStart()[k];
+                final int en = rt.binding.phaseNodeEnd()[k];
+                final double vs = (sn > 0 && sn < pVec.length) ? pVec[sn] : 0.0;
+                final double ve = (en > 0 && en < pVec.length) ? pVec[en] : 0.0;
+                voltages[k] = vs - ve;
+            }
+            final double extTorque = (rt.externalTorqueTap != null
+                    && rt.externalTorqueTap.outputIndex() < rt.externalTorqueTap.source()._outputSignal.length)
+                    ? rt.externalTorqueTap.source()._outputSignal[rt.externalTorqueTap.outputIndex()][0] : 0.0;
+            final double extLock = (rt.externalLockTap != null
+                    && rt.externalLockTap.outputIndex() < rt.externalLockTap.source()._outputSignal.length)
+                    ? rt.externalLockTap.source()._outputSignal[rt.externalLockTap.outputIndex()][0] : 0.0;
+
+            rt.model.commitStep(currents, voltages, dt, time, extTorque, extLock);
+
+            // Seed next-step back-EMF onto the companion sources and sync R(T)
+            final double[] nextEmf = rt.model.computeCompanionEmf(currents, dt, time + dt);
+            for (int k = 0; k < nBranches; k++) {
+                final double[] ep = circuitNetlist.getParameter(rt.binding.eElemIndices()[k]);
+                if (ep != null && k < nextEmf.length
+                        && ep.length > gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                    ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = nextEmf[k];
+                }
+                final double[] rp = circuitNetlist.getParameter(rt.binding.rElemIndices()[k]);
+                if (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE) {
+                    rp[ResistorParameters.INDEX_RESISTANCE] = rt.model.getBranchResistance(k);
+                }
+            }
+        }
     }
 
     /**
