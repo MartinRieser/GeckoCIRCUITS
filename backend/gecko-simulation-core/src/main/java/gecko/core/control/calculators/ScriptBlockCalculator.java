@@ -11,9 +11,11 @@ import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Matcher;
@@ -52,9 +54,12 @@ import java.util.regex.Pattern;
  *   <li>{@code ==} / {@code !=} compare numerically with a 1e-12 tolerance</li>
  *   <li>Division and modulo by zero yield 0 instead of Infinity/NaN and log a
  *       warning once per simulation run (see {@code hasWarnedDivideByZero()})</li>
- *   <li>No method definitions; 2D array declarations collapse to scalars</li>
- *   <li>Unknown function names evaluate to 0</li>
+ *   <li>User-defined helper functions: {@code double fn(double a, double b) { return ...; }}
+ *       and {@code void fn(double a) { ... }} in {@code staticCode} (shared across tasks)
+ *       or inline at top level of a task (scoped to that task; local parameters and
+ *       typed local declarations do not leak into persistent state; recursion capped at 32)</li>
  *   <li>Loops are capped at 10,000 iterations per execution to prevent hangs</li>
+ *   <li>Unknown function names fail compilation with {@link #getCompileError()}</li>
  * </ul>
  *
  * <p>Code that cannot be compiled keeps the block's outputs at their initial value;
@@ -90,14 +95,41 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private static final int MAX_LOOP_ITERATIONS = 10_000;
     private static final int MAX_ARRAY_SIZE = 10_000;
+    private static final int MAX_CALL_DEPTH = 32;
+
+    private static final Set<String> BUILTIN_FUNCTIONS = Set.of(
+            "__arrlen", "__new_array",
+            "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+            "sinh", "cosh", "tanh", "sqrt", "cbrt", "abs", "exp",
+            "log", "ln", "log10", "pow", "min", "max",
+            "floor", "ceil", "round", "signum", "sign", "sgn"
+    );
+
+    private static final Pattern FUNCTION_HEADER_PATTERN = Pattern.compile(
+            "(?:(?:private|public|static|final)\\s+)*(?:void|double|int|float|long|boolean)\\s+"
+                    + "([a-zA-Z_][a-zA-Z0-9_]*)\\s*\\(([^)]*)\\)\\s*\\{"
+    );
+
+    private static final Pattern LOCAL_DECL_PATTERN = Pattern.compile(
+            "\\b(?:final\\s+)?(?:double|int|float|long|boolean)(?:(?:\\s*\\[\\s*\\])+\\s*|\\s+)"
+                    + "([a-zA-Z_][a-zA-Z0-9_]*)([^;]*);"
+    );
+
+    private record UserFunction(String name, List<String> paramNames, Set<String> localVars, List<Statement> body) {}
 
     private List<Statement> compiledStatements = new ArrayList<>();
     private List<Statement> compiledInitStatements = new ArrayList<>();
+    private final Map<String, UserFunction> sharedFunctions = new HashMap<>();
+    private final List<Map<String, UserFunction>> taskFunctions = new ArrayList<>();
+    private final List<Map<String, UserFunction>> taskVisibleFunctions = new ArrayList<>();
+    private final Map<String, UserFunction> sourceFunctions = new HashMap<>();
+    private Map<String, UserFunction> sourceVisibleFunctions = Map.of();
     private final Map<String, Double> stateVariables = new HashMap<>();
     private final Map<String, double[]> stateArrays = new HashMap<>();
     private boolean hasLoggedError = false;
     private boolean hasWarnedDivideByZero = false;
     private boolean hasWarnedLoopCap = false;
+    private boolean hasWarnedCallDepth = false;
     private String compileError = null;
 
     /** Name of the owning component (debug/reporting identity), set by the calculator builder. */
@@ -146,8 +178,12 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private void compileAll() {
         try {
+            // Extract user-defined helper functions from staticCode/variablesCode (shared across all tasks)
+            String initWithoutFuncs = extractFunctionDefinitions(initCode, sharedFunctions);
+            String varsWithoutFuncs = extractFunctionDefinitions(variablesCode, sharedFunctions);
+
             // Compile variable initializations and static code
-            String combinedInit = normalizeCode(variablesCode + "\n" + initCode);
+            String combinedInit = normalizeCode(varsWithoutFuncs + "\n" + initWithoutFuncs, false);
             if (!combinedInit.isBlank()) {
                 compiledInitStatements = parseStatements(combinedInit);
             }
@@ -159,15 +195,41 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     if (taskSrc.isBlank() && blockConfig.tasks().size() == 1 && !rawSourceCode.isBlank()) {
                         taskSrc = rawSourceCode;
                     }
-                    String normalizedTask = normalizeCode(taskSrc);
-                    compiledTaskStatements.add(
-                            normalizedTask.isBlank() ? List.of() : parseStatements(normalizedTask));
+                    Map<String, UserFunction> localFns = new HashMap<>();
+                    String taskWithoutFuncs = extractFunctionDefinitions(taskSrc, localFns);
+                    String normalizedTask = normalizeCode(taskWithoutFuncs, false);
+                    List<Statement> stmts = normalizedTask.isBlank() ? List.of() : parseStatements(normalizedTask);
+                    compiledTaskStatements.add(stmts);
+                    taskFunctions.add(localFns);
                 }
             } else {
                 // Compile step execution code
-                String normalizedSource = normalizeCode(rawSourceCode);
+                String sourceWithoutFuncs = extractFunctionDefinitions(rawSourceCode, sourceFunctions);
+                String normalizedSource = normalizeCode(sourceWithoutFuncs, false);
                 if (!normalizedSource.isBlank()) {
                     compiledStatements = parseStatements(normalizedSource);
+                }
+            }
+
+            // Validate all function calls against built-ins and the caller's visible scope
+            validateFunctionCalls(compiledInitStatements, sharedFunctions);
+            for (UserFunction fn : sharedFunctions.values()) {
+                validateFunctionCalls(fn.body(), sharedFunctions);
+            }
+            if (multiTaskMode) {
+                for (int i = 0; i < compiledTaskStatements.size(); i++) {
+                    Map<String, UserFunction> visible = mergeFunctions(sharedFunctions, taskFunctions.get(i));
+                    taskVisibleFunctions.add(visible);
+                    validateFunctionCalls(compiledTaskStatements.get(i), visible);
+                    for (UserFunction fn : taskFunctions.get(i).values()) {
+                        validateFunctionCalls(fn.body(), visible);
+                    }
+                }
+            } else {
+                sourceVisibleFunctions = mergeFunctions(sharedFunctions, sourceFunctions);
+                validateFunctionCalls(compiledStatements, sourceVisibleFunctions);
+                for (UserFunction fn : sourceFunctions.values()) {
+                    validateFunctionCalls(fn.body(), sourceVisibleFunctions);
                 }
             }
         } catch (Exception e) {
@@ -260,6 +322,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
+    void warnCallDepth() {
+        if (!hasWarnedCallDepth) {
+            hasWarnedCallDepth = true;
+            LOGGER.warn("Script block function call depth exceeded {} -- source: {}",
+                    MAX_CALL_DEPTH, abbreviateSource(rawSourceCode));
+        }
+    }
+
     /** True when a division or modulo by zero was evaluated since simulation start. */
     public boolean hasWarnedDivideByZero() {
         return hasWarnedDivideByZero;
@@ -272,6 +342,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     @Override
     public void calculateYOUT(double deltaT) {
         lastDeltaT = deltaT;
+        if (compileError != null) {
+            return;
+        }
         if (multiTaskMode && scheduler != null) {
             calculateMultiTask(deltaT);
             return;
@@ -279,6 +352,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         ExecutionContext ctx = new ExecutionContext(getSimulationTime(), deltaT);
         ctx.hook = debugHook;
         ctx.debugEnabled = true;
+        ctx.activeFunctions = sourceVisibleFunctions;
         // Load persistent state
         synchronized (stateLock) {
             ctx.variables.putAll(stateVariables);
@@ -336,6 +410,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 ExecutionContext ctx = new ExecutionContext(t, taskDt);
                 ctx.hook = debugHook;
                 ctx.debugEnabled = true;
+                ctx.activeFunctions = slot.index < taskVisibleFunctions.size()
+                        ? taskVisibleFunctions.get(slot.index)
+                        : sharedFunctions;
                 // Preserve outputs written by earlier tasks on this same tick
                 System.arraycopy(sharedOutputs, 0, ctx.outputs, 0, numOutputs);
                 synchronized (stateLock) {
@@ -484,6 +561,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     }
 
     public static String normalizeCode(String code) {
+        return normalizeCode(code, false);
+    }
+
+    static String normalizeCode(String code, boolean keepReturn) {
         if (code == null) {
             return "";
         }
@@ -584,13 +665,329 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
         cleaned = splitComma.toString();
 
-        // Remove return statements like "return yOUT;" or "return;"
-        cleaned = replaceAllKeepLines(cleaned, Pattern.compile("\\breturn\\s+[^;]*;"), match -> "");
-        cleaned = replaceAllKeepLines(cleaned, Pattern.compile("\\breturn\\s*;"), match -> "");
+        // Remove return statements like "return yOUT;" or "return;" unless inside a user function body
+        if (!keepReturn) {
+            cleaned = replaceAllKeepLines(cleaned, Pattern.compile("\\breturn\\s+[^;]*;"), match -> "");
+            cleaned = replaceAllKeepLines(cleaned, Pattern.compile("\\breturn\\s*;"), match -> "");
+        }
 
         // Only spaces/tabs are trimmed: newline runs must survive so statement
         // line numbers keep matching the original source (breakpoint anchors)
         return cleaned.replaceAll("^[ \\t]+", "").replaceAll("[ \\t]+$", "");
+    }
+
+    private static Map<String, UserFunction> mergeFunctions(
+            Map<String, UserFunction> shared, Map<String, UserFunction> local) {
+        if (local == null || local.isEmpty()) {
+            return shared;
+        }
+        Map<String, UserFunction> merged = new HashMap<>(shared);
+        for (Map.Entry<String, UserFunction> entry : local.entrySet()) {
+            if (merged.containsKey(entry.getKey())) {
+                throw new IllegalArgumentException(
+                        "Duplicate function definition '" + entry.getValue().name()
+                                + "' (already defined in staticCode)");
+            }
+            merged.put(entry.getKey(), entry.getValue());
+        }
+        return merged;
+    }
+
+    /**
+     * Extracts top-level user-defined helper functions ({@code double fn(...) { ... }}
+     * or {@code void fn(...) { ... }}) from raw source code, preserving 1-based line numbers
+     * for both the helper bodies and the remaining statements.
+     */
+    private static String extractFunctionDefinitions(String rawCode, Map<String, UserFunction> outFunctions) {
+        if (rawCode == null || rawCode.isBlank()) {
+            return "";
+        }
+        // Strip comments first while preserving line counts so brace scanning isn't fooled by comments
+        String cleaned = replaceAllKeepLines(rawCode, Pattern.compile("//.*"), match -> "");
+        cleaned = replaceAllKeepLines(cleaned, Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL), match -> "");
+
+        StringBuilder remaining = new StringBuilder(cleaned.length());
+        int idx = 0;
+        int len = cleaned.length();
+        while (idx < len) {
+            // Only match function headers at top level (braceDepth == 0)
+            Matcher m = FUNCTION_HEADER_PATTERN.matcher(cleaned);
+            m.region(idx, len);
+            boolean matchedAtTopLevel = false;
+            int foundStart = -1;
+            int depthScan = idx;
+            int braceDepth = 0;
+            while (m.find(depthScan)) {
+                int candidateStart = m.start();
+                for (int k = depthScan; k < candidateStart; k++) {
+                    char ch = cleaned.charAt(k);
+                    if (ch == '{') braceDepth++;
+                    else if (ch == '}') braceDepth = Math.max(0, braceDepth - 1);
+                }
+                if (braceDepth == 0) {
+                    matchedAtTopLevel = true;
+                    foundStart = candidateStart;
+                    break;
+                }
+                depthScan = candidateStart + 1;
+                braceDepth = 0;
+                for (int k = idx; k < depthScan; k++) {
+                    char ch = cleaned.charAt(k);
+                    if (ch == '{') braceDepth++;
+                    else if (ch == '}') braceDepth = Math.max(0, braceDepth - 1);
+                }
+            }
+            if (!matchedAtTopLevel) {
+                remaining.append(cleaned, idx, len);
+                break;
+            }
+
+            remaining.append(cleaned, idx, foundStart);
+
+            String fnName = m.group(1);
+            String lowerName = fnName.toLowerCase(Locale.ROOT);
+            if (BUILTIN_FUNCTIONS.contains(lowerName)) {
+                throw new IllegalArgumentException("Cannot redefine built-in function '" + fnName + "'");
+            }
+            if (outFunctions.containsKey(lowerName)) {
+                throw new IllegalArgumentException("Duplicate function definition '" + fnName + "'");
+            }
+
+            String paramsRaw = m.group(2);
+            int openBrace = m.end() - 1;
+            int closeBrace = findMatchingBrace(cleaned, openBrace);
+            if (closeBrace < 0) {
+                remaining.append(cleaned, foundStart, len);
+                break;
+            }
+
+            // Preserve original 1-based line numbers inside the helper body
+            int bodyLineOffset = 0;
+            for (int k = 0; k <= openBrace; k++) {
+                if (cleaned.charAt(k) == '\n') bodyLineOffset++;
+            }
+
+            String bodyRaw = cleaned.substring(openBrace + 1, closeBrace);
+            List<String> paramNames = parseFunctionParams(paramsRaw);
+            Set<String> localVars = extractDeclaredLocalVars(bodyRaw, paramNames);
+            String normalizedBody = normalizeCode("\n".repeat(bodyLineOffset) + bodyRaw, true);
+            List<Statement> bodyStmts = normalizedBody.isBlank() ? List.of() : parseStatements(normalizedBody, true);
+            outFunctions.put(lowerName, new UserFunction(fnName, paramNames, localVars, bodyStmts));
+
+            String extracted = cleaned.substring(foundStart, closeBrace + 1);
+            int newlines = 0;
+            for (int k = 0; k < extracted.length(); k++) {
+                if (extracted.charAt(k) == '\n') newlines++;
+            }
+            remaining.append("\n".repeat(newlines));
+            idx = closeBrace + 1;
+        }
+        return remaining.toString();
+    }
+
+    private static Set<String> extractDeclaredLocalVars(String bodyRaw, List<String> paramNames) {
+        Set<String> locals = new HashSet<>(paramNames);
+        if (bodyRaw == null || bodyRaw.isBlank()) {
+            return locals;
+        }
+        Matcher m = LOCAL_DECL_PATTERN.matcher(bodyRaw);
+        while (m.find()) {
+            String first = m.group(1);
+            if (first != null && !first.isBlank()) {
+                locals.add(first.trim());
+            }
+            String rest = m.group(2);
+            if (rest != null && rest.contains(",")) {
+                // Collect additional top-level comma-separated declarators (e.g. `double c = 1, s = 0;`)
+                int paren = 0;
+                int bracket = 0;
+                int brace = 0;
+                int segStart = 0;
+                for (int i = 0; i <= rest.length(); i++) {
+                    char ch = i < rest.length() ? rest.charAt(i) : ',';
+                    if (ch == '(') paren++;
+                    else if (ch == ')') paren = Math.max(0, paren - 1);
+                    else if (ch == '[') bracket++;
+                    else if (ch == ']') bracket = Math.max(0, bracket - 1);
+                    else if (ch == '{') brace++;
+                    else if (ch == '}') brace = Math.max(0, brace - 1);
+                    else if (ch == ',' && paren == 0 && bracket == 0 && brace == 0) {
+                        if (segStart > 0) {
+                            String seg = rest.substring(segStart, i).trim();
+                            int eq = seg.indexOf('=');
+                            String namePart = (eq >= 0 ? seg.substring(0, eq) : seg).replaceAll("\\[\\]", "").trim();
+                            if (namePart.matches("[a-zA-Z_][a-zA-Z0-9_]*")) {
+                                locals.add(namePart);
+                            }
+                        }
+                        segStart = i + 1;
+                    }
+                }
+            }
+        }
+        return locals;
+    }
+
+    private static int findMatchingBrace(String text, int openIndex) {
+        int depth = 0;
+        for (int i = openIndex; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch == '{') depth++;
+            else if (ch == '}') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static List<String> parseFunctionParams(String paramsRaw) {
+        if (paramsRaw == null || paramsRaw.isBlank()) {
+            return List.of();
+        }
+        List<String> names = new ArrayList<>();
+        for (String part : paramsRaw.split(",")) {
+            String trimmed = part.trim();
+            if (trimmed.isEmpty()) continue;
+            String[] tokens = trimmed.split("\\s+");
+            String name = tokens[tokens.length - 1].replaceAll("\\[\\]", "").trim();
+            if (!name.isEmpty()) {
+                names.add(name);
+            }
+        }
+        return names;
+    }
+
+    private void validateFunctionCalls(List<Statement> stmts, Map<String, UserFunction> visibleFunctions) {
+        for (Statement s : stmts) {
+            validateStatementCalls(s, visibleFunctions);
+        }
+    }
+
+    private void validateStatementCalls(Statement s, Map<String, UserFunction> visibleFunctions) {
+        if (s == null) return;
+        if (s instanceof AssignmentStatement a) {
+            validateExprCalls(a.indexExpr, visibleFunctions);
+            validateExprCalls(a.valueExpr, visibleFunctions);
+        } else if (s instanceof PortAssignmentStatement pa) {
+            validateExprCalls(pa.valueExpr, visibleFunctions);
+        } else if (s instanceof IfStatement i) {
+            validateExprCalls(i.condition, visibleFunctions);
+            validateFunctionCalls(i.thenBranch, visibleFunctions);
+            validateFunctionCalls(i.elseBranch, visibleFunctions);
+        } else if (s instanceof ForStatement f) {
+            validateStatementCalls(f.init, visibleFunctions);
+            validateExprCalls(f.condition, visibleFunctions);
+            validateStatementCalls(f.update, visibleFunctions);
+            validateFunctionCalls(f.body, visibleFunctions);
+        } else if (s instanceof WhileStatement w) {
+            validateExprCalls(w.condition, visibleFunctions);
+            validateFunctionCalls(w.body, visibleFunctions);
+        } else if (s instanceof ReturnStatement r) {
+            validateExprCalls(r.value, visibleFunctions);
+        } else if (s instanceof VoidCallStatement vc) {
+            validateExprCalls(vc.expr, visibleFunctions);
+        } else if (s instanceof ExpressionStatement e) {
+            validateExprCalls(e.expr, visibleFunctions);
+        } else if (s instanceof ArrayLiteralAssignmentStatement al) {
+            for (Expr e : al.elements) {
+                validateExprCalls(e, visibleFunctions);
+            }
+        } else if (s instanceof ArrayAllocStatement aa) {
+            validateExprCalls(aa.sizeExpr, visibleFunctions);
+        }
+    }
+
+    private void validateExprCalls(Expr e, Map<String, UserFunction> visibleFunctions) {
+        if (e == null) return;
+        if (e instanceof FunctionCallExpr fc) {
+            if (!BUILTIN_FUNCTIONS.contains(fc.funcName) && !visibleFunctions.containsKey(fc.funcName)) {
+                throw new IllegalArgumentException(
+                        "Unknown function '" + fc.originalName + "' at line " + fc.line);
+            }
+            for (Expr arg : fc.args) {
+                validateExprCalls(arg, visibleFunctions);
+            }
+        } else if (e instanceof BinaryOpExpr b) {
+            validateExprCalls(b.left, visibleFunctions);
+            validateExprCalls(b.right, visibleFunctions);
+        } else if (e instanceof UnaryOpExpr u) {
+            validateExprCalls(u.operand, visibleFunctions);
+        } else if (e instanceof TernaryExpr t) {
+            validateExprCalls(t.condition, visibleFunctions);
+            validateExprCalls(t.thenExpr, visibleFunctions);
+            validateExprCalls(t.elseExpr, visibleFunctions);
+        } else if (e instanceof ArrayAccessExpr aa) {
+            validateExprCalls(aa.indexExpr, visibleFunctions);
+        }
+    }
+
+    private double callUserFunction(UserFunction fn, double[] argValues, ExecutionContext ctx) {
+        if (ctx.callDepth >= MAX_CALL_DEPTH) {
+            ctx.warnCallDepth();
+            return 0.0;
+        }
+        // Snapshot both parameters and typed local declarations (scalars & arrays) so none leak into persistent state
+        List<String> scoped = new ArrayList<>(fn.localVars());
+        boolean[] hadPrev = new boolean[scoped.size()];
+        double[] prevVals = new double[scoped.size()];
+        boolean[] hadPrevArr = new boolean[scoped.size()];
+        double[][] prevArrs = new double[scoped.size()][];
+        for (int i = 0; i < scoped.size(); i++) {
+            String name = scoped.get(i);
+            Double prev = ctx.variables.get(name);
+            if (prev != null) {
+                hadPrev[i] = true;
+                prevVals[i] = prev;
+            }
+            double[] prevArr = ctx.arrays.get(name);
+            if (prevArr != null) {
+                hadPrevArr[i] = true;
+                prevArrs[i] = prevArr.clone();
+            }
+        }
+        // Bind arguments to parameter names
+        List<String> params = fn.paramNames();
+        for (int i = 0; i < params.size(); i++) {
+            ctx.variables.put(params.get(i), i < argValues.length ? argValues[i] : 0.0);
+        }
+
+        boolean savedReturning = ctx.returning;
+        double savedReturnValue = ctx.returnValue;
+        boolean savedBreak = ctx.breakRequested;
+        boolean savedContinue = ctx.continueRequested;
+        ctx.returning = false;
+        ctx.returnValue = 0.0;
+        ctx.breakRequested = false;
+        ctx.continueRequested = false;
+        ctx.callDepth++;
+        double result;
+        try {
+            executeStatements(fn.body(), ctx);
+            result = ctx.returnValue;
+        } finally {
+            ctx.callDepth--;
+            ctx.returning = savedReturning;
+            ctx.returnValue = savedReturnValue;
+            ctx.breakRequested = savedBreak;
+            ctx.continueRequested = savedContinue;
+            for (int i = 0; i < scoped.size(); i++) {
+                String name = scoped.get(i);
+                if (hadPrev[i]) {
+                    ctx.variables.put(name, prevVals[i]);
+                } else {
+                    ctx.variables.remove(name);
+                }
+                if (hadPrevArr[i]) {
+                    ctx.arrays.put(name, prevArrs[i]);
+                } else {
+                    ctx.arrays.remove(name);
+                }
+            }
+        }
+        return result;
     }
 
     /**
@@ -631,6 +1028,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final Map<String, double[]> arrays = new HashMap<>();
         boolean breakRequested;
         boolean continueRequested;
+        boolean returning;
+        double returnValue;
+        int callDepth;
+        Map<String, UserFunction> activeFunctions = sharedFunctions;
         ScriptDebugHook hook;
         boolean debugEnabled;
 
@@ -812,6 +1213,18 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             return outputs;
         }
 
+        double callUserFunction(String lowerName, double[] args) {
+            UserFunction fn = activeFunctions.get(lowerName);
+            if (fn == null) {
+                return 0.0;
+            }
+            return ScriptBlockCalculator.this.callUserFunction(fn, args, this);
+        }
+
+        void warnCallDepth() {
+            ScriptBlockCalculator.this.warnCallDepth();
+        }
+
         /**
          * Notifies the debug hook before a statement executes (no-op when
          * debugging is off, no hook is attached, or the statement carries no
@@ -834,7 +1247,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
      */
     private void executeStatements(List<Statement> statements, ExecutionContext ctx) {
         for (Statement stmt : statements) {
-            if (ctx.breakRequested || ctx.continueRequested) {
+            if (ctx.breakRequested || ctx.continueRequested || ctx.returning) {
                 return;
             }
             ctx.beforeStatement(stmt);
@@ -966,7 +1379,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         public void execute(ExecutionContext ctx) {
             List<Statement> branch = condition.eval(ctx) != 0.0 ? thenBranch : elseBranch;
             for (Statement statement : branch) {
-                if (ctx.breakRequested || ctx.continueRequested) {
+                if (ctx.breakRequested || ctx.continueRequested || ctx.returning) {
                     return;
                 }
                 // Route through the context so branch statements also hit
@@ -1059,11 +1472,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     break;
                 }
                 for (Statement stmt : body) {
-                    if (ctx.breakRequested || ctx.continueRequested) {
+                    if (ctx.breakRequested || ctx.continueRequested || ctx.returning) {
                         break;
                     }
                     ctx.beforeStatement(stmt);
                     stmt.execute(ctx);
+                }
+                if (ctx.returning) {
+                    return;
                 }
                 if (ctx.breakRequested) {
                     ctx.breakRequested = false;
@@ -1102,11 +1518,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     break;
                 }
                 for (Statement stmt : body) {
-                    if (ctx.breakRequested || ctx.continueRequested) {
+                    if (ctx.breakRequested || ctx.continueRequested || ctx.returning) {
                         break;
                     }
                     ctx.beforeStatement(stmt);
                     stmt.execute(ctx);
+                }
+                if (ctx.returning) {
+                    return;
                 }
                 if (ctx.breakRequested) {
                     ctx.breakRequested = false;
@@ -1150,6 +1569,47 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         @Override
         public void execute(ExecutionContext ctx) {
             ctx.continueRequested = true;
+        }
+    }
+
+    private static class ReturnStatement implements Statement {
+        final Expr value;
+        final int line;
+
+        ReturnStatement(Expr value, int line) {
+            this.value = value;
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            ctx.returnValue = value != null ? value.eval(ctx) : 0.0;
+            ctx.returning = true;
+        }
+    }
+
+    private static class VoidCallStatement implements Statement {
+        final Expr expr;
+        final int line;
+
+        VoidCallStatement(Expr expr, int line) {
+            this.expr = expr;
+            this.line = line;
+        }
+
+        @Override
+        public int line() {
+            return line;
+        }
+
+        @Override
+        public void execute(ExecutionContext ctx) {
+            expr.eval(ctx);
         }
     }
 
@@ -1229,18 +1689,29 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     }
 
     private static class FunctionCallExpr implements Expr {
+        final String originalName;
         final String funcName;
         final List<Expr> args;
+        final int line;
 
-        FunctionCallExpr(String funcName, List<Expr> args) {
+        FunctionCallExpr(String funcName, List<Expr> args, int line) {
+            this.originalName = funcName;
             this.funcName = funcName.toLowerCase(Locale.ROOT);
             this.args = args;
+            this.line = line;
         }
 
         @Override
         public double eval(ExecutionContext ctx) {
             if (funcName.equals("__arrlen") && !args.isEmpty() && args.get(0) instanceof VariableExpr ve) {
                 return ctx.getArrayLength(ve.name);
+            }
+            if (!BUILTIN_FUNCTIONS.contains(funcName)) {
+                double[] argVals = new double[args.size()];
+                for (int i = 0; i < args.size(); i++) {
+                    argVals[i] = args.get(i).eval(ctx);
+                }
+                return ctx.callUserFunction(funcName, argVals);
             }
             double a0 = !args.isEmpty() ? args.get(0).eval(ctx) : 0.0;
             double a1 = args.size() > 1 ? args.get(1).eval(ctx) : 0.0;
@@ -1352,6 +1823,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     // =========================================================================
 
     private static List<Statement> parseStatements(String code) {
+        return parseStatements(code, false);
+    }
+
+    private static List<Statement> parseStatements(String code, boolean insideFunction) {
         List<Statement> statements = new ArrayList<>();
         Lexer lexer = new Lexer(code);
         Parser parser = new Parser(lexer);
@@ -1364,13 +1839,32 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
 
         // A bare expression writes yOUT[0] only in formula mode (the script's single
-        // statement). Stray statements left over from stripped declarations
-        // (`double alpha, beta;` -> `alpha; beta;`) must not clobber outputs in
-        // multi-statement scripts.
-        if (statements.size() > 1) {
-            statements.replaceAll(s -> s instanceof ExpressionStatement ? NO_OP : s);
-        }
+        // top-level statement outside a function). Function-call statements everywhere
+        // (including inside nested if/for/while blocks) execute for side effects without
+        // clobbering outputs; stray declaration remnants become NO_OP.
+        boolean allowFormulaOutput = !insideFunction && statements.size() == 1;
+        rewriteExpressionStatements(statements, allowFormulaOutput);
         return statements;
+    }
+
+    private static void rewriteExpressionStatements(List<Statement> stmts, boolean allowFormulaOutput) {
+        if (stmts == null) {
+            return;
+        }
+        for (int i = 0; i < stmts.size(); i++) {
+            Statement s = stmts.get(i);
+            if (s instanceof ExpressionStatement es && !allowFormulaOutput) {
+                stmts.set(i, es.expr instanceof FunctionCallExpr
+                        ? new VoidCallStatement(es.expr, es.line) : NO_OP);
+            } else if (s instanceof IfStatement ifs) {
+                rewriteExpressionStatements(ifs.thenBranch, false);
+                rewriteExpressionStatements(ifs.elseBranch, false);
+            } else if (s instanceof ForStatement fs) {
+                rewriteExpressionStatements(fs.body, false);
+            } else if (s instanceof WhileStatement ws) {
+                rewriteExpressionStatements(ws.body, false);
+            }
+        }
     }
 
     /** Synthetic no-op for stripped statements that must not clobber outputs. */
@@ -1389,7 +1883,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private enum TokenType {
         NUMBER, IDENTIFIER, OPERATOR, LPAREN, RPAREN, LBRACKET, RBRACKET,
-        LBRACE, RBRACE, COMMA, DOT, SEMICOLON, QUESTION, COLON, IF, ELSE, FOR, WHILE, BREAK, CONTINUE, EOF
+        LBRACE, RBRACE, COMMA, DOT, SEMICOLON, QUESTION, COLON, IF, ELSE, FOR, WHILE, BREAK, CONTINUE, RETURN, EOF
     }
 
     private static class Token {
@@ -1478,6 +1972,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 }
                 if (id.equals("continue")) {
                     return new Token(TokenType.CONTINUE, id, 0.0, tokenLine);
+                }
+                if (id.equals("return")) {
+                    return new Token(TokenType.RETURN, id, 0.0, tokenLine);
                 }
                 return new Token(TokenType.IDENTIFIER, id, 0.0, tokenLine);
             }
@@ -1591,6 +2088,20 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     consume();
                 }
                 return new ContinueStatement(statementLine);
+            }
+            if (peek().type == TokenType.RETURN) {
+                consume(TokenType.RETURN);
+                if (peek().type == TokenType.SEMICOLON || peek().isEOF() || peek().type == TokenType.RBRACE) {
+                    if (peek().type == TokenType.SEMICOLON) {
+                        consume();
+                    }
+                    return new ReturnStatement(null, statementLine);
+                }
+                Expr val = parseExpression();
+                if (peek().type == TokenType.SEMICOLON) {
+                    consume();
+                }
+                return new ReturnStatement(val, statementLine);
             }
 
             // Check for comma-separated identifier declarations (e.g. "alpha, beta, d, q, theta;")
@@ -1898,7 +2409,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     }
                 }
                 consume(TokenType.RPAREN);
-                return new FunctionCallExpr(id.text, args);
+                return new FunctionCallExpr(id.text, args, id.line);
             }
 
             // Array indexing: ident[index]

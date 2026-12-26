@@ -4,6 +4,7 @@ import gecko.rest.model.circuit.CatalogResponse;
 import gecko.rest.model.circuit.CircuitChangeMessage;
 import gecko.rest.model.circuit.ComponentCreateRequest;
 import gecko.rest.model.circuit.ComponentPatchRequest;
+import gecko.rest.model.circuit.SimSettingsPatchRequest;
 import gecko.rest.model.circuit.ConnectionCreateRequest;
 import gecko.rest.model.circuit.ConnectionPatchRequest;
 import gecko.rest.model.circuit.EditorModelResponse;
@@ -213,6 +214,22 @@ public class CircuitEditController {
     })
     public EditorModelResponse getEditorModel(@PathVariable String circuitId) {
         return editService.getEditorModel(circuitId);
+    }
+
+    @PatchMapping("/{circuitId}/sim-settings")
+    @Operation(summary = "Update simulation settings",
+            description = "Update timeStep, duration, or solverType live with Undo/Redo and WebSocket broadcast.")
+    @ApiResponses({
+        @ApiResponse(responseCode = "200", description = "Simulation settings updated"),
+        @ApiResponse(responseCode = "400", description = "Invalid simulation parameter"),
+        @ApiResponse(responseCode = "404", description = "Circuit not found")
+    })
+    public CircuitChangeMessage patchSimSettings(
+            @PathVariable String circuitId,
+            @RequestHeader(value = "X-Gecko-Client", required = false) String clientSource,
+            @RequestBody SimSettingsPatchRequest request) {
+        editService.checkAiLock(circuitId, clientSource);
+        return editService.patchSimSettings(circuitId, request);
     }
 
     @PutMapping("/{circuitId}/graph-registers")

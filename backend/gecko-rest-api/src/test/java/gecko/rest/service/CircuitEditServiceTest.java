@@ -6,6 +6,7 @@ import gecko.core.io.CircuitModel;
 import gecko.rest.model.circuit.CatalogResponse;
 import gecko.rest.model.circuit.CircuitChangeMessage;
 import gecko.rest.model.circuit.ComponentCreateRequest;
+import gecko.rest.model.circuit.SimSettingsPatchRequest;
 import gecko.rest.model.circuit.ComponentInfo;
 import gecko.rest.model.circuit.ComponentPatchRequest;
 import gecko.rest.model.circuit.ConnectionCreateRequest;
@@ -1120,6 +1121,48 @@ class CircuitEditServiceTest {
         assertEquals(1.0e-2, rmNl.getRawParameters()[1], 1e-12);
         assertEquals(0.0, rmNl.getRawParameters()[2], 1e-12);
         assertEquals(1000.0, rmNl.getRawParameters()[3], 1e-12);
+    }
+
+    @Test
+    void patchSimSettingsUpdatesModelAndSupportsUndoRedo() {
+        double oldDt = model().getTimeStep();
+        double oldDur = model().getSimulationDuration();
+        String oldSolver = model().getSolverType().toString();
+
+        CircuitChangeMessage msg = service.patchSimSettings(circuitId,
+                new SimSettingsPatchRequest(2.0e-6, 0.25, "trapezoidal"));
+        assertEquals("patchSimSettings", msg.operation());
+        assertEquals(2.0e-6, model().getTimeStep(), 1e-12);
+        assertEquals(0.25, model().getSimulationDuration(), 1e-12);
+        assertEquals("trapezoidal", model().getSolverType().toString());
+
+        service.undo(circuitId);
+        assertEquals(oldDt, model().getTimeStep(), 1e-12);
+        assertEquals(oldDur, model().getSimulationDuration(), 1e-12);
+        assertEquals(oldSolver, model().getSolverType().toString());
+
+        service.redo(circuitId);
+        assertEquals(2.0e-6, model().getTimeStep(), 1e-12);
+        assertEquals(0.25, model().getSimulationDuration(), 1e-12);
+        assertEquals("trapezoidal", model().getSolverType().toString());
+    }
+
+    @Test
+    void patchComponentReportsCompileErrorForUnknownFunctionInScript() {
+        service.createComponent(circuitId,
+                new ComponentCreateRequest("CONTROL", 1016, "SCR_ERR", 20, 40, 503, null));
+
+        CircuitChangeMessage badMsg = service.patchComponent(circuitId, "SCR_ERR",
+                new ComponentPatchRequest(null, null, null, null,
+                        Map.of("sourceCode", "yOUT[0] = unknownHelper(1.0);")));
+        assertNotNull(badMsg.compileError(), "expected compileError for unknown function");
+        assertTrue(badMsg.compileError().contains("unknownHelper"),
+                "compileError should name unknown function, got: " + badMsg.compileError());
+
+        CircuitChangeMessage okMsg = service.patchComponent(circuitId, "SCR_ERR",
+                new ComponentPatchRequest(null, null, null, null,
+                        Map.of("sourceCode", "yOUT[0] = sin(1.0);")));
+        assertNull(okMsg.compileError(), "valid script should have null compileError");
     }
 
     // ========== Helpers ==========

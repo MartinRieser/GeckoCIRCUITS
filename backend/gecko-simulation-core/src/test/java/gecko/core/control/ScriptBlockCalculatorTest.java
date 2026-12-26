@@ -158,11 +158,14 @@ class ScriptBlockCalculatorTest {
     }
 
     @Test
-    void testUnknownFunctionEvaluatesToZero() throws Exception {
-        // documented deviation from Java semantics (a typo'd function name yields 0)
+    void testUnknownFunctionFailsCompilation() throws Exception {
+        // Typo'd or unknown function names must fail compilation rather than silently yielding 0
         ScriptBlockCalculator calc = new ScriptBlockCalculator(0, 1, "yOUT[0] = sinus(0.5);");
+        assertFalse(calc.isCompiled(), "unknown functions must fail compilation");
+        assertNotNull(calc.getCompileError());
+        assertTrue(calc.getCompileError().contains("sinus"),
+                "compile error should name the unknown function, got: " + calc.getCompileError());
         calc.calculateYOUT(1e-6);
-        assertTrue(calc.isCompiled(), "unknown functions must not fail compilation");
         assertEquals(0.0, calc._outputSignal[0][0], 1e-12);
     }
 

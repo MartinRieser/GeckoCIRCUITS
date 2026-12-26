@@ -55,6 +55,7 @@ export function useEditor() {
   const [wsConnected, setWsConnected] = useState(false);
   const [savedVersion, setSavedVersion] = useState(0);
   const [graphRegsDirty, setGraphRegsDirty] = useState(false);
+  const [scriptCompileErrors, setScriptCompileErrors] = useState<Record<string, string>>({});
   const versionRef = useRef(0);
   const pendingLocalMutationsRef = useRef(0);
   const localMutationVersionsRef = useRef<Set<number>>(new Set());
@@ -161,6 +162,19 @@ export function useEditor() {
       const snapshot = await api.getEditorModel(circuitId);
       versionRef.current = snapshot.modelVersion;
       setSimDefaults(snapshot.simulationDefaults ?? null);
+      setScriptCompileErrors((prev) => {
+        const liveNames = new Set(snapshot.components.map((c) => c.name));
+        let changed = false;
+        const next: Record<string, string> = {};
+        for (const [k, v] of Object.entries(prev)) {
+          if (liveNames.has(k)) {
+            next[k] = v;
+          } else {
+            changed = true;
+          }
+        }
+        return changed ? next : prev;
+      });
       dispatch({ type: 'SNAPSHOT', snapshot });
 
       // One-time legacy migration: circuits stored with the old CENTERED
@@ -216,6 +230,7 @@ export function useEditor() {
       activeCircuitIdRef.current = circuitId;
       bufferedWsChangesRef.current = [];
       localMutationVersionsRef.current.clear();
+      setScriptCompileErrors({});
       unsubscribeRef.current = api.subscribeCircuitChanges(
         circuitId,
         (msg) => {
@@ -228,6 +243,25 @@ export function useEditor() {
             return;
           }
           if (msg.modelVersion <= versionRef.current) return;
+          if (msg.operation === 'undo' || msg.operation === 'redo') {
+            setScriptCompileErrors({});
+          } else if (msg.operation === 'patchComponent' && msg.payload && typeof msg.payload === 'object') {
+            const p = msg.payload as Partial<ComponentPayload>;
+            const name = p.name;
+            if (name) {
+              setScriptCompileErrors((prev) => {
+                if (msg.compileError) {
+                  return { ...prev, [name]: msg.compileError };
+                }
+                if (name in prev) {
+                  const next = { ...prev };
+                  delete next[name];
+                  return next;
+                }
+                return prev;
+              });
+            }
+          }
           recordExternalChange(msg);
           refresh(circuitId);
         },
@@ -1249,6 +1283,7 @@ export function useEditor() {
     try {
       const msg = await withLocalMutation(() => api.undo(circuitId));
       versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+      setScriptCompileErrors({});
       await refresh(circuitId);
       dispatch({ type: 'STATUS', status: 'Undo applied' });
     } catch (e) {
@@ -1262,6 +1297,7 @@ export function useEditor() {
     try {
       const msg = await withLocalMutation(() => api.redo(circuitId));
       versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+      setScriptCompileErrors({});
       await refresh(circuitId);
       dispatch({ type: 'STATUS', status: 'Redo applied' });
     } catch (e) {
@@ -1354,6 +1390,12 @@ export function useEditor() {
       withLocalMutation(() => api.patchComponent(circuitId, name, { newName }))
         .then(async (msg) => {
           versionRef.current = Math.max(versionRef.current, msg.modelVersion);
+          setScriptCompileErrors((prev) => {
+            if (!(name in prev)) return prev;
+            const next = { ...prev };
+            delete next[name];
+            return next;
+          });
           await refresh(circuitId);
         })
         .catch(reportError);
@@ -1421,18 +1463,36 @@ export function useEditor() {
     [reportError, withLocalMutation],
   );
 
-  const setParameter = useCallback(
-    async (name: string, key: string, value: number | string | boolean): Promise<void> => {
+  const patchParameters = useCallback(
+    async (name: string, parameters: Record<string, number | string | boolean>): Promise<void> => {
       const circuitId = stateRef.current.circuitId;
       if (!circuitId) return;
       try {
         const msg = await withLocalMutation(() =>
-          api.patchComponent(circuitId, name, { parameters: { [key]: value } }),
+          api.patchComponent(circuitId, name, { parameters }),
         );
         const payload = msg.payload as ComponentPayload;
         versionRef.current = Math.max(versionRef.current, msg.modelVersion);
         const existing = stateRef.current.components.find((c) => c.name === name);
         if (existing) {
+          const scriptTouched =
+            'sourceCode' in parameters ||
+            'staticCode' in parameters ||
+            'staticVariables' in parameters ||
+            'blockConfig' in parameters;
+          if (isScriptComponent(existing) && scriptTouched) {
+            setScriptCompileErrors((prev) => {
+              if (msg.compileError) {
+                return { ...prev, [name]: msg.compileError };
+              }
+              if (name in prev) {
+                const next = { ...prev };
+                delete next[name];
+                return next;
+              }
+              return prev;
+            });
+          }
           dispatch({
             type: 'COMPONENT_UPSERT',
             component: {
@@ -1448,24 +1508,32 @@ export function useEditor() {
           // append-only — growing appends pins below (no wire edits);
           // shrinking deletes only the wires of the pins that cease to
           // exist. Wires on surviving pins never move.
-          if (
-            isScriptComponent(existing) &&
-            (key === 'anzXIN' || key === 'anzYOUT') &&
-            typeof value === 'number'
-          ) {
-            const plan = planTerminalCountWireEdits(
-              existing,
-              key === 'anzXIN' ? 'x' : 'y',
-              value,
-              stateRef.current.wires,
-            );
-            for (const wireIdx of [...plan.deletions].sort((a, b) => b - a)) {
-              withLocalMutation(() => api.deleteConnection(circuitId, wireIdx))
-                .then((delMsg) => {
-                  versionRef.current = Math.max(versionRef.current, delMsg.modelVersion);
-                  dispatch({ type: 'WIRE_DELETED', index: wireIdx, version: delMsg.modelVersion });
-                })
-                .catch(() => { /* ALLOWED: optimistic background sync; primary mutation reports errors */ });
+          if (isScriptComponent(existing)) {
+            const origWires = stateRef.current.wires;
+            const deletions = new Set<number>();
+            for (const termKey of ['anzXIN', 'anzYOUT'] as const) {
+              const val = parameters[termKey];
+              if (typeof val !== 'number') continue;
+              const plan = planTerminalCountWireEdits(
+                existing,
+                termKey === 'anzXIN' ? 'x' : 'y',
+                val,
+                origWires,
+              );
+              for (const wireIdx of plan.deletions) {
+                deletions.add(wireIdx);
+              }
+            }
+            for (const wireIdx of [...deletions].sort((a, b) => b - a)) {
+              try {
+                const delMsg = await withLocalMutation(() =>
+                  api.deleteConnection(circuitId, wireIdx),
+                );
+                versionRef.current = Math.max(versionRef.current, delMsg.modelVersion);
+                dispatch({ type: 'WIRE_DELETED', index: wireIdx, version: delMsg.modelVersion });
+              } catch {
+                /* ALLOWED: optimistic background sync; primary mutation reports errors */
+              }
             }
           }
         }
@@ -1474,6 +1542,13 @@ export function useEditor() {
       }
     },
     [reportError, withLocalMutation],
+  );
+
+  const setParameter = useCallback(
+    async (name: string, key: string, value: number | string | boolean): Promise<void> => {
+      await patchParameters(name, { [key]: value });
+    },
+    [patchParameters],
   );
 
   const attachNativeLibrary = useCallback(
@@ -1519,6 +1594,7 @@ export function useEditor() {
     isDirty,
     agentActivity,
     simState,
+    scriptCompileErrors,
     actions: {
       open,
       openContent,
@@ -1547,6 +1623,7 @@ export function useEditor() {
       saveAs,
       rename,
       setParameter,
+      patchParameters,
       attachNativeLibrary,
       setLabel,
       removeLabel,

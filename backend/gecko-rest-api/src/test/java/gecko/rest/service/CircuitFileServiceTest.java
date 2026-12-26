@@ -352,4 +352,23 @@ class CircuitFileServiceTest {
         service.deleteCircuit(circuitId);
         assertFalse(Files.exists(Path.of(stagingDir)));
     }
+
+    @Test
+    void testGetAllCircuits_sortsMostRecentlyActiveFirstAndMarksActive() throws Exception {
+        CircuitLoadResponse first = service.loadCircuit(validIpesBase64, "first.ipes");
+        Thread.sleep(15);
+        CircuitLoadResponse second = service.loadCircuit(validIpesBase64, "second.ipes");
+
+        CircuitListResponse afterLoad = service.getAllCircuits();
+        assertEquals(second.circuitId(), afterLoad.circuits().get(0).circuitId());
+        assertTrue(afterLoad.circuits().get(0).active());
+        assertFalse(afterLoad.circuits().get(1).active());
+
+        Thread.sleep(15);
+        service.touchCircuit(first.circuitId());
+        CircuitListResponse afterTouch = service.getAllCircuits();
+        assertEquals(first.circuitId(), afterTouch.circuits().get(0).circuitId());
+        assertTrue(afterTouch.circuits().get(0).active());
+        assertFalse(afterTouch.circuits().get(1).active());
+    }
 }

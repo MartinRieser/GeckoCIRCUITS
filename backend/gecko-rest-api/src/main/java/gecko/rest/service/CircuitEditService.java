@@ -7,7 +7,11 @@ import gecko.core.io.ScopeSettingsKeys;
 import gecko.rest.model.circuit.CatalogResponse;
 import gecko.rest.model.circuit.CircuitChangeMessage;
 import gecko.rest.model.circuit.ComponentCreateRequest;
+import gecko.core.allg.SolverType;
+import gecko.core.control.calculators.ControlBlockConfig;
+import gecko.core.control.calculators.ScriptBlockCalculator;
 import gecko.rest.model.circuit.ComponentInfo;
+import gecko.rest.model.circuit.SimSettingsPatchRequest;
 import gecko.rest.model.circuit.ComponentPatchRequest;
 import gecko.rest.model.circuit.ConnectionCreateRequest;
 import gecko.rest.model.circuit.ConnectionPatchRequest;
@@ -28,6 +32,7 @@ import java.util.Arrays;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -426,8 +431,9 @@ public class CircuitEditService {
                             applyParameterMap(comp, request.parameters(), model);
                         }
                     });
+            String compileError = maybeCheckScriptCompile(comp, request.parameters());
             return change(state, circuitId, "patchComponent",
-                    toInfo(comp, familyOf(model, comp)));
+                    toInfo(comp, familyOf(model, comp)), compileError);
         }
     }
 
@@ -759,6 +765,7 @@ public class CircuitEditService {
      */
     public EditorModelResponse getEditorModel(String circuitId) {
         CircuitState state = requireState(circuitId);
+        circuitFileService.touchCircuit(circuitId);
         synchronized (state) {
             CircuitModel model = state.model;
 
@@ -1783,9 +1790,150 @@ public class CircuitEditService {
 
     // ========== Version bump + broadcast ==========
 
+    /**
+     * Updates simulation settings (timeStep, duration, solverType) live with undo/redo and WebSocket broadcast.
+     */
+    public CircuitChangeMessage patchSimSettings(String circuitId, SimSettingsPatchRequest request) {
+        CircuitState state = requireState(circuitId);
+        synchronized (state) {
+            CircuitModel model = state.model;
+            double oldDt = model.getTimeStep();
+            double oldDuration = model.getSimulationDuration();
+            SolverType oldSolver = model.getSolverType();
+
+            double newDt = oldDt;
+            double newDuration = oldDuration;
+            SolverType newSolver = oldSolver;
+
+            if (request.timeStep() != null) {
+                double dt = request.timeStep();
+                if (!Double.isFinite(dt) || dt <= 0.0) {
+                    throw badRequest("timeStep must be a positive finite number");
+                }
+                newDt = dt;
+            }
+            if (request.duration() != null) {
+                double dur = request.duration();
+                if (!Double.isFinite(dur) || dur <= 0.0) {
+                    throw badRequest("duration must be a positive finite number");
+                }
+                newDuration = dur;
+            }
+            if (request.solverType() != null && !request.solverType().isBlank()) {
+                newSolver = parseSolverType(request.solverType());
+            }
+
+            final double fOldDt = oldDt;
+            final double fOldDuration = oldDuration;
+            final SolverType fOldSolver = oldSolver;
+            final double fNewDt = newDt;
+            final double fNewDuration = newDuration;
+            final SolverType fNewSolver = newSolver;
+
+            model.setTimeStep(fNewDt);
+            model.setSimulationDuration(fNewDuration);
+            model.setSolverType(fNewSolver);
+
+            state.recordEdit(
+                    () -> {
+                        model.setTimeStep(fOldDt);
+                        model.setSimulationDuration(fOldDuration);
+                        model.setSolverType(fOldSolver);
+                    },
+                    () -> {
+                        model.setTimeStep(fNewDt);
+                        model.setSimulationDuration(fNewDuration);
+                        model.setSolverType(fNewSolver);
+                    });
+
+            return change(state, circuitId, "patchSimSettings", simulationDefaults(model), null);
+        }
+    }
+
+    private static SolverType parseSolverType(String raw) {
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        for (SolverType st : SolverType.values()) {
+            if (st.toString().equalsIgnoreCase(normalized) || st.name().equalsIgnoreCase(normalized)) {
+                return st;
+            }
+        }
+        return switch (normalized) {
+            case "be" -> SolverType.SOLVER_BE;
+            case "trz", "trapezoid" -> SolverType.SOLVER_TRZ;
+            case "gs", "gear" -> SolverType.SOLVER_GS;
+            default -> throw badRequest("Unsupported solverType: " + raw
+                    + " (expected backward-euler, trapezoidal, or gear-shichman)");
+        };
+    }
+
+    private static String maybeCheckScriptCompile(CircuitModel.ComponentData comp, Map<String, Object> patchedParams) {
+        if (patchedParams == null || patchedParams.isEmpty()) {
+            return null;
+        }
+        int typ = comp.getType();
+        if (typ != CircuitTypCore.CTRL_SCRIPT.getTypeNumber() && typ != CircuitTypCore.C_JAVA_FUNCTION.getTypeNumber()) {
+            return null;
+        }
+        boolean scriptTouched = patchedParams.containsKey("sourceCode")
+                || patchedParams.containsKey("staticCode")
+                || patchedParams.containsKey("staticVariables")
+                || patchedParams.containsKey("blockConfig");
+        if (!scriptTouched) {
+            return null;
+        }
+        Map<String, Object> params = comp.getParameters();
+        int nIn = toIntParam(params.get("anzXIN"), -1);
+        if (nIn < 0) {
+            nIn = toIntParam(params.get("numberInputTerminals"), -1);
+        }
+        if (nIn < 0) {
+            String[] xLabels = comp.getRawTerminalXLabels();
+            nIn = (xLabels != null && xLabels.length > 0) ? xLabels.length : 1;
+        }
+        int nOut = toIntParam(params.get("anzYOUT"), -1);
+        if (nOut < 0) {
+            nOut = toIntParam(params.get("numberOutputTerminals"), -1);
+        }
+        if (nOut < 0) {
+            String[] yLabels = comp.getRawTerminalYLabels();
+            nOut = (yLabels != null && yLabels.length > 0) ? yLabels.length : 1;
+        }
+        String sourceCode = stringParam(params.get("sourceCode"));
+        String staticCode = stringParam(params.get("staticCode"));
+        String staticVariables = stringParam(params.get("staticVariables"));
+        ControlBlockConfig cfg = ControlBlockConfig.fromJson(stringParam(params.get("blockConfig")));
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(
+                Math.max(0, nIn), Math.max(1, nOut), sourceCode, staticCode, staticVariables, cfg,
+                comp.getTerminalXLabels(), comp.getTerminalYLabels());
+        return calc.getCompileError();
+    }
+
+    private static String stringParam(Object val) {
+        return val != null ? String.valueOf(val) : "";
+    }
+
+    private static int toIntParam(Object val, int fallback) {
+        if (val instanceof Number n) {
+            return n.intValue();
+        }
+        if (val != null) {
+            try {
+                return (int) Math.round(Double.parseDouble(String.valueOf(val).trim()));
+            } catch (NumberFormatException ignored) {
+                return fallback;
+            }
+        }
+        return fallback;
+    }
+
     private CircuitChangeMessage change(CircuitState state, String circuitId, String operation, Object payload) {
+        return change(state, circuitId, operation, payload, null);
+    }
+
+    private CircuitChangeMessage change(CircuitState state, String circuitId, String operation, Object payload, String compileError) {
+        circuitFileService.touchCircuit(circuitId);
         CircuitChangeMessage message = new CircuitChangeMessage(
-                circuitId, state.version.incrementAndGet(), operation, payload);
+                circuitId, state.version.incrementAndGet(), operation, payload, compileError);
         if (messagingTemplate != null) {
             try {
                 messagingTemplate.convertAndSend("/topic/circuits/" + circuitId, message);

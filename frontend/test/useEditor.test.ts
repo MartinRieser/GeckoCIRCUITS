@@ -30,6 +30,8 @@ vi.mock('../src/api/client', () => ({
   patchComponent: vi.fn().mockResolvedValue({ modelVersion: 2 }),
   deleteComponent: vi.fn().mockResolvedValue({ modelVersion: 2 }),
   deleteConnection: vi.fn().mockResolvedValue({ modelVersion: 2 }),
+  undo: vi.fn().mockResolvedValue({ modelVersion: 2 }),
+  redo: vi.fn().mockResolvedValue({ modelVersion: 2 }),
   submitSimulation: vi.fn().mockResolvedValue({ simulationId: 'sim-fail-1', status: 'RUNNING' }),
   streamSimulationProgress: vi.fn().mockImplementation((_simId, handlers) => {
     setTimeout(() => handlers.onSimError(), 0);
@@ -461,5 +463,100 @@ describe('useEditor hook', () => {
     });
     expect(result.current.agentActivity.entries).toHaveLength(1);
     expect(vi.mocked(api.getEditorModel).mock.calls.length).toBe(refreshCallsAfterExternal);
+  });
+
+  it('tracks and clears scriptCompileErrors across local patches, WS updates, and undo', async () => {
+    const api = await import('../src/api/client');
+    let wsOnMessage: ((msg: { circuitId: string; modelVersion: number; operation: string; payload: unknown; compileError?: string | null }) => void) | null = null;
+    vi.mocked(api.subscribeCircuitChanges).mockImplementation((_cid, onMessage) => {
+      wsOnMessage = onMessage;
+      return () => {};
+    });
+    vi.mocked(api.getEditorModel).mockResolvedValueOnce({
+      circuitId: 'c-script',
+      modelVersion: 1,
+      filename: 'script.ipes',
+      dpix: 16,
+      worksheetSize: '100x100',
+      components: [
+        {
+          type: 1016,
+          family: 'CONTROL',
+          name: 'CTRL_MCU',
+          position: [10, 10],
+          orientation: 502,
+          parameters: { sourceCode: 'yOUT[0] = xIN[0];', anzXIN: 1, anzYOUT: 1 },
+          inputLabels: ['u'],
+          outputLabels: ['y'],
+        },
+      ],
+      connections: [],
+      graphRegisters: [],
+    } as never);
+
+    const { result } = await renderEditor();
+    const circuitId = result.current.state.circuitId!;
+
+    // Local patch sets compile error
+    vi.mocked(api.patchComponent).mockResolvedValueOnce({
+      circuitId,
+      modelVersion: 2,
+      operation: 'patchComponent',
+      compileError: "Unknown function 'badFn' at line 1",
+      payload: {
+        type: 1016,
+        name: 'CTRL_MCU',
+        position: [10, 10],
+        orientation: 502,
+        parameters: { sourceCode: 'yOUT[0] = badFn();' },
+      },
+    } as never);
+
+    await act(async () => {
+      await result.current.actions.patchParameters('CTRL_MCU', { sourceCode: 'yOUT[0] = badFn();' });
+    });
+    expect(result.current.scriptCompileErrors['CTRL_MCU']).toBe("Unknown function 'badFn' at line 1");
+
+    // Local valid patch clears compile error
+    vi.mocked(api.patchComponent).mockResolvedValueOnce({
+      circuitId,
+      modelVersion: 3,
+      operation: 'patchComponent',
+      payload: {
+        type: 1016,
+        name: 'CTRL_MCU',
+        position: [10, 10],
+        orientation: 502,
+        parameters: { sourceCode: 'yOUT[0] = xIN[0];' },
+      },
+    } as never);
+
+    await act(async () => {
+      await result.current.actions.setParameter('CTRL_MCU', 'sourceCode', 'yOUT[0] = xIN[0];');
+    });
+    expect(result.current.scriptCompileErrors['CTRL_MCU']).toBeUndefined();
+
+    // External WS patchComponent sets compile error
+    act(() => {
+      wsOnMessage?.({
+        circuitId,
+        modelVersion: 4,
+        operation: 'patchComponent',
+        compileError: "Unknown function 'wsBad' at line 3",
+        payload: { name: 'CTRL_MCU' },
+      });
+    });
+    expect(result.current.scriptCompileErrors['CTRL_MCU']).toBe("Unknown function 'wsBad' at line 3");
+
+    // Undo clears stale compile error
+    vi.mocked(api.undo).mockResolvedValueOnce({
+      circuitId,
+      modelVersion: 5,
+      operation: 'undo',
+    } as never);
+    await act(async () => {
+      await result.current.actions.undo();
+    });
+    expect(result.current.scriptCompileErrors).toEqual({});
   });
 });

@@ -383,21 +383,39 @@ public class CircuitFileService {
     }
 
     /**
-     * Get all loaded circuits.
+     * Marks a circuit as most recently active (for UI/MCP active-circuit discovery).
+     */
+    public void touchCircuit(String circuitId) {
+        CircuitState parsed = circuits.get(circuitId);
+        if (parsed != null) {
+            parsed.lastActiveAt = Instant.now();
+        }
+    }
+
+    /**
+     * Get all loaded circuits, sorted most-recently-active first.
      */
     public CircuitListResponse getAllCircuits() {
-        List<CircuitListResponse.CircuitSummary> summaries = circuits.entrySet().stream()
-            .map(entry -> {
-                String id = entry.getKey();
-                CircuitState parsed = entry.getValue();
-                return new CircuitListResponse.CircuitSummary(
-                    id,
-                    parsed.filename,
-                    parsed.model.getTotalComponentCount(),
-                    parsed.loadedAt.toString()
-                );
+        List<Map.Entry<String, CircuitState>> sorted = circuits.entrySet().stream()
+            .sorted((a, b) -> {
+                Instant ta = a.getValue().lastActiveAt != null ? a.getValue().lastActiveAt : a.getValue().loadedAt;
+                Instant tb = b.getValue().lastActiveAt != null ? b.getValue().lastActiveAt : b.getValue().loadedAt;
+                return tb.compareTo(ta);
             })
             .collect(Collectors.toList());
+
+        List<CircuitListResponse.CircuitSummary> summaries = new ArrayList<>(sorted.size());
+        for (int i = 0; i < sorted.size(); i++) {
+            Map.Entry<String, CircuitState> entry = sorted.get(i);
+            CircuitState parsed = entry.getValue();
+            summaries.add(new CircuitListResponse.CircuitSummary(
+                entry.getKey(),
+                parsed.filename,
+                parsed.model.getTotalComponentCount(),
+                parsed.loadedAt.toString(),
+                i == 0
+            ));
+        }
 
         return new CircuitListResponse(summaries, summaries.size());
     }
@@ -617,6 +635,7 @@ public class CircuitFileService {
         String filename;
         CircuitModel model;
         final Instant loadedAt;
+        volatile Instant lastActiveAt;
         final AtomicLong version = new AtomicLong();
         final java.util.concurrent.atomic.AtomicBoolean aiLocked = new java.util.concurrent.atomic.AtomicBoolean(false);
         /**
@@ -633,6 +652,7 @@ public class CircuitFileService {
             this.filename = filename;
             this.model = model;
             this.loadedAt = loadedAt;
+            this.lastActiveAt = loadedAt;
             long max = 0;
             for (CircuitModel.ComponentData comp : model.getAllComponents()) {
                 max = Math.max(max, comp.getUniqueObjectIdentifier());

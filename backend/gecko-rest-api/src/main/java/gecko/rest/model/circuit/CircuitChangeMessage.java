@@ -1,5 +1,6 @@
 package gecko.rest.model.circuit;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import io.swagger.v3.oas.annotations.media.Schema;
 
 /**
@@ -18,5 +19,13 @@ public record CircuitChangeMessage(
     String operation,
 
     @Schema(description = "Operation-specific payload")
-    Object payload
-) {}
+    Object payload,
+
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    @Schema(description = "Optional script compile error when patching CTRL_SCRIPT or JAVA_FUNCTION blocks")
+    String compileError
+) {
+    public CircuitChangeMessage(String circuitId, long modelVersion, String operation, Object payload) {
+        this(circuitId, modelVersion, operation, payload, null);
+    }
+}

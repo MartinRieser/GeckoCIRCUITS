@@ -171,6 +171,8 @@ export interface ChangeMessage {
   operation: string;
   /** Payload associated with this operation. */
   payload?: unknown;
+  /** Optional script compile error returned when patching CTRL_SCRIPT / JAVA_FUNCTION blocks. */
+  compileError?: string | null;
 }
 
 /** Payload of createComponent/patchComponent change messages. */

@@ -662,14 +662,23 @@ final class GeckoTools {
 
     private static ToolSpec liveEdit() {
         return new ToolSpec("gecko_live_edit",
-                "Apply a live edit or query directly against a running GeckoCIRCUITS GUI circuit (with Undo/WebSocket broadcast). "
-                        + "Respects human-priority AI lock (returns status='LOCKED' when the user paused AI via Esc or Pause AI).",
+                "Apply a live edit, simulation, script debug command, signal analysis, or query directly against a running GeckoCIRCUITS GUI circuit "
+                        + "(with Undo/WebSocket broadcast). Respects human-priority AI lock (returns status='LOCKED' "
+                        + "when the user paused AI via Esc or Pause AI). Pass circuit_id='active' to target the most recently active circuit.",
                 objectSchema(properties(
-                        Map.of("circuit_id", str("Active circuit ID from gecko_live_list_circuits")),
-                        Map.of("operation", str("One of: get_model, get_ai_lock, create_component, patch_component, delete_component, create_connection, patch_connection, delete_connection, set_node_label, undo, redo")),
-                        Map.of("component_name", str("Target component name (for patch_component, delete_component, set_node_label)")),
+                        Map.of("circuit_id", str("Active circuit ID from gecko_live_list_circuits, or 'active'")),
+                        Map.of("operation", str("One of: get_model, get_ai_lock, create_component, patch_component, patch_script, patch_sim_settings, delete_component, create_connection, patch_connection, delete_connection, set_node_label, simulate, get_waveforms, debug_breakpoints, debug_step, debug_resume, debug_state, analyze_fft, analyze_metrics, undo, redo")),
+                        Map.of("component_name", str("Target component name (for patch_component, patch_script, delete_component, set_node_label)")),
                         Map.of("index", num("Target wire index (for patch_connection, delete_connection)")),
-                        Map.of("payload", objectOf("Operation-specific JSON body", null)),
+                        Map.of("payload", objectOf("Operation-specific JSON body. "
+                                + "patch_script: {source_code?, static_variables?, static_code?, tasks?, upsert_task?, remove_task?}. "
+                                + "patch_sim_settings: {timeStep|dt?, duration|t_end?, solverType?}. "
+                                + "simulate: {simulation_time|duration?, time_step|dt?, breakpoints?}. "
+                                + "get_waveforms: {simulation_id, signals?, t_start?, t_end?, max_points?}. "
+                                + "debug_breakpoints: {simulation_id, breakpoints: {block: [line,...]}}. "
+                                + "debug_step|debug_resume|debug_state: {simulation_id}. "
+                                + "analyze_fft: {simulation_id, signal, harmonics?, t_start?, t_end?}. "
+                                + "analyze_metrics: {simulation_id, signal, t_start?, t_end?}.", null)),
                         Map.of("base_url", str("Optional REST API base URL override"))
                 ), List.of("circuit_id", "operation")),
                 args -> LiveBridgeClient.defaultClient().executeLiveEdit(args));

@@ -137,7 +137,7 @@ import {
 } from './model/workspaceTabs';
 
 export function App() {
-  const { state, dispatch, catalog, wsConnected, simState, isDirty, agentActivity, actions } = useEditor();
+  const { state, dispatch, catalog, wsConnected, simState, isDirty, agentActivity, scriptCompileErrors, actions } = useEditor();
 
   // Synchronize browser and desktop window title with current circuit file
   useEffect(() => {
@@ -2248,7 +2248,13 @@ export function App() {
                       onDebugStep: actions.debugStep,
                     }}
                     onSetParameter={actions.setParameter}
+                    onPatchParameters={actions.patchParameters}
                     onSetLabel={actions.setLabel}
+                    compileError={
+                      activeScriptComponent
+                        ? (scriptCompileErrors[activeScriptComponent.name] ?? null)
+                        : null
+                    }
                     theme={chartTheme}
                   />
                 </LazyBoundary>

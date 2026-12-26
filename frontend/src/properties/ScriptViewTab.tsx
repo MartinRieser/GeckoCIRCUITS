@@ -49,6 +49,8 @@ export interface ScriptViewTabProps {
   scriptDebug?: ScriptDebugPanelState;
   /** Callback to update component parameter. */
   onSetParameter: (name: string, key: string, value: number | string) => void;
+  /** Optional atomic batch callback to update multiple parameters in a single PATCH. */
+  onPatchParameters?: (name: string, parameters: Record<string, number | string>) => void | Promise<void>;
   /** Callback to update terminal net label. */
   onSetLabel?: (
     component: string,
@@ -58,6 +60,8 @@ export interface ScriptViewTabProps {
   ) => void;
   /** UI theme. */
   theme?: 'dark' | 'light';
+  /** Optional compile error reported by the backend when patching this script block. */
+  compileError?: string | null;
 }
 
 export function ScriptViewTab({
@@ -67,15 +71,18 @@ export function ScriptViewTab({
   circuitFilePath,
   scriptDebug: debug,
   onSetParameter,
+  onPatchParameters,
   onSetLabel,
+  compileError,
 }: ScriptViewTabProps) {
   const [isSaved, setIsSaved] = useState(false);
   const [syntaxOpen, setSyntaxOpen] = useState(false);
   const [bindingsOpen, setBindingsOpen] = useState(true);
   const [exportModalOpen, setExportModalOpen] = useState(false);
-  // Active code tab: 'init' | 'legacy' | `task:${index}`
+  // Active code tab: 'init' | 'helpers' | 'legacy' | `task:${index}`
   const [activeCodeTab, setActiveCodeTab] = useState<string>('legacy');
   const [localInitCode, setLocalInitCode] = useState<string>('');
+  const [localStaticCode, setLocalStaticCode] = useState<string>('');
   const [localConfig, setLocalConfig] = useState<ControlBlockConfig>(() =>
     parseControlBlockConfig(component),
   );
@@ -95,13 +102,14 @@ export function ScriptViewTab({
   );
   const { code, setCode, inCount, setInCount, outCount, setOutCount } = editor;
 
-  // Keep local config & init code synced when switching blocks or external edits occur
-  const compKey = `${component?.name ?? ''}|${String(component?.parameters?.[BLOCK_CONFIG_PARAM_KEY] ?? '')}|${String(component?.parameters?.['staticVariables'] ?? '')}`;
+  // Keep local config & init/helpers code synced when switching blocks or external edits occur
+  const compKey = `${component?.name ?? ''}|${String(component?.parameters?.[BLOCK_CONFIG_PARAM_KEY] ?? '')}|${String(component?.parameters?.['staticVariables'] ?? '')}|${String(component?.parameters?.['staticCode'] ?? '')}`;
   if (component && compKey !== lastSyncedCompKey) {
     setLastSyncedCompKey(compKey);
     const parsed = parseControlBlockConfig(component);
     setLocalConfig(parsed);
     setLocalInitCode(String(component.parameters?.['staticVariables'] ?? ''));
+    setLocalStaticCode(String(component.parameters?.['staticCode'] ?? ''));
     if (parsed.tasks.length > 0 && activeCodeTab === 'legacy') {
       setActiveCodeTab('task:0');
     } else if (parsed.tasks.length === 0 && activeCodeTab.startsWith('task:')) {
@@ -180,13 +188,17 @@ export function ScriptViewTab({
   const editorValue =
     activeCodeTab === 'init'
       ? localInitCode
-      : activeTask
-        ? activeTask.code
-        : code;
+      : activeCodeTab === 'helpers'
+        ? localStaticCode
+        : activeTask
+          ? activeTask.code
+          : code;
 
   const handleEditorChange = (val: string) => {
     if (activeCodeTab === 'init') {
       setLocalInitCode(val);
+    } else if (activeCodeTab === 'helpers') {
+      setLocalStaticCode(val);
     } else if (activeTask) {
       const nextTasks = localConfig.tasks.map((t, i) =>
         i === activeTaskIdx ? { ...t, code: val } : t,
@@ -217,11 +229,21 @@ export function ScriptViewTab({
   };
 
   const handleApply = () => {
-    onSetParameter(component.name, 'sourceCode', code);
-    onSetParameter(component.name, 'staticVariables', localInitCode);
-    onSetParameter(component.name, 'anzXIN', inCount);
-    onSetParameter(component.name, 'anzYOUT', outCount);
-    onSetParameter(component.name, BLOCK_CONFIG_PARAM_KEY, serializeControlBlockConfig(localConfig));
+    const batch: Record<string, number | string> = {
+      sourceCode: code,
+      staticVariables: localInitCode,
+      staticCode: localStaticCode,
+      anzXIN: inCount,
+      anzYOUT: outCount,
+      [BLOCK_CONFIG_PARAM_KEY]: serializeControlBlockConfig(localConfig),
+    };
+    if (onPatchParameters) {
+      void onPatchParameters(component.name, batch);
+    } else {
+      for (const [k, v] of Object.entries(batch)) {
+        onSetParameter(component.name, k, v);
+      }
+    }
     setIsSaved(true);
     setTimeout(() => setIsSaved(false), 2000);
   };
@@ -312,6 +334,15 @@ export function ScriptViewTab({
             >
               Init / State
             </button>
+            <button
+              type="button"
+              className={`script-ide-btn${activeCodeTab === 'helpers' ? ' primary' : ''}`}
+              style={{ fontSize: 11, padding: '3px 10px' }}
+              onClick={() => setActiveCodeTab('helpers')}
+              title="Shared helper functions & init code (staticCode) callable from any task"
+            >
+              Helpers
+            </button>
             {localConfig.tasks.length === 0 ? (
               <button
                 type="button"
@@ -344,6 +375,23 @@ export function ScriptViewTab({
               + Task
             </button>
           </div>
+
+          {compileError && (
+            <div
+              role="alert"
+              style={{
+                padding: '6px 12px',
+                background: 'rgba(239, 68, 68, 0.14)',
+                color: '#fca5a5',
+                borderBottom: '1px solid rgba(239, 68, 68, 0.45)',
+                fontSize: 12,
+                fontFamily: 'monospace',
+                whiteSpace: 'pre-wrap',
+              }}
+            >
+              ⚠ Script compile error: {compileError}
+            </div>
+          )}
 
           {/* Collapsible Read-Only Live Bindings Preamble */}
           {bindingsOpen && (

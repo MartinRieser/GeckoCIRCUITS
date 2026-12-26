@@ -29,6 +29,13 @@ public record CircuitListResponse(
         int componentCount,
 
         @Schema(description = "Time when circuit was loaded (ISO 8601)", example = "2026-02-16T10:30:00Z")
-        String loadedAt
-    ) {}
+        String loadedAt,
+
+        @Schema(description = "True if this is the most recently active circuit in the session")
+        boolean active
+    ) {
+        public CircuitSummary(String circuitId, String filename, int componentCount, String loadedAt) {
+            this(circuitId, filename, componentCount, loadedAt, false);
+        }
+    }
 }

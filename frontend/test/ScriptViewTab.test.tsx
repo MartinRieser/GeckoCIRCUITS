@@ -305,4 +305,62 @@ describe('ScriptViewTab Component', () => {
     );
     expect(screen.queryByRole('button', { name: 'Move x0 down' })).toBeNull();
   });
+
+  it('edits staticCode in Helpers tab and applies atomically via onPatchParameters', () => {
+    const onSetParameter = vi.fn();
+    const onPatchParameters = vi.fn();
+    const compWithHelpers: EditorComponent = {
+      ...dummyScriptComponent,
+      parameters: {
+        ...dummyScriptComponent.parameters,
+        staticCode: 'double gain(double x) { return x * 2.0; }',
+      },
+    };
+    const { container } = render(
+      <ScriptViewTab
+        component={compWithHelpers}
+        onSetParameter={onSetParameter}
+        onPatchParameters={onPatchParameters}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Helpers' }));
+    const textarea = container.querySelector('textarea')!;
+    expect(textarea.value).toContain('gain');
+
+    fireEvent.change(textarea, {
+      target: { value: 'double gain(double x) { return x * 3.0; }' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Apply Script/i }));
+
+    expect(onPatchParameters).toHaveBeenCalledTimes(1);
+    expect(onPatchParameters).toHaveBeenCalledWith(
+      'SCRIPT.1',
+      expect.objectContaining({
+        staticCode: 'double gain(double x) { return x * 3.0; }',
+      }),
+    );
+    expect(onSetParameter).not.toHaveBeenCalled();
+  });
+
+  it('renders inline compileError banner and hides it when null', () => {
+    const { rerender } = render(
+      <ScriptViewTab
+        component={dummyScriptComponent}
+        onSetParameter={vi.fn()}
+        compileError="Unknown function 'typo' at line 2"
+      />,
+    );
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain("Unknown function 'typo' at line 2");
+
+    rerender(
+      <ScriptViewTab
+        component={dummyScriptComponent}
+        onSetParameter={vi.fn()}
+        compileError={null}
+      />,
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
 });
