@@ -3926,7 +3926,7 @@ export function isSwitchComponent(component: { type: number; family?: string; na
   );
 }
 
-export function isAmmeterComponent(component: { type: number; family?: string; name?: string } | null | undefined): boolean {
+export function isAmmeterComponent(component: { type?: number; family?: string; name?: string } | null | undefined): boolean {
   if (!component) return false;
   return (
     component.type === ControlComponentType.AMMETER ||
@@ -3936,7 +3936,7 @@ export function isAmmeterComponent(component: { type: number; family?: string; n
   );
 }
 
-export function isVoltmeterComponent(component: { type: number; family?: string; name?: string } | null | undefined): boolean {
+export function isVoltmeterComponent(component: { type?: number; family?: string; name?: string } | null | undefined): boolean {
   if (!component) return false;
   return (
     component.type === ControlComponentType.VOLTMETER ||
@@ -3944,6 +3944,45 @@ export function isVoltmeterComponent(component: { type: number; family?: string;
     component.name?.startsWith('VOLT') === true ||
     component.name?.startsWith('V_meas') === true
   );
+}
+
+export type VoltmeterTarget =
+  | { kind: 'component'; target: string }
+  | { kind: 'node'; nodeA: string; nodeB?: string; isGroundReferenced: boolean };
+
+function isGroundNodeName(node: string): boolean {
+  const lower = node.trim().replace(/^\/+/, '').toLowerCase();
+  return lower === '0' || lower === 'gnd' || lower === 'ground' || lower.startsWith('gnd.');
+}
+
+/**
+ * Resolves the electrical measurement target of a voltmeter component:
+ * either a coupled power component or a (ground-referenced or differential) node pair.
+ */
+export function resolveVoltmeterTarget(
+  component: { type?: number; family?: string; parameters?: Record<string, unknown> } | null | undefined,
+): VoltmeterTarget | null {
+  if (!component) return null;
+  const coupled = getCoupledComponentName(component);
+  if (coupled) {
+    return { kind: 'component', target: coupled };
+  }
+  const rawA = String(component.parameters?.nodeA ?? component.parameters?.positiveNode ?? '')
+    .trim()
+    .replace(/^\/+/, '');
+  if (!rawA || rawA === SENTINEL_UNSET) {
+    return null;
+  }
+  const rawB = String(component.parameters?.nodeB ?? component.parameters?.negativeNode ?? '')
+    .trim()
+    .replace(/^\/+/, '');
+  const nodeB = rawB && rawB !== SENTINEL_UNSET ? rawB : undefined;
+  return {
+    kind: 'node',
+    nodeA: rawA,
+    nodeB,
+    isGroundReferenced: !nodeB || isGroundNodeName(nodeB),
+  };
 }
 
 const SIGNAL_SLOT_0_LK_TYPES: ReadonlySet<number> = new Set([
@@ -4133,7 +4172,21 @@ export interface AvailableSignalMetadata {
   componentName?: string;
   /** High-level tree group for scope signal picker. */
   group?: 'power' | 'nets' | 'control' | 'thermal_magnetic';
+  /** Concise human-readable inline subtitle (e.g. "MOSFET current", "AMP_U → I(R_SU)"). */
+  subtitle?: string;
+  /** Short physical unit or badge label (e.g. "A", "V", "N·m", "Flag", "CTRL"). */
+  unit?: string;
+  /** Compact display label without component prefix (used inside grouped motor sections). */
+  shortLabel?: string;
+  /** True when the signal is a machine/motor internal telemetry or fault output. */
+  isMotorSignal?: boolean;
+  /** True when the signal is emitted by a user-placed ammeter or voltmeter probe. */
+  isUserProbe?: boolean;
 }
+
+type SignalMetadataExtra = Partial<
+  Pick<AvailableSignalMetadata, 'subtitle' | 'unit' | 'shortLabel' | 'isMotorSignal' | 'isUserProbe'>
+>;
 
 export function extractAvailableSignalDetails(
   components: Array<{
@@ -4155,18 +4208,34 @@ export function extractAvailableSignalDetails(
     sourceDescription: string,
     componentName?: string,
     group?: 'power' | 'nets' | 'control' | 'thermal_magnetic',
+    extra?: SignalMetadataExtra,
+    upgradeIfProbe?: boolean,
   ) => {
     if (!name) return;
     const trimmed = name.trim().replace(/^\/+/, '');
     if (!trimmed || trimmed === SENTINEL_UNSET) return;
-    if (!signalMap.has(trimmed)) {
+    const resolvedGroup =
+      group ?? (domain === 'control' ? 'control' : domain === 'thermal' ? 'thermal_magnetic' : 'power');
+    const existing = signalMap.get(trimmed);
+    if (!existing) {
       signalMap.set(trimmed, {
         name: trimmed,
         domain,
         category,
         sourceDescription,
         componentName,
-        group: group ?? (domain === 'control' ? 'control' : domain === 'thermal' ? 'thermal_magnetic' : 'power'),
+        group: resolvedGroup,
+        ...extra,
+      });
+    } else if (upgradeIfProbe && extra?.isUserProbe) {
+      signalMap.set(trimmed, {
+        ...existing,
+        domain,
+        category,
+        sourceDescription,
+        componentName,
+        group: resolvedGroup,
+        ...extra,
       });
     }
   };
@@ -4185,9 +4254,25 @@ export function extractAvailableSignalDetails(
           category = 'voltage';
         }
         const netGroup: 'nets' | 'control' = isControl ? 'control' : 'nets';
-        register(lbl, domain, category, `${isControl ? 'Control' : 'Electrical'} Net "${lbl}"`, undefined, netGroup);
-        if (!isControl && !lbl.startsWith('V(') && !lbl.startsWith('I(')) {
-          register(`V(${lbl})`, 'electrical', 'voltage', `Node Voltage V(${lbl})`, undefined, 'nets');
+        register(
+          lbl,
+          domain,
+          category,
+          `${isControl ? 'Control' : 'Electrical'} Net "${lbl}"`,
+          undefined,
+          netGroup,
+          { unit: category === 'control' ? 'CTRL' : category === 'current' ? 'A' : 'V' },
+        );
+        if (!isControl && !lbl.startsWith('V(') && !lbl.startsWith('I(') && !isGroundNodeName(lbl)) {
+          register(
+            `V(${lbl})`,
+            'electrical',
+            'voltage',
+            `Node Voltage V(${lbl})`,
+            undefined,
+            'nets',
+            { unit: 'V', subtitle: 'Node voltage' },
+          );
         }
       }
     }
@@ -4199,62 +4284,72 @@ export function extractAvailableSignalDetails(
         comp.type === LkComponentType.MOTOR_SM_ROUND) &&
       comp.family !== 'CONTROL'
     ) {
-      const smSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string]> = [
-        ['ia', 'electrical', 'current', 'Phase A current'],
-        ['ib', 'electrical', 'current', 'Phase B current'],
-        ['ic', 'electrical', 'current', 'Phase C current'],
-        ['if', 'electrical', 'current', 'Rotor field current'],
-        ['id', 'electrical', 'current', 'd-axis current'],
-        ['iq', 'electrical', 'current', 'q-axis current'],
-        ['ikd', 'electrical', 'current', 'd-axis damper current'],
-        ['ikq', 'electrical', 'current', 'q-axis damper current'],
-        ['psi_d', 'other', 'other', 'd-axis flux linkage'],
-        ['psi_q', 'other', 'other', 'q-axis flux linkage'],
-        ['psi_f', 'other', 'other', 'Field flux linkage'],
-        ['omega_m', 'other', 'other', 'Mechanical angular speed'],
-        ['n_rpm', 'other', 'other', 'Rotor speed [RPM]'],
-        ['theta_m', 'other', 'other', 'Mechanical angle [rad]'],
-        ['theta_e', 'other', 'other', 'Electrical angle [rad]'],
-        ['Te', 'other', 'other', 'Electromagnetic torque [N·m]'],
-        ['Tload', 'other', 'other', 'Load torque [N·m]'],
-        ['P_elec', 'other', 'other', 'Stator active power [W]'],
-        ['Q_elec', 'other', 'other', 'Stator reactive power [var]'],
-        ['P_field', 'other', 'other', 'Rotor field excitation power [W]'],
-        ['P_mech', 'other', 'other', 'Mechanical shaft power [W]'],
-        ['P_cu', 'other', 'other', 'Copper + damper loss [W]'],
-        ['P_fe', 'other', 'other', 'Core loss [W]'],
+      const smSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string, string]> = [
+        ['ia', 'electrical', 'current', 'Phase A current', 'A'],
+        ['ib', 'electrical', 'current', 'Phase B current', 'A'],
+        ['ic', 'electrical', 'current', 'Phase C current', 'A'],
+        ['if', 'electrical', 'current', 'Rotor field current', 'A'],
+        ['id', 'electrical', 'current', 'd-axis current', 'A'],
+        ['iq', 'electrical', 'current', 'q-axis current', 'A'],
+        ['ikd', 'electrical', 'current', 'd-axis damper current', 'A'],
+        ['ikq', 'electrical', 'current', 'q-axis damper current', 'A'],
+        ['psi_d', 'other', 'other', 'd-axis flux linkage', 'Wb'],
+        ['psi_q', 'other', 'other', 'q-axis flux linkage', 'Wb'],
+        ['psi_f', 'other', 'other', 'Field flux linkage', 'Wb'],
+        ['omega_m', 'other', 'other', 'Mechanical angular speed', 'rad/s'],
+        ['n_rpm', 'other', 'other', 'Rotor speed', 'RPM'],
+        ['theta_m', 'other', 'other', 'Mechanical angle', 'rad'],
+        ['theta_e', 'other', 'other', 'Electrical angle', 'rad'],
+        ['Te', 'other', 'other', 'Electromagnetic torque', 'N·m'],
+        ['Tload', 'other', 'other', 'Load torque', 'N·m'],
+        ['P_elec', 'other', 'other', 'Stator active power', 'W'],
+        ['Q_elec', 'other', 'other', 'Stator reactive power', 'var'],
+        ['P_field', 'other', 'other', 'Rotor field excitation power', 'W'],
+        ['P_mech', 'other', 'other', 'Mechanical shaft power', 'W'],
+        ['P_cu', 'other', 'other', 'Copper + damper loss', 'W'],
+        ['P_fe', 'other', 'other', 'Core loss', 'W'],
       ];
-      for (const [suffix, dom, cat, desc] of smSignals) {
-        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power');
+      for (const [suffix, dom, cat, desc, unit] of smSignals) {
+        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power', {
+          shortLabel: suffix,
+          subtitle: desc,
+          unit,
+          isMotorSignal: true,
+        });
       }
     }
     if (comp.type === LkComponentType.MOTOR_PMSM && comp.family !== 'CONTROL') {
-      const motorSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string]> = [
-        ['ia', 'electrical', 'current', 'Phase A current'],
-        ['ib', 'electrical', 'current', 'Phase B current'],
-        ['ic', 'electrical', 'current', 'Phase C current'],
-        ['id', 'electrical', 'current', 'd-axis current'],
-        ['iq', 'electrical', 'current', 'q-axis current'],
-        ['psi_d', 'other', 'other', 'd-axis flux linkage'],
-        ['psi_q', 'other', 'other', 'q-axis flux linkage'],
-        ['omega_m', 'other', 'other', 'Mechanical angular speed'],
-        ['n_rpm', 'other', 'other', 'Rotor speed [RPM]'],
-        ['theta_m', 'other', 'other', 'Mechanical angle [rad]'],
-        ['theta_e', 'other', 'other', 'Electrical angle [rad]'],
-        ['Te', 'other', 'other', 'Electromagnetic torque [N·m]'],
-        ['Tload', 'other', 'other', 'Load torque [N·m]'],
-        ['P_elec', 'other', 'other', 'Electrical input power [W]'],
-        ['P_mech', 'other', 'other', 'Mechanical shaft power [W]'],
-        ['P_cu', 'other', 'other', 'Copper loss [W]'],
-        ['P_fe', 'other', 'other', 'Core loss [W]'],
-        ['T_stator_w', 'other', 'other', 'Stator winding temp [°C]'],
-        ['T_stator_core', 'other', 'other', 'Stator core temp [°C]'],
-        ['T_rotor_est', 'other', 'other', 'Rotor / magnet temp [°C]'],
-        ['fault_overtemp', 'other', 'other', 'Over-temperature fault flag (0/1)'],
-        ['fault_demag', 'other', 'other', 'Demagnetization fault flag (0/1)'],
+      const motorSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string, string]> = [
+        ['ia', 'electrical', 'current', 'Phase A current', 'A'],
+        ['ib', 'electrical', 'current', 'Phase B current', 'A'],
+        ['ic', 'electrical', 'current', 'Phase C current', 'A'],
+        ['id', 'electrical', 'current', 'd-axis current', 'A'],
+        ['iq', 'electrical', 'current', 'q-axis current', 'A'],
+        ['psi_d', 'other', 'other', 'd-axis flux linkage', 'Wb'],
+        ['psi_q', 'other', 'other', 'q-axis flux linkage', 'Wb'],
+        ['omega_m', 'other', 'other', 'Mechanical angular speed', 'rad/s'],
+        ['n_rpm', 'other', 'other', 'Rotor speed', 'RPM'],
+        ['theta_m', 'other', 'other', 'Mechanical angle', 'rad'],
+        ['theta_e', 'other', 'other', 'Electrical angle', 'rad'],
+        ['Te', 'other', 'other', 'Electromagnetic torque', 'N·m'],
+        ['Tload', 'other', 'other', 'Load torque', 'N·m'],
+        ['P_elec', 'other', 'other', 'Electrical input power', 'W'],
+        ['P_mech', 'other', 'other', 'Mechanical shaft power', 'W'],
+        ['P_cu', 'other', 'other', 'Copper loss', 'W'],
+        ['P_fe', 'other', 'other', 'Core loss', 'W'],
+        ['T_stator_w', 'other', 'other', 'Stator winding temp', '°C'],
+        ['T_stator_core', 'other', 'other', 'Stator core temp', '°C'],
+        ['T_rotor_est', 'other', 'other', 'Rotor / magnet temp', '°C'],
+        ['fault_overtemp', 'other', 'other', 'Over-temperature fault', 'Flag'],
+        ['fault_demag', 'other', 'other', 'Demagnetization fault', 'Flag'],
       ];
-      for (const [suffix, dom, cat, desc] of motorSignals) {
-        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power');
+      for (const [suffix, dom, cat, desc, unit] of motorSignals) {
+        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power', {
+          shortLabel: suffix,
+          subtitle: desc,
+          unit,
+          isMotorSignal: true,
+        });
       }
     }
     if (
@@ -4263,36 +4358,41 @@ export function extractAvailableSignalDetails(
         comp.type === LkComponentType.MOTOR_IM_SAT) &&
       comp.family !== 'CONTROL'
     ) {
-      const imSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string]> = [
-        ['ia', 'electrical', 'current', 'Phase A current'],
-        ['ib', 'electrical', 'current', 'Phase B current'],
-        ['ic', 'electrical', 'current', 'Phase C current'],
-        ['ialpha', 'electrical', 'current', 'Stator alpha-axis current'],
-        ['ibeta', 'electrical', 'current', 'Stator beta-axis current'],
-        ['ir_alpha', 'electrical', 'current', 'Rotor alpha-axis current'],
-        ['ir_beta', 'electrical', 'current', 'Rotor beta-axis current'],
-        ['psi_sa', 'other', 'other', 'Stator alpha flux linkage [Wb]'],
-        ['psi_sb', 'other', 'other', 'Stator beta flux linkage [Wb]'],
-        ['psi_ra', 'other', 'other', 'Rotor alpha flux linkage [Wb]'],
-        ['psi_rb', 'other', 'other', 'Rotor beta flux linkage [Wb]'],
-        ['psi_m', 'other', 'other', 'Magnetizing flux magnitude [Wb]'],
-        ['Lm_eff', 'other', 'other', 'Effective magnetizing inductance [H]'],
-        ['slip', 'other', 'other', 'Instantaneous slip'],
-        ['omega_m', 'other', 'other', 'Mechanical angular speed'],
-        ['n_rpm', 'other', 'other', 'Rotor speed [RPM]'],
-        ['theta_m', 'other', 'other', 'Mechanical angle [rad]'],
-        ['theta_e', 'other', 'other', 'Electrical angle [rad]'],
-        ['Te', 'other', 'other', 'Electromagnetic torque [N·m]'],
-        ['Tload', 'other', 'other', 'Load torque [N·m]'],
-        ['P_elec', 'other', 'other', 'Stator active power [W]'],
-        ['Q_elec', 'other', 'other', 'Stator reactive power [var]'],
-        ['P_mech', 'other', 'other', 'Mechanical shaft power [W]'],
-        ['P_cu', 'other', 'other', 'Total copper loss (stator + rotor) [W]'],
-        ['P_cu_r', 'other', 'other', 'Rotor cage copper loss [W]'],
-        ['P_fe', 'other', 'other', 'Core loss [W]'],
+      const imSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string, string]> = [
+        ['ia', 'electrical', 'current', 'Phase A current', 'A'],
+        ['ib', 'electrical', 'current', 'Phase B current', 'A'],
+        ['ic', 'electrical', 'current', 'Phase C current', 'A'],
+        ['ialpha', 'electrical', 'current', 'Stator alpha-axis current', 'A'],
+        ['ibeta', 'electrical', 'current', 'Stator beta-axis current', 'A'],
+        ['ir_alpha', 'electrical', 'current', 'Rotor alpha-axis current', 'A'],
+        ['ir_beta', 'electrical', 'current', 'Rotor beta-axis current', 'A'],
+        ['psi_sa', 'other', 'other', 'Stator alpha flux linkage', 'Wb'],
+        ['psi_sb', 'other', 'other', 'Stator beta flux linkage', 'Wb'],
+        ['psi_ra', 'other', 'other', 'Rotor alpha flux linkage', 'Wb'],
+        ['psi_rb', 'other', 'other', 'Rotor beta flux linkage', 'Wb'],
+        ['psi_m', 'other', 'other', 'Magnetizing flux magnitude', 'Wb'],
+        ['Lm_eff', 'other', 'other', 'Effective magnetizing inductance', 'H'],
+        ['slip', 'other', 'other', 'Instantaneous slip', ''],
+        ['omega_m', 'other', 'other', 'Mechanical angular speed', 'rad/s'],
+        ['n_rpm', 'other', 'other', 'Rotor speed', 'RPM'],
+        ['theta_m', 'other', 'other', 'Mechanical angle', 'rad'],
+        ['theta_e', 'other', 'other', 'Electrical angle', 'rad'],
+        ['Te', 'other', 'other', 'Electromagnetic torque', 'N·m'],
+        ['Tload', 'other', 'other', 'Load torque', 'N·m'],
+        ['P_elec', 'other', 'other', 'Stator active power', 'W'],
+        ['Q_elec', 'other', 'other', 'Stator reactive power', 'var'],
+        ['P_mech', 'other', 'other', 'Mechanical shaft power', 'W'],
+        ['P_cu', 'other', 'other', 'Total copper loss (stator + rotor)', 'W'],
+        ['P_cu_r', 'other', 'other', 'Rotor cage copper loss', 'W'],
+        ['P_fe', 'other', 'other', 'Core loss', 'W'],
       ];
-      for (const [suffix, dom, cat, desc] of imSignals) {
-        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power');
+      for (const [suffix, dom, cat, desc, unit] of imSignals) {
+        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power', {
+          shortLabel: suffix,
+          subtitle: desc,
+          unit,
+          isMotorSignal: true,
+        });
       }
     }
     if (
@@ -4300,126 +4400,208 @@ export function extractAvailableSignalDetails(
         comp.type === LkComponentType.MOTOR_DC_PERM) &&
       comp.family !== 'CONTROL'
     ) {
-      const dcSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string]> = [
-        ['ia', 'electrical', 'current', 'Armature current [A]'],
-        ['if', 'electrical', 'current', 'Field current [A]'],
-        ['va', 'electrical', 'voltage', 'Armature terminal voltage [V]'],
-        ['vf', 'electrical', 'voltage', 'Field terminal voltage [V]'],
-        ['psi_f', 'other', 'other', 'Field flux linkage [Wb]'],
-        ['phi_eff', 'other', 'other', 'Effective air-gap flux [Wb]'],
-        ['e_bemf', 'electrical', 'voltage', 'Rotational back-EMF [V]'],
-        ['v_brush', 'electrical', 'voltage', 'Brush voltage drop [V]'],
-        ['omega_m', 'other', 'other', 'Mechanical angular speed'],
-        ['n_rpm', 'other', 'other', 'Rotor speed [RPM]'],
-        ['theta_m', 'other', 'other', 'Mechanical angle [rad]'],
-        ['Te', 'other', 'other', 'Electromagnetic torque [N·m]'],
-        ['Tload', 'other', 'other', 'Load torque [N·m]'],
-        ['P_elec', 'other', 'other', 'Electrical input power [W]'],
-        ['P_field', 'other', 'other', 'Field excitation power [W]'],
-        ['P_mech', 'other', 'other', 'Mechanical shaft power [W]'],
-        ['P_cu', 'other', 'other', 'Total copper + brush loss [W]'],
-        ['P_brush', 'other', 'other', 'Brush contact loss [W]'],
-        ['P_fe', 'other', 'other', 'Core loss [W]'],
+      const dcSignals: Array<[string, 'electrical' | 'other', 'voltage' | 'current' | 'other', string, string]> = [
+        ['ia', 'electrical', 'current', 'Armature current', 'A'],
+        ['if', 'electrical', 'current', 'Field current', 'A'],
+        ['va', 'electrical', 'voltage', 'Armature terminal voltage', 'V'],
+        ['vf', 'electrical', 'voltage', 'Field terminal voltage', 'V'],
+        ['psi_f', 'other', 'other', 'Field flux linkage', 'Wb'],
+        ['phi_eff', 'other', 'other', 'Effective air-gap flux', 'Wb'],
+        ['e_bemf', 'electrical', 'voltage', 'Rotational back-EMF', 'V'],
+        ['v_brush', 'electrical', 'voltage', 'Brush voltage drop', 'V'],
+        ['omega_m', 'other', 'other', 'Mechanical angular speed', 'rad/s'],
+        ['n_rpm', 'other', 'other', 'Rotor speed', 'RPM'],
+        ['theta_m', 'other', 'other', 'Mechanical angle', 'rad'],
+        ['Te', 'other', 'other', 'Electromagnetic torque', 'N·m'],
+        ['Tload', 'other', 'other', 'Load torque', 'N·m'],
+        ['P_elec', 'other', 'other', 'Electrical input power', 'W'],
+        ['P_field', 'other', 'other', 'Field excitation power', 'W'],
+        ['P_mech', 'other', 'other', 'Mechanical shaft power', 'W'],
+        ['P_cu', 'other', 'other', 'Total copper + brush loss', 'W'],
+        ['P_brush', 'other', 'other', 'Brush contact loss', 'W'],
+        ['P_fe', 'other', 'other', 'Core loss', 'W'],
       ];
-      for (const [suffix, dom, cat, desc] of dcSignals) {
-        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power');
+      for (const [suffix, dom, cat, desc, unit] of dcSignals) {
+        register(`${comp.name}.${suffix}`, dom, cat, `${desc} of ${comp.name}`, comp.name, 'power', {
+          shortLabel: suffix,
+          subtitle: desc,
+          unit,
+          isMotorSignal: true,
+        });
       }
     }
     if (comp.type === ControlComponentType.SIGNAL_GOTO && (!comp.family || comp.family === 'CONTROL')) {
       const rawTag = comp.parameters?.signalTag ?? comp.inputLabels?.[0] ?? '';
       const tag = String(rawTag).trim().replace(/^\/+/, '');
       if (tag && tag !== SENTINEL_UNSET) {
-        register(tag, 'control', 'control', `Goto flag "${tag}" (${comp.name})`, comp.name, 'control');
+        register(tag, 'control', 'control', `Goto flag "${tag}" (${comp.name})`, comp.name, 'control', {
+          unit: 'CTRL',
+          subtitle: `Goto flag (${comp.name})`,
+        });
       }
     }
     if (isCircuitPowerComponent(comp)) {
-      register(`I(${comp.name})`, 'electrical', 'current', `Current through ${comp.name}`, comp.name, 'power');
-      register(`V(${comp.name})`, 'electrical', 'voltage', `Voltage across ${comp.name}`, comp.name, 'power');
+      const metaName =
+        comp.type !== undefined
+          ? (COMPONENT_METAS[comp.type]?.displayName ?? COMPONENT_METAS[comp.type]?.name)
+          : undefined;
+      register(
+        `I(${comp.name})`,
+        'electrical',
+        'current',
+        `Current through ${comp.name}`,
+        comp.name,
+        'power',
+        { unit: 'A', subtitle: metaName ? `${metaName} current` : 'Branch current' },
+      );
+      register(
+        `V(${comp.name})`,
+        'electrical',
+        'voltage',
+        `Voltage across ${comp.name}`,
+        comp.name,
+        'power',
+        { unit: 'V', subtitle: metaName ? `${metaName} voltage` : 'Branch voltage' },
+      );
       const hasType = comp.type !== undefined;
       const isSwitch = hasType && isSwitchComponent({ type: comp.type!, family: comp.family, name: comp.name });
       if (isSwitch) {
-        register(`Ploss_${comp.name}`, 'other', 'other', `Total switching and conduction loss for ${comp.name}`, comp.name, 'power');
+        register(
+          `Ploss_${comp.name}`,
+          'other',
+          'other',
+          `Total switching and conduction loss for ${comp.name}`,
+          comp.name,
+          'power',
+          { unit: 'W', subtitle: 'Switching & conduction loss' },
+        );
       }
       if (comp.family === 'THERM' || isSwitch) {
-        register(`Tj_${comp.name}`, 'thermal', 'other', `Junction temperature for ${comp.name}`, comp.name, 'thermal_magnetic');
+        register(
+          `Tj_${comp.name}`,
+          'thermal',
+          'other',
+          `Junction temperature for ${comp.name}`,
+          comp.name,
+          'thermal_magnetic',
+          { unit: '°C', subtitle: 'Junction temperature' },
+        );
       }
       if ((hasType && isCoupledInductor({ type: comp.type!, family: comp.family })) || comp.type === LkComponentType.INDUCTOR || comp.type === LkComponentType.TRANSFORMER) {
-        register(`Phi_${comp.name}`, 'electrical', 'other', `Magnetic flux for ${comp.name}`, comp.name, 'thermal_magnetic');
+        register(
+          `Phi_${comp.name}`,
+          'electrical',
+          'other',
+          `Magnetic flux for ${comp.name}`,
+          comp.name,
+          'thermal_magnetic',
+          { unit: 'Wb', subtitle: 'Magnetic flux' },
+        );
       }
     }
+
+    const isVoltProbe = isVoltmeterComponent(comp);
+    const isAmpProbe = isAmmeterComponent(comp);
 
     const isControl =
       comp.family === 'CONTROL' ||
       (!comp.family &&
-        (comp.name.startsWith('VOLT') ||
-          comp.name.startsWith('AMP') ||
+        (isVoltProbe ||
+          isAmpProbe ||
           comp.name.startsWith('GATE') ||
           comp.name.startsWith('CTRL') ||
           comp.name.startsWith('PI')));
     const isThermal = comp.family === 'THERM';
     const domain = isThermal ? 'thermal' : isControl ? 'control' : 'electrical';
 
+    let probeSubtitle: string | undefined;
+    if (isAmpProbe) {
+      const target = getCoupledComponentName(comp);
+      probeSubtitle = target ? `${comp.name} → I(${target})` : `Ammeter ${comp.name}`;
+    } else if (isVoltProbe) {
+      const target = resolveVoltmeterTarget(comp);
+      if (target?.kind === 'component') {
+        probeSubtitle = `${comp.name} → V(${target.target})`;
+      } else if (target?.kind === 'node') {
+        probeSubtitle = target.isGroundReferenced
+          ? `${comp.name} → V(${target.nodeA})`
+          : `${comp.name} → V(${target.nodeA})−V(${target.nodeB})`;
+      } else {
+        probeSubtitle = `Voltmeter ${comp.name}`;
+      }
+    }
+
     if (comp.inputLabels) {
       for (const lbl of comp.inputLabels) {
-        register(lbl, domain, isControl ? 'control' : 'other', `Terminal on ${comp.name}`, comp.name, isControl ? 'control' : 'power');
+        register(
+          lbl,
+          domain,
+          isControl ? 'control' : 'other',
+          `Terminal on ${comp.name}`,
+          comp.name,
+          isControl ? 'control' : 'power',
+          isControl ? { unit: 'CTRL' } : undefined,
+        );
       }
     }
 
     if (comp.outputLabels) {
       for (const lbl of comp.outputLabels) {
-        let cat: 'voltage' | 'current' | 'control' | 'other' = isControl ? 'control' : 'other';
-        if (
-          comp.type === ControlComponentType.VOLTMETER ||
-          comp.type === ControlComponentType.LEGACY_VOLTMETER ||
-          comp.name.startsWith('VOLT') ||
-          comp.name.startsWith('V_meas')
-        ) {
-          cat = 'voltage';
-        } else if (
-          comp.type === ControlComponentType.AMMETER ||
-          comp.type === ControlComponentType.LEGACY_AMMETER ||
-          comp.name.startsWith('AMP')
-        ) {
-          cat = 'current';
+        if (isVoltProbe || isAmpProbe) {
+          register(
+            lbl,
+            domain,
+            isAmpProbe ? 'current' : 'voltage',
+            probeSubtitle ?? `Output of ${comp.name}`,
+            comp.name,
+            'control',
+            {
+              unit: isAmpProbe ? 'A' : 'V',
+              subtitle: probeSubtitle,
+              isUserProbe: true,
+            },
+            true,
+          );
+        } else {
+          register(
+            lbl,
+            domain,
+            isControl ? 'control' : 'other',
+            `Output of ${comp.name}`,
+            comp.name,
+            isControl ? 'control' : 'power',
+            isControl ? { unit: 'CTRL' } : undefined,
+          );
         }
-        register(lbl, domain, cat, `Output of ${comp.name}`, comp.name, isControl ? 'control' : 'power');
       }
     }
 
     if (
-      (!comp.family || comp.family === 'CONTROL') &&
-      (comp.type === ControlComponentType.VOLTMETER ||
-        comp.type === ControlComponentType.LEGACY_VOLTMETER ||
-        comp.type === ControlComponentType.AMMETER ||
-        comp.type === ControlComponentType.LEGACY_AMMETER ||
-        comp.type === ControlComponentType.SIGNAL_SOURCE ||
-        comp.type === ControlComponentType.LEGACY_SIGNAL_SOURCE ||
-        comp.type === ControlComponentType.SCRIPT ||
-        comp.type === ControlComponentType.LEGACY_JAVA_FUNCTION ||
-        comp.type === ControlComponentType.NATIVE_C ||
-        comp.type === ControlComponentType.DEADTIME ||
-        comp.name.startsWith('V_meas') ||
-        comp.name.startsWith('VOLT') ||
-        comp.name.startsWith('AMP') ||
-        comp.name.startsWith('SIGNAL') ||
-        comp.name.startsWith('SCRIPT') ||
-        comp.name.startsWith('JAVA') ||
-        comp.name.startsWith('CNATC'))
+      isVoltProbe ||
+      isAmpProbe ||
+      ((!comp.family || comp.family === 'CONTROL') &&
+        (comp.type === ControlComponentType.SIGNAL_SOURCE ||
+          comp.type === ControlComponentType.LEGACY_SIGNAL_SOURCE ||
+          comp.type === ControlComponentType.SCRIPT ||
+          comp.type === ControlComponentType.LEGACY_JAVA_FUNCTION ||
+          comp.type === ControlComponentType.NATIVE_C ||
+          comp.type === ControlComponentType.DEADTIME ||
+          comp.name.startsWith('SIGNAL') ||
+          comp.name.startsWith('SCRIPT') ||
+          comp.name.startsWith('JAVA') ||
+          comp.name.startsWith('CNATC')))
     ) {
       const hasOutputLabel = (comp.outputLabels ?? []).some(
         (l) => l?.trim() && l.trim() !== SENTINEL_UNSET,
       );
       if (!hasOutputLabel) {
-        const isVolt =
-          comp.type === ControlComponentType.VOLTMETER ||
-          comp.type === ControlComponentType.LEGACY_VOLTMETER ||
-          comp.name.startsWith('VOLT') ||
-          comp.name.startsWith('V_meas');
-        const isAmp =
-          comp.type === ControlComponentType.AMMETER ||
-          comp.type === ControlComponentType.LEGACY_AMMETER ||
-          comp.name.startsWith('AMP');
+        const isVolt = isVoltProbe;
+        const isAmp = isAmpProbe;
         const cat = isVolt ? 'voltage' : isAmp ? 'current' : 'control';
+        const extra: SignalMetadataExtra =
+          isVolt || isAmp
+            ? { unit: isAmp ? 'A' : 'V', subtitle: probeSubtitle, isUserProbe: true }
+            : { unit: 'CTRL' };
         const isScriptOrDeadtime =
           comp.type === ControlComponentType.SCRIPT ||
           comp.type === ControlComponentType.LEGACY_JAVA_FUNCTION ||
@@ -4431,10 +4613,27 @@ export function extractAvailableSignalDetails(
         const { outputCount } = resolveComponentPinCounts(comp);
         if (isScriptOrDeadtime && outputCount > 1) {
           for (let j = 0; j < outputCount; j++) {
-            register(`${comp.name}.${j + 1}`, 'control', cat, `Output ${j + 1} of ${comp.name}`, comp.name, 'control');
+            register(
+              `${comp.name}.${j + 1}`,
+              'control',
+              cat,
+              `Output ${j + 1} of ${comp.name}`,
+              comp.name,
+              'control',
+              extra,
+            );
           }
         } else {
-          register(comp.name, 'control', cat, `Output of ${comp.name}`, comp.name, 'control');
+          register(
+            comp.name,
+            'control',
+            cat,
+            probeSubtitle ?? `Output of ${comp.name}`,
+            comp.name,
+            'control',
+            extra,
+            isVolt || isAmp,
+          );
         }
       }
     }

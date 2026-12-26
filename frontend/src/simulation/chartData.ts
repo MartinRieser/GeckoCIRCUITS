@@ -46,9 +46,11 @@ export function computeSignalStats(arr: number[]): SignalStats | null {
  */
 export function isGroundSignal(name: string): boolean {
   if (!name) return false;
-  const normalized = name.startsWith('/') ? name.substring(1) : name;
-  const lower = normalized.toLowerCase().trim();
-  return lower === '0' || lower === 'gnd' || lower === 'ground';
+  const trimmed = name.trim();
+  const unwrapped = /^v\(([^)]+)\)$/i.exec(trimmed)?.[1] ?? trimmed;
+  const normalized = unwrapped.trim().replace(/^\/+/, '');
+  const lower = normalized.toLowerCase();
+  return lower === '0' || lower === 'gnd' || lower === 'ground' || lower.startsWith('gnd.');
 }
 
 export function mapSimulationResults(results: Record<string, number[]> | null): ChartData {
