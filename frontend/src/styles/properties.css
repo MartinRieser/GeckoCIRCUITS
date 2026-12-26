@@ -1531,3 +1531,38 @@
   color: #f59e0b;
   border-color: #f59e0b;
 }
+
+.scope-section-resizer {
+  position: relative;
+  height: 9px;
+  margin: -5px 0 -4px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 2;
+  outline: none;
+}
+
+.scope-section-resizer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+  background: var(--border);
+  transition: background 0.12s ease, height 0.12s ease;
+}
+
+.scope-section-resizer:hover::before,
+.scope-section-resizer:focus-visible::before,
+.scope-section-resizer.resizing::before {
+  height: 2px;
+  background: var(--accent);
+}
+
+.scope-section-resizer + .sim-oszi-section {
+  border-top: none;
+  padding-top: 0;
+}

@@ -426,5 +426,94 @@ describe('ScopePropertiesPanel Component', () => {
     fireEvent.click(screen.getByTitle('Collapse scope settings (Ctrl+I)'));
     expect(onCollapse).toHaveBeenCalledTimes(1);
   });
+
+  it('resizes the signals list with pointer drag, keyboard arrows, clamps bounds, persists, and resets on double-click', () => {
+    localStorage.setItem('gecko-scope-signals-height', '420');
+    const mockScope = createMockScopeController(['uOUT', 'uIN', 'iL1']);
+
+    render(
+      <ScopePropertiesPanel
+        graphRegister={{
+          id: 'osci_1',
+          name: 'Scope 1',
+          numGraphs: 2,
+          signals: ['uOUT', 'uIN'],
+          signalGraphs: { uOUT: 1, uIN: 2 },
+          hiddenSignals: [],
+          yScaleMode: 'auto',
+          cursorsEnabled: false,
+        }}
+        results={{ uOUT: [1, 2], uIN: [3, 4], iL1: [5, 6] }}
+        displayLayout="2-graphs"
+        onDisplayLayoutChange={vi.fn()}
+        scope={mockScope}
+      />,
+    );
+
+    const resizer = screen.getByTestId('scope-signals-resizer');
+    const scrollContainer = document.querySelector('.sim-signals-scroll') as HTMLElement;
+    expect(scrollContainer).not.toBeNull();
+
+    // Restores persisted height on mount using explicit height (not maxHeight)
+    expect(scrollContainer.style.height).toBe('420px');
+    expect(resizer.getAttribute('tabindex')).toBe('0');
+    expect(resizer.getAttribute('aria-valuemin')).toBe('80');
+    expect(resizer.getAttribute('aria-valuemax')).toBe('1200');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('420');
+
+    // Touch/pointer drag down by 140px
+    fireEvent.pointerDown(resizer, { clientY: 300, pointerId: 1 });
+    expect(resizer.className).toContain('resizing');
+    fireEvent.pointerMove(window, { clientY: 440, pointerId: 1 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+
+    expect(resizer.className).not.toContain('resizing');
+    expect(scrollContainer.style.height).toBe('560px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('560');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('560');
+
+    // Upper clamp (1200px)
+    fireEvent.pointerDown(resizer, { clientY: 440, pointerId: 2 });
+    fireEvent.pointerMove(window, { clientY: 1600, pointerId: 2 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+
+    expect(scrollContainer.style.height).toBe('1200px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('1200');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('1200');
+
+    // Lower clamp (80px) and pointercancel cleanup
+    fireEvent.pointerDown(resizer, { clientY: 1200, pointerId: 3 });
+    fireEvent.pointerMove(window, { clientY: 0, pointerId: 3 });
+    fireEvent.pointerCancel(window, { pointerId: 3 });
+
+    expect(resizer.className).not.toContain('resizing');
+    expect(scrollContainer.style.height).toBe('80px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('80');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('80');
+
+    // Window blur cleanly terminates active drag
+    fireEvent.pointerDown(resizer, { clientY: 100, pointerId: 4 });
+    expect(resizer.className).toContain('resizing');
+    fireEvent.blur(window);
+    expect(resizer.className).not.toContain('resizing');
+
+    // Keyboard arrow resizing
+    fireEvent.keyDown(resizer, { key: 'ArrowDown' });
+    expect(scrollContainer.style.height).toBe('104px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('104');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('104');
+
+    fireEvent.keyDown(resizer, { key: 'ArrowUp' });
+    expect(scrollContainer.style.height).toBe('80px');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('80');
+
+    // Double-click resets back to default (260px)
+    fireEvent.doubleClick(resizer);
+    expect(scrollContainer.style.height).toBe('260px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('260');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('260');
+
+    localStorage.removeItem('gecko-scope-signals-height');
+  });
 });
 

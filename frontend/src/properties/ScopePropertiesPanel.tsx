@@ -8,7 +8,7 @@
  * - Remembers layout (overlay / 2-graphs / 3-graphs / stacked), vertical scale mode, and channel visibility
  *   per scope and saves them with the circuit project (.ipes).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EditorComponent, GraphRegister } from '../model/types';
 import { formatEngineeringValue } from '../model/componentSchema';
 import { buildCleanSignalCatalog } from '../simulation/signalCatalog';
@@ -72,6 +72,31 @@ export interface ScopePropertiesPanelProps {
   hideDuplicatesAndSpeculative?: boolean;
 }
 
+const SIGNALS_HEIGHT_STORAGE_KEY = 'gecko-scope-signals-height';
+const DEFAULT_SIGNALS_LIST_HEIGHT = 260;
+const MIN_SIGNALS_LIST_HEIGHT = 80;
+const MAX_SIGNALS_LIST_HEIGHT = 1200;
+const SIGNALS_HEIGHT_KEY_STEP = 24;
+
+function clampSignalsHeight(value: number): number {
+  return Math.max(MIN_SIGNALS_LIST_HEIGHT, Math.min(MAX_SIGNALS_LIST_HEIGHT, Math.round(value)));
+}
+
+function readStoredSignalsHeight(): number {
+  try {
+    const raw = localStorage.getItem(SIGNALS_HEIGHT_STORAGE_KEY);
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        return clampSignalsHeight(parsed);
+      }
+    }
+  } catch {
+    // Ignore storage errors (e.g. restricted environments).
+  }
+  return DEFAULT_SIGNALS_LIST_HEIGHT;
+}
+
 /**
  * Inspector panel displaying solely the settings and channels for a specific oscilloscope instrument.
  */
@@ -94,6 +119,90 @@ export function ScopePropertiesPanel({
   const [signalSearch, setSignalSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'electrical' | 'control'>('all');
   const [showAdvancedSignals, setShowAdvancedSignals] = useState(!hideDuplicatesAndSpeculative);
+  const [signalsListHeight, setSignalsListHeight] = useState<number>(readStoredSignalsHeight);
+  const [isResizingSignals, setIsResizingSignals] = useState(false);
+  const resizeStartYRef = useRef(0);
+  const resizeStartHeightRef = useRef(DEFAULT_SIGNALS_LIST_HEIGHT);
+  const latestSignalsHeightRef = useRef(signalsListHeight);
+
+  useEffect(() => {
+    latestSignalsHeightRef.current = signalsListHeight;
+  }, [signalsListHeight]);
+
+  const persistSignalsHeight = (value: number) => {
+    try {
+      localStorage.setItem(SIGNALS_HEIGHT_STORAGE_KEY, String(value));
+    } catch {
+      // Ignore storage errors (e.g. restricted environments).
+    }
+  };
+
+  const updateSignalsHeight = (next: number, persist = false) => {
+    const clamped = clampSignalsHeight(next);
+    latestSignalsHeightRef.current = clamped;
+    setSignalsListHeight(clamped);
+    if (persist) {
+      persistSignalsHeight(clamped);
+    }
+  };
+
+  const handleStartResizeSignals = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    resizeStartYRef.current = e.clientY;
+    resizeStartHeightRef.current = latestSignalsHeightRef.current;
+    if (typeof e.currentTarget.setPointerCapture === 'function') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures (e.g. synthetic test events).
+      }
+    }
+    setIsResizingSignals(true);
+  };
+
+  const handleResetSignalsHeight = () => {
+    updateSignalsHeight(DEFAULT_SIGNALS_LIST_HEIGHT, true);
+  };
+
+  const handleSignalsResizerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowUp' ? -SIGNALS_HEIGHT_KEY_STEP : SIGNALS_HEIGHT_KEY_STEP;
+      updateSignalsHeight(latestSignalsHeightRef.current + delta, true);
+    }
+  };
+
+  useEffect(() => {
+    if (!isResizingSignals) return;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'ns-resize';
+    document.body.style.userSelect = 'none';
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const deltaY = e.clientY - resizeStartYRef.current;
+      updateSignalsHeight(resizeStartHeightRef.current + deltaY);
+    };
+
+    const stopResizing = () => {
+      setIsResizingSignals(false);
+      persistSignalsHeight(latestSignalsHeightRef.current);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResizing);
+    window.addEventListener('pointercancel', stopResizing);
+    window.addEventListener('blur', stopResizing);
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResizing);
+      window.removeEventListener('pointercancel', stopResizing);
+      window.removeEventListener('blur', stopResizing);
+    };
+  }, [isResizingSignals]);
 
   useEffect(() => {
     setShowAdvancedSignals(!hideDuplicatesAndSpeculative);
@@ -543,7 +652,7 @@ export function ScopePropertiesPanel({
             <div
               className="sim-signals-scroll"
               style={{
-                maxHeight: 260,
+                height: signalsListHeight,
                 overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
@@ -687,6 +796,25 @@ export function ScopePropertiesPanel({
               )}
             </div>
           </div>
+        )}
+
+        {/* Draggable horizontal divider above Oscilloscope Controls */}
+        {graphRegister && (
+          <div
+            className={`scope-section-resizer${isResizingSignals ? ' resizing' : ''}`}
+            data-testid="scope-signals-resizer"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize signals list"
+            aria-valuemin={MIN_SIGNALS_LIST_HEIGHT}
+            aria-valuemax={MAX_SIGNALS_LIST_HEIGHT}
+            aria-valuenow={signalsListHeight}
+            tabIndex={0}
+            title="Drag or use Up/Down arrows to resize signals list (double-click to reset)"
+            onPointerDown={handleStartResizeSignals}
+            onKeyDown={handleSignalsResizerKeyDown}
+            onDoubleClick={handleResetSignalsHeight}
+          />
         )}
 
         {/* Oscilloscope Controls */}
