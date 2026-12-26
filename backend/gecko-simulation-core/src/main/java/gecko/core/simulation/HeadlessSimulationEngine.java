@@ -181,6 +181,177 @@ public class HeadlessSimulationEngine {
     /** Result of applying parameter overrides for the current run (if any). */
     private ParameterOverrideApplicator.OverrideResult lastOverrideResult;
 
+    /** Live loop state kept after a run completes so {@link #continueSimulation(double)} can extend it. */
+    private SessionState activeSession;
+
+    /** Whether {@link #closeSession()} must be called explicitly (true when kept alive for continue). */
+    private volatile boolean retainSessionAfterRun;
+
+    private static final class SessionState {
+        final SimulationConfig config;
+        final SolverSettingsCore settings;
+        final double dt;
+        final int expectedSteps;
+        final DataContainerGlobal dataContainer;
+        final float[] values;
+        final String[] signalNames;
+        final int[] signalNodes;
+        final VirtualSignal[] signalVirtual;
+        final ControlCalculatorBuilder.Probe[] signalProbes;
+        final ControlCalculatorBuilder.SignalTap[] signalTaps;
+        final boolean[] signalIsLoss;
+        final boolean[] signalIsThermal;
+        final int[] thermalSignalCoupling;
+        final boolean[] signalIsMagnetic;
+        final int[] magneticSignalNetwork;
+        final String[] magneticSignalWinding;
+        final boolean[] signalIsMachine;
+        final int[] machineSignalIndex;
+        final String[] machineSignalKey;
+        final AdaptiveStepController stepController;
+        final MnaSolver shadowSolver;
+        final NonlinearConvergenceController nrController;
+        int loggedGridRows;
+        double targetDuration;
+        int effectiveLoggingInterval;
+        long maxTotalRecordedRows;
+
+        SessionState(SimulationConfig config, SolverSettingsCore settings, double dt, int expectedSteps,
+                     DataContainerGlobal dataContainer, float[] values, String[] signalNames,
+                     int[] signalNodes, VirtualSignal[] signalVirtual,
+                     ControlCalculatorBuilder.Probe[] signalProbes,
+                     ControlCalculatorBuilder.SignalTap[] signalTaps,
+                     boolean[] signalIsLoss, boolean[] signalIsThermal, int[] thermalSignalCoupling,
+                     boolean[] signalIsMagnetic, int[] magneticSignalNetwork, String[] magneticSignalWinding,
+                     boolean[] signalIsMachine, int[] machineSignalIndex, String[] machineSignalKey,
+                     AdaptiveStepController stepController, MnaSolver shadowSolver,
+                     NonlinearConvergenceController nrController,
+                     double targetDuration) {
+            this.config = config;
+            this.settings = settings;
+            this.dt = dt;
+            this.expectedSteps = expectedSteps;
+            this.dataContainer = dataContainer;
+            this.values = values;
+            this.signalNames = signalNames;
+            this.signalNodes = signalNodes;
+            this.signalVirtual = signalVirtual;
+            this.signalProbes = signalProbes;
+            this.signalTaps = signalTaps;
+            this.signalIsLoss = signalIsLoss;
+            this.signalIsThermal = signalIsThermal;
+            this.thermalSignalCoupling = thermalSignalCoupling;
+            this.signalIsMagnetic = signalIsMagnetic;
+            this.magneticSignalNetwork = magneticSignalNetwork;
+            this.magneticSignalWinding = magneticSignalWinding;
+            this.signalIsMachine = signalIsMachine;
+            this.machineSignalIndex = machineSignalIndex;
+            this.machineSignalKey = machineSignalKey;
+            this.stepController = stepController;
+            this.shadowSolver = shadowSolver;
+            this.nrController = nrController;
+            this.targetDuration = targetDuration;
+            this.effectiveLoggingInterval = Math.max(1, config.getDataLoggingInterval());
+            this.maxTotalRecordedRows = 0L;
+        }
+    }
+
+    /** Controls whether the engine retains its live session state after finishing for {@link #continueSimulation(double)}. */
+    public void setRetainSessionAfterRun(boolean retain) {
+        this.retainSessionAfterRun = retain;
+    }
+
+    /** Releases any retained session resources (e.g. NativeC handles). */
+    public void closeSession() {
+        activeSession = null;
+        if (controlCoupling != null) {
+            controlCoupling.close();
+            controlCoupling = null;
+        }
+    }
+
+    /**
+     * Continues the previously completed simulation by {@code additionalDuration} seconds,
+     * preserving all circuit, machine, thermal, magnetic, and control-block state.
+     *
+     * @param additionalDuration positive time extension in seconds
+     * @return updated simulation result covering the full accumulated time span
+     */
+    public SimulationResult continueSimulation(double additionalDuration) {
+        return continueSimulation(additionalDuration, 0L);
+    }
+
+    /**
+     * Continues the previously completed simulation by {@code additionalDuration} seconds,
+     * enforcing an optional upper bound on total recorded rows across the accumulated run.
+     *
+     * @param additionalDuration   positive time extension in seconds
+     * @param maxTotalRecordedRows maximum total rows to store ({@code <= 0} for unbounded)
+     * @return updated simulation result covering the full accumulated time span
+     */
+    public SimulationResult continueSimulation(double additionalDuration, long maxTotalRecordedRows) {
+        if (activeSession == null) {
+            return SimulationResult.failed("No completed simulation session available to continue");
+        }
+        if (!Double.isFinite(additionalDuration) || additionalDuration <= 0.0) {
+            return SimulationResult.failed("additionalDuration must be finite and > 0");
+        }
+        if (!state.compareAndSet(EngineState.IDLE, EngineState.RUNNING)) {
+            return SimulationResult.failed("Engine is already running a simulation");
+        }
+
+        cancelRequested.set(false);
+        pausedWallTimeMs.set(0L);
+        long startTime = System.currentTimeMillis();
+        simulationStartTime = startTime;
+
+        try {
+            SessionState s = activeSession;
+            if (additionalDuration < s.dt) {
+                return SimulationResult.failed(
+                        "additionalDuration must be >= time step (" + s.dt + " s)");
+            }
+            if (maxTotalRecordedRows > 0L) {
+                int existingRows = Math.max(0, s.dataContainer.getMaximumTimeIndex(0) + 1);
+                if (existingRows >= maxTotalRecordedRows) {
+                    return SimulationResult.failed(
+                            "Recorded row cap (" + maxTotalRecordedRows + ") already reached");
+                }
+                long remainingBudget = maxTotalRecordedRows - existingRows;
+                long addSteps = Math.max(1L, Math.round(additionalDuration / s.dt));
+                int requiredInterval = (int) Math.ceil((double) addSteps / remainingBudget);
+                s.effectiveLoggingInterval = Math.max(s.effectiveLoggingInterval, Math.max(1, requiredInterval));
+            }
+            // Anchor on targetDuration (not currentTime, which already stepped one dt past targetDuration)
+            s.targetDuration = s.targetDuration + additionalDuration;
+            s.maxTotalRecordedRows = maxTotalRecordedRows;
+            endTime = s.targetDuration;
+            s.dataContainer.setContainerStatus(ContainerStatus.RUNNING);
+            return runLoop(s, startTime);
+        } catch (Exception e) {
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            LOGGER.error("Simulation continue failed: {}", msg, e);
+            return SimulationResult.failed("Simulation error: " + msg, collectEngineWarnings());
+        } finally {
+            state.set(EngineState.IDLE);
+        }
+    }
+
+    /** Returns the number of currently recorded waveform rows in the retained session, or 0 if none. */
+    public int getRecordedRowCount() {
+        return activeSession != null ? Math.max(0, activeSession.dataContainer.getMaximumTimeIndex(0) + 1) : 0;
+    }
+
+    /** Returns the target simulation end time of the active/retained session, or 0 if none. */
+    public double getTargetDuration() {
+        return activeSession != null ? activeSession.targetDuration : 0.0;
+    }
+
+    /** Returns the base time step of the active/retained session, or 0 if none. */
+    public double getStepWidth() {
+        return activeSession != null ? activeSession.dt : 0.0;
+    }
+
     /**
      * Gets the semiconductor loss calculation engine.
      *
@@ -214,6 +385,11 @@ public class HeadlessSimulationEngine {
 
         cancelRequested.set(false);
         lastOverrideResult = null;
+        activeSession = null;
+        if (controlCoupling != null) {
+            controlCoupling.close();
+            controlCoupling = null;
+        }
         long startTime = System.currentTimeMillis();
         simulationStartTime = startTime;
 
@@ -224,8 +400,9 @@ public class HeadlessSimulationEngine {
             LOGGER.error("Simulation run failed: {}", msg, e);
             return SimulationResult.failed("Simulation error: " + msg, collectEngineWarnings());
         } finally {
-            if (controlCoupling != null) {
+            if (!retainSessionAfterRun && controlCoupling != null) {
                 controlCoupling.close();
+                controlCoupling = null;
             }
             state.set(EngineState.IDLE);
         }
@@ -516,20 +693,17 @@ public class HeadlessSimulationEngine {
             shadowSolver = null;
         }
 
-        // Create data container for results (adaptive mode logs on the same
-        // uniform base grid as fixed-dt mode; only the step trajectory differs)
+        // Create data container sized for the recorded window (auto-grows on continueSimulation)
+        int logInterval = Math.max(1, config.getDataLoggingInterval());
+        double recordWindow = Math.max(0.0, duration - config.getRecordStartTime());
+        long estimatedRecordedRows = (long) Math.ceil(recordWindow / (dt * logInterval)) + 2L;
+        int initialCapacity = (int) Math.max(16L, Math.min((long) expectedSteps + 1L, estimatedRecordedRows));
         DataContainerGlobal dataContainer = new DataContainerGlobal();
-        dataContainer.init(signalNames.length, expectedSteps + 1, signalNames, "time [s]");
+        dataContainer.init(signalNames.length, initialCapacity, signalNames, "time [s]");
         dataContainer.setContainerStatus(ContainerStatus.RUNNING);
 
         // Main simulation loop
         float[] values = new float[signalNames.length];
-
-        // Adaptive mode: number of base-grid rows already logged; the last
-        // grid row is the last grid point at or before the duration (the
-        // fixed-dt loop logs exactly the same rows)
-        int loggedGridRows = 0;
-        final int lastGridRow = (int) Math.floor(duration / dt + GRID_ALIGNMENT_EPSILON);
 
         // Initial conditions (legacy semantics): inductor initial current and
         // capacitor initial voltage from parameters seed the solver history,
@@ -538,6 +712,49 @@ public class HeadlessSimulationEngine {
         if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
             initialConditionSolver.setInitialConditions(matrixSolver, circuitNetlist, settings.getSolverType());
         }
+
+        SessionState session = new SessionState(
+                config, settings, dt, expectedSteps, dataContainer, values, signalNames,
+                signalNodes, signalVirtual, signalProbes, signalTaps,
+                signalIsLoss, signalIsThermal, thermalSignalCoupling,
+                signalIsMagnetic, magneticSignalNetwork, magneticSignalWinding,
+                signalIsMachine, machineSignalIndex, machineSignalKey,
+                stepController, shadowSolver, nrController, duration);
+        if (retainSessionAfterRun) {
+            this.activeSession = session;
+        }
+        return runLoop(session, startTime);
+    }
+
+    /** Executes the time-stepping loop from {@code currentTime} until {@code s.targetDuration}. */
+    private SimulationResult runLoop(SessionState s, long startTime) {
+        final SimulationConfig config = s.config;
+        final SolverSettingsCore settings = s.settings;
+        final double dt = s.dt;
+        final double duration = s.targetDuration;
+        final int expectedSteps = s.expectedSteps;
+        final DataContainerGlobal dataContainer = s.dataContainer;
+        final float[] values = s.values;
+        final String[] signalNames = s.signalNames;
+        final int[] signalNodes = s.signalNodes;
+        final VirtualSignal[] signalVirtual = s.signalVirtual;
+        final ControlCalculatorBuilder.Probe[] signalProbes = s.signalProbes;
+        final ControlCalculatorBuilder.SignalTap[] signalTaps = s.signalTaps;
+        final boolean[] signalIsLoss = s.signalIsLoss;
+        final boolean[] signalIsThermal = s.signalIsThermal;
+        final int[] thermalSignalCoupling = s.thermalSignalCoupling;
+        final boolean[] signalIsMagnetic = s.signalIsMagnetic;
+        final int[] magneticSignalNetwork = s.magneticSignalNetwork;
+        final String[] magneticSignalWinding = s.magneticSignalWinding;
+        final boolean[] signalIsMachine = s.signalIsMachine;
+        final int[] machineSignalIndex = s.machineSignalIndex;
+        final String[] machineSignalKey = s.machineSignalKey;
+        final AdaptiveStepController stepController = s.stepController;
+        final MnaSolver shadowSolver = s.shadowSolver;
+        final NonlinearConvergenceController nrController = s.nrController;
+        final double recordStartTime = config.getRecordStartTime();
+        final int lastGridRow = (int) Math.floor(duration / dt + GRID_ALIGNMENT_EPSILON);
+        int loggedGridRows = s.loggedGridRows;
 
         long lastProgressTime = startTime;
 
@@ -767,8 +984,12 @@ public class HeadlessSimulationEngine {
             }
 
             if (config.isDataLoggingEnabled()) {
+                int logInt = Math.max(1, s.effectiveLoggingInterval);
+                long maxRows = s.maxTotalRecordedRows;
+                boolean roomForRow = maxRows <= 0L || (dataContainer.getMaximumTimeIndex(0) + 1) < maxRows;
                 if (stepController == null) {
-                    if (currentStep % config.getDataLoggingInterval() == 0) {
+                    if (roomForRow && currentStep % logInt == 0
+                            && currentTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
                         dataContainer.insertValuesAtEnd(values, currentTime);
                     }
                 } else {
@@ -783,8 +1004,11 @@ public class HeadlessSimulationEngine {
                     }
                     while (loggedGridRows <= lastGridRow
                             && currentTime >= loggedGridRows * dt - GRID_ALIGNMENT_EPSILON * dt) {
-                        if (loggedGridRows % config.getDataLoggingInterval() == 0) {
-                            dataContainer.insertValuesAtEnd(values, loggedGridRows * dt);
+                        double gridTime = loggedGridRows * dt;
+                        boolean gridRoom = maxRows <= 0L || (dataContainer.getMaximumTimeIndex(0) + 1) < maxRows;
+                        if (gridRoom && loggedGridRows % logInt == 0
+                                && gridTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
+                            dataContainer.insertValuesAtEnd(values, gridTime);
                         }
                         loggedGridRows++;
                     }
@@ -813,14 +1037,20 @@ public class HeadlessSimulationEngine {
         // grid rows are logged with the final state so the container always
         // carries the full expectedSteps + 1 uniform rows
         if (stepController != null) {
+            int logInt = Math.max(1, s.effectiveLoggingInterval);
+            long maxRows = s.maxTotalRecordedRows;
             while (loggedGridRows <= lastGridRow) {
-                if (config.isDataLoggingEnabled()
-                        && loggedGridRows % config.getDataLoggingInterval() == 0) {
-                    dataContainer.insertValuesAtEnd(values, loggedGridRows * dt);
+                double gridTime = loggedGridRows * dt;
+                boolean gridRoom = maxRows <= 0L || (dataContainer.getMaximumTimeIndex(0) + 1) < maxRows;
+                if (gridRoom && config.isDataLoggingEnabled()
+                        && loggedGridRows % logInt == 0
+                        && gridTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
+                    dataContainer.insertValuesAtEnd(values, gridTime);
                 }
                 loggedGridRows++;
             }
         }
+        s.loggedGridRows = loggedGridRows;
 
         dataContainer.setContainerStatus(ContainerStatus.FINISHED);
         long executionTimeMs = System.currentTimeMillis() - startTime;
@@ -2226,6 +2456,9 @@ public class HeadlessSimulationEngine {
      */
     public void setScriptDebugHook(ScriptDebugHook hook) {
         this.scriptDebugHook = hook;
+        if (controlCoupling != null) {
+            attachScriptDebugHook();
+        }
     }
 
     /**
@@ -2252,7 +2485,7 @@ public class HeadlessSimulationEngine {
      * control coupling. Called once after the calculators are built.
      */
     private void attachScriptDebugHook() {
-        if (scriptDebugHook == null || controlCoupling == null) {
+        if (controlCoupling == null) {
             return;
         }
         for (AbstractControlCalculatable calculator : controlCoupling.calculators()) {

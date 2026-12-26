@@ -13,6 +13,7 @@
  */
 package gecko.mcp;
 
+import gecko.core.simulation.SimulationLimits;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -186,6 +187,9 @@ final class LiveBridgeClient {
         }
         if ("simulate".equals(opLower)) {
             return executeSimulate(baseUrl, circuitId, bodyMap);
+        }
+        if ("continue_simulation".equals(opLower)) {
+            return executeContinueSimulation(baseUrl, circuitId, bodyMap);
         }
         if ("get_waveforms".equals(opLower)) {
             return executeGetWaveforms(baseUrl, circuitId, bodyMap);
@@ -420,8 +424,15 @@ final class LiveBridgeClient {
         req.put("circuitId", circuitId);
         Double simTime = firstDouble(bodyMap, "simulationTime", "simulation_time", "duration", "t_end");
         Double timeStep = firstDouble(bodyMap, "timeStep", "time_step", "dt");
+        Double recordStart = firstDouble(bodyMap, "recordStartTime", "record_start_time");
+        Double maxPtsD = firstDouble(bodyMap, "maxPoints", "max_points");
+        Double timeoutD = firstDouble(bodyMap, "timeoutSeconds", "timeout_seconds");
         if (simTime != null) req.put("simulationTime", simTime);
         if (timeStep != null) req.put("timeStep", timeStep);
+        if (recordStart != null) req.put("recordStartTime", recordStart);
+        if (maxPtsD != null) req.put("maxPoints", maxPtsD.intValue());
+        int timeoutSec = SimulationLimits.clampTimeoutSeconds(timeoutD != null ? timeoutD.intValue() : null);
+        if (timeoutD != null) req.put("timeoutSeconds", timeoutSec);
         boolean hasBreakpoints = bodyMap.get("breakpoints") instanceof Map<?, ?> bpMap && !bpMap.isEmpty();
         if (hasBreakpoints) {
             req.put("breakpoints", bodyMap.get("breakpoints"));
@@ -436,9 +447,39 @@ final class LiveBridgeClient {
             return errorMap(500, "Simulation submission did not return simulationId: " + submitRes.body());
         }
         String simId = String.valueOf(submitMap.get("simulationId"));
+        return pollSimulationAndSummarize(baseUrl, circuitId, simId, submitMap, hasBreakpoints,
+                timeoutSec * 1000L + SimulationLimits.POLL_GRACE_MS);
+    }
 
-        // Poll until terminal state (or paused at breakpoint, up to 60s), bounding each HTTP call to remaining deadline
-        long deadline = System.currentTimeMillis() + 60_000L;
+    private Map<String, Object> executeContinueSimulation(String baseUrl, String circuitId, Map<String, Object> bodyMap) {
+        String simId = requireSimId(bodyMap, "continue_simulation");
+        Double addTime = firstDouble(bodyMap, "additionalTime", "additional_time", "dt_extend", "duration");
+        if (addTime == null || addTime <= 0.0) {
+            throw new IllegalArgumentException("payload.additional_time (number > 0) is required for continue_simulation");
+        }
+        Double timeoutD = firstDouble(bodyMap, "timeoutSeconds", "timeout_seconds");
+        int timeoutSec = SimulationLimits.clampTimeoutSeconds(timeoutD != null ? timeoutD.intValue() : null);
+        Map<String, Object> req = new LinkedHashMap<>();
+        req.put("additionalTime", addTime);
+        if (timeoutD != null) req.put("timeoutSeconds", timeoutSec);
+        boolean hasBreakpoints = bodyMap.get("breakpoints") instanceof Map<?, ?> bpMap && !bpMap.isEmpty();
+        if (hasBreakpoints) {
+            req.put("breakpoints", bodyMap.get("breakpoints"));
+        }
+
+        HttpResult submitRes = send("POST", baseUrl + "/simulations/" + enc(simId) + "/continue", req);
+        if (!submitRes.ok()) {
+            return errorMap(submitRes.status(), submitRes.body());
+        }
+        Map<?, ?> submitMap = parseJson(submitRes.body()) instanceof Map<?, ?> sm ? sm : Map.of("status", "RUNNING");
+        return pollSimulationAndSummarize(baseUrl, circuitId, simId, submitMap, hasBreakpoints,
+                timeoutSec * 1000L + SimulationLimits.POLL_GRACE_MS);
+    }
+
+    private Map<String, Object> pollSimulationAndSummarize(String baseUrl, String circuitId, String simId,
+                                                           Map<?, ?> submitMap, boolean hasBreakpoints, long maxWaitMs) {
+        // Poll until terminal state (or paused at breakpoint), bounding each HTTP call to remaining deadline
+        long deadline = System.currentTimeMillis() + maxWaitMs;
         String status = String.valueOf(submitMap.get("status"));
         Map<?, ?> latest = submitMap;
         while (!"COMPLETED".equalsIgnoreCase(status)

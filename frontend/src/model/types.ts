@@ -242,6 +242,12 @@ export interface SimulationRequest {
   signals?: string[];
   /** Script debug breakpoints active from the first step: block name to 1-based source lines. */
   breakpoints?: Record<string, number[]>;
+  /** Optional upper bound on recorded waveform rows (default 50,000, max 2,000,000). */
+  maxPoints?: number;
+  /** Optional start time in seconds for waveform recording (default 0.0). */
+  recordStartTime?: number;
+  /** Optional wall-clock timeout budget in seconds (default 120, max 3600). */
+  timeoutSeconds?: number;
 }
 
 /** Valid execution status state machine states for simulation runs. */

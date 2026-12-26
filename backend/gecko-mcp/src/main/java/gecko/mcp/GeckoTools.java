@@ -667,13 +667,14 @@ final class GeckoTools {
                         + "when the user paused AI via Esc or Pause AI). Pass circuit_id='active' to target the most recently active circuit.",
                 objectSchema(properties(
                         Map.of("circuit_id", str("Active circuit ID from gecko_live_list_circuits, or 'active'")),
-                        Map.of("operation", str("One of: get_model, get_ai_lock, create_component, patch_component, patch_script, patch_sim_settings, delete_component, create_connection, patch_connection, delete_connection, set_node_label, simulate, get_waveforms, debug_breakpoints, debug_step, debug_resume, debug_state, analyze_fft, analyze_metrics, undo, redo")),
+                        Map.of("operation", str("One of: get_model, get_ai_lock, create_component, patch_component, patch_script, patch_sim_settings, delete_component, create_connection, patch_connection, delete_connection, set_node_label, simulate, continue_simulation, get_waveforms, debug_breakpoints, debug_step, debug_resume, debug_state, analyze_fft, analyze_metrics, undo, redo")),
                         Map.of("component_name", str("Target component name (for patch_component, patch_script, delete_component, set_node_label)")),
                         Map.of("index", num("Target wire index (for patch_connection, delete_connection)")),
                         Map.of("payload", objectOf("Operation-specific JSON body. "
                                 + "patch_script: {source_code?, static_variables?, static_code?, tasks?, upsert_task?, remove_task?}. "
                                 + "patch_sim_settings: {timeStep|dt?, duration|t_end?, solverType?}. "
-                                + "simulate: {simulation_time|duration?, time_step|dt?, breakpoints?}. "
+                                + "simulate: {simulation_time|duration?, time_step|dt?, max_points?, record_start_time?, timeout_seconds?, breakpoints?}. "
+                                + "continue_simulation: {simulation_id, additional_time, timeout_seconds?, breakpoints?}. "
                                 + "get_waveforms: {simulation_id, signals?, t_start?, t_end?, max_points?}. "
                                 + "debug_breakpoints: {simulation_id, breakpoints: {block: [line,...]}}. "
                                 + "debug_step|debug_resume|debug_state: {simulation_id}. "

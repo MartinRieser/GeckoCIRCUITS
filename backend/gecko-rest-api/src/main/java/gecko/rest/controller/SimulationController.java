@@ -346,6 +346,59 @@ public class SimulationController {
     }
 
     /**
+     * Continue a completed simulation by an additional time span, preserving
+     * all circuit, machine, thermal, magnetic, and script-block state.
+     */
+    @PostMapping("/{simulationId}/continue")
+    @Operation(summary = "Continue completed simulation",
+            description = "Extend a completed simulation by additionalTime seconds from its retained final state")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Continuation started",
+                    content = @Content(schema = @Schema(implementation = SimulationResponse.class))),
+            @ApiResponse(responseCode = "400", description = "Invalid additionalTime"),
+            @ApiResponse(responseCode = "404", description = "Simulation not found"),
+            @ApiResponse(responseCode = "409", description = "Simulation has no retained state or is not completed")
+    })
+    public ResponseEntity<SimulationResponse> continueSimulation(
+            @Parameter(description = "Simulation ID")
+            @PathVariable String simulationId,
+            @RequestBody Map<String, Object> body) {
+
+        Object addObj = body.get("additionalTime") != null ? body.get("additionalTime") : body.get("additional_time");
+        if (!(addObj instanceof Number n)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "additionalTime (number > 0) is required");
+        }
+        Integer timeoutSec = body.get("timeoutSeconds") instanceof Number tn
+                ? tn.intValue()
+                : (body.get("timeout_seconds") instanceof Number tn2 ? tn2.intValue() : null);
+
+        Map<String, List<Integer>> breakpoints = null;
+        if (body.get("breakpoints") instanceof Map<?, ?> rawBp) {
+            breakpoints = new HashMap<>();
+            for (Map.Entry<?, ?> entry : rawBp.entrySet()) {
+                if (entry.getKey() instanceof String key && entry.getValue() instanceof List<?> rawLines) {
+                    List<Integer> lines = new ArrayList<>();
+                    for (Object lineObj : rawLines) {
+                        if (lineObj instanceof Number ln) {
+                            lines.add(ln.intValue());
+                        }
+                    }
+                    if (!lines.isEmpty()) {
+                        breakpoints.put(key, lines);
+                    }
+                }
+            }
+        }
+
+        SimulationResponse response = simulationService.continueSimulation(
+                simulationId, n.doubleValue(), timeoutSec, breakpoints);
+        if (response == null) {
+            return ResponseEntity.notFound().build();
+        }
+        return ResponseEntity.ok(response);
+    }
+
+    /**
      * Replace the script debug breakpoints of a running simulation.
      * Body: map of script block (component) name to breakpoint source lines,
      * e.g. {@code {"CTRL_SCRIPT": [1, 4]}}.

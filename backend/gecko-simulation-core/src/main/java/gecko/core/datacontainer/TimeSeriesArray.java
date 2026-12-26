@@ -36,6 +36,10 @@ public final class TimeSeriesArray extends AbstractTimeSeries {
 
     @Override
     public void setValue(final int index, final double value) {
+        if (index >= _timeSeries.length) {
+            int newCap = Math.max(index + 1, Math.max(16, _timeSeries.length * 2));
+            _timeSeries = java.util.Arrays.copyOf(_timeSeries, newCap);
+        }
         _timeSeries[index] = value;
         _maximumIndex = Math.max(index, _maximumIndex);
     }

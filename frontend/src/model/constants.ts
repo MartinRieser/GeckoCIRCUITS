@@ -497,4 +497,8 @@ export const SIMULATION_DEFAULTS = {
   POLL_INTERVAL_MS: 250,
   /** Max history depth retained for undo / redo operations. */
   MAX_UNDO_HISTORY: 50,
+  /** Minimum configurable recorded waveform points (mirrors backend SimulationLimits.MIN_RECORDED_ROWS). */
+  MIN_MAX_POINTS: 100,
+  /** Maximum configurable recorded waveform points (mirrors backend SimulationLimits.ABSOLUTE_MAX_RECORDED_ROWS). */
+  MAX_MAX_POINTS: 2_000_000,
 } as const;

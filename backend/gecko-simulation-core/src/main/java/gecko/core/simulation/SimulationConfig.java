@@ -44,6 +44,7 @@ public final class SimulationConfig {
     private final Map<String, Double> parameterOverrides;
     private final boolean enableDataLogging;
     private final int dataLoggingInterval;
+    private final double recordStartTime;
     private final List<String> signals;
     private final MatrixSolverKind matrixSolverKind;
     private final boolean adaptiveStepSize;
@@ -65,6 +66,7 @@ public final class SimulationConfig {
         this.parameterOverrides = Collections.unmodifiableMap(new HashMap<>(builder.parameterOverrides));
         this.enableDataLogging = builder.enableDataLogging;
         this.dataLoggingInterval = builder.dataLoggingInterval;
+        this.recordStartTime = builder.recordStartTime;
         this.signals = builder.signals == null ? null : List.copyOf(builder.signals);
         this.matrixSolverKind = builder.matrixSolverKind;
         this.adaptiveStepSize = builder.adaptiveStepSize;
@@ -229,7 +231,16 @@ public final class SimulationConfig {
     }
 
     /**
-     * Checks if the magnetic co-simulation domain is enabled.
+     * Gets the earliest simulation time (in seconds) at which rows are recorded.
+     *
+     * @return recording start time in seconds (default 0.0)
+     */
+    public double getRecordStartTime() {
+        return recordStartTime;
+    }
+
+    /**
+     * Gets the magnetic co-simulation domain flag.
      *
      * @return true if the configured magnetic networks are stepped and update
      *         the coupled electrical inductors' differential inductance
@@ -279,6 +290,7 @@ public final class SimulationConfig {
         private Map<String, Double> parameterOverrides = new HashMap<>();
         private boolean enableDataLogging = true;
         private int dataLoggingInterval = 1;
+        private double recordStartTime = 0.0;
         private List<String> signals;
         private MatrixSolverKind matrixSolverKind = MatrixSolverKind.AUTO;
         private boolean adaptiveStepSize = false;
@@ -351,6 +363,20 @@ public final class SimulationConfig {
          */
         public Builder circuitFile(String filePath) {
             this.circuitFilePath = filePath;
+            return this;
+        }
+
+        /**
+         * Sets the earliest simulation time (in seconds) at which rows are recorded.
+         *
+         * @param recordStartTime start time in seconds ({@code >= 0})
+         * @return this builder
+         */
+        public Builder recordStartTime(double recordStartTime) {
+            if (!Double.isFinite(recordStartTime) || recordStartTime < 0.0) {
+                throw new IllegalArgumentException("recordStartTime must be finite and >= 0");
+            }
+            this.recordStartTime = recordStartTime;
             return this;
         }
 

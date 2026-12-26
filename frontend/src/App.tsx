@@ -2395,6 +2395,7 @@ export function App() {
                           onRunSimulation={actions.runSimulation}
                           onPauseSimulation={actions.pauseSimulation}
                           onResumeSimulation={actions.resumeSimulation}
+                          onContinueSimulation={actions.continueSimulation}
                           onCancelSimulation={actions.cancelSimulation}
                           onCollapse={() => setRightSidebarOpen(false)}
                         />

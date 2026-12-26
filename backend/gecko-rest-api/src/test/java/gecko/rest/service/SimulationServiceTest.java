@@ -1,16 +1,23 @@
 package gecko.rest.service;
 
+import gecko.core.io.CircuitModel;
+import gecko.core.simulation.HeadlessSimulationEngine;
 import gecko.core.simulation.SimulationConfig;
 import gecko.core.simulation.SimulationResult;
 import gecko.rest.model.SimulationRequest;
 import gecko.rest.model.SimulationResponse;
 import gecko.rest.model.SimulationResponse.SimulationStatus;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -22,6 +29,13 @@ import static org.junit.jupiter.api.Assertions.*;
 class SimulationServiceTest {
 
     private SimulationService simulationService;
+
+    @BeforeAll
+    static void initLoggingAndEngine() {
+        // Initialize Log4j + HeadlessSimulationEngine on the main thread before any
+        // @AfterEach shutdownNow() can interrupt ProviderUtil.lazyInit() and poison <clinit>.
+        new HeadlessSimulationEngine();
+    }
 
     @BeforeEach
     void setUp() {
@@ -403,6 +417,115 @@ class SimulationServiceTest {
         assertEquals(SimulationStatus.FAILED, response.getStatus());
         assertEquals(SimulationService.CANCELLED_BY_USER, response.getErrorMessage());
         assertNotNull(response.getEndTime());
+    }
+
+    @Test
+    void buildSimulationConfig_rejectsRecordStartTimeAtOrAfterDuration() {
+        SimulationRequest req = new SimulationRequest("test.ipes", 0.01, 1e-6);
+        req.setRecordStartTime(0.01);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> simulationService.buildSimulationConfig(req));
+        assertEquals(HttpStatus.BAD_REQUEST, ex.getStatusCode());
+    }
+
+    @Test
+    void continueSimulation_rejectsInvalidAdditionalTimeAndClearedEngine() {
+        assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation("any-id", 0.0, null));
+        assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation("any-id", -1.0, null));
+
+        SimulationResponse done = new SimulationResponse("done-1");
+        done.setStatus(SimulationStatus.COMPLETED);
+        putSimulation(done);
+
+        // No retained engine (e.g. after clearAll) yields 409 CONFLICT
+        simulationService.clearAll();
+        putSimulation(done);
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation("done-1", 0.01, null));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+    }
+
+    @Test
+    void continueSimulation_guardsAndHappyPath() throws Exception {
+        CircuitModel model = new CircuitModel();
+        CircuitModel.ComponentData u = new CircuitModel.ComponentData(4, "U", 20, 14, 503);
+        double[] uParams = new double[21];
+        uParams[0] = 401.0;
+        uParams[1] = 10.0;
+        u.setRawParameters(uParams);
+        model.addCircuitComponent(u);
+        CircuitModel.ComponentData r = new CircuitModel.ComponentData(1, "R_1", 18, 9, 504);
+        r.setRawParameters(new double[]{1000.0});
+        model.addCircuitComponent(r);
+        CircuitModel.ComponentData c = new CircuitModel.ComponentData(3, "C_1", 27, 15, 503);
+        c.setRawParameters(new double[]{1e-6, 0.0});
+        c.setTerminalXLabels(new String[]{"uOut"});
+        model.addCircuitComponent(c);
+        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{20, 12}, {20, 9}}));
+        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{16, 9}, {16, 8}, {27, 8}, {27, 13}}));
+        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{27, 17}, {20, 17}, {20, 16}}));
+
+        double dt = 1e-5;
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        SimulationResult initial = engine.runSimulation(
+                SimulationConfig.builder()
+                        .circuitModel(model)
+                        .stepWidth(dt)
+                        .simulationDuration(0.001)
+                        .signals(List.of("uOut"))
+                        .build());
+        assertTrue(initial.isSuccess());
+        int initialRows = engine.getRecordedRowCount();
+
+        String simId = "cont-test-1";
+        SimulationResponse resp = new SimulationResponse(simId);
+        resp.setStatus(SimulationStatus.COMPLETED);
+        putSimulation(resp);
+        retainEngine(simId, engine, initialRows);
+
+        // 1. additionalTime < dt -> 400 BAD_REQUEST
+        ResponseStatusException subStepEx = assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation(simId, dt * 0.5, null));
+        assertEquals(HttpStatus.BAD_REQUEST, subStepEx.getStatusCode());
+
+        // 2. Step-limit overflow (huge additionalTime like 1e300) -> 400 BAD_REQUEST
+        ResponseStatusException overflowEx = assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation(simId, 1e300, null));
+        assertEquals(HttpStatus.BAD_REQUEST, overflowEx.getStatusCode());
+
+        // 3. Cap exhausted -> 409 CONFLICT
+        ResponseStatusException capEx = assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation(simId, 0.001, null));
+        assertEquals(HttpStatus.CONFLICT, capEx.getStatusCode());
+
+        // 4. Raise cap and run happy-path continuation
+        retainEngine(simId, engine, 5000L);
+        SimulationResponse started = simulationService.continueSimulation(simId, 0.002, 30);
+        assertEquals(SimulationStatus.RUNNING, started.getStatus());
+
+        long deadline = System.currentTimeMillis() + 10_000L;
+        SimulationResponse current = started;
+        while (current.getStatus() == SimulationStatus.RUNNING && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25);
+            current = simulationService.getSimulation(simId);
+        }
+        assertEquals(SimulationStatus.COMPLETED, current.getStatus(),
+                "Expected COMPLETED after continue, got error: " + current.getErrorMessage());
+        assertNotNull(current.getResults());
+        double[] time = current.getResults().get("time");
+        assertNotNull(time);
+        assertTrue(time.length > initialRows, "Expected extended results after continue");
+        assertTrue(time[time.length - 1] >= 0.0029, "Expected end time ~0.003, got " + time[time.length - 1]);
+    }
+
+    private void retainEngine(String simId, HeadlessSimulationEngine engine, long maxPoints) throws Exception {
+        Method m = SimulationService.class.getDeclaredMethod(
+                "retainCompletedEngine", String.class, HeadlessSimulationEngine.class, long.class);
+        m.setAccessible(true);
+        m.invoke(simulationService, simId, engine, maxPoints);
     }
 
     @SuppressWarnings("unchecked")

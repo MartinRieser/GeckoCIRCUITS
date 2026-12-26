@@ -19,7 +19,7 @@ import {
   STEP_WARNING_THRESHOLD,
 } from '../simulation/simSteps';
 import type { ScopeController } from '../simulation/useScopeController';
-import type { ScopeDisplayLayout } from '../model/constants';
+import { SIMULATION_DEFAULTS, type ScopeDisplayLayout } from '../model/constants';
 import {
   IconChannels,
   IconClock,
@@ -84,11 +84,16 @@ export interface SimulationPropertiesPanelProps {
     timeStep: number;
     solverType: string;
     backend?: string;
+    maxPoints?: number;
+    recordStartTime?: number;
+    timeoutSeconds?: number;
   }) => void;
   /** Callback to pause simulation. */
   onPauseSimulation?: () => void;
   /** Callback to resume simulation. */
   onResumeSimulation?: () => void;
+  /** Callback to continue a completed simulation by additionalTime seconds. */
+  onContinueSimulation?: (additionalTime: number, timeoutSeconds?: number) => void;
   /** Callback to cancel running simulation. */
   onCancelSimulation?: () => void;
   /** Callback to export results as CSV. */
@@ -121,6 +126,7 @@ export function SimulationPropertiesPanel({
   onRunSimulation,
   onPauseSimulation,
   onResumeSimulation,
+  onContinueSimulation,
   onCancelSimulation,
   onExportCsv,
   onCollapse,
@@ -164,12 +170,24 @@ export function SimulationPropertiesPanel({
   // mistakes (dangling wires, missing source, unsupported components); a second
   // click ("Run Anyway") starts the run regardless.
   const [pendingWarnings, setPendingWarnings] = useState<string[] | null>(null);
+  const [maxPointsStr, setMaxPointsStr] = useState<string>('');
+  const [recordStartStr, setRecordStartStr] = useState<string>('');
+  const [timeoutSecStr, setTimeoutSecStr] = useState<string>('');
+  const [continueTimeStr, setContinueTimeStr] = useState<string>('');
 
   useEffect(() => {
     setPendingWarnings(null);
     setLocalSettings(null);
   }, [circuitId]);
 
+  const parsedMaxPoints = maxPointsStr.trim() ? Math.round(Number(maxPointsStr.trim())) : undefined;
+  const parsedRecordStart = recordStartStr.trim() ? parseEngineeringValue(recordStartStr.trim()) : undefined;
+  const parsedTimeoutSec = timeoutSecStr.trim() ? Math.round(Number(timeoutSecStr.trim())) : undefined;
+  const parsedContinueTime = continueTimeStr.trim() ? parseEngineeringValue(continueTimeStr.trim()) : undefined;
+  const effectiveContinueTime =
+    parsedContinueTime !== undefined && parsedContinueTime !== null && Number.isFinite(parsedContinueTime) && parsedContinueTime > 0
+      ? parsedContinueTime
+      : (tEndNum !== null && !isNaN(tEndNum) && tEndNum > 0 ? tEndNum : 0.02);
 
   const handleRun = () => {
     const warnings = validateCircuitForSimulation(components, wires ?? []);
@@ -185,6 +203,20 @@ export function SimulationPropertiesPanel({
       timeStep: step,
       solverType: effSolver,
       backend: 'headless',
+      ...(parsedMaxPoints && Number.isFinite(parsedMaxPoints) && parsedMaxPoints > 0
+        ? {
+            maxPoints: Math.min(
+              SIMULATION_DEFAULTS.MAX_MAX_POINTS,
+              Math.max(SIMULATION_DEFAULTS.MIN_MAX_POINTS, parsedMaxPoints),
+            ),
+          }
+        : {}),
+      ...(parsedRecordStart !== undefined && parsedRecordStart !== null && Number.isFinite(parsedRecordStart) && parsedRecordStart >= 0
+        ? { recordStartTime: parsedRecordStart }
+        : {}),
+      ...(parsedTimeoutSec && Number.isFinite(parsedTimeoutSec) && parsedTimeoutSec > 0
+        ? { timeoutSeconds: parsedTimeoutSec }
+        : {}),
     });
   };
 
@@ -268,6 +300,37 @@ export function SimulationPropertiesPanel({
                   title="Ignore the warnings above and start the simulation"
                 >
                   Run Anyway
+                </button>
+              </div>
+            )}
+
+            {status === 'COMPLETED' && onContinueSimulation && (
+              <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
+                <input
+                  id="insp-continue-time"
+                  aria-label="Additional continuation time in seconds"
+                  className="prop-input"
+                  value={continueTimeStr}
+                  onChange={(e) => setContinueTimeStr(e.target.value)}
+                  placeholder={effTEnd}
+                  style={{ width: 78 }}
+                  title="Additional duration to simulate (e.g. 50m, 0.2)"
+                />
+                <button
+                  type="button"
+                  className="sim-btn resume"
+                  onClick={() =>
+                    onContinueSimulation(
+                      effectiveContinueTime,
+                      parsedTimeoutSec && Number.isFinite(parsedTimeoutSec) && parsedTimeoutSec > 0
+                        ? parsedTimeoutSec
+                        : undefined,
+                    )
+                  }
+                  style={{ flex: 1, justifyContent: 'center' }}
+                  title={`Continue simulation from its final state by +${formatEngineeringValue(effectiveContinueTime, 's')}`}
+                >
+                  <IconPlay size={11} /> Continue (+{formatEngineeringValue(effectiveContinueTime, 's')})
                 </button>
               </div>
             )}
@@ -406,6 +469,48 @@ export function SimulationPropertiesPanel({
                 <option value="trapezoidal">Trapezoidal</option>
                 <option value="gear-shichman">Gear-Shichman</option>
               </select>
+            </div>
+
+            <div className="prop-field">
+              <label className="prop-label" htmlFor="insp-record-start">
+                Record From (s)
+              </label>
+              <input
+                id="insp-record-start"
+                className="prop-input"
+                value={recordStartStr}
+                onChange={(e) => setRecordStartStr(e.target.value)}
+                placeholder="0 (full run)"
+                disabled={isRunning}
+              />
+            </div>
+
+            <div className="prop-field">
+              <label className="prop-label" htmlFor="insp-max-points">
+                Max Points
+              </label>
+              <input
+                id="insp-max-points"
+                className="prop-input"
+                value={maxPointsStr}
+                onChange={(e) => setMaxPointsStr(e.target.value)}
+                placeholder="50000 (100..2000000)"
+                disabled={isRunning}
+              />
+            </div>
+
+            <div className="prop-field">
+              <label className="prop-label" htmlFor="insp-timeout-sec">
+                Timeout (s)
+              </label>
+              <input
+                id="insp-timeout-sec"
+                className="prop-input"
+                value={timeoutSecStr}
+                onChange={(e) => setTimeoutSecStr(e.target.value)}
+                placeholder="120 (up to 3600)"
+                disabled={isRunning}
+              />
             </div>
 
             <div className="prop-field" style={{ marginTop: 4 }}>

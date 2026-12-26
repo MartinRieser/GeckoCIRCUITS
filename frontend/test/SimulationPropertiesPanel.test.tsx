@@ -362,5 +362,46 @@ describe('SimulationPropertiesPanel Component', () => {
 
     expect((screen.getByLabelText(/Duration \(tEnd\)/i) as HTMLInputElement).value).toBe('0.1 s');
   });
+
+  it('passes recordStartTime, clamped maxPoints, timeoutSeconds, and supports Continue controls', () => {
+    const onRunSimulation = vi.fn();
+    const onContinueSimulation = vi.fn();
+
+    render(
+      <SimulationPropertiesPanel
+        circuitId="test-circuit"
+        status="COMPLETED"
+        progress={1}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={onRunSimulation}
+        onContinueSimulation={onContinueSimulation}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Record From \(s\)/i), { target: { value: '2m' } });
+    fireEvent.change(screen.getByLabelText(/Max Points/i), { target: { value: '10' } });
+    fireEvent.change(screen.getByLabelText(/Timeout \(s\)/i), { target: { value: '300' } });
+    fireEvent.click(screen.getByRole('button', { name: /Run Simulation/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Run Anyway/i }));
+
+    expect(onRunSimulation).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordStartTime: 0.002,
+        maxPoints: 100, // clamped from 10 to MIN_MAX_POINTS
+        timeoutSeconds: 300,
+      }),
+    );
+
+    const continueInput = screen.getByLabelText(/Additional continuation time/i) as HTMLInputElement;
+    fireEvent.change(continueInput, { target: { value: '5m' } });
+    fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
+    expect(onContinueSimulation).toHaveBeenCalledWith(0.005, 300);
+  });
 });
 

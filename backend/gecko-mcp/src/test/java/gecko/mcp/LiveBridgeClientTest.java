@@ -445,4 +445,74 @@ class LiveBridgeClientTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void forwardsSimulateOptionsAndCallsContinueSimulation() throws Exception {
+        AtomicReference<String> lastSubmitBody = new AtomicReference<>("");
+        AtomicReference<String> lastContinueBody = new AtomicReference<>("");
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        String baseUrl = "http://127.0.0.1:" + port + "/api/v1";
+
+        server.createContext("/api/v1/simulations", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String method = exchange.getRequestMethod();
+            String reqBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String body;
+            int status = 200;
+            if ("POST".equals(method) && path.equals("/api/v1/simulations")) {
+                lastSubmitBody.set(reqBody);
+                status = 201;
+                body = "{\"simulationId\":\"ext-1\",\"status\":\"COMPLETED\"}";
+            } else if ("POST".equals(method) && path.equals("/api/v1/simulations/ext-1/continue")) {
+                lastContinueBody.set(reqBody);
+                body = "{\"simulationId\":\"ext-1\",\"status\":\"COMPLETED\"}";
+            } else if ("GET".equals(method) && path.equals("/api/v1/simulations/ext-1/results")) {
+                body = "{\"time\":[0.0,0.01,0.02],\"i_u\":[0.0,1.0,2.0]}";
+            } else {
+                status = 404;
+                body = "{}";
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        server.start();
+        try {
+            LiveBridgeClient client = new LiveBridgeClient(HttpClient.newHttpClient(), baseUrl);
+            Map<String, Object> sim = client.executeLiveEdit(Map.of(
+                    "circuit_id", "c1",
+                    "operation", "simulate",
+                    "payload", Map.of(
+                            "duration", 0.02,
+                            "dt", 1e-6,
+                            "max_points", 200000,
+                            "record_start_time", 0.01,
+                            "timeout_seconds", 30)));
+            assertEquals("SUCCESS", sim.get("status"));
+            assertTrue(lastSubmitBody.get().contains("\"maxPoints\":200000"));
+            assertTrue(lastSubmitBody.get().contains("\"recordStartTime\":0.01"));
+            assertTrue(lastSubmitBody.get().contains("\"timeoutSeconds\":30"));
+
+            Map<String, Object> cont = client.executeLiveEdit(Map.of(
+                    "circuit_id", "c1",
+                    "operation", "continue_simulation",
+                    "payload", Map.of(
+                            "simulation_id", "ext-1",
+                            "additional_time", 0.05,
+                            "timeout_seconds", 15,
+                            "breakpoints", Map.of("CTRL_MCU", List.of(12, 24)))));
+            assertEquals("SUCCESS", cont.get("status"));
+            assertTrue(lastContinueBody.get().contains("\"additionalTime\":0.05"));
+            assertTrue(lastContinueBody.get().contains("\"timeoutSeconds\":15"));
+            assertTrue(lastContinueBody.get().contains("\"breakpoints\":{\"CTRL_MCU\":[12,24]}"));
+        } finally {
+            server.stop(0);
+        }
+    }
 }

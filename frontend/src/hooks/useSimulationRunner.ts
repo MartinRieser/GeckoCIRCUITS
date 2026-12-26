@@ -188,6 +188,9 @@ export function useSimulationRunner(params: {
       solverType?: string;
       backend?: string;
       signals?: string[];
+      maxPoints?: number;
+      recordStartTime?: number;
+      timeoutSeconds?: number;
     }) => {
       const circuitId = stateRef.current.circuitId;
       if (!circuitId) return;
@@ -244,6 +247,9 @@ export function useSimulationRunner(params: {
           solverType: solver,
           backend: config?.backend,
           signals: signalsToSimulate,
+          maxPoints: config?.maxPoints,
+          recordStartTime: config?.recordStartTime,
+          timeoutSeconds: config?.timeoutSeconds,
           breakpoints:
             Object.keys(scriptBreakpointsRef.current).length > 0
               ? scriptBreakpointsRef.current
@@ -303,6 +309,52 @@ export function useSimulationRunner(params: {
       setSimError((err as Error).message);
     }
   }, []);
+
+  /** Continues a completed simulation by additionalTime seconds using its retained state. */
+  const continueSimulation = useCallback(
+    async (additionalTime: number, timeoutSeconds?: number) => {
+      const simId = currentSimIdRef.current;
+      if (!simId || !Number.isFinite(additionalTime) || additionalTime <= 0) return;
+
+      const prevStatus = simStatusRef.current;
+      stopPolling();
+      stopStream();
+      setSimStatus('RUNNING');
+      setSimProgress(0.05);
+      setSimError(null);
+      setDebugPause(null);
+
+      try {
+        const bps = Object.keys(scriptBreakpointsRef.current).length > 0
+          ? scriptBreakpointsRef.current
+          : undefined;
+        await api.continueSimulation(simId, additionalTime, timeoutSeconds, bps);
+        simStreamStopRef.current = api.streamSimulationProgress(simId, {
+          onProgress: (progress) => setSimProgress(Math.max(0.05, progress)),
+          onComplete: () => void finalizeSimulation(simId),
+          onSimError: () => void finalizeSimulation(simId),
+          onConnectionError: () => startPolling(simId),
+          onDebugPaused: (snapshot) => setDebugPause(snapshot),
+        });
+      } catch (err) {
+        const msg = (err as Error).message;
+        let restored: SimulationStatus = prevStatus ?? 'COMPLETED';
+        try {
+          const current = await api.getSimulation(simId);
+          restored = current.status;
+        } catch {
+          // keep fallback status when server lookup fails
+        }
+        setSimStatus(restored);
+        if (restored === 'COMPLETED') {
+          setSimProgress(1);
+        }
+        setSimError(msg);
+        dispatch({ type: 'STATUS', status: `Continue failed: ${msg}` });
+      }
+    },
+    [dispatch, finalizeSimulation, startPolling, stopPolling, stopStream],
+  );
 
   /** Toggles a breakpoint line of a script block; live-updates a running sim. */
   const toggleScriptBreakpoint = useCallback((blockName: string, line: number) => {
@@ -404,6 +456,7 @@ export function useSimulationRunner(params: {
     cancelSimulation,
     pauseSimulation,
     resumeSimulation,
+    continueSimulation,
     toggleScriptBreakpoint,
     debugStep,
     debugResume,

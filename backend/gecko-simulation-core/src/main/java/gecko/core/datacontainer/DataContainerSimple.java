@@ -94,6 +94,12 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
     @Override
     public void insertValuesAtEnd(final float[] values, final double timeValue) {
         _maximumIndex++;
+        if (_data.length > 0 && _maximumIndex >= _data[0].length) {
+            int newCap = Math.max(_maximumIndex + 1, Math.max(16, _data[0].length * 2));
+            for (int i = 0; i < _data.length; i++) {
+                _data[i] = java.util.Arrays.copyOf(_data[i], newCap);
+            }
+        }
         _timeSerieArray.setValue(_maximumIndex, timeValue);
         for (int i = 0; i < values.length; i++) {
             _data[i][_maximumIndex] = values[i];

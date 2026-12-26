@@ -46,6 +46,15 @@ public class SimulationRequest {
      */
     private Map<String, List<Integer>> breakpoints;
 
+    /** Optional upper bound on recorded waveform rows (default 50,000, max 2,000,000). */
+    private Integer maxPoints;
+
+    /** Optional start time in seconds for waveform recording (default 0.0). */
+    private Double recordStartTime;
+
+    /** Optional wall-clock timeout budget in seconds (default 120, max 3600). */
+    private Integer timeoutSeconds;
+
     public SimulationRequest() {
     }
 
@@ -133,6 +142,30 @@ public class SimulationRequest {
 
     public void setBreakpoints(Map<String, List<Integer>> breakpoints) {
         this.breakpoints = breakpoints;
+    }
+
+    public Integer getMaxPoints() {
+        return maxPoints;
+    }
+
+    public void setMaxPoints(Integer maxPoints) {
+        this.maxPoints = maxPoints;
+    }
+
+    public Double getRecordStartTime() {
+        return recordStartTime;
+    }
+
+    public void setRecordStartTime(Double recordStartTime) {
+        this.recordStartTime = recordStartTime;
+    }
+
+    public Integer getTimeoutSeconds() {
+        return timeoutSeconds;
+    }
+
+    public void setTimeoutSeconds(Integer timeoutSeconds) {
+        this.timeoutSeconds = timeoutSeconds;
     }
 
     @Override

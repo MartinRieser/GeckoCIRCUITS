@@ -549,6 +549,26 @@ export function resumeSimulation(simulationId: string): Promise<SimulationRespon
   return request(`/simulations/${simulationId}/resume`, { method: 'POST' });
 }
 
+/**
+ * Continues a completed simulation by additionalTime seconds from its retained final state.
+ */
+export function continueSimulation(
+  simulationId: string,
+  additionalTime: number,
+  timeoutSeconds?: number,
+  breakpoints?: Record<string, number[]>,
+): Promise<SimulationResponse> {
+  const hasBreakpoints = breakpoints && Object.keys(breakpoints).length > 0;
+  return request(`/simulations/${simulationId}/continue`, {
+    method: 'POST',
+    body: JSON.stringify({
+      additionalTime,
+      ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
+      ...(hasBreakpoints ? { breakpoints } : {}),
+    }),
+  });
+}
+
 // ========== Script Debug Endpoints ==========
 
 /** Immutable snapshot of one script block's state (breakpoint pause or watch). */
