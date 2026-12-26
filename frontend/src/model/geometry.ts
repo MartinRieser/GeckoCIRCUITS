@@ -15,6 +15,7 @@
  */
 import type { EditorComponent, Point } from './types';
 import { CTRL_TYPE, resolveComponentPinCounts } from './componentSchema';
+import { getCodeBlockHalfWidth } from './controlBlockConfig';
 import {
   Orientation,
   ORIENTATION_CYCLE,
@@ -248,15 +249,16 @@ function terminalPositionsWithPinMode(
     ) {
       const { inputCount, outputCount } = resolveComponentPinCounts(component);
       const step = pinMode === 'anchored' ? SCRIPT_PIN_STEP : CANVAS_METRICS.MULTI_PIN_STEP;
+      const halfW = getCodeBlockHalfWidth(component);
 
       const inputs: Point[] = offsetsFor(inputCount, step).map((offset) => ({
-        x: center.x - dir.x * TWO_PORT_DIST - dir.y * offset,
-        y: center.y - dir.y * TWO_PORT_DIST + dir.x * offset,
+        x: center.x - dir.x * halfW - dir.y * offset,
+        y: center.y - dir.y * halfW + dir.x * offset,
       }));
 
       const outputs: Point[] = offsetsFor(outputCount, step).map((offset) => ({
-        x: center.x + dir.x * TWO_PORT_DIST - dir.y * offset,
-        y: center.y + dir.y * TWO_PORT_DIST + dir.x * offset,
+        x: center.x + dir.x * halfW - dir.y * offset,
+        y: center.y + dir.y * halfW + dir.x * offset,
       }));
 
       return { input: inputs, output: outputs };

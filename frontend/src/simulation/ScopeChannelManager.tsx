@@ -8,7 +8,7 @@
  */
 import { useState, useMemo, useEffect, useRef } from 'react';
 import type { EditorComponent, EditorWire } from '../model/types';
-import { inferSignalUnit } from './ScopeViewTab';
+import { inferSignalUnit } from './charts/useChartInteractions';
 import type { ScopeDisplayLayout } from '../model/constants';
 import { resolveSignalGraph, defaultGraphForSignal } from './scopes';
 import { type AvailableSignalMetadata } from '../model/componentSchema';
@@ -195,6 +195,14 @@ export function ScopeChannelManager({
     [components, wires, results, allAvailableSignals, assignedChannels, showAdvancedSignals],
   );
 
+  const signalUnitByName = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const sig of allSignalsMetadata) {
+      if (sig.unit) map.set(sig.name, sig.unit);
+    }
+    return map;
+  }, [allSignalsMetadata]);
+
   const q = searchQuery.trim().toLowerCase();
 
   const matchesSignal = (sig: AvailableSignalMetadata) => {
@@ -307,7 +315,7 @@ export function ScopeChannelManager({
     const isAssigned = assignedChannels.includes(sig.name);
     const channelIdx = assignedChannels.indexOf(sig.name);
     const color = colorOf(sig.name);
-    const unit = inferSignalUnit(sig.name);
+    const unit = sig.unit ?? inferSignalUnit(sig.name);
     const currentG = isAssigned ? resolveSignalGraph(sig.name, displayLayout, signalGraphs) : undefined;
 
     return (
@@ -720,7 +728,7 @@ export function ScopeChannelManager({
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
                 {assignedChannels.map((sig, idx) => {
                   const color = colorOf(sig);
-                  const unit = inferSignalUnit(sig);
+                  const unit = signalUnitByName.get(sig) ?? inferSignalUnit(sig);
                   return (
                     <div
                       key={sig}

@@ -206,11 +206,10 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
-yOUT[3] = f_cmd;                                        // telemetry: freq [Hz]
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+out.f_cmd = f_cmd;                                        // telemetry: freq [Hz]
 <\sourceCode>
 <\ElementCONTROL>
 

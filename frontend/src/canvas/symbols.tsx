@@ -7,6 +7,16 @@
  */
 import type { EditorComponent } from '../model/types';
 import { CTRL_TYPE, resolveComponentPinCounts, getComponentMeta } from '../model/componentSchema';
+import {
+  buildScheduleTooltip,
+  buildTimingBadge,
+  getCodeBlockHalfWidth,
+  getTriggeredInputPins,
+  isCodeBlockComponent,
+  parseControlBlockConfig,
+  resolveDisplayPinLabel,
+  resolvePortNames,
+} from '../model/controlBlockConfig';
 import { Orientation, CANVAS_METRICS, LkComponentType, SENTINEL_UNSET } from '../model/constants';
 import { TWO_PORT_DIST, SCRIPT_PIN_STEP } from '../model/geometry';
 
@@ -78,9 +88,11 @@ const LEAD = CANVAS_METRICS.LEAD_LENGTH;
 export function ComponentSymbol({
   component,
   dpix,
+  showPinIndices = false,
 }: {
   component: EditorComponent;
   dpix: number;
+  showPinIndices?: boolean;
 }) {
   const u = dpix;
   const isClassicMultiPin =
@@ -109,32 +121,44 @@ export function ComponentSymbol({
       : orientationAngle(component.orientation);
   const { inputCount, outputCount } = resolveComponentPinCounts(component);
   const meta = getComponentMeta(component.type, component.family, component.name);
-  const isNativeC = component.type === CTRL_TYPE.NATIVE_C;
-  const isGenericCodeBlock =
-    isNativeC ||
-    component.type === CTRL_TYPE.SCRIPT ||
-    component.type === CTRL_TYPE.LEGACY_JAVA_FUNCTION;
-  // On generic code blocks (C/C++, Java, f(x)), component.inputLabels/outputLabels
-  // store external wire net names (which Sheet renders outside the pins) rather than
-  // short fixed port names. Render concise C ABI indices (x0.., y0..) for C/C++
-  // and omit duplicate long net strings inside the box.
-  const inLabels = isNativeC
-    ? Array.from({ length: inputCount }, (_, i) => `x${i}`)
-    : isGenericCodeBlock
-      ? undefined
+  const isGenericCodeBlock = isCodeBlockComponent(component);
+  // On generic code blocks (C/C++, Java, f(x)), show resolved port names inside
+  // the chassis (local alias override if set, else wire net label), falling back
+  // to x0.. / y0.. when unlabeled. Sheet suppresses duplicate outside badges.
+  const blockCfg = isGenericCodeBlock ? parseControlBlockConfig(component) : null;
+  const halfWidthUnits = isGenericCodeBlock ? getCodeBlockHalfWidth(component) : TWO_PORT_DIST;
+  const triggerPins = blockCfg ? getTriggeredInputPins(blockCfg) : undefined;
+  const timingBadge = blockCfg ? buildTimingBadge(blockCfg) : null;
+  const scheduleTooltip = blockCfg
+    ? buildScheduleTooltip(
+        component.name,
+        resolvePortNames(component.inputLabels, blockCfg.inputPins, inputCount, 'in'),
+        resolvePortNames(component.outputLabels, blockCfg.outputPins, outputCount, 'out'),
+        blockCfg,
+      )
+    : undefined;
+  const inLabels = isGenericCodeBlock && blockCfg
+    ? Array.from({ length: inputCount }, (_, i) =>
+        resolveDisplayPinLabel(component.inputLabels, blockCfg.inputPins, i, 'x'),
+      )
+    : meta?.terminals?.input && meta.terminals.input.length > 0
+      ? meta.terminals.input.map((t) => t.label)
       : component.inputLabels && component.inputLabels.length > 0
         ? component.inputLabels
-        : meta?.terminals?.input?.map((t) => t.label);
-  const outLabels = isNativeC
-    ? Array.from({ length: outputCount }, (_, j) => `y${j}`)
-    : isGenericCodeBlock
-      ? undefined
+        : undefined;
+  const outLabels = isGenericCodeBlock && blockCfg
+    ? Array.from({ length: outputCount }, (_, j) =>
+        resolveDisplayPinLabel(component.outputLabels, blockCfg.outputPins, j, 'y'),
+      )
+    : meta?.terminals?.output && meta.terminals.output.length > 0
+      ? meta.terminals.output.map((t) => t.label)
       : component.outputLabels && component.outputLabels.length > 0
         ? component.outputLabels
-        : meta?.terminals?.output?.map((t) => t.label);
+        : undefined;
 
   return (
     <g transform={`rotate(${angle})`}>
+      {scheduleTooltip && <title>{scheduleTooltip}</title>}
       <SymbolByType
         type={component.type}
         u={u}
@@ -143,6 +167,10 @@ export function ComponentSymbol({
         outputCount={outputCount}
         inLabels={inLabels}
         outLabels={outLabels}
+        halfWidthUnits={halfWidthUnits}
+        triggerPins={triggerPins}
+        timingBadge={timingBadge}
+        showPinIndices={showPinIndices}
         hasNeutral={
           (component.type === LkComponentType.MOTOR_PMSM ||
             component.type === LkComponentType.MOTOR_SM_SALIENT ||
@@ -273,6 +301,10 @@ export function SymbolByType({
   inLabels,
   outLabels,
   hasNeutral = false,
+  halfWidthUnits = TWO_PORT_DIST,
+  triggerPins,
+  timingBadge,
+  showPinIndices = false,
 }: {
   type: number;
   u: number;
@@ -282,6 +314,10 @@ export function SymbolByType({
   inLabels?: string[];
   outLabels?: string[];
   hasNeutral?: boolean;
+  halfWidthUnits?: number;
+  triggerPins?: Set<number>;
+  timingBadge?: string | null;
+  showPinIndices?: boolean;
 }) {
   if (type === 2001 || family === 'SPECIAL' || family === 'ANNOTATION') {
     return <TextboxPreviewSymbol u={u} />;
@@ -518,7 +554,20 @@ export function SymbolByType({
             : type === CTRL_TYPE.NATIVE_C
               ? 'C/C++'
               : 'f(x)';
-        return <ScriptFunctionBlockSymbol u={u} inCount={inputCount} outCount={outputCount} label={label} inLabels={inLabels} outLabels={outLabels} />;
+        return (
+          <ScriptFunctionBlockSymbol
+            u={u}
+            inCount={inputCount}
+            outCount={outputCount}
+            label={label}
+            inLabels={inLabels}
+            outLabels={outLabels}
+            halfWidthUnits={halfWidthUnits}
+            triggerPins={triggerPins}
+            timingBadge={timingBadge}
+            showPinIndices={showPinIndices}
+          />
+        );
       }
       default:
         return <GenericBox u={u} family={family} type={type} />;
@@ -1963,6 +2012,10 @@ function ScriptFunctionBlockSymbol({
   label = 'f(x)',
   inLabels,
   outLabels,
+  halfWidthUnits = TWO_PORT_DIST,
+  triggerPins,
+  timingBadge,
+  showPinIndices = false,
 }: {
   u: number;
   inCount?: number;
@@ -1970,6 +2023,10 @@ function ScriptFunctionBlockSymbol({
   label?: string;
   inLabels?: string[];
   outLabels?: string[];
+  halfWidthUnits?: number;
+  triggerPins?: Set<number>;
+  timingBadge?: string | null;
+  showPinIndices?: boolean;
 }) {
   // Anchored unit-step pin block, in lockstep with terminalPositions and
   // the simulation core's terminal grid: input i on row i, output j on row
@@ -1977,9 +2034,9 @@ function ScriptFunctionBlockSymbol({
   const step = SCRIPT_PIN_STEP;
   const maxPins = Math.max(inCount, outCount, 1);
   const span = (maxPins - 1) * step;
-  // Multi-pin blocks reserve a dedicated top header strip for the block type
-  // badge so middle input/output pin labels never overlap the title.
-  const hasHeaderBar = maxPins >= 2;
+  // Multi-pin blocks or blocks with a timing badge reserve a top header strip
+  // so pin names never overlap the title or schedule pill.
+  const hasHeaderBar = maxPins >= 2 || Boolean(timingBadge);
   const headerBottom = -0.5 * u;
   const top = hasHeaderBar ? -1.35 * u : -0.8 * u;
   const bottom = hasHeaderBar ? (span + 0.75) * u : (span + 0.8) * u;
@@ -1988,43 +2045,47 @@ function ScriptFunctionBlockSymbol({
 
   const hasLeftPins = inCount > 1 || Boolean(inLabels && inLabels.some(Boolean));
   const hasRightPins = outCount > 1 || Boolean(outLabels && outLabels.some(Boolean));
-  const maxPinChars = hasLeftPins && hasRightPins ? 4 : 7;
+  const baseMaxChars = halfWidthUnits <= 2 ? 4 : Math.round((halfWidthUnits - 1) * 4);
+  const maxPinChars = hasLeftPins && hasRightPins ? baseMaxChars : baseMaxChars + 3;
 
   const displayInLabels = Array.from({ length: inCount }, (_, i) => {
-    const raw = inLabels?.[i] || (inCount > 1 ? `u${i + 1}` : '');
+    const raw = inLabels?.[i] || (inCount > 1 ? `x${i}` : '');
     return raw ? truncateBlockPinLabel(raw, maxPinChars) : '';
   });
   const displayOutLabels = Array.from({ length: outCount }, (_, j) => {
-    const raw = outLabels?.[j] || (outCount > 1 ? `y${j + 1}` : '');
+    const raw = outLabels?.[j] || (outCount > 1 ? `y${j}` : '');
     return raw ? truncateBlockPinLabel(raw, maxPinChars) : '';
   });
 
   const maxInLabelLen = Math.max(0, ...displayInLabels.map((l) => l.length));
   const maxOutLabelLen = Math.max(0, ...displayOutLabels.map((l) => l.length));
-  const labelLen = label.length;
+  const headerText = timingBadge ? `${label} · ${timingBadge}` : label;
+  const labelLen = headerText.length;
 
-  // Box width: stays comfortably inside terminal distance (2.0u * 2 = 4.0u)
-  // while leaving clear space between left/right pin tags.
-  const pinSpace = (maxInLabelLen + maxOutLabelLen) * 0.45 * u;
-  const labelSpace = (labelLen * 0.42 + 0.8) * u;
-  const boxW = Math.min(3.3 * u, Math.max(2.7 * u, pinSpace + 0.9 * u, labelSpace));
+  // Box width stays strictly inside terminal pin distance (±halfWidthUnits * u)
+  // leaving visible stub leads on both sides.
+  const maxBoxW = (halfWidthUnits * 2 - 0.7) * u;
+  const minBoxW = Math.max(2.7 * u, (halfWidthUnits * 2 - 1.3) * u);
+  const pinSpace = (maxInLabelLen + maxOutLabelLen) * 0.44 * u;
+  const labelSpace = (labelLen * 0.36 + 0.8) * u;
+  const boxW = Math.min(maxBoxW, Math.max(minBoxW, pinSpace + 0.9 * u, labelSpace));
 
   // Header/center label font size
-  const maxLabelW = boxW - 0.35 * u;
+  const maxLabelW = boxW - 0.3 * u;
   const labelFontSize = hasHeaderBar
-    ? Math.max(8.5, Math.min(10.5, maxLabelW / (labelLen * 0.65)))
-    : Math.max(10, Math.min(13, maxLabelW / (labelLen * 0.65)));
-  const pinFs = Math.max(8, Math.min(9.5, (maxInLabelLen > 3 || maxOutLabelLen > 3) ? 8 : 8.5));
+    ? Math.max(7.5, Math.min(10.5, maxLabelW / Math.max(1, labelLen * 0.62)))
+    : Math.max(10, Math.min(13, maxLabelW / Math.max(1, labelLen * 0.65)));
+  const pinFs = Math.max(7.5, Math.min(9.5, (maxInLabelLen > 5 || maxOutLabelLen > 5) ? 8 : 8.5));
 
   return (
     <g className="symbol-control-script">
-      {/* Input leads connecting from terminal at -2u to box chassis at -boxW/2 */}
+      {/* Input leads connecting from terminal at -halfWidthUnits*u to box chassis */}
       {Array.from({ length: inCount }).map((_, i) => {
         const yOffset = i * step * u;
         return (
           <line
             key={`in-lead-${i}`}
-            x1={-TWO_PORT_DIST * u}
+            x1={-halfWidthUnits * u}
             y1={yOffset}
             x2={-boxW / 2}
             y2={yOffset}
@@ -2034,7 +2095,7 @@ function ScriptFunctionBlockSymbol({
         );
       })}
 
-      {/* Output leads connecting from box chassis at boxW/2 to terminal at +2u */}
+      {/* Output leads connecting from box chassis to terminal at +halfWidthUnits*u */}
       {Array.from({ length: outCount }).map((_, j) => {
         const yOffset = j * step * u;
         return (
@@ -2042,7 +2103,7 @@ function ScriptFunctionBlockSymbol({
             key={`out-lead-${j}`}
             x1={boxW / 2}
             y1={yOffset}
-            x2={TWO_PORT_DIST * u}
+            x2={halfWidthUnits * u}
             y2={yOffset}
             stroke={CTRL_COLOR}
             strokeWidth={1.5}
@@ -2074,30 +2135,48 @@ function ScriptFunctionBlockSymbol({
         />
       )}
 
-      {/* Badge label e.g. f(x), C/C++, JAVA, FOC, PWM, SPM, ThyrCtrl */}
+      {/* Badge label + compact timing pill */}
       <text
         x={0}
         y={hasHeaderBar ? (top + headerBottom) / 2 : midY}
         fontSize={labelFontSize}
         fontFamily="monospace"
         fontWeight="bold"
-        fontStyle={label === 'f(x)' ? 'italic' : 'normal'}
+        fontStyle={label === 'f(x)' && !timingBadge ? 'italic' : 'normal'}
         fill={CTRL_COLOR}
         stroke="none"
         textAnchor="middle"
         dominantBaseline="middle"
       >
-        {label}
+        {headerText}
       </text>
+
+      {/* Clock-edge chevrons on wired trigger input pins */}
+      {triggerPins &&
+        Array.from(triggerPins).map((pinIdx) => {
+          if (pinIdx < 0 || pinIdx >= inCount) return null;
+          const yOffset = pinIdx * step * u;
+          const cx = -boxW / 2;
+          return (
+            <polyline
+              key={`trig-chevron-${pinIdx}`}
+              points={`${cx},${yOffset - 0.22 * u} ${cx + 0.26 * u},${yOffset} ${cx},${yOffset + 0.22 * u}`}
+              fill="none"
+              stroke={CTRL_COLOR}
+              strokeWidth={1.4}
+            />
+          );
+        })}
 
       {/* Pin function labels displayed right next to terminals inside the chassis */}
       {displayInLabels.map((pinName, i) => {
         if (!pinName) return null;
         const yOffset = i * step * u;
+        const isTrig = triggerPins?.has(i);
         return (
           <text
             key={`in-label-${i}`}
-            x={-boxW / 2 + 4}
+            x={-boxW / 2 + (isTrig ? 0.34 * u : 4)}
             y={yOffset}
             fontSize={pinFs}
             fontFamily="monospace"
@@ -2132,6 +2211,55 @@ function ScriptFunctionBlockSymbol({
           </text>
         );
       })}
+
+      {/* Optional pin index badges (x0, x1... / y0, y1...) shown above stub leads when toggled or selected,
+          omitted when the inside label is already the same x{i}/y{j} fallback */}
+      {showPinIndices &&
+        Array.from({ length: inCount }, (_, i) => {
+          const pinCode = `x${i}`;
+          if (displayInLabels[i] === pinCode) return null;
+          const yOffset = i * step * u;
+          const stubMidX = (-halfWidthUnits * u - boxW / 2) / 2;
+          return (
+            <text
+              key={`in-idx-${i}`}
+              x={stubMidX}
+              y={yOffset - 0.34 * u}
+              fontSize={Math.max(6.5, Math.min(8, u * 0.48))}
+              fontFamily="monospace"
+              fontWeight="600"
+              fill="#38bdf8"
+              stroke="none"
+              textAnchor="middle"
+              dominantBaseline="auto"
+            >
+              {pinCode}
+            </text>
+          );
+        })}
+      {showPinIndices &&
+        Array.from({ length: outCount }, (_, j) => {
+          const pinCode = `y${j}`;
+          if (displayOutLabels[j] === pinCode) return null;
+          const yOffset = j * step * u;
+          const stubMidX = (halfWidthUnits * u + boxW / 2) / 2;
+          return (
+            <text
+              key={`out-idx-${j}`}
+              x={stubMidX}
+              y={yOffset - 0.34 * u}
+              fontSize={Math.max(6.5, Math.min(8, u * 0.48))}
+              fontFamily="monospace"
+              fontWeight="600"
+              fill="#38bdf8"
+              stroke="none"
+              textAnchor="middle"
+              dominantBaseline="auto"
+            >
+              {pinCode}
+            </text>
+          );
+        })}
     </g>
   );
 }

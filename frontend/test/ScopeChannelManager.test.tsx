@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen, fireEvent } from '@testing-library/react';
 import type { EditorComponent, EditorWire } from '../src/model/types';
-import { LkComponentType } from '../src/model/constants';
+import { LkComponentType, Orientation } from '../src/model/constants';
 import { ScopeChannelManager } from '../src/simulation/ScopeChannelManager';
 
 describe('ScopeChannelManager Component', () => {
@@ -337,6 +337,41 @@ describe('ScopeChannelManager Component', () => {
 
       fireEvent.mouseLeave(netRow.parentElement!);
       expect(onHighlightNet).toHaveBeenCalledWith(null);
+    });
+
+    it('prefers metadata unit badges for motor signals (e.g. RPM, N·m, Flag)', () => {
+      const motorComponents: EditorComponent[] = [
+        {
+          type: LkComponentType.MOTOR_PMSM,
+          name: 'M_BSH',
+          family: 'LK',
+          position: [40, 10],
+          orientation: Orientation.WEST_EAST,
+          parameters: {},
+          inputLabels: ['m_u', 'm_v', 'm_w'],
+          outputLabels: [],
+        },
+      ];
+
+      render(
+        <ScopeChannelManager
+          {...defaultProps}
+          assignedChannels={['M_BSH.n_rpm']}
+          components={motorComponents}
+          wires={[]}
+          allAvailableSignals={[]}
+        />,
+      );
+
+      // Assigned channel chip shows metadata unit [RPM]
+      expect(screen.getByText('[RPM]')).toBeDefined();
+
+      const rpmRow = screen.getByTestId('scope-signal-row-M_BSH.n_rpm');
+      expect(rpmRow.textContent).toContain('RPM');
+      const torqueRow = screen.getByTestId('scope-signal-row-M_BSH.Te');
+      expect(torqueRow.textContent).toContain('N·m');
+      const demagRow = screen.getByTestId('scope-signal-row-M_BSH.fault_demag');
+      expect(demagRow.textContent).toContain('Flag');
     });
   });
 });

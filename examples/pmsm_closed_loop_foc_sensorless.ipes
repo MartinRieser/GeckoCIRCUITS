@@ -277,9 +277,9 @@ double pll_int = 0.0;  // PLL integrator state [rad/s]
 <\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & open-loop I/f startup ramp ----------------------------
-double ia  = xIN[0];                           // phase A current [A]
-double ib  = xIN[1];                           // phase B current [A]
-double vdc = (xIN[2] > 1.0) ? xIN[2] : 400.0;  // DC-bus voltage [V]
+double ia  = in.i_u;                           // phase A current [A]
+double ib  = in.i_v;                           // phase B current [A]
+double vdc = (in.v_dc > 1.0) ? in.v_dc : 400.0;  // DC-bus voltage [V]
 
 double w_e_ol = (t < 0.02) ? 0.0 : min(600.0, 600.0 * ((t - 0.02) / 0.16));
 th_ol = th_ol + w_e_ol * dt;                   // open-loop angle [rad]
@@ -362,11 +362,10 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-yOUT[3] = w_m_use;  // telemetry: estimated mechanical speed [rad/s]
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
+out.w_est = w_m_use;  // telemetry: estimated mechanical speed [rad/s]
 <\sourceCode>
 <\ElementCONTROL>
 

@@ -355,8 +355,8 @@ double f_sw  = 50000.0;            // PWM switching frequency [Hz]
 double omega = 2.0 * PI * 50.0;    // grid angular frequency [rad/s]
 
 // ---- measured inputs (wired to the block inputs) ----------------------
-double v_dc = xIN[0];              // DC bus voltage, from VOLT_DC probe
-double i_l  = xIN[1];              // inductor current, from AMP_IL probe
+double v_dc = in.v_dc_meas;              // DC bus voltage, from VOLT_DC probe
+double i_l  = in.i_l;              // inductor current, from AMP_IL probe
 
 // ---- 1) outer voltage loop: bus regulation -> current amplitude -------
 // Integral-only and deliberately SLOW: it must not react to the
@@ -397,11 +397,10 @@ if (duty > 0.95) {
 // ---- 4) PWM generation at f_sw -----------------------------------------
 double t_cycle = t % (1.0 / f_sw);        // position within switching period
 if (t_cycle < duty / f_sw) {
-    yOUT[0] = 1.0;    // switch ON : inductor charges, current rises
+    out.pwm = 1.0;    // switch ON : inductor charges, current rises
 } else {
-    yOUT[0] = 0.0;    // switch OFF: inductor + grid feed C_dc and load
+    out.pwm = 0.0;    // switch OFF: inductor + grid feed C_dc and load
 }
-return yOUT;
 <\sourceCode>
 <staticCode>
 <\staticCode>
@@ -411,7 +410,12 @@ return yOUT;
 double i_amp = 6.0;   // outer-loop state: grid current amplitude [A],
                       // starts near the operating point sqrt(2)*P/Vrms = 5.9 A
 double i_int = 0.0;   // inner-loop state: PI integrator
+double i_ref = 0.0;  // instantaneous rectified-sine current ref [A]
+double duty  = 0.0;  // duty command shared with pwm_mod
 <\staticVariables>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwib3V0cHV0UGlucyI6W3siYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfV0sInRhc2tzIjpbeyJuYW1lIjoidm9sdGFnZV9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBPdXRlciBidXMgdm9sdGFnZSBsb29wIChzbG93IGludGVncmFsIHJlZ3VsYXRpb24gLT4gaV9hbXApXG5kb3VibGUgdl9yZWYgPSA1MC4wO1xuZG91YmxlIG9tZWdhID0gMi4wICogUEkgKiA1MC4wO1xuZG91YmxlIGVfdiA9IHZfcmVmIC0gaW4udl9kY19tZWFzO1xuaV9hbXAgPSBpX2FtcCArIDQwLjAgKiBlX3YgKiBkdDtcbmlmIChpX2FtcCA8IDAuMCkgeyBpX2FtcCA9IDAuMDsgfVxuaWYgKGlfYW1wID4gMTIuMCkgeyBpX2FtcCA9IDEyLjA7IH1cbmRvdWJsZSBzaGFwZSA9IGFicyhzaW4ob21lZ2EgKiB0KSk7XG5pX3JlZiA9IGlfYW1wICogc2hhcGU7In0seyJuYW1lIjoiY3VycmVudF9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBJbm5lciBhdmVyYWdlLWN1cnJlbnQgbG9vcCB3aXRoIGJvb3N0IGR1dHkgZmVlZGZvcndhcmRcbmRvdWJsZSB2X3BrICA9IDMzLjk0O1xuZG91YmxlIG9tZWdhID0gMi4wICogUEkgKiA1MC4wO1xuZG91YmxlIHNoYXBlID0gYWJzKHNpbihvbWVnYSAqIHQpKTtcbmRvdWJsZSB2X3JlYyA9IHZfcGsgKiBzaGFwZTtcbmRvdWJsZSBkX2ZmICA9IDEuMCAtIHZfcmVjIC8gbWF4KGluLnZfZGNfbWVhcywgMS4wKTtcbmRvdWJsZSBlX2kgICA9IGlfcmVmIC0gaW4uaV9sO1xuaV9pbnQgPSBpX2ludCArIDMwMDAuMCAqIGVfaSAqIGR0O1xuZHV0eSA9IGRfZmYgKyAwLjEgKiBlX2kgKyBpX2ludDtcbmlmIChkdXR5IDwgMC4wKSB7IGR1dHkgPSAwLjA7IH1cbmlmIChkdXR5ID4gMC45NSkgeyBkdXR5ID0gMC45NTsgfSJ9LHsibmFtZSI6InB3bV9tb2QiLCJ0cmlnZ2VyTW9kZSI6IkVWRVJZX1NURVAiLCJmcmVxSHoiOjAsInBoYXNlT2Zmc2V0U2VjIjowLCJ0cmlnZ2VyUGluIjowLCJ0cmlnZ2VyU2lnbmFsIjoiIiwiZWRnZU1vZGUiOiJSSVNJTkciLCJ0aHJlc2hvbGQiOjAuNSwicHdtQmxvY2siOiIiLCJwd21FdmVudCI6IlZBTExFWSIsInB3bVBoYXNlIjowLCJkaXZpZGVyIjoxLCJwYXJlbnRUYXNrIjoiIiwicGlwZWxpbmVEZWxheSI6MCwiY29kZSI6Ii8vIDUwIGtIeiBQV00gY29tcGFyYXRvciBkcml2aW5nIGdhdGUgc3dpdGNoIFMuMVxuZG91YmxlIGZfc3cgPSA1MDAwMC4wO1xuZG91YmxlIHRfY3ljbGUgPSB0ICUgKDEuMCAvIGZfc3cpO1xuaWYgKHRfY3ljbGUgPCBkdXR5IC8gZl9zdykge1xuICAgIG91dC5wd20gPSAxLjA7XG59IGVsc2Uge1xuICAgIG91dC5wd20gPSAwLjA7XG59In1dLCJib3hIYWxmV2lkdGgiOjIsImhlYWRlclBhdGgiOiIiLCJoZWFkZXJBdXRvU3luYyI6ZmFsc2V9
+<\namedParams>
 <\ElementCONTROL>
 
 c (3)

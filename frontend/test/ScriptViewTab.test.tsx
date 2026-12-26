@@ -140,7 +140,70 @@ describe('ScriptViewTab Component', () => {
 
     expect(screen.getByText('counter')).not.toBeNull();
     expect(screen.getByText('42')).not.toBeNull();
-    expect(screen.getByText('u1')).not.toBeNull();
-    expect(screen.getByText('y1')).not.toBeNull();
+    expect(screen.getAllByText('in.in_signal').length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByText('out.out_signal').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('shows a single port/net input by default with opt-in alias row and live pinout preview', () => {
+    const onSetParameter = vi.fn();
+    render(
+      <ScriptViewTab
+        component={dummyScriptComponent}
+        onSetParameter={onSetParameter}
+        onSetLabel={vi.fn()}
+      />,
+    );
+
+    // Live pinout preview SVG is rendered
+    expect(screen.getByLabelText('Block pinout preview')).not.toBeNull();
+    // Only one text input displays in_signal (no duplicate alias box by default)
+    const netInputs = screen.getAllByDisplayValue('in_signal');
+    expect(netInputs).toHaveLength(1);
+    expect(screen.getAllByDisplayValue('out_signal')).toHaveLength(1);
+
+    // Expanding the opt-in Alias row reveals the local alias input
+    const aliasButtons = screen.getAllByRole('button', { name: 'as' });
+    fireEvent.click(aliasButtons[0]);
+    const aliasInput = screen.getByPlaceholderText('in_signal (same as net)') as HTMLInputElement;
+    fireEvent.change(aliasInput, { target: { value: 'v_bus' } });
+    expect(onSetParameter).toHaveBeenCalledWith(
+      'SCRIPT.1',
+      'blockConfig',
+      expect.stringContaining('"alias":"v_bus"'),
+    );
+
+    // Typing an alias matching the net name must not blank the field
+    fireEvent.change(aliasInput, { target: { value: 'in_signal' } });
+    expect(aliasInput.value).toBe('in_signal');
+
+    // Clicking a pin in the live pinout preview focuses its port/net input
+    const previewPin = screen.getByRole('button', { name: /Edit input pin x0/i });
+    fireEvent.click(previewPin);
+    expect(document.activeElement).toBe(netInputs[0]);
+  });
+
+  it('supports +/- stepper buttons and transient empty count input without snapping mid-edit', () => {
+    const onSetParameter = vi.fn();
+    render(
+      <ScriptViewTab
+        component={dummyScriptComponent}
+        onSetParameter={onSetParameter}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Add input pin' }));
+    expect(onSetParameter).toHaveBeenCalledWith('SCRIPT.1', 'anzXIN', 2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Remove input pin' }));
+    expect(onSetParameter).toHaveBeenCalledWith('SCRIPT.1', 'anzXIN', 1);
+
+    onSetParameter.mockClear();
+    const inInput = screen.getByLabelText(/Input Terminals/i) as HTMLInputElement;
+    fireEvent.change(inInput, { target: { value: '' } });
+    expect(inInput.value).toBe('');
+    expect(onSetParameter).not.toHaveBeenCalled();
+
+    fireEvent.blur(inInput);
+    expect(inInput.value).toBe('1');
   });
 });

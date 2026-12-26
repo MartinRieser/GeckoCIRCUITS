@@ -17,7 +17,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
+import java.util.List;
 import java.util.Optional;
 
 import org.apache.logging.log4j.LogManager;
@@ -81,6 +83,10 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
     private final String circuitFilePath;
     private final String nativeLibraryDir;
     private final ScheduleConfig schedule;
+    private final ControlBlockConfig blockConfig;
+    private final ControlTaskScheduler scheduler;
+    private final List<MethodHandle> taskHandles = new ArrayList<>();
+    private final boolean multiTaskMode;
     private final Arena arena;
     private MemorySegment xSegment;
     private MemorySegment ySegment;
@@ -122,12 +128,31 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
                               final String libraryPath, final String circuitFilePath,
                               final String nativeLibraryDir,
                               final ScheduleConfig schedule) {
+        this(noInputs, noOutputs, libraryPath, circuitFilePath, nativeLibraryDir, schedule, null);
+    }
+
+    public CLibraryCalculator(final int noInputs, final int noOutputs,
+                              final String libraryPath, final String circuitFilePath,
+                              final String nativeLibraryDir,
+                              final ScheduleConfig schedule,
+                              final ControlBlockConfig blockConfig) {
         super(noInputs, noOutputs);
         this.libraryPath = libraryPath;
         this.circuitFilePath = circuitFilePath;
         this.nativeLibraryDir = nativeLibraryDir;
         this.schedule = schedule != null ? schedule : ScheduleConfig.everyStep();
+        this.blockConfig = blockConfig != null ? blockConfig : ControlBlockConfig.empty();
+        this.multiTaskMode = !this.blockConfig.tasks().isEmpty();
+        this.scheduler = this.multiTaskMode ? new ControlTaskScheduler(this.blockConfig.tasks()) : null;
         this.arena = Arena.ofAuto();
+    }
+
+    public ControlBlockConfig getBlockConfig() {
+        return blockConfig;
+    }
+
+    public ControlTaskScheduler getScheduler() {
+        return scheduler;
     }
 
     /** Load error, or null when the library bound successfully. */
@@ -146,6 +171,10 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         nextSlowTick = 0L;
         lastFastTime = 0.0;
         lastSlowTime = 0.0;
+        taskHandles.clear();
+        if (scheduler != null) {
+            scheduler.reset(_outputSignal.length);
+        }
         int delay = Math.max(0, Math.min(64, schedule.pipelineDelaySteps()));
         outputPipeline = new ArrayDeque<>();
         int nOut = Math.max(1, _outputSignal.length);
@@ -224,21 +253,48 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         final SymbolLookup symbols = SymbolLookup.libraryLookup(copy, arena);
         final Linker linker = Linker.nativeLinker();
 
-        final Optional<MemorySegment> step = symbols.find("gecko_step");
-        if (step.isEmpty()) {
-            throw new IllegalArgumentException("required symbol gecko_step not found");
-        }
         final FunctionDescriptor stepDesc = FunctionDescriptor.ofVoid(
                 ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
                 ValueLayout.ADDRESS, ValueLayout.JAVA_INT,
                 ValueLayout.JAVA_DOUBLE, ValueLayout.JAVA_DOUBLE);
-        stepHandle = linker.downcallHandle(step.get(), stepDesc);
+
+        final Optional<MemorySegment> step = symbols.find("gecko_step");
+        stepHandle = step.map(seg -> linker.downcallHandle(seg, stepDesc)).orElse(null);
 
         final Optional<MemorySegment> slowStep = symbols.find("gecko_slow_step");
         slowStepHandle = slowStep.map(seg -> linker.downcallHandle(seg, stepDesc)).orElse(null);
-        if (schedule.slowTaskMode() != SLOW_DISABLED && slowStepHandle == null) {
-            LOGGER.warn("NativeC slow task mode {} configured but library '{}' exports no gecko_slow_step; slow task disabled",
-                    schedule.slowTaskMode(), libraryPath);
+
+        if (multiTaskMode) {
+            boolean anyBound = false;
+            for (int i = 0; i < blockConfig.tasks().size(); i++) {
+                String taskName = blockConfig.tasks().get(i).name();
+                String exportName = "gecko_task_" + taskName;
+                Optional<MemorySegment> sym = symbols.find(exportName);
+                MethodHandle handle = sym.map(seg -> linker.downcallHandle(seg, stepDesc)).orElse(null);
+                if (handle == null && i == 0 && stepHandle != null) {
+                    handle = stepHandle;
+                } else if (handle == null && i == 1 && slowStepHandle != null) {
+                    handle = slowStepHandle;
+                }
+                if (handle != null) {
+                    anyBound = true;
+                } else {
+                    LOGGER.warn("NativeC task '{}' could not find symbol '{}' (or fallback) in '{}'",
+                            taskName, exportName, libraryPath);
+                }
+                taskHandles.add(handle);
+            }
+            if (!anyBound) {
+                throw new IllegalArgumentException("no matching gecko_task_* or gecko_step symbols found");
+            }
+        } else {
+            if (stepHandle == null) {
+                throw new IllegalArgumentException("required symbol gecko_step not found");
+            }
+            if (schedule.slowTaskMode() != SLOW_DISABLED && slowStepHandle == null) {
+                LOGGER.warn("NativeC slow task mode {} configured but library '{}' exports no gecko_slow_step; slow task disabled",
+                        schedule.slowTaskMode(), libraryPath);
+            }
         }
 
         initHook = optionalVoid(symbols, linker, "gecko_init");
@@ -272,8 +328,12 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
 
     @Override
     public void calculateYOUT(final double deltaT) {
-        if (loadError != null || stepHandle == null) {
+        if (loadError != null || (multiTaskMode ? taskHandles.isEmpty() : stepHandle == null)) {
             // failure contract: outputs hold at their initial values
+            return;
+        }
+        if (multiTaskMode && scheduler != null) {
+            calculateMultiTask(deltaT);
             return;
         }
         final double t = getSimulationTime();
@@ -342,6 +402,64 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
                 final double[] out = _outputSignal[i];
                 if (out != null && out.length > 0) {
                     out[0] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
+                }
+            }
+        }
+    }
+
+    private void calculateMultiTask(final double deltaT) {
+        final double t = getSimulationTime();
+        final boolean[] due = scheduler.evaluateDueTasks(t, _inputSignal);
+        boolean anyDue = false;
+        for (boolean d : due) {
+            if (d) {
+                anyDue = true;
+                break;
+            }
+        }
+        if (!anyDue) {
+            return;
+        }
+
+        final int nIn = _inputSignal.length;
+        final int nOut = _outputSignal.length;
+        for (int i = 0; i < nIn; i++) {
+            final double[] in = _inputSignal[i];
+            xSegment.setAtIndex(ValueLayout.JAVA_DOUBLE, i,
+                    in != null && in.length > 0 ? in[0] : 0.0);
+        }
+        // Seed ySegment from current outputs so tasks preserve untouched channels
+        for (int i = 0; i < nOut; i++) {
+            final double[] out = _outputSignal[i];
+            ySegment.setAtIndex(ValueLayout.JAVA_DOUBLE, i,
+                    out != null && out.length > 0 ? out[0] : 0.0);
+        }
+
+        final double[] computed = new double[nOut];
+        final double[] emitted = new double[nOut];
+        for (ControlTaskScheduler.TaskSlot slot : scheduler.slots()) {
+            if (!due[slot.index]) {
+                continue;
+            }
+            MethodHandle handle = slot.index < taskHandles.size() ? taskHandles.get(slot.index) : null;
+            if (handle == null) {
+                continue;
+            }
+            final double dtTask = scheduler.markFiredAndComputeDt(slot, t, deltaT);
+            try {
+                handle.invokeExact(xSegment, nIn, ySegment, nOut, t, dtTask);
+            } catch (Throwable ex) {
+                LOGGER.warn("NativeC task '{}' invocation failed: {}", slot.config.name(), ex.getMessage(), ex);
+                continue;
+            }
+            for (int i = 0; i < nOut; i++) {
+                computed[i] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
+            }
+            scheduler.applyPipelineDelay(slot, computed, emitted, blockConfig);
+            for (int i = 0; i < nOut; i++) {
+                final double[] out = _outputSignal[i];
+                if (out != null && out.length > 0) {
+                    out[0] = emitted[i];
                 }
             }
         }

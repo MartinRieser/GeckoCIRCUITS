@@ -5,18 +5,15 @@
  *
  * Central keyboard interaction layer powered by keybindings.ts.
  */
-import { lazy, Suspense, useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { lazy, useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { LazyBoundary } from './LazyBoundary';
 import type { EditorComponent } from './model/types';
 import { LkComponentType } from './model/constants';
 import { useEditor } from './hooks/useEditor';
 import { Sheet, type SheetFocusTarget } from './canvas/Sheet';
 import { Palette } from './palette/Palette';
 import { PropertiesPanel } from './properties/PropertiesPanel';
-import { SimulationPropertiesPanel } from './properties/SimulationPropertiesPanel';
-import { ScopePropertiesPanel } from './properties/ScopePropertiesPanel';
-import { ScopeViewTab } from './simulation/ScopeViewTab';
 import { useScopeController } from './simulation/useScopeController';
-import { CommandPalette } from './palette/CommandPalette';
 import { resolveShortcut, KEYBINDINGS } from './model/keybindings';
 import { routeAvoidingObstacles, routingBlockedCells, densePoints } from './canvas/WireRouter';
 import {
@@ -35,7 +32,6 @@ import {
 } from './desktop';
 import { getAiLock, getEngineVersion, getRawCircuit, setAiLock } from './api/client';
 import { findScopeBlocks, findScriptBlocks, isScopeComponent, isScriptComponent } from './simulation/scopes';
-import { SimConfigModal } from './simulation/SimConfigModal';
 import { SimToolbarStrip } from './simulation/SimToolbarStrip';
 import { ConfirmDialog } from './modals/ConfirmDialog';
 import {
@@ -62,12 +58,6 @@ import {
   IconThemeLight,
 } from './icons';
 import { DiagnosticsBadge, DiagnosticsDrawer } from './simulation/DiagnosticsDrawer';
-import { SaveAsModal } from './modals/SaveAsModal';
-import { SaveAsExampleModal } from './modals/SaveAsExampleModal';
-import { CalculatorsModal } from './modals/CalculatorsModal';
-import { ReportModal } from './modals/ReportModal';
-import { McpSetupModal } from './modals/McpSetupModal';
-import { ReleaseNotesModal } from './modals/ReleaseNotesModal';
 import { useAutoUpdater } from './tools/useAutoUpdater';
 import { formatVersionBadge } from './tools/releaseNotes';
 import { captureSchematicSvgSnapshot } from './tools/htmlReport';
@@ -90,6 +80,42 @@ const LazyExamplesModal = lazy(() =>
 );
 const LazyScriptViewTab = lazy(() =>
   import('./properties/ScriptViewTab').then((m) => ({ default: m.ScriptViewTab })),
+);
+const LazyNativeCViewTab = lazy(() =>
+  import('./properties/NativeCViewTab').then((m) => ({ default: m.NativeCViewTab })),
+);
+const LazyScopeViewTab = lazy(() =>
+  import('./simulation/ScopeViewTab').then((m) => ({ default: m.ScopeViewTab })),
+);
+const LazyScopePropertiesPanel = lazy(() =>
+  import('./properties/ScopePropertiesPanel').then((m) => ({ default: m.ScopePropertiesPanel })),
+);
+const LazySimulationPropertiesPanel = lazy(() =>
+  import('./properties/SimulationPropertiesPanel').then((m) => ({ default: m.SimulationPropertiesPanel })),
+);
+const LazyCommandPalette = lazy(() =>
+  import('./palette/CommandPalette').then((m) => ({ default: m.CommandPalette })),
+);
+const LazySimConfigModal = lazy(() =>
+  import('./simulation/SimConfigModal').then((m) => ({ default: m.SimConfigModal })),
+);
+const LazySaveAsModal = lazy(() =>
+  import('./modals/SaveAsModal').then((m) => ({ default: m.SaveAsModal })),
+);
+const LazySaveAsExampleModal = lazy(() =>
+  import('./modals/SaveAsExampleModal').then((m) => ({ default: m.SaveAsExampleModal })),
+);
+const LazyCalculatorsModal = lazy(() =>
+  import('./modals/CalculatorsModal').then((m) => ({ default: m.CalculatorsModal })),
+);
+const LazyReportModal = lazy(() =>
+  import('./modals/ReportModal').then((m) => ({ default: m.ReportModal })),
+);
+const LazyMcpSetupModal = lazy(() =>
+  import('./modals/McpSetupModal').then((m) => ({ default: m.McpSetupModal })),
+);
+const LazyReleaseNotesModal = lazy(() =>
+  import('./modals/ReleaseNotesModal').then((m) => ({ default: m.ReleaseNotesModal })),
 );
 import {
   resolveActiveSimSettings,
@@ -231,6 +257,19 @@ export function App() {
       return false;
     }
   });
+  const scopePaneVisible =
+    !activeTabId.startsWith(SCRIPT_TAB_PREFIX) &&
+    (splitView || isOsciTab(activeTabId) || activeTabId === 'simulation');
+  const [hasVisitedScope, setHasVisitedScope] = useState<boolean>(scopePaneVisible);
+  if (scopePaneVisible && !hasVisitedScope) {
+    setHasVisitedScope(true);
+  }
+  const [hasVisitedNonSchematic, setHasVisitedNonSchematic] = useState<boolean>(
+    activeTabId !== 'schematic',
+  );
+  if (activeTabId !== 'schematic' && !hasVisitedNonSchematic) {
+    setHasVisitedNonSchematic(true);
+  }
   const [splitRatio, setSplitRatio] = useState<number>(() => {
     try {
       const raw = parseFloat(localStorage.getItem('gecko-split-ratio') || '0.55');
@@ -2122,50 +2161,50 @@ export function App() {
           )}
 
           {/* Simulation & Scope Workspace Pane */}
-          <div
-            className="workspace-tab-pane"
-            style={{
-              display:
-                !activeTabId.startsWith(SCRIPT_TAB_PREFIX) &&
-                (splitView || isOsciTab(activeTabId) || activeTabId === 'simulation')
-                  ? 'flex'
-                  : 'none',
-              flexDirection: 'column',
-              width: '100%',
-              height: splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX) ? undefined : '100%',
-              flex: 1,
-              minHeight: 0,
-            }}
-          >
-            <ScopeViewTab
-              selectedScope={activeSelectedScope}
-              components={state.components}
-              wires={state.wires}
-              results={simState.results}
-              displayLayout={currentDisplayLayout}
-              onDisplayLayoutChange={handleDisplayLayoutChange}
-              theme={chartTheme}
-              status={simState.status}
-              errorMessage={simState.errorMessage}
-              warnings={simState.warnings}
-              filename={state.filename}
-              scope={scope}
-              onSetParameter={actions.setParameter}
-              onSetLabel={actions.setLabel}
-              onRemoveLabel={actions.removeLabel}
-              isSidebarOpen={rightSidebarOpen}
-              onToggleSidebar={() => setRightSidebarOpen((prev) => !prev)}
-              graphRegister={splitScopeGraphRegister}
-              onUpdateGraphRegister={(patch) => {
-                if (splitScopeGraphRegister) {
-                  actions.updateGraphRegister(splitScopeGraphRegister.id, patch);
-                }
+          {hasVisitedScope && (
+            <div
+              className="workspace-tab-pane"
+              style={{
+                display: scopePaneVisible ? 'flex' : 'none',
+                flexDirection: 'column',
+                width: '100%',
+                height: splitView && !activeTabId.startsWith(SCRIPT_TAB_PREFIX) ? undefined : '100%',
+                flex: 1,
+                minHeight: 0,
               }}
-              onRunSimulation={handleQuickRun}
-              onHighlightComponent={setHoveredHighlightComp}
-              onHighlightNet={setHoveredHighlightNet}
-            />
-          </div>
+            >
+              <LazyBoundary label="Scope View" resetKey={activeSelectedScope}>
+                <LazyScopeViewTab
+                  selectedScope={activeSelectedScope}
+                  components={state.components}
+                  wires={state.wires}
+                  results={simState.results}
+                  displayLayout={currentDisplayLayout}
+                  onDisplayLayoutChange={handleDisplayLayoutChange}
+                  theme={chartTheme}
+                  status={simState.status}
+                  errorMessage={simState.errorMessage}
+                  warnings={simState.warnings}
+                  filename={state.filename}
+                  scope={scope}
+                  onSetParameter={actions.setParameter}
+                  onSetLabel={actions.setLabel}
+                  onRemoveLabel={actions.removeLabel}
+                  isSidebarOpen={rightSidebarOpen}
+                  onToggleSidebar={() => setRightSidebarOpen((prev) => !prev)}
+                  graphRegister={splitScopeGraphRegister}
+                  onUpdateGraphRegister={(patch) => {
+                    if (splitScopeGraphRegister) {
+                      actions.updateGraphRegister(splitScopeGraphRegister.id, patch);
+                    }
+                  }}
+                  onRunSimulation={handleQuickRun}
+                  onHighlightComponent={setHoveredHighlightComp}
+                  onHighlightNet={setHoveredHighlightNet}
+                />
+              </LazyBoundary>
+            </div>
+          )}
 
           {/* Dedicated Full-Viewport Script IDE Pane */}
           <div
@@ -2180,25 +2219,40 @@ export function App() {
             }}
           >
             {activeTabId.startsWith(SCRIPT_TAB_PREFIX) && (
-              <Suspense fallback={<div className="dso-panel-loading">Loading Script Editor…</div>}>
-                <LazyScriptViewTab
-                  component={activeScriptComponent}
-                  allComponents={state.components}
-                  wires={state.wires}
-                  scriptDebug={{
-                    status: simState.status,
-                    breakpoints: simState.scriptBreakpoints,
-                    debugPause: simState.debugPause,
-                    debugState: simState.debugState,
-                    onToggleBreakpoint: actions.toggleScriptBreakpoint,
-                    onDebugResume: actions.debugResume,
-                    onDebugStep: actions.debugStep,
-                  }}
-                  onSetParameter={actions.setParameter}
-                  onSetLabel={actions.setLabel}
-                  theme={chartTheme}
-                />
-              </Suspense>
+              activeScriptComponent?.type === 88 ? (
+                <LazyBoundary label="NativeC Editor" resetKey={activeScriptComponent?.name}>
+                  <LazyNativeCViewTab
+                    component={activeScriptComponent}
+                    allComponents={state.components}
+                    wires={state.wires}
+                    circuitFilePath={state.filePath}
+                    onSetParameter={actions.setParameter}
+                    onSetLabel={actions.setLabel}
+                    onAttachNativeLibrary={actions.attachNativeLibrary}
+                  />
+                </LazyBoundary>
+              ) : (
+                <LazyBoundary label="Script Editor" resetKey={activeScriptComponent?.name}>
+                  <LazyScriptViewTab
+                    component={activeScriptComponent}
+                    allComponents={state.components}
+                    wires={state.wires}
+                    circuitFilePath={state.filePath}
+                    scriptDebug={{
+                      status: simState.status,
+                      breakpoints: simState.scriptBreakpoints,
+                      debugPause: simState.debugPause,
+                      debugState: simState.debugState,
+                      onToggleBreakpoint: actions.toggleScriptBreakpoint,
+                      onDebugResume: actions.debugResume,
+                      onDebugStep: actions.debugStep,
+                    }}
+                    onSetParameter={actions.setParameter}
+                    onSetLabel={actions.setLabel}
+                    theme={chartTheme}
+                  />
+                </LazyBoundary>
+              )
             )}
           </div>
 
@@ -2281,56 +2335,66 @@ export function App() {
                   </div>
 
                   {(activeGraphRegister || activeScopeComponent) ? (
-                    <ScopePropertiesPanel
-                      scopeComponent={activeScopeComponent}
-                      graphRegister={activeGraphRegister}
-                      onUpdateGraphRegister={(patch) => {
-                        if (activeGraphRegister) {
-                          actions.updateGraphRegister(activeGraphRegister.id, patch);
-                        }
-                      }}
-                      allComponents={state.components}
-                      wires={state.wires}
-                      results={simState.results}
-                      displayLayout={currentDisplayLayout}
-                      onDisplayLayoutChange={handleDisplayLayoutChange}
-                      scope={scope}
-                      onSetParameter={actions.setParameter}
-                      onSetLabel={actions.setLabel}
-                      onRemoveLabel={actions.removeLabel}
-                      onCollapse={() => setRightSidebarOpen(false)}
-                    />
-                  ) : (
+                    <LazyBoundary
+                      label="Scope Properties"
+                      resetKey={activeGraphRegister?.id ?? activeScopeComponent?.name}
+                    >
+                      <LazyScopePropertiesPanel
+                        scopeComponent={activeScopeComponent}
+                        graphRegister={activeGraphRegister}
+                        onUpdateGraphRegister={(patch) => {
+                          if (activeGraphRegister) {
+                            actions.updateGraphRegister(activeGraphRegister.id, patch);
+                          }
+                        }}
+                        allComponents={state.components}
+                        wires={state.wires}
+                        results={simState.results}
+                        displayLayout={currentDisplayLayout}
+                        onDisplayLayoutChange={handleDisplayLayoutChange}
+                        scope={scope}
+                        onSetParameter={actions.setParameter}
+                        onSetLabel={actions.setLabel}
+                        onRemoveLabel={actions.removeLabel}
+                        onCollapse={() => setRightSidebarOpen(false)}
+                      />
+                    </LazyBoundary>
+                  ) : hasVisitedNonSchematic ? (
                     <div
                       style={{
                         display: activeTabId !== 'schematic' ? 'contents' : 'none',
                       }}
                     >
-                      <SimulationPropertiesPanel
-                        circuitId={state.circuitId}
-                        status={simState.status}
-                        progress={simState.progress}
-                        defaults={simState.defaults}
-                        settings={simState.simSettings}
-                        onSettingsChange={actions.updateSimSettings}
-                        errorMessage={simState.errorMessage}
-                        engineWarnings={simState.warnings}
-                        components={state.components}
-                        wires={state.wires}
-                        results={simState.results}
-                        selectedScope={activeSelectedScope}
-                        onSelectScope={(sc) => openScopeTab(sc)}
-                        displayLayout={displayLayout}
-                        onDisplayLayoutChange={handleDisplayLayoutChange}
-                        scope={scope}
-                        onRunSimulation={actions.runSimulation}
-                        onPauseSimulation={actions.pauseSimulation}
-                        onResumeSimulation={actions.resumeSimulation}
-                        onCancelSimulation={actions.cancelSimulation}
-                        onCollapse={() => setRightSidebarOpen(false)}
-                      />
+                      <LazyBoundary
+                        label="Simulation Properties"
+                        resetKey={state.circuitId ?? activeSelectedScope}
+                      >
+                        <LazySimulationPropertiesPanel
+                          circuitId={state.circuitId}
+                          status={simState.status}
+                          progress={simState.progress}
+                          defaults={simState.defaults}
+                          settings={simState.simSettings}
+                          onSettingsChange={actions.updateSimSettings}
+                          errorMessage={simState.errorMessage}
+                          engineWarnings={simState.warnings}
+                          components={state.components}
+                          wires={state.wires}
+                          results={simState.results}
+                          selectedScope={activeSelectedScope}
+                          onSelectScope={(sc) => openScopeTab(sc)}
+                          displayLayout={displayLayout}
+                          onDisplayLayoutChange={handleDisplayLayoutChange}
+                          scope={scope}
+                          onRunSimulation={actions.runSimulation}
+                          onPauseSimulation={actions.pauseSimulation}
+                          onResumeSimulation={actions.resumeSimulation}
+                          onCancelSimulation={actions.cancelSimulation}
+                          onCollapse={() => setRightSidebarOpen(false)}
+                        />
+                      </LazyBoundary>
                     </div>
-                  )}
+                  ) : null}
                 </>
               ) : (
                 <div className="collapsed-strip" title="Click to expand Properties (Ctrl+I)">
@@ -2363,29 +2427,37 @@ export function App() {
       </div>
 
       {/* Command Palette (Ctrl+K) */}
-      <CommandPalette
-        isOpen={commandPaletteOpen}
-        onClose={() => setCommandPaletteOpen(false)}
-        catalog={catalog}
-        onSelect={(entry) => {
-          actions.arm(entry);
-          setCommandPaletteOpen(false);
-        }}
-      />
+      {commandPaletteOpen && (
+        <LazyBoundary label="Command Palette" modal onClose={() => setCommandPaletteOpen(false)}>
+          <LazyCommandPalette
+            isOpen={commandPaletteOpen}
+            onClose={() => setCommandPaletteOpen(false)}
+            catalog={catalog}
+            onSelect={(entry) => {
+              actions.arm(entry);
+              setCommandPaletteOpen(false);
+            }}
+          />
+        </LazyBoundary>
+      )}
 
       {/* Simulation Configuration Modal */}
-      <SimConfigModal
-        isOpen={simConfigOpen}
-        onClose={() => setSimConfigOpen(false)}
-        circuitId={state.circuitId}
-        defaults={simState.defaults}
-        settings={simState.simSettings}
-        onSettingsChange={actions.updateSimSettings}
-        onRunSimulation={actions.runSimulation}
-        components={state.components}
-        wires={state.wires}
-        engineWarnings={simState.warnings}
-      />
+      {simConfigOpen && (
+        <LazyBoundary label="Simulation Configuration" modal onClose={() => setSimConfigOpen(false)}>
+          <LazySimConfigModal
+            isOpen={simConfigOpen}
+            onClose={() => setSimConfigOpen(false)}
+            circuitId={state.circuitId}
+            defaults={simState.defaults}
+            settings={simState.simSettings}
+            onSettingsChange={actions.updateSimSettings}
+            onRunSimulation={actions.runSimulation}
+            components={state.components}
+            wires={state.wires}
+            engineWarnings={simState.warnings}
+          />
+        </LazyBoundary>
+      )}
 
       {/* Keyboard Shortcuts Help Modal */}
       {shortcutsHelpOpen && (
@@ -2433,16 +2505,20 @@ export function App() {
       )}
 
       {/* Save As Modal Dialog */}
-      <SaveAsModal
-        isOpen={saveAsOpen}
-        defaultFilename={state.filename || 'circuit.ipes'}
-        onSave={(filename) => actions.saveAs(filename)}
-        onClose={() => setSaveAsOpen(false)}
-      />
+      {saveAsOpen && (
+        <LazyBoundary label="Save As" modal onClose={() => setSaveAsOpen(false)}>
+          <LazySaveAsModal
+            isOpen={saveAsOpen}
+            defaultFilename={state.filename || 'circuit.ipes'}
+            onSave={(filename) => actions.saveAs(filename)}
+            onClose={() => setSaveAsOpen(false)}
+          />
+        </LazyBoundary>
+      )}
 
       {/* Examples Library Modal Dialog */}
       {examplesModalOpen && (
-        <Suspense fallback={null}>
+        <LazyBoundary label="Examples Library" modal onClose={() => setExamplesModalOpen(false)}>
           <LazyExamplesModal
             isOpen={examplesModalOpen}
             onClose={() => setExamplesModalOpen(false)}
@@ -2451,17 +2527,21 @@ export function App() {
             canUpdateContent={!!state.circuitId}
             onGetActiveContent={handleGetActiveContent}
           />
-        </Suspense>
+        </LazyBoundary>
       )}
 
       {/* Save as Example Modal Dialog */}
-      <SaveAsExampleModal
-        isOpen={saveAsExampleOpen}
-        defaultName={activeExample?.name || state.filename || 'Custom Circuit'}
-        activeExampleId={activeExample?.id}
-        onClose={() => setSaveAsExampleOpen(false)}
-        onSave={handleSaveAsExample}
-      />
+      {saveAsExampleOpen && (
+        <LazyBoundary label="Save as Example" modal onClose={() => setSaveAsExampleOpen(false)}>
+          <LazySaveAsExampleModal
+            isOpen={saveAsExampleOpen}
+            defaultName={activeExample?.name || state.filename || 'Custom Circuit'}
+            activeExampleId={activeExample?.id}
+            onClose={() => setSaveAsExampleOpen(false)}
+            onSave={handleSaveAsExample}
+          />
+        </LazyBoundary>
+      )}
 
       <ConfirmDialog
         isOpen={confirmState !== null}
@@ -2481,45 +2561,68 @@ export function App() {
         }}
       />
 
-      <CalculatorsModal
-        isOpen={calculatorsOpen}
-        onClose={() => setCalculatorsOpen(false)}
-        selectedComponent={activeInspectorComponent}
-        onApplyValue={handleParameterChange}
-      />
+      {calculatorsOpen && (
+        <LazyBoundary label="Calculators" modal onClose={() => setCalculatorsOpen(false)}>
+          <LazyCalculatorsModal
+            isOpen={calculatorsOpen}
+            onClose={() => setCalculatorsOpen(false)}
+            selectedComponent={activeInspectorComponent}
+            onApplyValue={handleParameterChange}
+          />
+        </LazyBoundary>
+      )}
 
-      <ReportModal
-        isOpen={reportModalOpen}
-        onClose={() => setReportModalOpen(false)}
-        circuitName={state.filename || 'Untitled Circuit'}
-        tEndStr={effectiveSim.tEndStr}
-        dtStr={effectiveSim.dtStr}
-        solver={effectiveSim.solver}
-        status={simState.status}
-        components={state.components}
-        wires={state.wires}
-        results={simState.results}
-        diagnostics={diagnostics}
-        getSchematicSvg={() =>
-          captureSchematicSvgSnapshot(sheetViewportRef.current?.querySelector('svg.sheet'))
-        }
-      />
+      {reportModalOpen && (
+        <LazyBoundary label="Report" modal onClose={() => setReportModalOpen(false)}>
+          <LazyReportModal
+            isOpen={reportModalOpen}
+            onClose={() => setReportModalOpen(false)}
+            circuitName={state.filename || 'Untitled Circuit'}
+            tEndStr={effectiveSim.tEndStr}
+            dtStr={effectiveSim.dtStr}
+            solver={effectiveSim.solver}
+            status={simState.status}
+            components={state.components}
+            wires={state.wires}
+            results={simState.results}
+            diagnostics={diagnostics}
+            getSchematicSvg={() =>
+              captureSchematicSvgSnapshot(sheetViewportRef.current?.querySelector('svg.sheet'))
+            }
+          />
+        </LazyBoundary>
+      )}
 
-      <McpSetupModal
-        isOpen={mcpSetupOpen}
-        onClose={() => setMcpSetupOpen(false)}
-      />
+      {mcpSetupOpen && (
+        <LazyBoundary label="MCP Setup" modal onClose={() => setMcpSetupOpen(false)}>
+          <LazyMcpSetupModal
+            isOpen={mcpSetupOpen}
+            onClose={() => setMcpSetupOpen(false)}
+          />
+        </LazyBoundary>
+      )}
 
-      <ReleaseNotesModal
-        isOpen={releaseNotesOpen}
-        currentVersion={engineVersion}
-        initialTab={releaseNotesTab}
-        updater={updater}
-        onClose={() => {
-          setReleaseNotesOpen(false);
-          updater.dismissWhatsNew();
-        }}
-      />
+      {releaseNotesOpen && (
+        <LazyBoundary
+          label="Release Notes"
+          modal
+          onClose={() => {
+            setReleaseNotesOpen(false);
+            updater.dismissWhatsNew();
+          }}
+        >
+          <LazyReleaseNotesModal
+            isOpen={releaseNotesOpen}
+            currentVersion={engineVersion}
+            initialTab={releaseNotesTab}
+            updater={updater}
+            onClose={() => {
+              setReleaseNotesOpen(false);
+              updater.dismissWhatsNew();
+            }}
+          />
+        </LazyBoundary>
+      )}
     </div>
   );
 }

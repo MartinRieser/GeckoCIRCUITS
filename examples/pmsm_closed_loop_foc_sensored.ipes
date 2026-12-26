@@ -302,14 +302,16 @@ showName true
 double int_w = 0.0;  // speed PI integrator [A]
 double int_d = 0.0;  // d-axis current PI integrator [V]
 double int_q = 0.0;  // q-axis current PI integrator [V]
+double iq_ref = 0.0; // torque-current reference from speed_loop [A]
+double id_ref = 0.0; // d-axis current reference [A]
 <\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & electrical angle (p = 4 pole pairs) -------------------
-double ia   = xIN[0];                          // phase A current [A]
-double ib   = xIN[1];                          // phase B current [A]
-double vdc  = (xIN[2] > 1.0) ? xIN[2] : 48.0;  // DC-bus voltage [V]
-double th_m = xIN[3];                          // mechanical angle [rad]
-double w_m  = xIN[4];                          // mechanical speed [rad/s]
+double ia   = in.i_u;                          // phase A current [A]
+double ib   = in.i_v;                          // phase B current [A]
+double vdc  = (in.v_dc > 1.0) ? in.v_dc : 48.0;  // DC-bus voltage [V]
+double th_m = in.th_m;                          // mechanical angle [rad]
+double w_m  = in.w_m;                          // mechanical speed [rad/s]
 
 double th_e = 4.0 * th_m;                      // electrical angle [rad]
 double ct   = cos(th_e);
@@ -360,11 +362,13 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
 <\sourceCode>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9LHsiYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfSx7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwib3V0cHV0UGlucyI6W3siYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfSx7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwidGFza3MiOlt7Im5hbWUiOiJzcGVlZF9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBPdXRlciBzcGVlZCBQSSBsb29wIChyZWZlcmVuY2UgPSAxMjAgcmFkL3MpXG5kb3VibGUgd19lcnIgPSAxMjAuMCAtIGluLndfbTtcbmRvdWJsZSBpcV91ICA9IDAuMTA0NzIgKiB3X2VyciArIGludF93O1xuaXFfcmVmID0gbWF4KC0xNS4wLCBtaW4oMTUuMCwgaXFfdSkpO1xuaWYgKGlxX3UgPT0gaXFfcmVmKSB7XG4gICAgaW50X3cgPSBtYXgoLTE1LjAsIG1pbigxNS4wLCBpbnRfdyArIDEuOTczOTIgKiB3X2VyciAqIGR0KSk7XG59XG5pZF9yZWYgPSAwLjA7In0seyJuYW1lIjoiY3VycmVudF9mb2MiLCJ0cmlnZ2VyTW9kZSI6IkVWRVJZX1NURVAiLCJmcmVxSHoiOjAsInBoYXNlT2Zmc2V0U2VjIjowLCJ0cmlnZ2VyUGluIjowLCJ0cmlnZ2VyU2lnbmFsIjoiIiwiZWRnZU1vZGUiOiJSSVNJTkciLCJ0aHJlc2hvbGQiOjAuNSwicHdtQmxvY2siOiIiLCJwd21FdmVudCI6IlZBTExFWSIsInB3bVBoYXNlIjowLCJkaXZpZGVyIjoxLCJwYXJlbnRUYXNrIjoiIiwicGlwZWxpbmVEZWxheSI6MCwiY29kZSI6Ii8vIElubmVyIGRxIGN1cnJlbnQgRk9DIHdpdGggZGVjb3VwbGluZyAmIFNWUFdNXG5kb3VibGUgdmRjICA9IChpbi52X2RjID4gMS4wKSA/IGluLnZfZGMgOiA0OC4wO1xuZG91YmxlIHRoX2UgPSA0LjAgKiBpbi50aF9tO1xuZG91YmxlIGN0ICAgPSBjb3ModGhfZSk7XG5kb3VibGUgc3QgICA9IHNpbih0aF9lKTtcbmRvdWJsZSBpYWwgID0gaW4uaV91O1xuZG91YmxlIGliZSAgPSAoaW4uaV91ICsgMi4wICogaW4uaV92KSAqIDAuNTc3MzUwMjY5MTg5NjI1ODtcbmRvdWJsZSBpZCAgID0gIGlhbCAqIGN0ICsgaWJlICogc3Q7XG5kb3VibGUgaXEgICA9IC1pYWwgKiBzdCArIGliZSAqIGN0O1xuZG91YmxlIHZfbGltID0gdmRjICogMC41NzczNTAyNjkxODk2MjU4O1xuZG91YmxlIGVkID0gaWRfcmVmIC0gaWQ7XG5kb3VibGUgZXEgPSBpcV9yZWYgLSBpcTtcbmRvdWJsZSB2ZCA9IDAuNjI4MzE5ICogZWQgKyBpbnRfZCAtICg0LjAgKiBpbi53X20pICogMC4wMDA4ICogaXE7XG5kb3VibGUgdnEgPSAxLjI1NjY0ICAqIGVxICsgaW50X3EgKyAoNC4wICogaW4ud19tKSAqICgwLjAwMDQgKiBpZCArIDAuMDQ1KTtcbmRvdWJsZSB2bSA9IHNxcnQodmQgKiB2ZCArIHZxICogdnEpO1xuaWYgKHZtID4gdl9saW0gJiYgdm0gPiAxZS05KSB7XG4gICAgZG91YmxlIHMgPSB2X2xpbSAvIHZtO1xuICAgIHZkID0gdmQgKiBzO1xuICAgIHZxID0gdnEgKiBzO1xufSBlbHNlIHtcbiAgICBpbnRfZCA9IG1heCgtdl9saW0sIG1pbih2X2xpbSwgaW50X2QgKyAyMzUuNjE5ICogZWQgKiBkdCkpO1xuICAgIGludF9xID0gbWF4KC12X2xpbSwgbWluKHZfbGltLCBpbnRfcSArIDIzNS42MTkgKiBlcSAqIGR0KSk7XG59XG5kb3VibGUgdmFsID0gdmQgKiBjdCAtIHZxICogc3Q7XG5kb3VibGUgdmJlID0gdmQgKiBzdCArIHZxICogY3Q7XG5kb3VibGUgdmEgID0gdmFsO1xuZG91YmxlIHZiICA9IC0wLjUgKiB2YWwgKyAwLjg2NjAyNTQwMzc4NDQzODYgKiB2YmU7XG5kb3VibGUgdmMgID0gLTAuNSAqIHZhbCAtIDAuODY2MDI1NDAzNzg0NDM4NiAqIHZiZTtcbmRvdWJsZSB2aGkgPSBtYXgodmEsIG1heCh2YiwgdmMpKTtcbmRvdWJsZSB2bG8gPSBtaW4odmEsIG1pbih2YiwgdmMpKTtcbmRvdWJsZSB2MCAgPSAtMC41ICogKHZoaSArIHZsbyk7XG5vdXQuZF91ID0gbWF4KDAuMCwgbWluKDEuMCwgMC41ICsgKHZhICsgdjApIC8gdmRjKSk7XG5vdXQuZF92ID0gbWF4KDAuMCwgbWluKDEuMCwgMC41ICsgKHZiICsgdjApIC8gdmRjKSk7XG5vdXQuZF93ID0gbWF4KDAuMCwgbWluKDEuMCwgMC41ICsgKHZjICsgdjApIC8gdmRjKSk7In1dLCJib3hIYWxmV2lkdGgiOjIsImhlYWRlclBhdGgiOiIiLCJoZWFkZXJBdXRvU3luYyI6ZmFsc2V9
+<\namedParams>
 <\ElementCONTROL>
 
 specialANZAHL 1

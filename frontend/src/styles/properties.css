@@ -1374,6 +1374,108 @@
   color: var(--accent, #38bdf8);
 }
 
+.sim-signal-domain-tag.voltage {
+  background: rgba(234, 179, 8, 0.15);
+  color: var(--warning, #eab308);
+}
+
+.sim-signal-domain-tag.current {
+  background: rgba(34, 197, 94, 0.15);
+  color: #4ade80;
+}
+
+.sim-signal-domain-tag.motor {
+  background: rgba(168, 85, 247, 0.16);
+  color: #c084fc;
+}
+
+.sim-signal-domain-tag.fault {
+  background: rgba(239, 68, 68, 0.18);
+  color: #f87171;
+}
+
+.sim-signal-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sim-signal-group-header {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  padding: 3px 4px;
+  background: rgba(148, 163, 184, 0.08);
+  border: none;
+  border-radius: 3px;
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.35px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.sim-signal-group-header:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.sim-signal-group-caret {
+  width: 10px;
+  text-align: center;
+  font-size: 9px;
+}
+
+.sim-signal-group-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sim-signal-group-count {
+  font-size: 9px;
+  font-weight: 600;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: rgba(148, 163, 184, 0.16);
+  color: var(--text-dim);
+}
+
+.sim-signal-text-col {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.2;
+}
+
+.sim-signal-main-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.sim-signal-main-line .sim-signal-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sim-signal-subtitle {
+  font-size: 9.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .sim-signal-graph-btns {
   display: inline-flex;
   gap: 2px;
@@ -1530,4 +1632,39 @@
   background: rgba(245, 158, 11, 0.16);
   color: #f59e0b;
   border-color: #f59e0b;
+}
+
+.scope-section-resizer {
+  position: relative;
+  height: 9px;
+  margin: -5px 0 -4px;
+  flex-shrink: 0;
+  cursor: ns-resize;
+  touch-action: none;
+  z-index: 2;
+  outline: none;
+}
+
+.scope-section-resizer::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 1px;
+  transform: translateY(-50%);
+  background: var(--border);
+  transition: background 0.12s ease, height 0.12s ease;
+}
+
+.scope-section-resizer:hover::before,
+.scope-section-resizer:focus-visible::before,
+.scope-section-resizer.resizing::before {
+  height: 2px;
+  background: var(--accent);
+}
+
+.scope-section-resizer + .sim-oszi-section {
+  border-top: none;
+  padding-top: 0;
 }

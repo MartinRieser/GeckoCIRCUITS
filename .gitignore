@@ -123,3 +123,6 @@ logs/
 
 # Vite / Vitest cache
 .vite/
+
+# local BSH washing-machine locked-PMSM draft simulation
+examples/bsh_washer_locked_pmsm/

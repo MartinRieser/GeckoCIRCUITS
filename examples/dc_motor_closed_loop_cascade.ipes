@@ -201,11 +201,12 @@ double int_w = 0.0;  // outer speed PI integrator [A]
 double int_i = 0.0;  // inner current PI integrator [duty]
 double ph    = 0.0;  // 20 kHz PWM carrier phase [0..1]
 double d_cmd = 0.0;  // commanded duty cycle [0..0.95]
+double i_ref = 0.0;  // armature current reference from speed_loop [A]
 <\staticVariables>
 <sourceCode>
 // ---- 1) Measurements ---------------------------------------------------
-double ia = xIN[0];        // armature current [A]
-double wm = xIN[1];        // rotor mechanical speed [rad/s]
+double ia = in.i_a;        // armature current [A]
+double wm = in.w_m;        // rotor mechanical speed [rad/s]
 
 // ---- 2) Outer speed PI loop (reference = 200 rad/s) --------------------
 double w_err = 200.0 - wm;                          // speed error [rad/s]
@@ -230,10 +231,12 @@ if (ph >= 1.0) {
     ph = ph - 1.0;
 }
 
-yOUT[0] = (ph < d_cmd) ? 1.0 : 0.0;  // chopper gate pulse
-yOUT[1] = d_cmd;                     // telemetry: commanded duty cycle
-return yOUT;
+out.pwm = (ph < d_cmd) ? 1.0 : 0.0;  // chopper gate pulse
+out.duty = d_cmd;                     // telemetry: commanded duty cycle
 <\sourceCode>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX0seyJhbGlhcyI6IiIsImltbWVkaWF0ZSI6ZmFsc2V9XSwib3V0cHV0UGlucyI6W3siYWxpYXMiOiIiLCJpbW1lZGlhdGUiOmZhbHNlfSx7ImFsaWFzIjoiIiwiaW1tZWRpYXRlIjpmYWxzZX1dLCJ0YXNrcyI6W3sibmFtZSI6InNwZWVkX2xvb3AiLCJ0cmlnZ2VyTW9kZSI6IkVWRVJZX1NURVAiLCJmcmVxSHoiOjAsInBoYXNlT2Zmc2V0U2VjIjowLCJ0cmlnZ2VyUGluIjowLCJ0cmlnZ2VyU2lnbmFsIjoiIiwiZWRnZU1vZGUiOiJSSVNJTkciLCJ0aHJlc2hvbGQiOjAuNSwicHdtQmxvY2siOiIiLCJwd21FdmVudCI6IlZBTExFWSIsInB3bVBoYXNlIjowLCJkaXZpZGVyIjoxLCJwYXJlbnRUYXNrIjoiIiwicGlwZWxpbmVEZWxheSI6MCwiY29kZSI6Ii8vIE91dGVyIHNwZWVkIFBJIGxvb3AgKHJlZmVyZW5jZSA9IDIwMCByYWQvcylcbmRvdWJsZSB3X2VyciA9IDIwMC4wIC0gaW4ud19tO1xuZG91YmxlIGl1ID0gMC41ICogd19lcnIgKyBpbnRfdztcbmlfcmVmID0gbWF4KDAuMCwgbWluKDE1LjAsIGl1KSk7XG5pZiAoaXUgPT0gaV9yZWYpIHtcbiAgICBpbnRfdyA9IG1heCgwLjAsIG1pbigxNS4wLCBpbnRfdyArIDEwLjAgKiB3X2VyciAqIGR0KSk7XG59In0seyJuYW1lIjoiY3VycmVudF9sb29wIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyBJbm5lciBhcm1hdHVyZSBjdXJyZW50IFBJIGxvb3BcbmRvdWJsZSBpX2VyciA9IGlfcmVmIC0gaW4uaV9hO1xuZG91YmxlIGR1ID0gMC4xMiAqIGlfZXJyICsgaW50X2k7XG5kX2NtZCA9IG1heCgwLjAsIG1pbigwLjk1LCBkdSkpO1xuaWYgKGR1ID09IGRfY21kKSB7XG4gICAgaW50X2kgPSBtYXgoMC4wLCBtaW4oMC45NSwgaW50X2kgKyAxMi4wICogaV9lcnIgKiBkdCkpO1xufVxub3V0LmR1dHkgPSBkX2NtZDsifSx7Im5hbWUiOiJwd21fbW9kIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyAyMCBrSHogc2F3dG9vdGggUFdNIGdlbmVyYXRvclxucGggPSBwaCArIDIwMDAwLjAgKiBkdDtcbmlmIChwaCA+PSAxLjApIHsgcGggPSBwaCAtIDEuMDsgfVxub3V0LnB3bSA9IChwaCA8IGRfY21kKSA/IDEuMCA6IDAuMDsifV0sImJveEhhbGZXaWR0aCI6MiwiaGVhZGVyUGF0aCI6IiIsImhlYWRlckF1dG9TeW5jIjpmYWxzZX0=
+<\namedParams>
 <\ElementCONTROL>
 
 c (3)

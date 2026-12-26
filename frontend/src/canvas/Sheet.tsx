@@ -7,6 +7,14 @@ import { useRef, useState, useMemo, useEffect, useCallback } from 'react';
 import type { Dispatch, MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent, DragEvent as ReactDragEvent } from 'react';
 import type { EditorState, Action } from '../model/store';
 import { terminalPositions, terminalNear, findPlacementConflict } from '../model/geometry';
+import {
+  cleanNetLabel,
+  getCodeBlockHalfWidth,
+  getTriggeredInputPins,
+  isCodeBlockComponent,
+  parseControlBlockConfig,
+  resolvePortNames,
+} from '../model/controlBlockConfig';
 import { routeAvoidingObstacles, routingBlockedCells, densePoints, denseCellsOf, orthogonalizePolyline, simplifyCorners, translateWireSegment } from './WireRouter';
 import { isWireEndPointConnected, findWireGeometryWarnings, buildCircuitDiagnostics } from '../model/validation';
 import { ComponentSymbol } from './symbols';
@@ -591,6 +599,27 @@ export function Sheet({
       const next = prev === 'smart' ? 'all' : prev === 'all' ? 'hover' : 'smart';
       try {
         localStorage.setItem('gecko_label_mode', next);
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  }, []);
+
+  // Pin index overlay toggle (x0, x1... / y0, y1... on Script & NativeC blocks)
+  const [showPinIndices, setShowPinIndices] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('gecko_show_pin_indices') === '1';
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleShowPinIndices = useCallback(() => {
+    setShowPinIndices((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('gecko_show_pin_indices', next ? '1' : '0');
       } catch {
         // ignore
       }
@@ -1727,9 +1756,13 @@ export function Sheet({
       return;
     }
 
-    // Update snap indicator
+    // Update snap indicator while preserving rich pin hover callout metadata
     const near = terminalNear(state.components, p);
-    setHoveredTerminal(near ? near.point : null);
+    setHoveredTerminal((cur) => {
+      if (!near) return null;
+      if (cur && cur.x === near.point.x && cur.y === near.point.y) return cur;
+      return near.point;
+    });
 
     if (wireDrag) {
       const dx = p.x - wireDrag.startGrid.x;
@@ -2217,6 +2250,18 @@ export function Sheet({
           <span className="canvas-ctrl-badge mode">
             {labelDisplayMode === 'smart' ? 'Smart' : labelDisplayMode === 'all' ? 'All' : 'Hover'}
           </span>
+        </button>
+
+        {/* Script / NativeC Pin Index Toggle (x0, x1... / y0, y1...) */}
+        <button
+          type="button"
+          data-testid="canvas-toggle-pin-indices-btn"
+          aria-pressed={showPinIndices}
+          className={`canvas-ctrl-btn ${showPinIndices ? 'active' : ''}`}
+          onClick={toggleShowPinIndices}
+          title="Always show pin indices (x0, x1… / y0, y1…) on Script and Native C blocks (also shown on hover/selection)"
+        >
+          <span className="canvas-ctrl-label">Pin #</span>
         </button>
 
         {/* Post-Simulation Readouts Overlay Toggle */}
@@ -2977,6 +3022,28 @@ export function Sheet({
                         component.type === ControlComponentType.SPACE_VECTOR ||
                         component.type === ControlComponentType.SPARSEMATRIX);
                     const maxPins = Math.max(terminals.input.length, terminals.output.length, 1);
+                    // Hoist code-block config & port resolution once per component instead of per terminal pin
+                    const codeBlockInfo = isCodeBlockComponent(component)
+                      ? (() => {
+                          const cfg = parseControlBlockConfig(component);
+                          return {
+                            cfg,
+                            inPorts: resolvePortNames(
+                              component.inputLabels,
+                              cfg.inputPins,
+                              terminals.input.length,
+                              'in',
+                            ),
+                            outPorts: resolvePortNames(
+                              component.outputLabels,
+                              cfg.outputPins,
+                              terminals.output.length,
+                              'out',
+                            ),
+                            triggerPins: getTriggeredInputPins(cfg),
+                          };
+                        })()
+                      : null;
                     // Single-pin blocks keep the classic symmetric extent
                     // (name label + coupling badge offsets depend on it);
                     // multi-pin script/function blocks include a top header bar.
@@ -2991,7 +3058,7 @@ export function Sheet({
                     const halfW = isTransformer
                       ? 2.2 * dpix
                       : isScriptFunctionBox
-                        ? 1.7 * dpix
+                        ? (getCodeBlockHalfWidth(component) - 0.3) * dpix
                         : 1.3 * dpix;
                     return (
                       <>
@@ -3032,7 +3099,13 @@ export function Sheet({
                           />
                         )}
 
-                        <ComponentSymbol component={component} dpix={dpix} />
+                        <ComponentSymbol
+                          component={component}
+                          dpix={dpix}
+                          showPinIndices={
+                            showPinIndices || selected || hoveredComponentName === component.name
+                          }
+                        />
 
                         {bypassedComponents?.[component.name] && (
                           <g
@@ -3085,11 +3158,42 @@ export function Sheet({
                           const pinIdx = isInput ? i : i - terminals.input.length;
                           const meta = getComponentMeta(component.type, component.family, component.name);
                           const termDef = isInput ? meta?.terminals?.input?.[pinIdx] : meta?.terminals?.output?.[pinIdx];
-                          const termLabel = isInput
-                            ? (component.inputLabels?.[pinIdx] || termDef?.label || `In ${pinIdx + 1}`)
-                            : (component.outputLabels?.[pinIdx] || termDef?.label || `Out ${pinIdx + 1}`);
-                          const termDesc = termDef?.description || `${isInput ? 'Input' : 'Output'} pin ${pinIdx + 1}`;
-                          const pinTitle = `${component.name} · ${termLabel}: ${termDesc} (${isInput ? 'Input' : 'Output'} ${pinIdx + 1})`;
+                          let termLabel: string;
+                          let termDesc: string | undefined;
+                          let pinTitle: string;
+                          if (codeBlockInfo) {
+                            const pinCode = isInput ? `x${pinIdx}` : `y${pinIdx}`;
+                            const portName = isInput
+                              ? (codeBlockInfo.inPorts[pinIdx] ?? `in${pinIdx}`)
+                              : (codeBlockInfo.outPorts[pinIdx] ?? `out${pinIdx}`);
+                            const netLabel = cleanNetLabel(
+                              isInput ? component.inputLabels?.[pinIdx] : component.outputLabels?.[pinIdx],
+                            );
+                            const alias = (
+                              isInput
+                                ? codeBlockInfo.cfg.inputPins[pinIdx]?.alias
+                                : codeBlockInfo.cfg.outputPins[pinIdx]?.alias
+                            )?.trim() ?? '';
+                            const isTrig = isInput && codeBlockInfo.triggerPins.has(pinIdx);
+                            const isImm = !isInput && Boolean(codeBlockInfo.cfg.outputPins[pinIdx]?.immediate);
+                            termLabel = `${pinCode} · ${isInput ? 'in' : 'out'}.${portName}`;
+                            const descParts: string[] = [];
+                            if (alias && netLabel && alias !== netLabel) {
+                              descParts.push(`net: ${netLabel}`);
+                            }
+                            if (isTrig) descParts.push('trigger');
+                            if (isImm) descParts.push('immediate');
+                            termDesc = descParts.length > 0 ? descParts.join(' · ') : undefined;
+                            pinTitle = termDesc
+                              ? `${component.name} · ${termLabel} (${termDesc})`
+                              : `${component.name} · ${termLabel}`;
+                          } else {
+                            termLabel = isInput
+                              ? (component.inputLabels?.[pinIdx] || termDef?.label || `In ${pinIdx + 1}`)
+                              : (component.outputLabels?.[pinIdx] || termDef?.label || `Out ${pinIdx + 1}`);
+                            termDesc = termDef?.description || `${isInput ? 'Input' : 'Output'} pin ${pinIdx + 1}`;
+                            pinTitle = `${component.name} · ${termLabel}: ${termDesc} (${isInput ? 'Input' : 'Output'} ${pinIdx + 1})`;
+                          }
                           return (
                             <g key={i} className={`terminal-pin-group ${isConnected ? 'connected' : 'unconnected'}${isNetHighlighted ? ' net-highlighted' : ''}`}>
                               <title>{pinTitle}</title>

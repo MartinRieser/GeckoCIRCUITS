@@ -4,12 +4,17 @@
  * and speculative unrecorded signals (`Ploss_*`, `Tj_*`, `Phi_*`) unless recorded or requested.
  */
 import type { EditorComponent } from '../model/types';
+import { SENTINEL_UNSET } from '../model/constants';
 import {
   extractAvailableSignalDetails,
+  getCoupledComponentName,
+  isAmmeterComponent,
+  isVoltmeterComponent,
+  resolveVoltmeterTarget,
   type AvailableSignalMetadata,
 } from '../model/componentSchema';
 import { isGroundSignal } from './chartData';
-import { inferSignalUnit } from './ScopeViewTab';
+import { inferSignalUnit } from './charts/useChartInteractions';
 
 export interface SignalCatalogOptions {
   components?: EditorComponent[];
@@ -22,6 +27,63 @@ export interface SignalCatalogOptions {
 
 function isSpeculativeDomainSignal(name: string): boolean {
   return name.startsWith('Ploss_') || name.startsWith('Tj_') || name.startsWith('Phi_');
+}
+
+/**
+ * Returns true when a recorded waveform contains at least one finite sample and every finite
+ * sample has magnitude at or below {@code eps}.
+ */
+export function isSignalFlatZero(values: number[] | undefined, eps = 1e-12): boolean {
+  if (!Array.isArray(values) || values.length === 0) return false;
+  let sawFinite = false;
+  for (let i = 0; i < values.length; i++) {
+    const v = values[i];
+    if (!Number.isFinite(v)) continue;
+    sawFinite = true;
+    if (Math.abs(v) > eps) return false;
+  }
+  return sawFinite;
+}
+
+function resolveProbeOutputName(comp: EditorComponent): string {
+  const firstLabel = comp.outputLabels?.find((l) => {
+    const t = l?.trim().replace(/^\/+/, '');
+    return Boolean(t) && t !== SENTINEL_UNSET;
+  });
+  return firstLabel ? firstLabel.trim().replace(/^\/+/, '') : comp.name;
+}
+
+function collectProbeAliasTargets(
+  components: EditorComponent[] | undefined,
+  metaMap: Map<string, AvailableSignalMetadata>,
+): Set<string> {
+  const hiddenTargets = new Set<string>();
+  if (!components) return hiddenTargets;
+
+  for (const comp of components) {
+    if (isAmmeterComponent(comp)) {
+      const outName = resolveProbeOutputName(comp);
+      const target = getCoupledComponentName(comp);
+      if (target && metaMap.has(outName)) {
+        hiddenTargets.add(`I(${target})`);
+      }
+      continue;
+    }
+
+    if (isVoltmeterComponent(comp)) {
+      const outName = resolveProbeOutputName(comp);
+      if (!metaMap.has(outName)) continue;
+
+      const target = resolveVoltmeterTarget(comp);
+      if (target?.kind === 'component') {
+        hiddenTargets.add(`V(${target.target})`);
+      } else if (target?.kind === 'node' && target.isGroundReferenced) {
+        hiddenTargets.add(`V(${target.nodeA})`);
+      }
+    }
+  }
+
+  return hiddenTargets;
 }
 
 function classifyFallbackSignal(
@@ -135,6 +197,9 @@ export function buildCleanSignalCatalog({
     }
   }
 
+  // Collect exact virtual probe targets already covered by user-placed AMMETER / VOLTMETER blocks
+  const probeAliasHiddenTargets = collectProbeAliasTargets(components, metaMap);
+
   return allItems
     .filter((item) => {
       if (assignedSet.has(item.name)) return true;
@@ -144,7 +209,12 @@ export function buildCleanSignalCatalog({
         return false;
       }
 
-      // 2. Hide speculative Ploss_*, Tj_*, Phi_* unless actually recorded with non-empty data
+      // 2. Hide exact I(comp) / V(comp) / V(net) aliases covered by a user-placed meter
+      if (probeAliasHiddenTargets.has(item.name)) {
+        return false;
+      }
+
+      // 3. Hide speculative Ploss_*, Tj_*, Phi_* unless actually recorded with non-empty data
       if (isSpeculativeDomainSignal(item.name)) {
         const recorded = results?.[item.name];
         return Array.isArray(recorded) && recorded.length > 0;

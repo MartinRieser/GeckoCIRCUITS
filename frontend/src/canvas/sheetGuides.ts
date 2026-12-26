@@ -10,6 +10,7 @@
 
 import type { EditorComponent, EditorWire, Point } from '../model/types';
 import { terminalPositions } from '../model/geometry';
+import { isCodeBlockComponent } from '../model/controlBlockConfig';
 import { isScopeComponent } from '../simulation/scopes';
 import {
   isGateDriver,
@@ -790,6 +791,11 @@ export function buildTerminalLabelItems(
   ): void => {
     const raw = rawLabel?.trim();
     if (!raw || raw === SENTINEL_UNSET) return;
+    // Generic code blocks (SCRIPT / JAVA / NATIVE_C) render port names directly
+    // inside their chassis, so skip duplicate outside pin badges on them.
+    if (isCodeBlockComponent(component)) {
+      return;
+    }
     const pointKey = `${t.x},${t.y}:${raw}`;
     if (seenPoint.has(pointKey)) return;
     seenPoint.add(pointKey);

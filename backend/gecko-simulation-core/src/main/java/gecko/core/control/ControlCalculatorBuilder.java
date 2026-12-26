@@ -43,10 +43,13 @@ import gecko.core.control.calculators.InitializableAtSimulationStart;
 import gecko.core.control.calculators.IntegratorCalculation;
 import gecko.core.control.calculators.AdcSensorCalculator;
 import gecko.core.control.calculators.CLibraryCalculator;
+import gecko.core.control.calculators.ControlBlockConfig;
+import gecko.core.control.calculators.ControlTaskScheduler;
 import gecko.core.control.calculators.EncoderCalculator;
 import gecko.core.control.calculators.FluxObserverCalculator;
 import gecko.core.control.calculators.LimitCalculatorInternal;
 import gecko.core.control.calculators.MechanicalLoadCalculator;
+import gecko.core.control.calculators.PwmCarrierSource;
 import gecko.core.control.calculators.PwmThreePhaseCalculator;
 import gecko.core.control.calculators.LnCalculator;
 import gecko.core.control.calculators.MaxCalculatorTwoInputs;
@@ -827,6 +830,8 @@ public final class ControlCalculatorBuilder {
         }
 
         Map<String, Object[]> producerByNode = wireInputs(controlComponents, calculatorByComp, controlWireNets, warnings);
+        Map<AbstractControlCalculatable, List<AbstractControlCalculatable>> extraDeps =
+                wireTaskTriggers(controlComponents, calculatorByComp, producerByNode, controlWireNets);
 
         // 2) Record taps for labeled CONTROL wires connected to a producer
         if (model.getConnections() != null) {
@@ -889,7 +894,7 @@ public final class ControlCalculatorBuilder {
             }
         }
 
-        return new ControlCoupling(topologicalOrder(calculatorByComp), gateDrives, probes,
+        return new ControlCoupling(topologicalOrder(calculatorByComp, extraDeps), gateDrives, probes,
                 signalTaps, warnings, viewMotorProbes, encoderBindings, mechanicalLoadBindings);
     }
 
@@ -1140,7 +1145,8 @@ public final class ControlCalculatorBuilder {
                 String[] yLabels = comp.getRawTerminalYLabels();
                 numOut = (yLabels != null && yLabels.length > 0) ? yLabels.length : 2;
             }
-            return new int[]{Math.max(0, numIn), Math.max(1, numOut), 2};
+            ControlBlockConfig cfg = parseBlockConfig(comp);
+            return new int[]{Math.max(0, numIn), Math.max(1, numOut), cfg.resolvedHalfWidth()};
         }
         if (comp.getType() == TYP_JAVA_FUNCTION || comp.getType() == TYP_SCRIPT) {
             int numIn = getIntParam(comp, "anzXIN", -1);
@@ -1160,9 +1166,15 @@ public final class ControlCalculatorBuilder {
                 String[] yLabels = comp.getRawTerminalYLabels();
                 numOut = (yLabels != null && yLabels.length > 0) ? yLabels.length : 1;
             }
-            return new int[]{Math.max(0, numIn), Math.max(1, numOut), 2};
+            ControlBlockConfig cfg = parseBlockConfig(comp);
+            return new int[]{Math.max(0, numIn), Math.max(1, numOut), cfg.resolvedHalfWidth()};
         }
         return TERMINALS_BY_TYPE.get(comp.getType());
+    }
+
+    private static ControlBlockConfig parseBlockConfig(CircuitModel.ComponentData comp) {
+        String json = getStringParam(comp, ControlBlockConfig.NAMED_PARAM_KEY, "");
+        return ControlBlockConfig.fromJson(json);
     }
 
     private static double getDoubleParam(CircuitModel.ComponentData comp, String key, double def) {
@@ -1214,14 +1226,15 @@ public final class ControlCalculatorBuilder {
                     getDoubleParam(comp, "slowFreqHz", paramOrDefault(np, 8, 0.0)),
                     getIntParam(comp, "slowDividerM", (int) Math.round(paramOrDefault(np, 9, 1.0))));
             return new CLibraryCalculator(layout[0], layout[1], nativeLibraryPath(comp),
-                    circuitFilePath, nativeLibraryDir, sched);
+                    circuitFilePath, nativeLibraryDir, sched, parseBlockConfig(comp));
         }
         if (comp.getType() == TYP_JAVA_FUNCTION || comp.getType() == TYP_SCRIPT) {
             String sourceCode = getStringParam(comp, "sourceCode", "");
             String staticCode = getStringParam(comp, "staticCode", "");
             String staticVariables = getStringParam(comp, "staticVariables", "");
-            ScriptBlockCalculator script =
-                    new ScriptBlockCalculator(layout[0], layout[1], sourceCode, staticCode, staticVariables);
+            ScriptBlockCalculator script = new ScriptBlockCalculator(
+                    layout[0], layout[1], sourceCode, staticCode, staticVariables,
+                    parseBlockConfig(comp), comp.getTerminalXLabels(), comp.getTerminalYLabels());
             script.setBlockName(comp.getName());
             return script;
         }
@@ -1236,7 +1249,8 @@ public final class ControlCalculatorBuilder {
                     (int) Math.round(paramOrDefault(params, 5, 1.0)),
                     (int) Math.round(paramOrDefault(params, 6, 0.0)),
                     paramOrDefault(params, 7, 0.75),
-                    (int) Math.round(paramOrDefault(params, 8, 0.0)));
+                    (int) Math.round(paramOrDefault(params, 8, 0.0)),
+                    (int) Math.round(paramOrDefault(params, 9, 0.0)));
             case TYP_FLUX_OBSERVER -> new FluxObserverCalculator(
                     (int) Math.round(paramOrDefault(params, 0, 0.0)),
                     paramOrDefault(params, 1, 0.285),
@@ -1570,13 +1584,75 @@ public final class ControlCalculatorBuilder {
         return producerByNode;
     }
 
+    private static Map<AbstractControlCalculatable, List<AbstractControlCalculatable>> wireTaskTriggers(
+            List<CircuitModel.ComponentData> controlComponents,
+            Map<String, AbstractControlCalculatable> calculatorByComp,
+            Map<String, Object[]> producerByNode,
+            ControlWireNets wireNets) {
+        Map<String, AbstractControlCalculatable> byName = new HashMap<>();
+        for (CircuitModel.ComponentData comp : controlComponents) {
+            AbstractControlCalculatable calc = calculatorByComp.get(keyOf(comp));
+            if (calc != null && comp.getName() != null && !comp.getName().isBlank()) {
+                byName.put(comp.getName().toLowerCase(Locale.ROOT), calc);
+            }
+        }
+        Map<AbstractControlCalculatable, List<AbstractControlCalculatable>> extraDeps = new HashMap<>();
+        for (CircuitModel.ComponentData comp : controlComponents) {
+            AbstractControlCalculatable calc = calculatorByComp.get(keyOf(comp));
+            ControlTaskScheduler scheduler = null;
+            if (calc instanceof ScriptBlockCalculator sc) {
+                scheduler = sc.getScheduler();
+            } else if (calc instanceof CLibraryCalculator cc) {
+                scheduler = cc.getScheduler();
+            }
+            if (scheduler == null || scheduler.isEmpty()) {
+                continue;
+            }
+            for (ControlTaskScheduler.TaskSlot slot : scheduler.slots()) {
+                ControlBlockConfig.TaskConfig tCfg = slot.config;
+                if (ControlBlockConfig.TRIGGER_PWM_EVENT.equals(tCfg.triggerMode())
+                        && !tCfg.pwmBlock().isEmpty()) {
+                    AbstractControlCalculatable src = byName.get(tCfg.pwmBlock().toLowerCase(Locale.ROOT));
+                    if (src instanceof PwmCarrierSource carrier) {
+                        scheduler.bindPwmSource(tCfg.pwmBlock(), carrier);
+                        if (src != calc) {
+                            extraDeps.computeIfAbsent(src, k -> new ArrayList<>()).add(calc);
+                        }
+                    }
+                } else if (ControlBlockConfig.TRIGGER_SIGNAL_EDGE.equals(tCfg.triggerMode())
+                        && !tCfg.triggerSignal().isEmpty()) {
+                    Object[] prod = producerByNode.get("LABEL:" + tCfg.triggerSignal().toUpperCase(Locale.ROOT));
+                    if (prod == null) {
+                        AbstractControlCalculatable srcByName =
+                                byName.get(tCfg.triggerSignal().toLowerCase(Locale.ROOT));
+                        if (srcByName != null && srcByName._outputSignal != null
+                                && srcByName._outputSignal.length > 0) {
+                            prod = new Object[]{srcByName, 0};
+                        }
+                    }
+                    if (prod != null) {
+                        AbstractControlCalculatable prodCalc = (AbstractControlCalculatable) prod[0];
+                        int outIdx = (Integer) prod[1];
+                        if (prodCalc._outputSignal != null && outIdx >= 0 && outIdx < prodCalc._outputSignal.length) {
+                            scheduler.bindSignal(tCfg.triggerSignal(), prodCalc._outputSignal[outIdx]);
+                            if (prodCalc != calc) {
+                                extraDeps.computeIfAbsent(prodCalc, k -> new ArrayList<>()).add(calc);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return extraDeps;
+    }
+
     /**
      * Absolute grid point of a control terminal: input {@code i} at rel
-     * {@code (-2, -i)}, output {@code j} at {@code (xPos, -j)}, mapped through
+     * {@code (-xPos, -i)}, output {@code j} at {@code (xPos, -j)}, mapped through
      * the classic {@code TerminalRelativePosition.getPointFromDirection}.
      */
     private static int[] terminalPoint(CircuitModel.ComponentData comp, int inputIndex, int outputIndex, int xPos) {
-        int px = inputIndex >= 0 ? -2 : xPos;
+        int px = inputIndex >= 0 ? -xPos : xPos;
         int py = inputIndex >= 0 ? -inputIndex : -outputIndex;
         int x = comp.getPosition().length > 0 ? comp.getPosition()[0] : 0;
         int y = comp.getPosition().length > 1 ? comp.getPosition()[1] : 0;
@@ -1606,7 +1682,8 @@ public final class ControlCalculatorBuilder {
 
     /** Kahn topological order over the calculable (non-marker) calculators. */
     private static List<AbstractControlCalculatable> topologicalOrder(
-            Map<String, AbstractControlCalculatable> calculatorByComp) {
+            Map<String, AbstractControlCalculatable> calculatorByComp,
+            Map<AbstractControlCalculatable, List<AbstractControlCalculatable>> extraDeps) {
         List<AbstractControlCalculatable> calculable = new ArrayList<>();
         for (AbstractControlCalculatable calc : calculatorByComp.values()) {
             if (!(calc instanceof NotCalculateableMarker)) {
@@ -1632,6 +1709,20 @@ public final class ControlCalculatorBuilder {
                                 inDegree.merge(consumer, 1, Integer::sum);
                             }
                         }
+                    }
+                }
+            }
+        }
+        if (extraDeps != null) {
+            for (Map.Entry<AbstractControlCalculatable, List<AbstractControlCalculatable>> e : extraDeps.entrySet()) {
+                AbstractControlCalculatable prod = e.getKey();
+                if (!inDegree.containsKey(prod)) {
+                    continue;
+                }
+                for (AbstractControlCalculatable consumer : e.getValue()) {
+                    if (consumer != prod && inDegree.containsKey(consumer)) {
+                        producers.computeIfAbsent(prod, k -> new ArrayList<>()).add(consumer);
+                        inDegree.merge(consumer, 1, Integer::sum);
                     }
                 }
             }

@@ -14,7 +14,7 @@
 package gecko.core.control.calculators;
 
 public abstract class AbstractSignalCalculatorPeriodic extends AbstractSignalCalculator
-        implements InitializableAtSimulationStart {
+        implements InitializableAtSimulationStart, PwmCarrierSource {
 
     private static final double THOUSAND = 1000;
     protected double _amplitudeAC;
@@ -116,5 +116,29 @@ public abstract class AbstractSignalCalculatorPeriodic extends AbstractSignalCal
 
     final void setPhase(final double phase) {
         _phase = phase;
+    }
+
+    @Override
+    public double carrierPhase() {
+        if (_frequency <= 0.0) {
+            return 0.0;
+        }
+        double uTotal = Math.max(0.0, getSimulationTime()) * _frequency + calculatePhaseX() / (2.0 * Math.PI);
+        long periodIdx = (long) Math.floor(uTotal + 1e-12);
+        return Math.max(0.0, Math.min(1.0 - 1e-12, uTotal - periodIdx));
+    }
+
+    @Override
+    public long carrierPeriodIndex() {
+        if (_frequency <= 0.0) {
+            return 0L;
+        }
+        double uTotal = Math.max(0.0, getSimulationTime()) * _frequency + calculatePhaseX() / (2.0 * Math.PI);
+        return (long) Math.floor(uTotal + 1e-12);
+    }
+
+    @Override
+    public double carrierFrequencyHz() {
+        return _frequency;
     }
 }

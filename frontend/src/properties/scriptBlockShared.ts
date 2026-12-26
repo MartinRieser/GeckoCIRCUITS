@@ -29,13 +29,31 @@ export interface ScriptWatchRow {
  * Builds the watch table rows for a debug snapshot: simulation time and step,
  * inputs, outputs, then the persistent state variables sorted by name.
  */
-export function buildScriptWatchRows(snapshot: ScriptDebugSnapshot): ScriptWatchRow[] {
+export function buildScriptWatchRows(
+  snapshot: ScriptDebugSnapshot,
+  inPortNames?: string[],
+  outPortNames?: string[],
+): ScriptWatchRow[] {
   const rows: ScriptWatchRow[] = [
     { name: 't', value: snapshot.time, hint: 'simulation time (s)' },
-    { name: 'dt', value: snapshot.dt, hint: 'time step (s)' },
+    { name: 'dt', value: snapshot.dt, hint: 'time step / task interval (s)' },
   ];
-  snapshot.inputs.forEach((value, i) => rows.push({ name: `u${i + 1}`, value, hint: 'input' }));
-  snapshot.outputs.forEach((value, i) => rows.push({ name: `y${i + 1}`, value, hint: 'output' }));
+  snapshot.inputs.forEach((value, i) => {
+    const label = inPortNames?.[i];
+    rows.push({
+      name: label ? `in.${label}` : `u${i + 1}`,
+      value,
+      hint: label ? `input xIN[${i}] (u${i + 1})` : 'input',
+    });
+  });
+  snapshot.outputs.forEach((value, i) => {
+    const label = outPortNames?.[i];
+    rows.push({
+      name: label ? `out.${label}` : `y${i + 1}`,
+      value,
+      hint: label ? `output yOUT[${i}] (y${i + 1})` : 'output',
+    });
+  });
   Object.entries(snapshot.variables)
     .sort(([a], [b]) => a.localeCompare(b))
     .forEach(([name, value]) => rows.push({ name, value, hint: 'state variable' }));

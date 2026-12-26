@@ -8,10 +8,10 @@
  * - Remembers layout (overlay / 2-graphs / 3-graphs / stacked), vertical scale mode, and channel visibility
  *   per scope and saves them with the circuit project (.ipes).
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { EditorComponent, GraphRegister } from '../model/types';
-import { formatEngineeringValue } from '../model/componentSchema';
-import { buildCleanSignalCatalog } from '../simulation/signalCatalog';
+import { formatEngineeringValue, type AvailableSignalMetadata } from '../model/componentSchema';
+import { buildCleanSignalCatalog, isSignalFlatZero } from '../simulation/signalCatalog';
 import { isGroundSignal } from '../simulation/chartData';
 import {
   strictScopeChannels,
@@ -72,6 +72,31 @@ export interface ScopePropertiesPanelProps {
   hideDuplicatesAndSpeculative?: boolean;
 }
 
+const SIGNALS_HEIGHT_STORAGE_KEY = 'gecko-scope-signals-height';
+const DEFAULT_SIGNALS_LIST_HEIGHT = 260;
+const MIN_SIGNALS_LIST_HEIGHT = 80;
+const MAX_SIGNALS_LIST_HEIGHT = 1200;
+const SIGNALS_HEIGHT_KEY_STEP = 24;
+
+function clampSignalsHeight(value: number): number {
+  return Math.max(MIN_SIGNALS_LIST_HEIGHT, Math.min(MAX_SIGNALS_LIST_HEIGHT, Math.round(value)));
+}
+
+function readStoredSignalsHeight(): number {
+  try {
+    const raw = localStorage.getItem(SIGNALS_HEIGHT_STORAGE_KEY);
+    if (raw) {
+      const parsed = Number(raw);
+      if (Number.isFinite(parsed)) {
+        return clampSignalsHeight(parsed);
+      }
+    }
+  } catch {
+    // Ignore storage errors (e.g. restricted environments).
+  }
+  return DEFAULT_SIGNALS_LIST_HEIGHT;
+}
+
 /**
  * Inspector panel displaying solely the settings and channels for a specific oscilloscope instrument.
  */
@@ -92,12 +117,102 @@ export function ScopePropertiesPanel({
   hideDuplicatesAndSpeculative = true,
 }: ScopePropertiesPanelProps) {
   const [signalSearch, setSignalSearch] = useState('');
-  const [categoryFilter, setCategoryFilter] = useState<'all' | 'electrical' | 'control'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'electrical' | 'control' | 'motor'>('all');
   const [showAdvancedSignals, setShowAdvancedSignals] = useState(!hideDuplicatesAndSpeculative);
+  const [hideFlatZero, setHideFlatZero] = useState(false);
+  const [groupOpenOverrides, setGroupOpenOverrides] = useState<Record<string, boolean>>({});
+  const [signalsListHeight, setSignalsListHeight] = useState<number>(readStoredSignalsHeight);
+  const [isResizingSignals, setIsResizingSignals] = useState(false);
+  const resizeStartYRef = useRef(0);
+  const resizeStartHeightRef = useRef(DEFAULT_SIGNALS_LIST_HEIGHT);
+  const latestSignalsHeightRef = useRef(signalsListHeight);
+
+  useEffect(() => {
+    latestSignalsHeightRef.current = signalsListHeight;
+  }, [signalsListHeight]);
+
+  const persistSignalsHeight = (value: number) => {
+    try {
+      localStorage.setItem(SIGNALS_HEIGHT_STORAGE_KEY, String(value));
+    } catch {
+      // Ignore storage errors (e.g. restricted environments).
+    }
+  };
+
+  const updateSignalsHeight = (next: number, persist = false) => {
+    const clamped = clampSignalsHeight(next);
+    latestSignalsHeightRef.current = clamped;
+    setSignalsListHeight(clamped);
+    if (persist) {
+      persistSignalsHeight(clamped);
+    }
+  };
+
+  const handleStartResizeSignals = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    resizeStartYRef.current = e.clientY;
+    resizeStartHeightRef.current = latestSignalsHeightRef.current;
+    if (typeof e.currentTarget.setPointerCapture === 'function') {
+      try {
+        e.currentTarget.setPointerCapture(e.pointerId);
+      } catch {
+        // Ignore capture failures (e.g. synthetic test events).
+      }
+    }
+    setIsResizingSignals(true);
+  };
+
+  const handleResetSignalsHeight = () => {
+    updateSignalsHeight(DEFAULT_SIGNALS_LIST_HEIGHT, true);
+  };
+
+  const handleSignalsResizerKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const delta = e.key === 'ArrowUp' ? -SIGNALS_HEIGHT_KEY_STEP : SIGNALS_HEIGHT_KEY_STEP;
+      updateSignalsHeight(latestSignalsHeightRef.current + delta, true);
+    }
+  };
+
+  useEffect(() => {
+    if (!isResizingSignals) return;
+
+    const prevCursor = document.body.style.cursor;
+    const prevUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'ns-resize';
+    document.body.style.userSelect = 'none';
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const deltaY = e.clientY - resizeStartYRef.current;
+      updateSignalsHeight(resizeStartHeightRef.current + deltaY);
+    };
+
+    const stopResizing = () => {
+      setIsResizingSignals(false);
+      persistSignalsHeight(latestSignalsHeightRef.current);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointerup', stopResizing);
+    window.addEventListener('pointercancel', stopResizing);
+    window.addEventListener('blur', stopResizing);
+    return () => {
+      document.body.style.cursor = prevCursor;
+      document.body.style.userSelect = prevUserSelect;
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerup', stopResizing);
+      window.removeEventListener('pointercancel', stopResizing);
+      window.removeEventListener('blur', stopResizing);
+    };
+  }, [isResizingSignals]);
 
   useEffect(() => {
     setShowAdvancedSignals(!hideDuplicatesAndSpeculative);
   }, [hideDuplicatesAndSpeculative]);
+
+  useEffect(() => {
+    setGroupOpenOverrides({});
+  }, [signalSearch, categoryFilter, showAdvancedSignals]);
 
   const channels = useMemo(
     () => (scopeComponent ? strictScopeChannels(scopeComponent, scope.signalNames, allComponents, wires) : []),
@@ -121,19 +236,138 @@ export function ScopePropertiesPanel({
     [allComponents, wires, results, scope.signalNames, graphRegister?.signals, channels, showAdvancedSignals],
   );
 
+  const hasMotorSignals = useMemo(
+    () => allAvailableSignalDetails.some((s) => Boolean(s.isMotorSignal)),
+    [allAvailableSignalDetails],
+  );
+
+  useEffect(() => {
+    if (categoryFilter === 'motor' && !hasMotorSignals) {
+      setCategoryFilter('all');
+    }
+  }, [categoryFilter, hasMotorSignals]);
+
+  const selectedSignalSet = useMemo(
+    () => new Set(graphRegister?.signals ?? channels),
+    [graphRegister?.signals, channels],
+  );
+
+  const flatZeroSignalSet = useMemo(() => {
+    const set = new Set<string>();
+    if (!hideFlatZero || !results) return set;
+    for (const [key, values] of Object.entries(results)) {
+      if (key !== 'time' && isSignalFlatZero(values)) {
+        set.add(key);
+      }
+    }
+    return set;
+  }, [hideFlatZero, results]);
+
   const filteredSignalDetails = useMemo(() => {
+    const q = signalSearch.trim().toLowerCase();
     return allAvailableSignalDetails.filter((sig) => {
-      if (categoryFilter === 'electrical' && sig.domain !== 'electrical') return false;
-      if (categoryFilter === 'control' && sig.domain !== 'control') return false;
-      if (signalSearch) {
-        const q = signalSearch.toLowerCase();
+      if (categoryFilter === 'electrical') {
+        if (sig.domain !== 'electrical' && sig.category !== 'voltage' && sig.category !== 'current') {
+          return false;
+        }
+      } else if (categoryFilter === 'control') {
+        if (sig.domain !== 'control' || sig.isUserProbe) return false;
+      } else if (categoryFilter === 'motor') {
+        if (!sig.isMotorSignal) return false;
+      }
+
+      if (hideFlatZero && results && !selectedSignalSet.has(sig.name)) {
+        if (flatZeroSignalSet.has(sig.name)) return false;
+      }
+
+      if (q) {
         return (
-          sig.name.toLowerCase().includes(q) || sig.sourceDescription.toLowerCase().includes(q)
+          sig.name.toLowerCase().includes(q) ||
+          Boolean(sig.subtitle?.toLowerCase().includes(q)) ||
+          sig.sourceDescription.toLowerCase().includes(q) ||
+          Boolean(sig.componentName?.toLowerCase().includes(q))
         );
       }
       return true;
     });
-  }, [allAvailableSignalDetails, categoryFilter, signalSearch]);
+  }, [allAvailableSignalDetails, categoryFilter, flatZeroSignalSet, hideFlatZero, results, selectedSignalSet, signalSearch]);
+
+  const signalGroups = useMemo(() => {
+    const active: AvailableSignalMetadata[] = [];
+    const probesControl: AvailableSignalMetadata[] = [];
+    const motors = new Map<string, AvailableSignalMetadata[]>();
+    const nets: AvailableSignalMetadata[] = [];
+    const components: AvailableSignalMetadata[] = [];
+    const thermalMagnetic: AvailableSignalMetadata[] = [];
+
+    for (const sig of filteredSignalDetails) {
+      if (selectedSignalSet.has(sig.name)) {
+        active.push(sig);
+      } else if (sig.isMotorSignal) {
+        const key = sig.componentName || 'Motor';
+        const list = motors.get(key);
+        if (list) list.push(sig);
+        else motors.set(key, [sig]);
+      } else if (sig.isUserProbe || sig.group === 'control') {
+        probesControl.push(sig);
+      } else if (sig.group === 'nets') {
+        nets.push(sig);
+      } else if (sig.group === 'thermal_magnetic') {
+        thermalMagnetic.push(sig);
+      } else {
+        components.push(sig);
+      }
+    }
+
+    const groups: Array<{
+      id: string;
+      title: string;
+      signals: AvailableSignalMetadata[];
+      defaultOpen: boolean;
+      useShortLabel?: boolean;
+    }> = [];
+
+    if (active.length > 0) {
+      groups.push({ id: 'active', title: 'Active / Plotted', signals: active, defaultOpen: true });
+    }
+    if (probesControl.length > 0) {
+      groups.push({ id: 'probes_control', title: 'Probes & Control', signals: probesControl, defaultOpen: true });
+    }
+    const sortedMotorEntries = Array.from(motors.entries()).sort(([a], [b]) =>
+      a.localeCompare(b, undefined, { numeric: true }),
+    );
+    for (const [compName, sigs] of sortedMotorEntries) {
+      groups.push({
+        id: `motor:${compName}`,
+        title: `Motor: ${compName}`,
+        signals: sigs,
+        defaultOpen: false,
+        useShortLabel: true,
+      });
+    }
+    if (nets.length > 0) {
+      groups.push({ id: 'nets', title: 'Node Voltages', signals: nets, defaultOpen: false });
+    }
+    if (components.length > 0) {
+      groups.push({ id: 'components', title: 'Component Probes', signals: components, defaultOpen: false });
+    }
+    if (thermalMagnetic.length > 0) {
+      groups.push({
+        id: 'thermal_magnetic',
+        title: 'Thermal & Magnetic',
+        signals: thermalMagnetic,
+        defaultOpen: false,
+      });
+    }
+
+    return groups;
+  }, [filteredSignalDetails, selectedSignalSet]);
+
+  const isSearchOrFilterActive = signalSearch.trim().length > 0 || categoryFilter !== 'all';
+  const autoExpandSecondaryGroups =
+    isSearchOrFilterActive ||
+    showAdvancedSignals ||
+    allAvailableSignalDetails.length <= 15;
 
   const handleLayoutChange = (next: ScopeDisplayLayout) => {
     onDisplayLayoutChange(next);
@@ -495,8 +729,8 @@ export function ScopePropertiesPanel({
                 style={{ fontSize: '11px', padding: '3px 8px' }}
                 aria-label="Search signals"
               />
-              <div style={{ display: 'flex', gap: 4 }}>
-                {(['all', 'electrical', 'control'] as const).map((cat) => (
+              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+                {(['all', 'electrical', 'control', ...(hasMotorSignals ? (['motor'] as const) : [])] as const).map((cat) => (
                   <button
                     key={cat}
                     type="button"
@@ -513,45 +747,71 @@ export function ScopePropertiesPanel({
                       ? 'All'
                       : cat === 'electrical'
                         ? 'Electrical (V/I)'
-                        : 'Control (CTRL)'}
+                        : cat === 'control'
+                          ? 'Control (CTRL)'
+                          : 'Motor'}
                   </button>
                 ))}
               </div>
-              <label
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  fontSize: '10px',
-                  color: 'var(--text-muted)',
-                  cursor: 'pointer',
-                  userSelect: 'none',
-                }}
-                title="Include duplicate wire aliases and unrecorded Ploss/Tj/Phi signals"
-              >
-                <input
-                  type="checkbox"
-                  data-testid="scope-props-show-advanced-signals"
-                  checked={showAdvancedSignals}
-                  onChange={(e) => setShowAdvancedSignals(e.target.checked)}
-                />
-                <span>Show advanced signals</span>
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    fontSize: '10px',
+                    color: 'var(--text-muted)',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                  title="Include duplicate wire/probe aliases and unrecorded Ploss/Tj/Phi signals"
+                >
+                  <input
+                    type="checkbox"
+                    data-testid="scope-props-show-advanced-signals"
+                    checked={showAdvancedSignals}
+                    onChange={(e) => setShowAdvancedSignals(e.target.checked)}
+                  />
+                  <span>Show advanced signals</span>
+                </label>
+                {results && (
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 5,
+                      fontSize: '10px',
+                      color: 'var(--text-muted)',
+                      cursor: 'pointer',
+                      userSelect: 'none',
+                    }}
+                    title="Hide unselected signals that remain flat zero throughout the simulation"
+                  >
+                    <input
+                      type="checkbox"
+                      data-testid="scope-props-hide-flat-zero"
+                      checked={hideFlatZero}
+                      onChange={(e) => setHideFlatZero(e.target.checked)}
+                    />
+                    <span>Hide flat/zero</span>
+                  </label>
+                )}
+              </div>
             </div>
 
             {/* Available Signals Scrollable List */}
             <div
               className="sim-signals-scroll"
               style={{
-                maxHeight: 260,
+                height: signalsListHeight,
                 overflowY: 'auto',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 3,
+                gap: 4,
                 paddingRight: 2,
               }}
             >
-              {filteredSignalDetails.length === 0 ? (
+              {signalGroups.length === 0 ? (
                 <div
                   style={{
                     fontSize: '11px',
@@ -563,130 +823,202 @@ export function ScopePropertiesPanel({
                   No matching signals found.
                 </div>
               ) : (
-                filteredSignalDetails.map((sig) => {
-                  const isSelected = graphRegister.signals.includes(sig.name);
-                  const color = scope.colorOf(sig.name);
-                  const isHidden = graphRegister.hiddenSignals.includes(sig.name);
-                  const assignedG = graphRegister.signalGraphs[sig.name] ?? 1;
+                signalGroups.map((group) => {
+                  const isGroupOpen =
+                    groupOpenOverrides[group.id] ??
+                    (group.defaultOpen || autoExpandSecondaryGroups);
 
                   return (
-                    <div
-                      key={sig.name}
-                      className={`sim-signal-row ${isSelected ? 'selected' : ''}`}
-                    >
-                      {/* Checkbox to include/exclude */}
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={() => {
-                          const nextSignals = isSelected
-                            ? graphRegister.signals.filter((s) => s !== sig.name)
-                            : [...graphRegister.signals, sig.name];
-                          const nextGraphs = { ...graphRegister.signalGraphs };
-                          if (!isSelected && !nextGraphs[sig.name]) {
-                            nextGraphs[sig.name] =
-                              graphRegister.numGraphs > 1
-                                ? (defaultGraphForSignal(
-                                    sig.name,
-                                    graphRegister.numGraphs === 2 ? '2-graphs' : '3-graphs',
-                                  ) as 1 | 2 | 3)
-                                : 1;
-                          }
-                          onUpdateGraphRegister?.({
-                            signals: nextSignals,
-                            signalGraphs: nextGraphs,
-                          });
-                        }}
-                        title={
-                          isSelected
-                            ? `Remove ${sig.name} from register`
-                            : `Add ${sig.name} to register`
+                    <div key={group.id} className="sim-signal-group">
+                      <button
+                        type="button"
+                        className="sim-signal-group-header"
+                        data-testid={`scope-signal-group-${group.id}`}
+                        aria-expanded={isGroupOpen}
+                        onClick={() =>
+                          setGroupOpenOverrides((prev) => ({
+                            ...prev,
+                            [group.id]: !isGroupOpen,
+                          }))
                         }
-                        className="sim-signal-checkbox"
-                        aria-label={`Toggle ${sig.name}`}
-                      />
-
-                      {/* Color dot */}
-                      <span
-                        className="sim-signal-dot"
-                        style={{ backgroundColor: color }}
-                      />
-
-                      {/* Name & Domain Badge */}
-                      <div
-                        className="sim-signal-info"
-                        title={`${sig.name} — ${sig.sourceDescription}`}
                       >
-                        <span
-                          className={`sim-signal-label ${isSelected ? 'selected' : ''} ${isHidden ? 'hidden' : ''}`}
-                        >
-                          {sig.name}
-                        </span>
-                        <span
-                          className={`sim-signal-domain-tag ${sig.domain === 'control' ? 'control' : 'power'}`}
-                        >
-                          {sig.category === 'voltage'
-                            ? 'V'
-                            : sig.category === 'current'
-                              ? 'A'
-                              : sig.domain === 'control'
-                                ? 'CTRL'
-                                : 'SIG'}
-                        </span>
-                      </div>
+                        <span className="sim-signal-group-caret">{isGroupOpen ? '▾' : '▸'}</span>
+                        <span className="sim-signal-group-title">{group.title}</span>
+                        <span className="sim-signal-group-count">{group.signals.length}</span>
+                      </button>
 
-                      {/* Quick G1 / G2 / G3 Buttons */}
-                      {graphRegister.numGraphs > 1 && (
-                        <div className="sim-signal-graph-btns">
-                          {([1, 2, ...(graphRegister.numGraphs === 3 ? [3] : [])] as const).map(
-                            (g) => {
-                              const isActive = assignedG === g && isSelected;
-                              return (
+                      {isGroupOpen &&
+                        group.signals.map((sig) => {
+                          const isSelected = graphRegister.signals.includes(sig.name);
+                          const color = scope.colorOf(sig.name);
+                          const isHidden = graphRegister.hiddenSignals.includes(sig.name);
+                          const assignedG = graphRegister.signalGraphs[sig.name] ?? 1;
+                          const displayName =
+                            group.useShortLabel && sig.shortLabel ? sig.shortLabel : sig.name;
+                          const badgeText =
+                            sig.unit !== undefined && sig.unit !== ''
+                              ? sig.unit
+                              : sig.category === 'voltage'
+                                ? 'V'
+                                : sig.category === 'current'
+                                  ? 'A'
+                                  : sig.domain === 'control'
+                                    ? 'CTRL'
+                                    : sig.unit === ''
+                                      ? ''
+                                      : 'SIG';
+                          const badgeClass =
+                            badgeText === 'Flag'
+                              ? 'fault'
+                              : sig.isMotorSignal && sig.category === 'other'
+                                ? 'motor'
+                                : sig.category === 'voltage'
+                                  ? 'voltage'
+                                  : sig.category === 'current'
+                                    ? 'current'
+                                    : sig.domain === 'control'
+                                      ? 'control'
+                                      : 'power';
+
+                          return (
+                            <div
+                              key={sig.name}
+                              className={`sim-signal-row ${isSelected ? 'selected' : ''}`}
+                            >
+                              {/* Checkbox to include/exclude */}
+                              <input
+                                type="checkbox"
+                                checked={isSelected}
+                                onChange={() => {
+                                  const nextSignals = isSelected
+                                    ? graphRegister.signals.filter((s) => s !== sig.name)
+                                    : [...graphRegister.signals, sig.name];
+                                  const nextGraphs = { ...graphRegister.signalGraphs };
+                                  if (!isSelected && !nextGraphs[sig.name]) {
+                                    nextGraphs[sig.name] =
+                                      graphRegister.numGraphs > 1
+                                        ? (defaultGraphForSignal(
+                                            sig.name,
+                                            graphRegister.numGraphs === 2 ? '2-graphs' : '3-graphs',
+                                          ) as 1 | 2 | 3)
+                                        : 1;
+                                  }
+                                  onUpdateGraphRegister?.({
+                                    signals: nextSignals,
+                                    signalGraphs: nextGraphs,
+                                  });
+                                }}
+                                title={
+                                  isSelected
+                                    ? `Remove ${sig.name} from register`
+                                    : `Add ${sig.name} to register`
+                                }
+                                className="sim-signal-checkbox"
+                                aria-label={`Toggle ${sig.name}`}
+                              />
+
+                              {/* Color dot */}
+                              <span
+                                className="sim-signal-dot"
+                                style={{ backgroundColor: color }}
+                              />
+
+                              {/* Name, Unit Badge & Inline Subtitle */}
+                              <div
+                                className="sim-signal-text-col"
+                                title={`${sig.name} — ${sig.sourceDescription}`}
+                              >
+                                <div className="sim-signal-main-line">
+                                  <span
+                                    className={`sim-signal-label ${isSelected ? 'selected' : ''} ${isHidden ? 'hidden' : ''}`}
+                                  >
+                                    {displayName}
+                                  </span>
+                                  {badgeText && (
+                                    <span className={`sim-signal-domain-tag ${badgeClass}`}>
+                                      {badgeText}
+                                    </span>
+                                  )}
+                                </div>
+                                {sig.subtitle && (
+                                  <span className="sim-signal-subtitle">{sig.subtitle}</span>
+                                )}
+                              </div>
+
+                              {/* Quick G1 / G2 / G3 Buttons */}
+                              {graphRegister.numGraphs > 1 && (
+                                <div className="sim-signal-graph-btns">
+                                  {([1, 2, ...(graphRegister.numGraphs === 3 ? [3] : [])] as const).map(
+                                    (g) => {
+                                      const isActive = assignedG === g && isSelected;
+                                      return (
+                                        <button
+                                          key={g}
+                                          type="button"
+                                          onClick={() => {
+                                            let nextSignals = graphRegister.signals;
+                                            if (!nextSignals.includes(sig.name)) {
+                                              nextSignals = [...nextSignals, sig.name];
+                                            }
+                                            const nextGraphs = {
+                                              ...graphRegister.signalGraphs,
+                                              [sig.name]: g as 1 | 2 | 3,
+                                            };
+                                            onUpdateGraphRegister?.({
+                                              signals: nextSignals,
+                                              signalGraphs: nextGraphs,
+                                            });
+                                          }}
+                                          title={`Assign ${sig.name} to Graph ${g}`}
+                                          className={`sim-signal-graph-btn ${isActive ? 'active' : ''}`}
+                                        >
+                                          G{g}
+                                        </button>
+                                      );
+                                    },
+                                  )}
+                                </div>
+                              )}
+
+                              {/* Visibility Eye Toggle */}
+                              {isSelected && (
                                 <button
-                                  key={g}
                                   type="button"
-                                  onClick={() => {
-                                    let nextSignals = graphRegister.signals;
-                                    if (!nextSignals.includes(sig.name)) {
-                                      nextSignals = [...nextSignals, sig.name];
-                                    }
-                                    const nextGraphs = {
-                                      ...graphRegister.signalGraphs,
-                                      [sig.name]: g as 1 | 2 | 3,
-                                    };
-                                    onUpdateGraphRegister?.({
-                                      signals: nextSignals,
-                                      signalGraphs: nextGraphs,
-                                    });
-                                  }}
-                                  title={`Assign ${sig.name} to Graph ${g}`}
-                                  className={`sim-signal-graph-btn ${isActive ? 'active' : ''}`}
+                                  onClick={() => handleToggleChannel(sig.name)}
+                                  title={isHidden ? `Show ${sig.name}` : `Mute / Hide ${sig.name}`}
+                                  className={`sim-signal-vis-btn ${isHidden ? 'hidden' : ''}`}
                                 >
-                                  G{g}
+                                  {isHidden ? <IconEyeOff size={12} /> : <IconEye size={12} />}
                                 </button>
-                              );
-                            },
-                          )}
-                        </div>
-                      )}
-
-                      {/* Visibility Eye Toggle */}
-                      {isSelected && (
-                        <button
-                          type="button"
-                          onClick={() => handleToggleChannel(sig.name)}
-                          title={isHidden ? `Show ${sig.name}` : `Mute / Hide ${sig.name}`}
-                          className={`sim-signal-vis-btn ${isHidden ? 'hidden' : ''}`}
-                        >
-                          {isHidden ? <IconEyeOff size={12} /> : <IconEye size={12} />}
-                        </button>
-                      )}
+                              )}
+                            </div>
+                          );
+                        })}
                     </div>
                   );
                 })
               )}
             </div>
           </div>
+        )}
+
+        {/* Draggable horizontal divider above Oscilloscope Controls */}
+        {graphRegister && (
+          <div
+            className={`scope-section-resizer${isResizingSignals ? ' resizing' : ''}`}
+            data-testid="scope-signals-resizer"
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label="Resize signals list"
+            aria-valuemin={MIN_SIGNALS_LIST_HEIGHT}
+            aria-valuemax={MAX_SIGNALS_LIST_HEIGHT}
+            aria-valuenow={signalsListHeight}
+            tabIndex={0}
+            title="Drag or use Up/Down arrows to resize signals list (double-click to reset)"
+            onPointerDown={handleStartResizeSignals}
+            onKeyDown={handleSignalsResizerKeyDown}
+            onDoubleClick={handleResetSignalsHeight}
+          />
         )}
 
         {/* Oscilloscope Controls */}

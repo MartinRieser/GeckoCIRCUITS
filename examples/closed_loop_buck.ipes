@@ -201,7 +201,7 @@ showName true
 <sourceCode>
 // ---- 1) Feedback voltage & error ---------------------------------------
 double v_ref = 12.0;               // target output voltage [V]
-double v_fb = xIN[0];              // measured output voltage [V]
+double v_fb = in.v_out;              // measured output voltage [V]
 double error = v_ref - v_fb;       // voltage tracking error [V]
 
 // ---- 2) PI voltage regulator with anti-windup clamp --------------------
@@ -218,11 +218,10 @@ double f_sw = 50000.0;             // switching frequency [Hz]
 double T_sw = 1.0 / f_sw;          // switching period [s]
 double t_cycle = t % T_sw;         // elapsed time within period [s]
 if (t_cycle < duty * T_sw) {
-    yOUT[0] = 1.0;                 // switch ON
+    out.pwm = 1.0;                 // switch ON
 } else {
-    yOUT[0] = 0.0;                 // switch OFF
+    out.pwm = 0.0;                 // switch OFF
 }
-return yOUT;
 <\sourceCode>
 <staticCode>
 <\staticCode>
@@ -230,7 +229,11 @@ return yOUT;
 <\importCode>
 <staticVariables>
 double v_int = 0.50;  // PI integrator state (initial duty feedforward)
+double duty = 0.50;   // duty command shared between voltage_pi and pwm_mod
 <\staticVariables>
+<namedParams>
+blockConfig=eyJpbnB1dFBpbnMiOlt7ImFsaWFzIjoidl9vdXQiLCJpbW1lZGlhdGUiOmZhbHNlfV0sIm91dHB1dFBpbnMiOlt7ImFsaWFzIjoicHdtIiwiaW1tZWRpYXRlIjpmYWxzZX1dLCJ0YXNrcyI6W3sibmFtZSI6InZvbHRhZ2VfcGkiLCJ0cmlnZ2VyTW9kZSI6IkZJWEVEX0ZSRVEiLCJmcmVxSHoiOjUwMDAwLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyA1MCBrSHogZGlzY3JldGUgUEkgdm9sdGFnZSByZWd1bGF0b3IgKGR0ID0gMjAgdXMpXG5kb3VibGUgdl9yZWYgPSAxMi4wO1xuZG91YmxlIGVycm9yID0gdl9yZWYgLSBpbi52X291dDtcbnZfaW50ID0gdl9pbnQgKyBlcnJvciAqIGR0ICogMjUwLjA7XG5pZiAodl9pbnQgPiAwLjg1KSB2X2ludCA9IDAuODU7XG5pZiAodl9pbnQgPCAwLjA1KSB2X2ludCA9IDAuMDU7XG5kdXR5ID0gMC4wMyAqIGVycm9yICsgdl9pbnQ7XG5pZiAoZHV0eSA+IDAuODUpIGR1dHkgPSAwLjg1O1xuaWYgKGR1dHkgPCAwLjA1KSBkdXR5ID0gMC4wNTsifSx7Im5hbWUiOiJwd21fbW9kIiwidHJpZ2dlck1vZGUiOiJFVkVSWV9TVEVQIiwiZnJlcUh6IjowLCJwaGFzZU9mZnNldFNlYyI6MCwidHJpZ2dlclBpbiI6MCwidHJpZ2dlclNpZ25hbCI6IiIsImVkZ2VNb2RlIjoiUklTSU5HIiwidGhyZXNob2xkIjowLjUsInB3bUJsb2NrIjoiIiwicHdtRXZlbnQiOiJWQUxMRVkiLCJwd21QaGFzZSI6MCwiZGl2aWRlciI6MSwicGFyZW50VGFzayI6IiIsInBpcGVsaW5lRGVsYXkiOjAsImNvZGUiOiIvLyA1MCBrSHogUFdNIGNhcnJpZXIgY29tcGFyaXNvbiB1c2luZyBkdXR5IGZyb20gdm9sdGFnZV9waVxuZG91YmxlIGZfc3cgPSA1MDAwMC4wO1xuZG91YmxlIFRfc3cgPSAxLjAgLyBmX3N3O1xuZG91YmxlIHRfY3ljbGUgPSB0ICUgVF9zdztcbmlmICh0X2N5Y2xlIDwgZHV0eSAqIFRfc3cpIHtcbiAgICBvdXQucHdtID0gMS4wO1xufSBlbHNlIHtcbiAgICBvdXQucHdtID0gMC4wO1xufSJ9XSwiYm94SGFsZldpZHRoIjoyLCJoZWFkZXJQYXRoIjoiIiwiaGVhZGVyQXV0b1N5bmMiOmZhbHNlfQ==
+<\namedParams>
 <\ElementCONTROL>
 
 c (2)

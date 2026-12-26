@@ -426,5 +426,306 @@ describe('ScopePropertiesPanel Component', () => {
     fireEvent.click(screen.getByTitle('Collapse scope settings (Ctrl+I)'));
     expect(onCollapse).toHaveBeenCalledTimes(1);
   });
+
+  it('resizes the signals list with pointer drag, keyboard arrows, clamps bounds, persists, and resets on double-click', () => {
+    localStorage.setItem('gecko-scope-signals-height', '420');
+    const mockScope = createMockScopeController(['uOUT', 'uIN', 'iL1']);
+
+    render(
+      <ScopePropertiesPanel
+        graphRegister={{
+          id: 'osci_1',
+          name: 'Scope 1',
+          numGraphs: 2,
+          signals: ['uOUT', 'uIN'],
+          signalGraphs: { uOUT: 1, uIN: 2 },
+          hiddenSignals: [],
+          yScaleMode: 'auto',
+          cursorsEnabled: false,
+        }}
+        results={{ uOUT: [1, 2], uIN: [3, 4], iL1: [5, 6] }}
+        displayLayout="2-graphs"
+        onDisplayLayoutChange={vi.fn()}
+        scope={mockScope}
+      />,
+    );
+
+    const resizer = screen.getByTestId('scope-signals-resizer');
+    const scrollContainer = document.querySelector('.sim-signals-scroll') as HTMLElement;
+    expect(scrollContainer).not.toBeNull();
+
+    // Restores persisted height on mount using explicit height (not maxHeight)
+    expect(scrollContainer.style.height).toBe('420px');
+    expect(resizer.getAttribute('tabindex')).toBe('0');
+    expect(resizer.getAttribute('aria-valuemin')).toBe('80');
+    expect(resizer.getAttribute('aria-valuemax')).toBe('1200');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('420');
+
+    // Touch/pointer drag down by 140px
+    fireEvent.pointerDown(resizer, { clientY: 300, pointerId: 1 });
+    expect(resizer.className).toContain('resizing');
+    fireEvent.pointerMove(window, { clientY: 440, pointerId: 1 });
+    fireEvent.pointerUp(window, { pointerId: 1 });
+
+    expect(resizer.className).not.toContain('resizing');
+    expect(scrollContainer.style.height).toBe('560px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('560');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('560');
+
+    // Upper clamp (1200px)
+    fireEvent.pointerDown(resizer, { clientY: 440, pointerId: 2 });
+    fireEvent.pointerMove(window, { clientY: 1600, pointerId: 2 });
+    fireEvent.pointerUp(window, { pointerId: 2 });
+
+    expect(scrollContainer.style.height).toBe('1200px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('1200');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('1200');
+
+    // Lower clamp (80px) and pointercancel cleanup
+    fireEvent.pointerDown(resizer, { clientY: 1200, pointerId: 3 });
+    fireEvent.pointerMove(window, { clientY: 0, pointerId: 3 });
+    fireEvent.pointerCancel(window, { pointerId: 3 });
+
+    expect(resizer.className).not.toContain('resizing');
+    expect(scrollContainer.style.height).toBe('80px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('80');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('80');
+
+    // Window blur cleanly terminates active drag
+    fireEvent.pointerDown(resizer, { clientY: 100, pointerId: 4 });
+    expect(resizer.className).toContain('resizing');
+    fireEvent.blur(window);
+    expect(resizer.className).not.toContain('resizing');
+
+    // Keyboard arrow resizing
+    fireEvent.keyDown(resizer, { key: 'ArrowDown' });
+    expect(scrollContainer.style.height).toBe('104px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('104');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('104');
+
+    fireEvent.keyDown(resizer, { key: 'ArrowUp' });
+    expect(scrollContainer.style.height).toBe('80px');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('80');
+
+    // Double-click resets back to default (260px)
+    fireEvent.doubleClick(resizer);
+    expect(scrollContainer.style.height).toBe('260px');
+    expect(resizer.getAttribute('aria-valuenow')).toBe('260');
+    expect(localStorage.getItem('gecko-scope-signals-height')).toBe('260');
+
+    localStorage.removeItem('gecko-scope-signals-height');
+  });
+
+  it('groups signals with pinned Active section, collapses secondary groups on large circuits, shows motor short labels/units/subtitles, and hides flat-zero traces', () => {
+    const mockScope = createMockScopeController(['i_u', 'v_dc', 'd_u_pct']);
+    const allComponents: EditorComponent[] = [
+      {
+        type: LkComponentType.MOTOR_PMSM,
+        name: 'M_BSH',
+        family: 'LK',
+        position: [40, 10],
+        orientation: Orientation.WEST_EAST,
+        parameters: {},
+        inputLabels: ['m_u', 'm_v', 'm_w'],
+        outputLabels: [],
+      },
+      {
+        type: LkComponentType.RESISTOR,
+        name: 'R_SU',
+        family: 'LK',
+        position: [10, 10],
+        orientation: Orientation.WEST_EAST,
+        parameters: {},
+        inputLabels: [],
+        outputLabels: [],
+      },
+      {
+        type: ControlComponentType.AMMETER,
+        name: 'AMP_U',
+        family: 'CONTROL',
+        position: [10, 20],
+        orientation: Orientation.WEST_EAST,
+        parameters: { coupledComponent: 'R_SU' },
+        inputLabels: [],
+        outputLabels: ['i_u'],
+      },
+      {
+        type: ControlComponentType.VOLTMETER,
+        name: 'VOLT_DC',
+        family: 'CONTROL',
+        position: [20, 20],
+        orientation: Orientation.WEST_EAST,
+        parameters: { nodeA: '/dc_p', nodeB: '/0' },
+        inputLabels: [],
+        outputLabels: ['v_dc'],
+      },
+    ];
+    const wires = [
+      { index: 0, points: [[0, 0], [5, 0]] as [number, number][], label: 'dc_p', type: 'LK' as const, domain: 'electrical' as const },
+      { index: 1, points: [[0, 5], [5, 5]] as [number, number][], label: 'ph_u', type: 'LK' as const, domain: 'electrical' as const },
+      { index: 2, points: [[0, 10], [5, 10]] as [number, number][], label: 'd_u_pct', type: 'CONTROL' as const, domain: 'CONTROL' as const },
+    ];
+    const results: Record<string, number[]> = {
+      time: [0, 1],
+      i_u: [1, 2],
+      v_dc: [300, 300],
+      d_u_pct: [50, 50],
+      'M_BSH.Te': [0, 1.5],
+      'M_BSH.fault_demag': [0, 0],
+      'M_BSH.n_rpm': [0, 0],
+    };
+
+    render(
+      <ScopePropertiesPanel
+        allComponents={allComponents}
+        wires={wires}
+        graphRegister={{
+          id: 'osci_1',
+          name: 'Scope 1',
+          numGraphs: 3,
+          signals: ['i_u'],
+          signalGraphs: { i_u: 2 },
+          hiddenSignals: [],
+          yScaleMode: 'auto',
+          cursorsEnabled: false,
+        }}
+        results={results}
+        displayLayout="3-graphs"
+        onDisplayLayoutChange={vi.fn()}
+        scope={mockScope}
+      />,
+    );
+
+    // Pinned Active / Plotted and Probes & Control start expanded
+    expect(screen.getByTestId('scope-signal-group-active').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('scope-signal-group-probes_control').getAttribute('aria-expanded')).toBe('true');
+
+    // Secondary groups start collapsed on >15-signal circuits
+    const motorGroupBtn = screen.getByTestId('scope-signal-group-motor:M_BSH');
+    expect(motorGroupBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('scope-signal-group-nets').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('scope-signal-group-components').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('fault_demag')).toBeNull();
+
+    // Exact probe duplicates are hidden by default
+    expect(screen.getByText('AMP_U → I(R_SU)')).not.toBeNull();
+    expect(screen.getByText('VOLT_DC → V(dc_p)')).not.toBeNull();
+
+    // Expand Motor group: shows short labels, real unit badges, and subtitles
+    fireEvent.click(motorGroupBtn);
+    expect(motorGroupBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('fault_demag')).not.toBeNull();
+    expect(screen.getByText('Demagnetization fault')).not.toBeNull();
+    expect(screen.getByText('Te')).not.toBeNull();
+    expect(screen.getAllByText('N·m').length).toBeGreaterThanOrEqual(1);
+
+    // Toggle Hide flat/zero hides constant-zero unselected signals while keeping non-zero signals
+    fireEvent.click(screen.getByTestId('scope-props-hide-flat-zero'));
+    expect(screen.queryByText('fault_demag')).toBeNull();
+    expect(screen.getByText('Te')).not.toBeNull();
+    expect(screen.getByText('i_u')).not.toBeNull();
+
+    // Turn off Hide flat/zero, then use Motor filter pill + search auto-expand
+    fireEvent.click(screen.getByTestId('scope-props-hide-flat-zero'));
+    fireEvent.click(screen.getByRole('button', { name: 'Motor' }));
+    expect(screen.getByText('fault_demag')).not.toBeNull();
+    expect(screen.queryByText('d_u_pct')).toBeNull();
+
+    // Switching back to All resets overrides, collapsing secondary groups on large circuits
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('fault_demag')).toBeNull();
+
+    // Switching to Motor filter resets the manual collapse override so matching rows auto-expand
+    fireEvent.click(screen.getByRole('button', { name: 'Motor' }));
+    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('fault_demag')).not.toBeNull();
+
+    // Clicking the group header while a filter is active still collapses and re-expands it
+    fireEvent.click(screen.getByTestId('scope-signal-group-motor:M_BSH'));
+    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.queryByText('fault_demag')).toBeNull();
+    fireEvent.click(screen.getByTestId('scope-signal-group-motor:M_BSH'));
+    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('true');
+
+    // Switching back to All resets overrides and collapses secondary groups on large circuits
+    fireEvent.click(screen.getByRole('button', { name: 'All' }));
+    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('false');
+
+    // Searching for a signal inside the collapsed group still expands and shows it
+    fireEvent.change(screen.getByLabelText('Search signals'), { target: { value: 'fault_demag' } });
+    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('fault_demag')).not.toBeNull();
+
+    // Searching for a net auto-expands Node Voltages
+    fireEvent.change(screen.getByLabelText('Search signals'), { target: { value: 'ph_u' } });
+    expect(screen.getByTestId('scope-signal-group-nets').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByText('V(ph_u)')).not.toBeNull();
+  });
+
+  it('resets stale Motor filter to All when switching to a circuit without motor signals', () => {
+    const mockScope = createMockScopeController(['v_dc']);
+    const motorComp: EditorComponent = {
+      type: LkComponentType.MOTOR_PMSM,
+      name: 'M_BSH',
+      family: 'LK',
+      position: [40, 10],
+      orientation: Orientation.WEST_EAST,
+      parameters: {},
+      inputLabels: [],
+      outputLabels: [],
+    };
+    const resistorComp: EditorComponent = {
+      type: LkComponentType.RESISTOR,
+      name: 'R_1',
+      family: 'LK',
+      position: [10, 10],
+      orientation: Orientation.WEST_EAST,
+      parameters: {},
+      inputLabels: [],
+      outputLabels: [],
+    };
+    const reg = {
+      id: 'osci_1',
+      name: 'Scope 1',
+      numGraphs: 1 as const,
+      signals: [] as string[],
+      signalGraphs: {} as Record<string, 1 | 2 | 3>,
+      hiddenSignals: [] as string[],
+      yScaleMode: 'auto' as const,
+      cursorsEnabled: false,
+    };
+
+    const { rerender } = render(
+      <ScopePropertiesPanel
+        allComponents={[motorComp, resistorComp]}
+        wires={[]}
+        graphRegister={reg}
+        results={null}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        scope={mockScope}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Motor' }));
+    expect(screen.queryByText('I(R_1)')).toBeNull();
+
+    // Switch to a circuit without a motor
+    rerender(
+      <ScopePropertiesPanel
+        allComponents={[resistorComp]}
+        wires={[]}
+        graphRegister={reg}
+        results={null}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        scope={mockScope}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: 'Motor' })).toBeNull();
+    expect(screen.getByText('I(R_1)')).not.toBeNull();
+  });
 });
 

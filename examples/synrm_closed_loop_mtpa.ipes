@@ -305,11 +305,11 @@ double int_q = 0.0;  // q-axis current PI integrator [V]
 <\staticVariables>
 <sourceCode>
 // ---- 1) Inputs & electrical angle (p = 2 pole pairs) -------------------
-double ia   = xIN[0];                          // phase A current [A]
-double ib   = xIN[1];                          // phase B current [A]
-double vdc  = (xIN[2] > 1.0) ? xIN[2] : 400.0; // DC-bus voltage [V]
-double th_m = xIN[3];                          // mechanical angle [rad]
-double w_m  = xIN[4];                          // mechanical speed [rad/s]
+double ia   = in.i_u;                          // phase A current [A]
+double ib   = in.i_v;                          // phase B current [A]
+double vdc  = (in.v_dc > 1.0) ? in.v_dc : 400.0; // DC-bus voltage [V]
+double th_m = in.th_m;                          // mechanical angle [rad]
+double w_m  = in.w_m;                          // mechanical speed [rad/s]
 
 double th_e = 2.0 * th_m;
 double ct   = cos(th_e);
@@ -359,10 +359,9 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0  = -0.5 * (vhi + vlo);
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / vdc));
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / vdc));
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / vdc));
 <\sourceCode>
 <\ElementCONTROL>
 

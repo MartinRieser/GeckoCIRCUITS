@@ -218,7 +218,7 @@ double int_w = 0.0;  // speed PI integrator state [Hz]
 <\staticVariables>
 <sourceCode>
 // ---- 1) Speed ramp & PI slip-frequency regulator -----------------------
-double w_m = xIN[0];                                // mechanical speed [rad/s]
+double w_m = in.w_m;                                // mechanical speed [rad/s]
 double w_ref = min(120.0, 120.0 * (t / 0.15));      // ramped speed ref [rad/s]
 double err = w_ref - w_m;                           // speed error [rad/s]
 
@@ -244,11 +244,10 @@ double vhi = max(va, max(vb, vc));
 double vlo = min(va, min(vb, vc));
 double v0 = -0.5 * (vhi + vlo);                     // common-mode offset [V]
 
-yOUT[0] = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
-yOUT[1] = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
-yOUT[2] = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
-yOUT[3] = f_slip;                                       // telemetry: slip [Hz]
-return yOUT;
+out.d_u = max(0.0, min(1.0, 0.5 + (va + v0) / 560.0));  // phase U duty
+out.d_v = max(0.0, min(1.0, 0.5 + (vb + v0) / 560.0));  // phase V duty
+out.d_w = max(0.0, min(1.0, 0.5 + (vc + v0) / 560.0));  // phase W duty
+out.f_slip = f_slip;                                       // telemetry: slip [Hz]
 <\sourceCode>
 <\ElementCONTROL>
 
