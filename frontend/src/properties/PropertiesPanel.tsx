@@ -2523,8 +2523,12 @@ function ScriptBlockEditor({
           onChangeConfig={handleChangeConfig}
           onInCountChange={handleInCountChange}
           onOutCountChange={handleOutCountChange}
-          onInsertToken={(tok) => setCode((prev) => (prev ? `${prev}\n${tok}` : tok))}
-          onSetLabel={(name, side, idx, label) => onSetLabel(name, side, idx, label)}
+          onInsertToken={(tok) => {
+            const nextCode = code ? `${code}\n${tok}` : tok;
+            setCode(nextCode);
+            onSetParameter(component.name, 'sourceCode', nextCode);
+          }}
+          onSetLabel={onSetLabel}
         />
       </div>
 
@@ -2921,13 +2925,13 @@ function NativeCBlockEditor({
   };
 
   useEffect(() => {
-    setLibraryPath(
-      String(component.parameters['libraryPath'] ?? component.parameters['nativeCLibrary'] ?? ''),
-    );
-    const pins = resolveComponentPinCounts(component);
-    setInCount(pins.inputCount);
-    setOutCount(pins.outputCount);
-  }, [component]);
+    setLibraryPath(storedPath);
+  }, [component.name, storedPath]);
+
+  useEffect(() => {
+    setInCount(inputCount);
+    setOutCount(outputCount);
+  }, [component.name, inputCount, outputCount]);
 
   const commitLibraryPath = () => {
     const trimmed = libraryPath.trim();
@@ -3035,7 +3039,7 @@ function NativeCBlockEditor({
             setOutCount(v);
             onSetParameter(component.name, 'anzYOUT', v);
           }}
-          onSetLabel={(name, side, idx, label) => onSetLabel(name, side, idx, label)}
+          onSetLabel={onSetLabel}
         />
       </div>
 

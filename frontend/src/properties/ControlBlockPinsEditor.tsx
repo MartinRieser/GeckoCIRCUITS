@@ -7,7 +7,7 @@
  * drives `in.<name>` / `out.<name>`), with an opt-in local Alias override row so
  * the common case never displays duplicate boxes.
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import type { EditorComponent } from '../model/types';
 import { ControlComponentType, SCRIPT_TERMINAL_LIMIT } from '../model/constants';
 import {
@@ -336,6 +336,7 @@ const PinRow: React.FC<PinRowProps> = ({
               color: hasDistinctAlias ? 'var(--accent)' : undefined,
             }}
             onClick={() => onToggleAlias(showAliasRow)}
+            aria-label={`Toggle local alias for ${side}${index}`}
             title={
               hasDistinctAlias
                 ? `Aliased in code as ${codePrefix}.${resolvedName} (click to ${showAliasRow ? 'collapse' : 'edit'})`
@@ -351,6 +352,7 @@ const PinRow: React.FC<PinRowProps> = ({
               type="button"
               className="script-ide-btn"
               aria-pressed={immVal}
+              aria-label={`Toggle immediate output for ${side}${index}`}
               style={{
                 padding: '2px 5px',
                 fontSize: 10,
@@ -425,6 +427,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
   compact = false,
 }) => {
   const triggerPins = getTriggeredInputPins(config);
+  const baseId = useId();
   const [activePin, setActivePin] = useState<PinKey | null>(null);
   const [expandedAliases, setExpandedAliases] = useState<Record<string, boolean>>({});
   const inputRefs = useRef<Record<string, HTMLInputElement | null>>({});
@@ -455,18 +458,17 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
   };
 
   const handleMovePin = (side: 'x' | 'y', fromIdx: number, direction: -1 | 1) => {
+    if (!onSetLabel) return;
     const count = side === 'x' ? inCount : outCount;
     const toIdx = fromIdx + direction;
     if (toIdx < 0 || toIdx >= count) return;
 
-    // 1. Swap schematic wire net labels
-    if (onSetLabel) {
-      const labels = side === 'x' ? component.inputLabels : component.outputLabels;
-      const fromNet = cleanNetLabel(labels?.[fromIdx]);
-      const toNet = cleanNetLabel(labels?.[toIdx]);
-      onSetLabel(component.name, side, fromIdx, toNet);
-      onSetLabel(component.name, side, toIdx, fromNet);
-    }
+    // 1. Swap raw schematic wire net labels without normalizing leading `/` or sentinels
+    const labels = side === 'x' ? component.inputLabels : component.outputLabels;
+    const fromRaw = labels?.[fromIdx] ?? '';
+    const toRaw = labels?.[toIdx] ?? '';
+    onSetLabel(component.name, side, fromIdx, toRaw);
+    onSetLabel(component.name, side, toIdx, fromRaw);
 
     // 2. Swap per-pin config (alias, immediate) and remap PIN_EDGE task triggerPin for inputs
     if (side === 'x') {
@@ -534,23 +536,23 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {/* Live Mini-Schematic Pinout Preview (hidden in compact sidebar mode where schematic is already visible) */}
-      {!compact && (
+      {/* Live Mini-Schematic Pinout Preview (SVG hidden in compact sidebar mode; width controls remain accessible) */}
       <div
         className="pinout-preview-card"
         style={{
           background: 'rgba(15, 23, 42, 0.55)',
           border: '1px solid var(--border)',
           borderRadius: 6,
-          padding: '6px 6px 4px',
+          padding: compact ? '4px 6px' : '6px 6px 4px',
         }}
       >
-        <svg
-          width="100%"
-          viewBox={`0 0 ${svgW} ${svgH}`}
-          style={{ display: 'block', maxHeight: 190 }}
-          aria-label="Block pinout preview"
-        >
+        {!compact && (
+          <svg
+            width="100%"
+            viewBox={`0 0 ${svgW} ${svgH}`}
+            style={{ display: 'block', maxHeight: 190 }}
+            aria-label="Block pinout preview"
+          >
           {/* Chassis */}
           <rect
             x={boxX}
@@ -792,16 +794,18 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           })}
         </svg>
 
-        {/* Compact Box Width Control right below preview */}
+        )}
+
+        {/* Compact Box Width Control */}
         <div
           style={{
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
             gap: 6,
-            paddingTop: 4,
-            marginTop: 2,
-            borderTop: '1px solid rgba(148, 163, 184, 0.12)',
+            paddingTop: compact ? 0 : 4,
+            marginTop: compact ? 0 : 2,
+            borderTop: compact ? 'none' : '1px solid rgba(148, 163, 184, 0.12)',
           }}
         >
           <span style={{ fontSize: 10, opacity: 0.72 }}>Schematic Width</span>
@@ -831,7 +835,6 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           </div>
         </div>
       </div>
-      )}
 
       {/* Input Pins */}
       <div>
@@ -849,7 +852,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           </div>
           {onInCountChange && (
             <TerminalCountStepper
-              id="script-in-terminals"
+              id={`${baseId}-in-terminals`}
               ariaLabel="Input Terminals"
               decLabel="Remove input pin"
               incLabel="Add input pin"
@@ -916,7 +919,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                     setExpandedAliases((prev) => ({ ...prev, [key]: false }));
                   }}
                   onToggleAlias={(currentlyVisible) => toggleAliasRow(key, currentlyVisible)}
-                  onMove={(dir) => handleMovePin('x', idx, dir)}
+                  onMove={onSetLabel ? (dir) => handleMovePin('x', idx, dir) : undefined}
                   onInsertToken={
                     onInsertToken
                       ? () => onInsertToken(`in.${inResolved[idx] ?? `in${idx}`}`)
@@ -945,7 +948,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           </div>
           {onOutCountChange && (
             <TerminalCountStepper
-              id="script-out-terminals"
+              id={`${baseId}-out-terminals`}
               ariaLabel="Output Terminals"
               decLabel="Remove output pin"
               incLabel="Add output pin"
@@ -1020,7 +1023,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                     }),
                   })
                 }
-                onMove={(dir) => handleMovePin('y', idx, dir)}
+                onMove={onSetLabel ? (dir) => handleMovePin('y', idx, dir) : undefined}
                 onInsertToken={
                   onInsertToken
                     ? () => onInsertToken(`out.${outResolved[idx] ?? `out${idx}`}`)

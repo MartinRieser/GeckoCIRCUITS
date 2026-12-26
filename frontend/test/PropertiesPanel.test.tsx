@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { PropertiesPanel } from '../src/properties/PropertiesPanel';
 import type { EditorComponent, EditorWire } from '../src/model/types';
+import { ControlComponentType } from '../src/model/constants';
 
 describe('PropertiesPanel Overhaul', () => {
   afterEach(() => {
@@ -692,7 +693,49 @@ describe('PropertiesPanel Overhaul', () => {
     expect(onSetParameter).toHaveBeenCalledWith('CNATC.1', 'anzYOUT', 6);
 
     // Compact ControlBlockPinsEditor replaces the generic Terminal Net Labels section
+    // while keeping Schematic Width, alias toggles, and pin reorder controls accessible
     expect(screen.queryByText('Terminal Net Labels')).toBeNull();
+    expect(screen.queryByLabelText('Block pinout preview')).toBeNull();
+    expect(screen.getByLabelText('Box Half-Width')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Toggle local alias for x0' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Move x0 down' })).not.toBeNull();
+  });
+
+  it('supports compact ScriptBlockEditor pin reorder and immediate code-token insertion', () => {
+    const onSetParameter = vi.fn();
+    const onSetLabel = vi.fn();
+    const scriptComp: EditorComponent = {
+      type: ControlComponentType.SCRIPT,
+      family: 'CONTROL',
+      name: 'SCRIPT.9',
+      position: [10, 10],
+      orientation: 502,
+      parameters: { sourceCode: '// init', anzXIN: 2, anzYOUT: 1 },
+      inputLabels: ['v_in', 'i_in'],
+      outputLabels: ['duty'],
+    };
+
+    render(
+      <PropertiesPanel
+        component={scriptComp}
+        allComponents={[scriptComp]}
+        wires={[]}
+        onRename={vi.fn()}
+        onSetParameter={onSetParameter}
+        onSetLabel={onSetLabel}
+      />,
+    );
+
+    expect(screen.queryByText('Terminal Net Labels')).toBeNull();
+    expect(screen.queryByLabelText('Block pinout preview')).toBeNull();
+    expect(screen.getByLabelText('Box Half-Width')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move x0 down' }));
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.9', 'x', 0, 'i_in');
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.9', 'x', 1, 'v_in');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert out.duty' }));
+    expect(onSetParameter).toHaveBeenCalledWith('SCRIPT.9', 'sourceCode', '// init\nout.duty');
   });
 });
 
