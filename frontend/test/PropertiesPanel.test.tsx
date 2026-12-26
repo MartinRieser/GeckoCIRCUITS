@@ -3,6 +3,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup, waitFor } from '@testing-library/react';
 import { PropertiesPanel } from '../src/properties/PropertiesPanel';
 import type { EditorComponent, EditorWire } from '../src/model/types';
+import { ControlComponentType } from '../src/model/constants';
 
 describe('PropertiesPanel Overhaul', () => {
   afterEach(() => {
@@ -681,15 +682,60 @@ describe('PropertiesPanel Overhaul', () => {
     });
     expect(libInput.value).toBe('new_ctrl.dll');
 
-    const inInput = screen.getByLabelText(/Inputs \(n_in\)/i) as HTMLInputElement;
+    const inInput = screen.getByLabelText(/Input Terminals/i) as HTMLInputElement;
     expect(inInput.value).toBe('3');
     fireEvent.change(inInput, { target: { value: '5' } });
     expect(onSetParameter).toHaveBeenCalledWith('CNATC.1', 'anzXIN', 5);
 
-    const outInput = screen.getByLabelText(/Outputs \(n_out\)/i) as HTMLInputElement;
+    const outInput = screen.getByLabelText(/Output Terminals/i) as HTMLInputElement;
     expect(outInput.value).toBe('4');
     fireEvent.change(outInput, { target: { value: '6' } });
     expect(onSetParameter).toHaveBeenCalledWith('CNATC.1', 'anzYOUT', 6);
+
+    // Compact ControlBlockPinsEditor replaces the generic Terminal Net Labels section
+    // while keeping Schematic Width, alias toggles, and pin reorder controls accessible
+    expect(screen.queryByText('Terminal Net Labels')).toBeNull();
+    expect(screen.queryByLabelText('Block pinout preview')).toBeNull();
+    expect(screen.getByLabelText('Box Half-Width')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Toggle local alias for x0' })).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Move x0 down' })).not.toBeNull();
+  });
+
+  it('supports compact ScriptBlockEditor pin reorder and immediate code-token insertion', () => {
+    const onSetParameter = vi.fn();
+    const onSetLabel = vi.fn();
+    const scriptComp: EditorComponent = {
+      type: ControlComponentType.SCRIPT,
+      family: 'CONTROL',
+      name: 'SCRIPT.9',
+      position: [10, 10],
+      orientation: 502,
+      parameters: { sourceCode: '// init', anzXIN: 2, anzYOUT: 1 },
+      inputLabels: ['v_in', 'i_in'],
+      outputLabels: ['duty'],
+    };
+
+    render(
+      <PropertiesPanel
+        component={scriptComp}
+        allComponents={[scriptComp]}
+        wires={[]}
+        onRename={vi.fn()}
+        onSetParameter={onSetParameter}
+        onSetLabel={onSetLabel}
+      />,
+    );
+
+    expect(screen.queryByText('Terminal Net Labels')).toBeNull();
+    expect(screen.queryByLabelText('Block pinout preview')).toBeNull();
+    expect(screen.getByLabelText('Box Half-Width')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Move x0 down' }));
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.9', 'x', 0, 'i_in');
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.9', 'x', 1, 'v_in');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Insert out.duty' }));
+    expect(onSetParameter).toHaveBeenCalledWith('SCRIPT.9', 'sourceCode', '// init\nout.duty');
   });
 });
 

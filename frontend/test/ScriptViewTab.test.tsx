@@ -162,8 +162,7 @@ describe('ScriptViewTab Component', () => {
     expect(screen.getAllByDisplayValue('out_signal')).toHaveLength(1);
 
     // Expanding the opt-in Alias row reveals the local alias input
-    const aliasButtons = screen.getAllByRole('button', { name: 'as' });
-    fireEvent.click(aliasButtons[0]);
+    fireEvent.click(screen.getByRole('button', { name: 'Toggle local alias for x0' }));
     const aliasInput = screen.getByPlaceholderText('in_signal (same as net)') as HTMLInputElement;
     fireEvent.change(aliasInput, { target: { value: 'v_bus' } });
     expect(onSetParameter).toHaveBeenCalledWith(
@@ -205,5 +204,105 @@ describe('ScriptViewTab Component', () => {
 
     fireEvent.blur(inInput);
     expect(inInput.value).toBe('1');
+  });
+
+  it('reorders inputs and outputs (preserving raw labels, immediate flags, and PIN_EDGE triggers) and inserts tokens via row button, Shift+click, and Shift+Enter', () => {
+    const onSetParameter = vi.fn();
+    const onSetLabel = vi.fn();
+    const multiPinScript: EditorComponent = {
+      type: ControlComponentType.SCRIPT,
+      family: 'CONTROL',
+      name: 'SCRIPT.2',
+      position: [10, 10],
+      orientation: 502,
+      parameters: {
+        sourceCode: '// start',
+        anzXIN: '2',
+        anzYOUT: '2',
+        blockConfig: JSON.stringify({
+          inputPins: [
+            { alias: 'v_bus', immediate: false },
+            { alias: '', immediate: false },
+          ],
+          outputPins: [
+            { alias: '', immediate: true },
+            { alias: '', immediate: false },
+          ],
+          tasks: [
+            {
+              name: 'isr',
+              triggerMode: 'PIN_EDGE',
+              triggerPin: 0,
+              edgeMode: 'RISING',
+              threshold: 0.5,
+              code: '// isr start',
+            },
+          ],
+          boxHalfWidth: 3,
+          headerPath: '',
+          headerAutoSync: false,
+        }),
+      },
+      inputLabels: ['/v_dc', 'i_u'],
+      outputLabels: ['d_u', 'd_v'],
+    };
+
+    const { container, rerender } = render(
+      <ScriptViewTab
+        component={multiPinScript}
+        onSetParameter={onSetParameter}
+        onSetLabel={onSetLabel}
+      />,
+    );
+
+    // 1. Move input pin x0 down -> swaps raw net labels (preserving leading '/'), swaps alias, and remaps PIN_EDGE triggerPin 0 -> 1
+    fireEvent.click(screen.getByRole('button', { name: 'Move x0 down' }));
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.2', 'x', 0, 'i_u');
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.2', 'x', 1, '/v_dc');
+    const inCfgCall = onSetParameter.mock.calls.find((c) => c[1] === 'blockConfig');
+    expect(inCfgCall).toBeDefined();
+    const afterInMove = JSON.parse(String(inCfgCall![2]));
+    expect(afterInMove.inputPins[0].alias).toBe('');
+    expect(afterInMove.inputPins[1].alias).toBe('v_bus');
+    expect(afterInMove.tasks[0].triggerPin).toBe(1);
+
+    // 2. Move output pin y0 down -> swaps net labels and swaps immediate flag y0 -> y1
+    onSetParameter.mockClear();
+    fireEvent.click(screen.getByRole('button', { name: 'Move y0 down' }));
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.2', 'y', 0, 'd_v');
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.2', 'y', 1, 'd_u');
+    const outCfgCall = onSetParameter.mock.calls.find((c) => c[1] === 'blockConfig');
+    expect(outCfgCall).toBeDefined();
+    const afterOutMove = JSON.parse(String(outCfgCall![2]));
+    expect(afterOutMove.outputPins[0].immediate).toBe(false);
+    expect(afterOutMove.outputPins[1].immediate).toBe(true);
+
+    // 3. Non-vacuous token insertion assertions on the active task code textarea
+    const textarea = container.querySelector('textarea')!;
+    const initialLines = textarea.value.split('\n');
+    expect(initialLines).toEqual(['// isr start']);
+
+    // Row insert button (↵) appends out.d_u on a new line
+    fireEvent.click(screen.getByRole('button', { name: 'Insert out.d_u' }));
+    expect(textarea.value.split('\n')).toEqual(['// isr start', 'out.d_u']);
+
+    // Shift+click on preview pin x0 appends in.v_dc (after swap, x0 has empty alias and label '/v_dc')
+    const previewIn0 = screen.getByRole('button', { name: /Edit input pin x0/i });
+    fireEvent.click(previewIn0, { shiftKey: true });
+    expect(textarea.value.split('\n')).toEqual(['// isr start', 'out.d_u', 'in.v_dc']);
+
+    // Keyboard Shift+Enter on preview pin y1 appends out.d_v on a new line
+    const previewOut1 = screen.getByRole('button', { name: /Edit output pin y1/i });
+    fireEvent.keyDown(previewOut1, { key: 'Enter', shiftKey: true });
+    expect(textarea.value.split('\n')).toEqual(['// isr start', 'out.d_u', 'in.v_dc', 'out.d_v']);
+
+    // 4. Reorder buttons are hidden when onSetLabel is omitted
+    rerender(
+      <ScriptViewTab
+        component={multiPinScript}
+        onSetParameter={onSetParameter}
+      />,
+    );
+    expect(screen.queryByRole('button', { name: 'Move x0 down' })).toBeNull();
   });
 });
