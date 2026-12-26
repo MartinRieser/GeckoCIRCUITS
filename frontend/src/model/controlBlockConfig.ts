@@ -6,8 +6,24 @@
  * and is persisted as Base64-encoded JSON under `<namedParams>` key `blockConfig`.
  */
 import type { EditorComponent } from './types';
+import { ControlComponentType } from './constants';
 
 export const BLOCK_CONFIG_PARAM_KEY = 'blockConfig';
+
+/**
+ * Returns true if the component is a programmable code block
+ * (Script, Native C, or legacy Java Function).
+ */
+export function isCodeBlockComponent(
+  component: { family?: string; type?: number } | null | undefined,
+): boolean {
+  if (!component || (component.family && component.family !== 'CONTROL')) return false;
+  return (
+    component.type === ControlComponentType.SCRIPT ||
+    component.type === ControlComponentType.NATIVE_C ||
+    component.type === ControlComponentType.LEGACY_JAVA_FUNCTION
+  );
+}
 
 export type TriggerMode =
   | 'EVERY_STEP'
@@ -223,7 +239,7 @@ export function resolveDisplayPinLabel(
   netLabels: string[] | undefined,
   pinConfigs: PinConfig[],
   index: number,
-  fallbackPrefix: 'in' | 'out',
+  fallbackPrefix: 'in' | 'out' | 'x' | 'y',
 ): string {
   const alias = pinConfigs[index]?.alias?.trim() ?? '';
   const net = cleanNetLabel(netLabels?.[index]);

@@ -11,7 +11,6 @@
 import { useMemo, useRef, useState } from 'react';
 import type { EditorComponent, EditorWire } from '../model/types';
 import { extractAvailableSignals } from '../model/componentSchema';
-import { SCRIPT_TERMINAL_LIMIT } from '../model/constants';
 import { generateNativeCHeader } from '../model/nativeCHeaderGen';
 import { isDesktop, saveFileDirectNative } from '../desktop';
 import {
@@ -354,53 +353,19 @@ export function NativeCViewTab({
           </div>
 
           <div className="sim-config-section">
-            <div className="script-side-panel-title">🔌 Terminal Counts</div>
-            <div className="script-terminal-grid">
-              <div className="prop-field">
-                <label className="prop-label">Inputs (n_in)</label>
-                <input
-                  type="number"
-                  min={0}
-                  max={SCRIPT_TERMINAL_LIMIT}
-                  className="prop-input"
-                  value={inCount}
-                  onChange={(e) =>
-                    onSetParameter(
-                      component.name,
-                      'anzXIN',
-                      clampInputTerminalCount(parseInt(e.target.value, 10) || 0),
-                    )
-                  }
-                />
-              </div>
-              <div className="prop-field">
-                <label className="prop-label">Outputs (n_out)</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={SCRIPT_TERMINAL_LIMIT}
-                  className="prop-input"
-                  value={outCount}
-                  onChange={(e) =>
-                    onSetParameter(
-                      component.name,
-                      'anzYOUT',
-                      clampOutputTerminalCount(parseInt(e.target.value, 10) || 1),
-                    )
-                  }
-                />
-              </div>
-            </div>
-          </div>
-
-          <div className="sim-config-section">
-            <div className="script-side-panel-title">🏷 Port Names &amp; Aliases</div>
+            <div className="script-side-panel-title">🔌 Pins &amp; Ports</div>
             <ControlBlockPinsEditor
               component={component}
               inCount={inCount}
               outCount={outCount}
               config={localConfig}
               onChangeConfig={persistConfig}
+              onInCountChange={(next) =>
+                onSetParameter(component.name, 'anzXIN', clampInputTerminalCount(next))
+              }
+              onOutCountChange={(next) =>
+                onSetParameter(component.name, 'anzYOUT', clampOutputTerminalCount(next))
+              }
               onSetLabel={
                 onSetLabel ? (name, side, idx, label) => onSetLabel(name, side, idx, label) : undefined
               }

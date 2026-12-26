@@ -17,7 +17,6 @@ import { NativeCHeaderModal } from './NativeCHeaderModal';
 import { ControlBlockPinsEditor } from './ControlBlockPinsEditor';
 import { ControlBlockTasksEditor } from './ControlBlockTasksEditor';
 import { extractAvailableSignals, formatEngineeringValue } from '../model/componentSchema';
-import { SCRIPT_TERMINAL_LIMIT } from '../model/constants';
 import {
   BLOCK_CONFIG_PARAM_KEY,
   buildBindingsPreamble,
@@ -472,61 +471,17 @@ export function ScriptViewTab({
             </div>
           )}
 
-          {/* Terminal Counts */}
+          {/* Unified Pins, Ports, Visual Pinout & Box Width */}
           <div className="sim-config-section">
-            <div className="script-side-panel-title">🔌 Terminal Pins</div>
-            <div className="script-terminal-grid">
-              <div className="prop-field">
-                <label className="prop-label" htmlFor="script-in-terminals">
-                  Input Terminals
-                </label>
-                <input
-                  id="script-in-terminals"
-                  type="number"
-                  min={0}
-                  max={SCRIPT_TERMINAL_LIMIT}
-                  className="prop-input"
-                  value={inCount}
-                  onChange={(e) => {
-                    const raw = parseInt(e.target.value, 10);
-                    if (!isNaN(raw)) handleInCountChange(raw);
-                    else if (e.target.value === '') setInCount(0);
-                  }}
-                  onBlur={() => handleInCountChange(inCount)}
-                />
-              </div>
-
-              <div className="prop-field">
-                <label className="prop-label" htmlFor="script-out-terminals">
-                  Output Terminals
-                </label>
-                <input
-                  id="script-out-terminals"
-                  type="number"
-                  min={1}
-                  max={SCRIPT_TERMINAL_LIMIT}
-                  className="prop-input"
-                  value={outCount}
-                  onChange={(e) => {
-                    const raw = parseInt(e.target.value, 10);
-                    if (!isNaN(raw)) handleOutCountChange(raw);
-                    else if (e.target.value === '') setOutCount(1);
-                  }}
-                  onBlur={() => handleOutCountChange(outCount)}
-                />
-              </div>
-            </div>
-          </div>
-
-          {/* Pin Names, Local Aliases, Immediate Flag & Box Width */}
-          <div className="sim-config-section">
-            <div className="script-side-panel-title">🏷 Port Names &amp; Aliases</div>
+            <div className="script-side-panel-title">🔌 Pins &amp; Ports</div>
             <ControlBlockPinsEditor
               component={component}
               inCount={inCount}
               outCount={outCount}
               config={localConfig}
               onChangeConfig={persistConfig}
+              onInCountChange={handleInCountChange}
+              onOutCountChange={handleOutCountChange}
               onSetLabel={
                 onSetLabel ? (name, side, idx, label) => onSetLabel(name, side, idx, label) : undefined
               }

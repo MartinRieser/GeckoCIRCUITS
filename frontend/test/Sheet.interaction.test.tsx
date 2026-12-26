@@ -13,6 +13,7 @@ import type { SheetActions } from '../src/canvas/Sheet';
 import { editorReducer, initialState } from '../src/model/store';
 import type { EditorSnapshot, EditorWire } from '../src/model/types';
 import { terminalPositions } from '../src/model/geometry';
+import { ControlComponentType } from '../src/model/constants';
 
 const snapshot: EditorSnapshot = {
   circuitId: 'c1',
@@ -1142,6 +1143,92 @@ describe('direct pin-to-pin wiring and wire editing', () => {
       fireEvent.click(fitBtn);
       // Fit sets zoom and pans to center circuit
       expect(viewport.style.transform).not.toBe('translate(0px, 0px) scale(1)');
+    });
+  });
+
+  describe('Script / NativeC Pin Indices & Hover Callouts', () => {
+    function ScriptHarness() {
+      const [state, dispatch] = useReducer(editorReducer, {
+        ...initialState,
+        dpix: 16,
+        components: [
+          {
+            type: ControlComponentType.SCRIPT,
+            name: 'SCRIPT.1',
+            family: 'CONTROL',
+            position: [20, 20],
+            orientation: 502,
+            parameters: { anzXIN: 2, anzYOUT: 2, sourceCode: 'yOUT[0] = xIN[0];' },
+            inputLabels: ['v_dc', 'i_u'],
+            outputLabels: ['d_u', 'd_v'],
+          },
+        ],
+        wires: [],
+      });
+      return <Sheet state={state} dispatch={dispatch} actions={actions} />;
+    }
+
+    it('toggles Pin # button with localStorage persistence and reveals x0/y0 badges on Script blocks', () => {
+      localStorage.removeItem('gecko_show_pin_indices');
+      const { container, getByTestId } = render(<ScriptHarness />);
+
+      const pinBtn = getByTestId('canvas-toggle-pin-indices-btn');
+      expect(pinBtn.getAttribute('aria-pressed')).toBe('false');
+      expect(
+        Array.from(container.querySelectorAll('text')).map((t) => t.textContent?.trim()),
+      ).not.toContain('x0');
+
+      fireEvent.click(pinBtn);
+      expect(pinBtn.getAttribute('aria-pressed')).toBe('true');
+      expect(localStorage.getItem('gecko_show_pin_indices')).toBe('1');
+
+      const texts = Array.from(container.querySelectorAll('text')).map((t) => t.textContent?.trim());
+      expect(texts).toContain('x0');
+      expect(texts).toContain('x1');
+      expect(texts).toContain('y0');
+      expect(texts).toContain('y1');
+
+      fireEvent.click(pinBtn);
+      expect(localStorage.getItem('gecko_show_pin_indices')).toBe('0');
+    });
+
+    it('shows code-block pin mapping on terminal hover and preserves it across mouseMove on the same pin', () => {
+      localStorage.removeItem('gecko_show_pin_indices');
+      const { container } = render(<ScriptHarness />);
+      const svg = container.querySelector('svg.sheet')!;
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 800,
+        height: 600,
+        right: 800,
+        bottom: 600,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      });
+
+      // Use exact terminal grid coordinates of input pin x0
+      const pin0 = terminalPositions({
+        type: ControlComponentType.SCRIPT,
+        family: 'CONTROL',
+        position: [20, 20],
+        orientation: 502,
+        parameters: { anzXIN: 2, anzYOUT: 2 },
+        inputLabels: ['v_dc', 'i_u'],
+        outputLabels: ['d_u', 'd_v'],
+      }).input[0];
+      const hitCircles = container.querySelectorAll('.terminal-hit');
+      expect(hitCircles.length).toBe(4);
+      fireEvent.mouseEnter(hitCircles[0]);
+
+      let callout = container.querySelector('.hovered-terminal-callout');
+      expect(callout?.textContent).toContain('x0 · in.v_dc');
+
+      // Moving the pointer over the same terminal preserves the rich callout metadata
+      fireEvent.mouseMove(svg, { clientX: pin0.x * 16, clientY: pin0.y * 16 });
+      callout = container.querySelector('.hovered-terminal-callout');
+      expect(callout?.textContent).toContain('x0 · in.v_dc');
     });
   });
 });

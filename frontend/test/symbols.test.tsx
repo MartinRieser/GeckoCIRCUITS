@@ -357,7 +357,7 @@ describe('symbols: SymbolPreview and SymbolByType fallback', () => {
     }
   });
 
-  it('renders multi-pin NativeC block with separated C/C++ header strip and concise x/y port names', () => {
+  it('renders multi-pin NativeC block with separated C/C++ header strip and optional x/y pin index tags', () => {
     const comp = makeComp({
       name: 'CNATC.1',
       family: 'CONTROL',
@@ -369,9 +369,22 @@ describe('symbols: SymbolPreview and SymbolByType fallback', () => {
       outputLabels: ['pwm', 'duty', 'i_in_sample', 'v_out_sample'],
     });
 
-    const { container } = render(
+    const { container: defaultContainer } = render(
       <svg>
         <ComponentSymbol component={comp} dpix={10} />
+      </svg>,
+    );
+    const defaultTexts = Array.from(defaultContainer.querySelectorAll('text')).map(
+      (t) => t.textContent?.trim() ?? '',
+    );
+    expect(defaultTexts).toContain('C/C++');
+    expect(defaultTexts).toContain('pwm');
+    expect(defaultTexts).toContain('duty');
+    expect(defaultTexts).not.toContain('x0');
+
+    const { container } = render(
+      <svg>
+        <ComponentSymbol component={comp} dpix={10} showPinIndices />
       </svg>,
     );
 
@@ -382,13 +395,40 @@ describe('symbols: SymbolPreview and SymbolByType fallback', () => {
     expect(allContent).toContain('x2');
     expect(allContent).toContain('y0');
     expect(allContent).toContain('y3');
-    // External wire net names must stay outside the box as edge pills, not inside the symbol
+    // Long external wire net names are truncated inside the compact box rather than overflowing
     expect(allContent).not.toContain('v_in_meas');
     expect(allContent).not.toContain('i_in_sample');
 
     const badge = texts.find((t) => t.textContent?.trim() === 'C/C++');
     const pin0 = texts.find((t) => t.textContent?.trim() === 'x0');
     expect(Number(badge?.getAttribute('y'))).toBeLessThan(Number(pin0?.getAttribute('y')));
+  });
+
+  it('does not render duplicate x0/y0 badges on unlabeled code-block pins when showPinIndices is enabled', () => {
+    const comp = makeComp({
+      name: 'SCRIPT.1',
+      family: 'CONTROL',
+      type: ControlComponentType.SCRIPT,
+      position: [10, 10],
+      orientation: Orientation.NORTH_SOUTH,
+      parameters: { anzXIN: 2, anzYOUT: 2 },
+      inputLabels: [],
+      outputLabels: [],
+    });
+
+    const { container } = render(
+      <svg>
+        <ComponentSymbol component={comp} dpix={10} showPinIndices />
+      </svg>,
+    );
+
+    const texts = Array.from(container.querySelectorAll('text')).map(
+      (t) => t.textContent?.trim() ?? '',
+    );
+    expect(texts.filter((t) => t === 'x0')).toHaveLength(1);
+    expect(texts.filter((t) => t === 'x1')).toHaveLength(1);
+    expect(texts.filter((t) => t === 'y0')).toHaveLength(1);
+    expect(texts.filter((t) => t === 'y1')).toHaveLength(1);
   });
 });
 
