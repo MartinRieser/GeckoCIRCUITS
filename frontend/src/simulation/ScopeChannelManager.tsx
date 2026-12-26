@@ -8,7 +8,7 @@
  */
 import { useState, useMemo, useEffect, useRef } from 'react';
 import type { EditorComponent, EditorWire } from '../model/types';
-import { inferSignalUnit } from './ScopeViewTab';
+import { inferSignalUnit } from './charts/useChartInteractions';
 import type { ScopeDisplayLayout } from '../model/constants';
 import { resolveSignalGraph, defaultGraphForSignal } from './scopes';
 import { type AvailableSignalMetadata } from '../model/componentSchema';

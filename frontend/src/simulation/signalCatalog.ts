@@ -14,7 +14,7 @@ import {
   type AvailableSignalMetadata,
 } from '../model/componentSchema';
 import { isGroundSignal } from './chartData';
-import { inferSignalUnit } from './ScopeViewTab';
+import { inferSignalUnit } from './charts/useChartInteractions';
 
 export interface SignalCatalogOptions {
   components?: EditorComponent[];

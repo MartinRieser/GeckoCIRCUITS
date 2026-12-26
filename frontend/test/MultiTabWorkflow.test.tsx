@@ -154,7 +154,7 @@ describe('Multi-Tab Workspace & Unified Simulation Setup', () => {
     const setupGearBtn = screen.getByTestId('toolbar-open-setup-btn');
     fireEvent.click(setupGearBtn);
 
-    expect(screen.getByText('⚙ Simulation Configuration')).not.toBeNull();
+    expect(await screen.findByText('⚙ Simulation Configuration')).not.toBeNull();
     expect(screen.getByLabelText(/Total Duration/i)).not.toBeNull();
   });
 
