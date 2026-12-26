@@ -140,18 +140,22 @@ export function ComponentSymbol({
     : undefined;
   const inLabels = isGenericCodeBlock && blockCfg
     ? Array.from({ length: inputCount }, (_, i) =>
-        resolveDisplayPinLabel(component.inputLabels, blockCfg.inputPins, i, isNativeC ? 'in' : 'in'),
+        resolveDisplayPinLabel(component.inputLabels, blockCfg.inputPins, i, 'in'),
       )
-    : component.inputLabels && component.inputLabels.length > 0
-      ? component.inputLabels
-      : meta?.terminals?.input?.map((t) => t.label);
+    : meta?.terminals?.input && meta.terminals.input.length > 0
+      ? meta.terminals.input.map((t) => t.label)
+      : component.inputLabels && component.inputLabels.length > 0
+        ? component.inputLabels
+        : undefined;
   const outLabels = isGenericCodeBlock && blockCfg
     ? Array.from({ length: outputCount }, (_, j) =>
         resolveDisplayPinLabel(component.outputLabels, blockCfg.outputPins, j, 'out'),
       )
-    : component.outputLabels && component.outputLabels.length > 0
-      ? component.outputLabels
-      : meta?.terminals?.output?.map((t) => t.label);
+    : meta?.terminals?.output && meta.terminals.output.length > 0
+      ? meta.terminals.output.map((t) => t.label)
+      : component.outputLabels && component.outputLabels.length > 0
+        ? component.outputLabels
+        : undefined;
 
   return (
     <g transform={`rotate(${angle})`}>
@@ -2036,7 +2040,7 @@ function ScriptFunctionBlockSymbol({
 
   const hasLeftPins = inCount > 1 || Boolean(inLabels && inLabels.some(Boolean));
   const hasRightPins = outCount > 1 || Boolean(outLabels && outLabels.some(Boolean));
-  const baseMaxChars = Math.max(4, Math.round(halfWidthUnits * 3.5));
+  const baseMaxChars = halfWidthUnits <= 2 ? 4 : Math.round((halfWidthUnits - 1) * 4);
   const maxPinChars = hasLeftPins && hasRightPins ? baseMaxChars : baseMaxChars + 3;
 
   const displayInLabels = Array.from({ length: inCount }, (_, i) => {

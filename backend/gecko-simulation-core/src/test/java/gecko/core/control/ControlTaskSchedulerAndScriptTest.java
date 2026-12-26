@@ -205,6 +205,146 @@ class ControlTaskSchedulerAndScriptTest {
     }
 
     @Test
+    void bshWasherLockedPmsmDraftExercisesAllThreePwmModes() throws Exception {
+        Path ipesPath = Path.of("..", "..", "examples", "bsh_washer_locked_pmsm", "bsh_washer_locked_pmsm.ipes")
+                .toAbsolutePath().normalize();
+        org.junit.jupiter.api.Assumptions.assumeTrue(
+                java.nio.file.Files.exists(ipesPath),
+                "Optional local BSH draft circuit not present");
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        SimulationResult res = engine.runSimulation(
+                SimulationConfig.builder()
+                        .circuitFile(ipesPath.toString())
+                        .simulationDuration(0.015)
+                        .stepWidth(5e-7)
+                        .build());
+        assertTrue(res.isSuccess(), "Simulation failed: " + res.getErrorMessage());
+        double[] time = res.getTimeArray();
+        String[] names = res.getSignalNames();
+        java.util.Map<String, float[]> sigs = new java.util.HashMap<>();
+        for (int i = 0; i < names.length; i++) {
+            sigs.put(names[i], res.getSignalData(i));
+        }
+        System.out.println("BSH signals: " + java.util.Arrays.toString(names));
+        float[] ghU = sigs.get("gh_u");
+        float[] glU = sigs.get("gl_u");
+        float[] mode = sigs.get("pwm_mode");
+        float[] omega = sigs.get("M_BSH.omega_m");
+        float[] iu = sigs.get("i_u");
+        float[] vdc = sigs.get("v_dc");
+        assertTrue(ghU != null && glU != null && mode != null && iu != null && vdc != null,
+                "Missing expected signals: " + sigs.keySet());
+
+        // Check state windows:
+        // 0..2 ms: ALL 6 OFF (gh_u == 0, gl_u == 0)
+        // 2.5..4.8 ms: LOW-SIDES ONLY (gh_u == 0, gl_u == 1)
+        // 5.5..11.5 ms: PWM ACTIVE (both gh_u=1 and gl_u=1 occur, locked-rotor current flows, shoot-through NEVER occurs)
+        // 12.5..14.8 ms: ALL 6 OFF (gh_u == 0, gl_u == 0)
+        int pwmHighHits = 0;
+        int pwmLowHits = 0;
+        double maxAbsIu = 0.0;
+        double maxAbsOmega = 0.0;
+        for (int k = 0; k < time.length; k++) {
+            double t = time[k];
+            assertTrue(!(ghU[k] > 0.5 && glU[k] > 0.5),
+                    "SHOOT-THROUGH detected at t=" + t + " (gh_u=" + ghU[k] + ", gl_u=" + glU[k] + ")");
+            if (omega != null) {
+                maxAbsOmega = Math.max(maxAbsOmega, Math.abs(omega[k]));
+            }
+            if (t >= 0.0001 && t < 0.0019) {
+                assertEquals(0.0, ghU[k], 1e-6, "gh_u must be OFF in initial window at t=" + t);
+                assertEquals(0.0, glU[k], 1e-6, "gl_u must be OFF in initial window at t=" + t);
+            } else if (t >= 0.0021 && t < 0.0049) {
+                assertEquals(0.0, ghU[k], 1e-6, "gh_u must be OFF in low-only window at t=" + t);
+                assertEquals(1.0, glU[k], 1e-6, "gl_u must be ON in low-only window at t=" + t);
+            } else if (t >= 0.0055 && t < 0.0115) {
+                if (ghU[k] > 0.5) pwmHighHits++;
+                if (glU[k] > 0.5) pwmLowHits++;
+                maxAbsIu = Math.max(maxAbsIu, Math.abs(iu[k]));
+            } else if (t >= 0.0121 && t < 0.0149) {
+                assertEquals(0.0, ghU[k], 1e-6, "gh_u must be OFF in final window at t=" + t);
+                assertEquals(0.0, glU[k], 1e-6, "gl_u must be OFF in final window at t=" + t);
+            }
+        }
+        System.out.printf("BSH results: pwmHighHits=%d pwmLowHits=%d maxAbsIu=%.3f A maxAbsOmega=%.6f rad/s vdc_end=%.2f V%n",
+                pwmHighHits, pwmLowHits, maxAbsIu, maxAbsOmega, vdc[vdc.length - 1]);
+        assertTrue(pwmHighHits > 10 && pwmLowHits > 10, "PWM must toggle both high and low sides");
+        assertTrue(maxAbsIu > 0.1, "Locked-rotor test excitation must produce measurable phase current, got " + maxAbsIu);
+        assertTrue(maxAbsOmega < 1e-3, "Rotor must stay rigidly locked, got max |omega|=" + maxAbsOmega);
+    }
+
+    @Test
+    void pwmThreePhaseSupportsAllOffLowOnlyWithDeadTimeAndPercentDuty() {
+        double dt = 1e-6;
+        PwmThreePhaseCalculator pwm = new PwmThreePhaseCalculator(
+                10_000.0,
+                PwmThreePhaseCalculator.CARRIER_CENTER_ALIGNED,
+                2e-6, // 2 us dead-time
+                PwmThreePhaseCalculator.SAMPLE_VALLEY,
+                0.0,
+                1,
+                PwmThreePhaseCalculator.UPDATE_IMMEDIATE,
+                0.75,
+                PwmThreePhaseCalculator.COMPARE_ACTIVE_HIGH,
+                PwmThreePhaseCalculator.DUTY_SCALE_PERCENT);
+        pwm._inputSignal[0] = new double[]{80.0}; // 80%
+        pwm._inputSignal[1] = new double[]{50.0}; // 50%
+        pwm._inputSignal[2] = new double[]{20.0}; // 20%
+        pwm._inputSignal[3] = new double[]{0.0};  // Initial: ALL OFF
+        pwm.initializeAtSimulationStart(dt);
+
+        // Initial state (mode 0): all 6 switches strictly OFF
+        pwm.setSimulationTime(0.0);
+        pwm.calculateYOUT(dt);
+        for (int out = 0; out < 6; out++) {
+            assertEquals(0.0, pwm._outputSignal[out][0], 1e-12, "switch " + out + " must be OFF at startup");
+        }
+
+        // Switch to PWM active (mode 1) at valley (carrier = 0, so 80%/50%/20% all demand high-side ON)
+        pwm._inputSignal[3][0] = 1.0;
+        pwm.setSimulationTime(1e-6);
+        pwm.calculateYOUT(dt);
+        // Dead-time blanking: high-side not ON yet on first step
+        assertEquals(0.0, pwm._outputSignal[0][0], 1e-12);
+        // After 2 us dead-time, all high-sides are ON
+        pwm.setSimulationTime(2e-6);
+        pwm.calculateYOUT(dt);
+        pwm.setSimulationTime(3e-6);
+        pwm.calculateYOUT(dt);
+        assertEquals(1.0, pwm._outputSignal[0][0], 1e-12);
+        assertEquals(0.0, pwm._outputSignal[1][0], 1e-12);
+
+        // Switch directly from PWM active to static low-sides ON (mode 2):
+        // High sides MUST drop immediately; low sides MUST wait 2 us dead-time before turning ON!
+        pwm._inputSignal[3][0] = 2.0;
+        pwm.setSimulationTime(4e-6);
+        pwm.calculateYOUT(dt);
+        assertEquals(0.0, pwm._outputSignal[0][0], 1e-12, "GH_U must drop immediately");
+        assertEquals(0.0, pwm._outputSignal[1][0], 1e-12, "GL_U must blank during dead-time");
+        assertEquals(0.0, pwm._outputSignal[2][0], 1e-12, "GH_V must drop immediately");
+        assertEquals(0.0, pwm._outputSignal[4][0], 1e-12, "GH_W must drop immediately");
+
+        pwm.setSimulationTime(5e-6);
+        pwm.calculateYOUT(dt);
+        pwm.setSimulationTime(6e-6);
+        pwm.calculateYOUT(dt);
+        assertEquals(0.0, pwm._outputSignal[0][0], 1e-12);
+        assertEquals(1.0, pwm._outputSignal[1][0], 1e-12, "GL_U must be ON after dead-time");
+        assertEquals(0.0, pwm._outputSignal[2][0], 1e-12);
+        assertEquals(1.0, pwm._outputSignal[3][0], 1e-12, "GL_V must be ON after dead-time");
+        assertEquals(0.0, pwm._outputSignal[4][0], 1e-12);
+        assertEquals(1.0, pwm._outputSignal[5][0], 1e-12, "GL_W must be ON after dead-time");
+
+        // Switch back to ALL OFF (mode 0)
+        pwm._inputSignal[3][0] = 0.0;
+        pwm.setSimulationTime(7e-6);
+        pwm.calculateYOUT(dt);
+        for (int out = 0; out < 6; out++) {
+            assertEquals(0.0, pwm._outputSignal[out][0], 1e-12, "switch " + out + " must return OFF");
+        }
+    }
+
+    @Test
     void closedLoopBuckExampleRegulatesTo12VWithMultiTaskScriptBlock() throws Exception {
         Path ipesPath = Path.of("..", "..", "examples", "closed_loop_buck.ipes").toAbsolutePath().normalize();
         CircuitModel model = new CircuitFileParser().parse(ipesPath.toString());

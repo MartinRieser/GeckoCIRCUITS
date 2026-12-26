@@ -3177,13 +3177,24 @@ export const COMPONENT_METAS: Record<number, ComponentMeta> = {
           { label: 'Active Low (Valley=V0, Peak=V7)', value: 1 },
         ],
       },
+      {
+        index: 9,
+        key: 'param9',
+        label: 'Duty Input Scale',
+        description: 'Interpret d_u/d_v/d_w as normalized [0..1] or percentage [0..100%]',
+        defaultValue: 0,
+        options: [
+          { label: 'Normalized (0..1)', value: 0 },
+          { label: 'Percent (0..100%)', value: 1 },
+        ],
+      },
     ],
     terminals: {
       input: [
-        { label: 'd_u', description: 'Phase U duty cycle [0..1]' },
-        { label: 'd_v', description: 'Phase V duty cycle [0..1]' },
-        { label: 'd_w', description: 'Phase W duty cycle [0..1]' },
-        { label: 'en', description: 'Enable (> 0.5)' },
+        { label: 'd_u', description: 'Phase U duty cycle ([0..1] or [0..100%])' },
+        { label: 'd_v', description: 'Phase V duty cycle ([0..1] or [0..100%])' },
+        { label: 'd_w', description: 'Phase W duty cycle ([0..1] or [0..100%])' },
+        { label: 'en', description: 'Mode: 0=All OFF, 1=PWM Active, 2=Static Low-Sides ON (dead-time safe)' },
         { label: 'phi_s1', description: 'Dynamic sample phase 1 [0..1) (single-shunt)', optional: true },
         { label: 'phi_s2', description: 'Dynamic sample phase 2 [0..1) (single-shunt)', optional: true },
       ],

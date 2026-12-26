@@ -17,10 +17,12 @@ package gecko.core.control.calculators;
  * Three-phase PWM peripheral block ({@code CTRL_PWM_3PH}, type 1059) emulating
  * an embedded microcontroller motor-control timer (e.g. STM32 TIM1 / TI C2000 ePWM).
  *
- * <p><strong>Inputs (6):</strong> {@code [0]=d_u, [1]=d_v, [2]=d_w} (duty cycles in [0, 1]),
- * {@code [3]=enable} (&gt; 0.5 enables complementary gates), {@code [4]=phi_s1} (optional dynamic
- * first sample phase in [0, 1) for single-shunt reconstruction), {@code [5]=phi_s2} (optional dynamic
- * second sample phase in [0, 1)).</p>
+ * <p><strong>Inputs (6):</strong> {@code [0]=d_u, [1]=d_v, [2]=d_w} (duty cycles in [0, 1] or
+ * [0, 100%] when {@code dutyScaleMode = DUTY_SCALE_PERCENT}),
+ * {@code [3]=enable/mode} ({@code <= 0.5}: all 6 switches OFF, {@code (0.5, 1.5]}: complementary PWM,
+ * {@code > 1.5}: static low-sides ON with dead-time interlock),
+ * {@code [4]=phi_s1} (optional dynamic first sample phase in [0, 1) for single-shunt reconstruction),
+ * {@code [5]=phi_s2} (optional dynamic second sample phase in [0, 1)).</p>
  *
  * <p><strong>Outputs (8):</strong> {@code [0]=GH_U, [1]=GL_U, [2]=GH_V, [3]=GL_V,
  * [4]=GH_W, [5]=GL_W, [6]=adc_trig (SOCA), [7]=adc_trig2 (SOCB)}.</p>
@@ -53,6 +55,11 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
     /** Inverted compare polarity: {@code highRaw = d > (1 - carrier)} (Valley = V0 low-side ON, Peak = V7 high-side ON). */
     public static final int COMPARE_ACTIVE_LOW = 1;
 
+    /** Duty input scaling: normalized {@code [0..1]}. */
+    public static final int DUTY_SCALE_NORMALIZED = 0;
+    /** Duty input scaling: percentage {@code [0..100%]}. */
+    public static final int DUTY_SCALE_PERCENT = 1;
+
     private static final double EPS = 1e-12;
     private static final double DEFAULT_SAMPLE_PHASE_2 = 0.75;
 
@@ -66,6 +73,7 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
     private final int triggerEveryN;
     private final int dutyUpdateMode;
     private final int comparePolarity;
+    private final int dutyScaleMode;
 
     private final double[] activeDuty = {0.5, 0.5, 0.5};
     private final double[] highWait = new double[3];
@@ -104,7 +112,7 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
                 triggerEveryN, dutyUpdateMode, defaultSamplePhase2, COMPARE_ACTIVE_HIGH);
     }
 
-    /** Full constructor supporting single-shunt dual-sample {@code defaultSamplePhase2} and {@code comparePolarity}. */
+    /** Backward-compatible 9-argument constructor defaulting {@code dutyScaleMode} to {@link #DUTY_SCALE_NORMALIZED}. */
     public PwmThreePhaseCalculator(final double fPwmHz,
                                    final int carrierMode,
                                    final double deadTimeSec,
@@ -114,6 +122,21 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
                                    final int dutyUpdateMode,
                                    final double defaultSamplePhase2,
                                    final int comparePolarity) {
+        this(fPwmHz, carrierMode, deadTimeSec, samplePhasePreset, customSamplePhase,
+                triggerEveryN, dutyUpdateMode, defaultSamplePhase2, comparePolarity, DUTY_SCALE_NORMALIZED);
+    }
+
+    /** Full constructor supporting single-shunt dual-sample, compare polarity, and duty input scaling. */
+    public PwmThreePhaseCalculator(final double fPwmHz,
+                                   final int carrierMode,
+                                   final double deadTimeSec,
+                                   final int samplePhasePreset,
+                                   final double customSamplePhase,
+                                   final int triggerEveryN,
+                                   final int dutyUpdateMode,
+                                   final double defaultSamplePhase2,
+                                   final int comparePolarity,
+                                   final int dutyScaleMode) {
         super(6, 8);
         this.fPwmHz = (Double.isFinite(fPwmHz) && fPwmHz > 0.0) ? fPwmHz : 10_000.0;
         this.periodSec = 1.0 / this.fPwmHz;
@@ -125,6 +148,7 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
         this.triggerEveryN = Math.max(1, triggerEveryN);
         this.dutyUpdateMode = dutyUpdateMode;
         this.comparePolarity = comparePolarity == COMPARE_ACTIVE_LOW ? COMPARE_ACTIVE_LOW : COMPARE_ACTIVE_HIGH;
+        this.dutyScaleMode = dutyScaleMode == DUTY_SCALE_PERCENT ? DUTY_SCALE_PERCENT : DUTY_SCALE_NORMALIZED;
     }
 
     @Override
@@ -167,7 +191,10 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
         };
         if (reloadDuty) {
             for (int k = 0; k < 3; k++) {
-                activeDuty[k] = clamp01(inputOrDefault(k, 0.5));
+                final double rawDuty = dutyScaleMode == DUTY_SCALE_PERCENT
+                        ? inputOrDefault(k, 50.0) / 100.0
+                        : inputOrDefault(k, 0.5);
+                activeDuty[k] = clamp01(rawDuty);
             }
         }
 
@@ -196,10 +223,12 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
                 ? phase
                 : (phase <= 0.5 ? 2.0 * phase : 2.0 * (1.0 - phase));
 
-        final boolean enabled = inputOrDefault(3, 0.0) > 0.5;
+        final double modeSignal = inputOrDefault(3, 0.0);
+        final boolean allOff = modeSignal <= 0.5;
+        final boolean lowOnly = modeSignal > 1.5;
         final double dtStep = initialized ? Math.max(0.0, t - lastTime) : Math.max(0.0, deltaT);
 
-        if (!enabled) {
+        if (allOff) {
             for (int k = 0; k < 3; k++) {
                 _outputSignal[2 * k][0] = 0.0;
                 _outputSignal[2 * k + 1][0] = 0.0;
@@ -211,9 +240,18 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
         } else {
             final double effCarrier = comparePolarity == COMPARE_ACTIVE_LOW ? (1.0 - carrier) : carrier;
             for (int k = 0; k < 3; k++) {
-                final double d = activeDuty[k];
-                final boolean highRaw = d > effCarrier;
-                final boolean lowRaw = !highRaw;
+                final boolean highRaw;
+                final boolean lowRaw;
+                if (lowOnly) {
+                    // Static low-side ON (e.g. bootstrap pre-charge / dynamic brake):
+                    // high-side drops immediately, low-side waits deadTimeSec if leg was high.
+                    highRaw = false;
+                    lowRaw = true;
+                } else {
+                    final double d = activeDuty[k];
+                    highRaw = d > effCarrier;
+                    lowRaw = !highRaw;
+                }
 
                 // Delay 0 -> 1 transitions by deadTimeSec; turn-off is immediate
                 final double gh;

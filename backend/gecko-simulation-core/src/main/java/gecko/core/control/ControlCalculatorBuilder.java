@@ -1249,7 +1249,8 @@ public final class ControlCalculatorBuilder {
                     (int) Math.round(paramOrDefault(params, 5, 1.0)),
                     (int) Math.round(paramOrDefault(params, 6, 0.0)),
                     paramOrDefault(params, 7, 0.75),
-                    (int) Math.round(paramOrDefault(params, 8, 0.0)));
+                    (int) Math.round(paramOrDefault(params, 8, 0.0)),
+                    (int) Math.round(paramOrDefault(params, 9, 0.0)));
             case TYP_FLUX_OBSERVER -> new FluxObserverCalculator(
                     (int) Math.round(paramOrDefault(params, 0, 0.0)),
                     paramOrDefault(params, 1, 0.285),
