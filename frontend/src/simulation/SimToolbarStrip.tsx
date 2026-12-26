@@ -53,6 +53,8 @@ export interface SimToolbarStripProps {
   onPause: () => void;
   /** Resumes a paused simulation run. */
   onResume: () => void;
+  /** Continues a completed simulation from its final state by additionalTime seconds. */
+  onContinue?: (additionalTime: number, timeoutSeconds?: number) => void;
   /** Cancels the currently active simulation run. */
   onCancel: () => void;
   /** Opens the full Simulation Configuration modal. */
@@ -102,6 +104,7 @@ export function SimToolbarStrip({
   onQuickRun,
   onPause,
   onResume,
+  onContinue,
   onCancel,
   onOpenConfigModal,
   onStatusMessage,
@@ -115,6 +118,7 @@ export function SimToolbarStrip({
 
   const [dtDraft, setDtDraft] = useState(resolved.dtStr);
   const [tEndDraft, setTEndDraft] = useState(resolved.tEndStr);
+  const [timeoutDraft, setTimeoutDraft] = useState(resolved.timeoutSecondsStr);
   const [timingOpen, setTimingOpen] = useState(false);
   const timingWrapRef = useRef<HTMLDivElement>(null);
   const timingChipRef = useRef<HTMLButtonElement>(null);
@@ -126,6 +130,10 @@ export function SimToolbarStrip({
   useEffect(() => {
     setTEndDraft(resolved.tEndStr);
   }, [resolved.tEndStr]);
+
+  useEffect(() => {
+    setTimeoutDraft(resolved.timeoutSecondsStr);
+  }, [resolved.timeoutSecondsStr]);
 
   useEffect(() => {
     if (!timingOpen) return;
@@ -207,12 +215,36 @@ export function SimToolbarStrip({
   }, [isDtValid, isTEndValid, isRatioValid, isAliasingRisk, isHeavyRun, estSteps, maxFreq, sourceName]);
 
   const commitSettings = (patch: Partial<SimRunSettings>) => {
-    onSettingsChange({
+    const next: SimRunSettings = {
       tEnd: resolved.tEndStr,
       dt: resolved.dtStr,
       solver: resolved.solver,
+      ...(resolved.recordStartTimeStr ? { recordStartTime: resolved.recordStartTimeStr } : {}),
+      ...(resolved.maxPointsStr ? { maxPoints: resolved.maxPointsStr } : {}),
+      ...(resolved.timeoutSecondsStr ? { timeoutSeconds: resolved.timeoutSecondsStr } : {}),
       ...patch,
-    });
+    };
+    if (!next.recordStartTime?.trim()) delete next.recordStartTime;
+    if (!next.maxPoints?.trim()) delete next.maxPoints;
+    if (!next.timeoutSeconds?.trim()) delete next.timeoutSeconds;
+    onSettingsChange(next);
+  };
+
+  const handleTimeoutChange = (val: string) => {
+    setTimeoutDraft(val);
+    const trimmed = val.trim();
+    if (!trimmed) {
+      commitSettings({ timeoutSeconds: '' });
+    } else if (Number.isFinite(Number(trimmed)) && Number(trimmed) > 0) {
+      commitSettings({ timeoutSeconds: trimmed });
+    }
+  };
+
+  const handleTimeoutBlur = () => {
+    const trimmed = timeoutDraft.trim();
+    if (trimmed && (!Number.isFinite(Number(trimmed)) || Number(trimmed) <= 0)) {
+      setTimeoutDraft(resolved.timeoutSecondsStr);
+    }
   };
 
   const handleDtChange = (val: string) => {
@@ -304,6 +336,20 @@ export function SimToolbarStrip({
             <span>Run</span>{' '}
             <span className="kbd-shortcut run-kbd">F5</span>
           </button>
+
+          {status === 'COMPLETED' && onContinue && (
+            <button
+              type="button"
+              data-testid="toolbar-continue-btn"
+              className="nav-btn"
+              onClick={() => onContinue(resolved.tEnd, resolved.timeoutSeconds)}
+              disabled={!circuitId}
+              title={`Continue simulation from final state by +${resolved.tEndStr}s`}
+            >
+              <IconPlay size={11} />
+              <span>+Continue</span>
+            </button>
+          )}
 
           {/* Compact Timing Chip + Popover */}
           <div className="sim-timing-wrap" ref={timingWrapRef}>
@@ -460,6 +506,24 @@ export function SimToolbarStrip({
                     >
                       {stepHealth.label}
                     </button>
+                  </div>
+                </div>
+
+                <div className="sim-timing-row">
+                  <span className="sim-inline-label">Timeout (s)</span>
+                  <div className="sim-inline-field">
+                    <input
+                      type="text"
+                      data-testid="toolbar-timeout-input"
+                      aria-label="Timeout (s)"
+                      className="sim-inline-input"
+                      value={timeoutDraft}
+                      onChange={(e) => handleTimeoutChange(e.target.value)}
+                      onBlur={handleTimeoutBlur}
+                      onKeyDown={handleInputKeyDown}
+                      disabled={!circuitId}
+                      placeholder="120"
+                    />
                   </div>
                 </div>
 

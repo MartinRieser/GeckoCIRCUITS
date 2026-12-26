@@ -98,6 +98,12 @@ export interface SimRunSettings {
   dt: string;
   /** Solver integration method, e.g. "backward-euler". */
   solver: string;
+  /** Optional recording start time string (e.g. "10m"); blank records from 0. */
+  recordStartTime?: string;
+  /** Optional max recorded waveform points string (e.g. "200000"); blank uses backend default. */
+  maxPoints?: string;
+  /** Optional wall-clock timeout in seconds string (e.g. "600"); blank uses backend default (120 s). */
+  timeoutSeconds?: string;
 }
 
 export type GraphCount = 1 | 2 | 3;

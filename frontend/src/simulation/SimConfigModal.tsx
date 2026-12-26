@@ -15,7 +15,12 @@ import { validateCircuitForSimulation } from '../model/validation';
 import { parseEngineeringValue } from '../model/componentSchema';
 import { findScopeBlocks } from './scopes';
 import { estimateStepCount, isHighStepCount, STEP_WARNING_THRESHOLD } from './simSteps';
-import { resolveActiveSimSettings } from './simSettings';
+import {
+  parseOptionalMaxPoints,
+  parseOptionalRecordStartTime,
+  parseOptionalTimeoutSeconds,
+  resolveActiveSimSettings,
+} from './simSettings';
 import { SENTINEL_UNSET } from '../model/constants';
 
 export interface SimConfigModalProps {
@@ -37,6 +42,9 @@ export interface SimConfigModalProps {
     timeStep: number;
     solverType: string;
     backend?: string;
+    maxPoints?: number;
+    recordStartTime?: number;
+    timeoutSeconds?: number;
   }) => void;
   /** Schematic components. */
   components: EditorComponent[];
@@ -74,6 +82,15 @@ export function SimConfigModal({
   const [solverInput, setSolverInput] = useState<string>(
     liftedSettings?.solver ?? defaultSolver,
   );
+  const [recordStartInput, setRecordStartInput] = useState<string>(
+    liftedSettings?.recordStartTime ?? '',
+  );
+  const [maxPointsInput, setMaxPointsInput] = useState<string>(
+    liftedSettings?.maxPoints ?? '',
+  );
+  const [timeoutSecInput, setTimeoutSecInput] = useState<string>(
+    liftedSettings?.timeoutSeconds ?? '',
+  );
   const [pendingWarnings, setPendingWarnings] = useState<string[] | null>(null);
 
   // Sync inputs only when modal transitions from closed to open,
@@ -84,6 +101,9 @@ export function SimConfigModal({
       setTEndInput(liftedSettings?.tEnd ?? defaultDurationStr);
       setDtInput(liftedSettings?.dt ?? defaultDtStr);
       setSolverInput(liftedSettings?.solver ?? defaultSolver);
+      setRecordStartInput(liftedSettings?.recordStartTime ?? '');
+      setMaxPointsInput(liftedSettings?.maxPoints ?? '');
+      setTimeoutSecInput(liftedSettings?.timeoutSeconds ?? '');
       setPendingWarnings(null);
     }
     prevIsOpenRef.current = isOpen;
@@ -167,10 +187,21 @@ export function SimConfigModal({
       return;
     }
 
+    const recordStartTime = parseOptionalRecordStartTime(recordStartInput);
+    const maxPoints = parseOptionalMaxPoints(maxPointsInput);
+    const timeoutSeconds = parseOptionalTimeoutSeconds(timeoutSecInput);
+
+    const trimmedRecordStart = recordStartInput.trim();
+    const trimmedMaxPoints = maxPointsInput.trim();
+    const trimmedTimeout = timeoutSecInput.trim();
+
     const nextSettings: SimRunSettings = {
       tEnd: tEndInput.trim(),
       dt: dtInput.trim(),
       solver: solverInput,
+      ...(trimmedRecordStart ? { recordStartTime: trimmedRecordStart } : {}),
+      ...(trimmedMaxPoints ? { maxPoints: trimmedMaxPoints } : {}),
+      ...(trimmedTimeout ? { timeoutSeconds: trimmedTimeout } : {}),
     };
     onSettingsChange?.(nextSettings);
 
@@ -179,6 +210,9 @@ export function SimConfigModal({
       timeStep: dtNum,
       solverType: solverInput,
       backend: 'headless',
+      ...(recordStartTime !== undefined ? { recordStartTime } : {}),
+      ...(maxPoints !== undefined ? { maxPoints } : {}),
+      ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
     });
 
     onClose();
@@ -292,6 +326,57 @@ export function SimConfigModal({
                 <option value="trapezoidal">Trapezoidal Rule (High Accuracy, Low Damping)</option>
                 <option value="gear-shichman">Gear / Shichman (Variable Order)</option>
               </select>
+            </div>
+          </div>
+
+          {/* Section 2b: Recording & Limits */}
+          <div className="sim-config-section">
+            <div className="sim-config-section-title">🛡 Recording & Limits</div>
+            <div className="sim-config-timing-grid">
+              <div className="prop-field">
+                <label className="prop-label" htmlFor="sim-cfg-record-start">
+                  Record From (s)
+                </label>
+                <input
+                  id="sim-cfg-record-start"
+                  type="text"
+                  className="prop-input"
+                  value={recordStartInput}
+                  onChange={(e) => setRecordStartInput(e.target.value)}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder="0 (full run)"
+                />
+              </div>
+
+              <div className="prop-field">
+                <label className="prop-label" htmlFor="sim-cfg-max-points">
+                  Max Points
+                </label>
+                <input
+                  id="sim-cfg-max-points"
+                  type="text"
+                  className="prop-input"
+                  value={maxPointsInput}
+                  onChange={(e) => setMaxPointsInput(e.target.value)}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder="50000 (100..2000000)"
+                />
+              </div>
+
+              <div className="prop-field">
+                <label className="prop-label" htmlFor="sim-cfg-timeout">
+                  Timeout (s)
+                </label>
+                <input
+                  id="sim-cfg-timeout"
+                  type="text"
+                  className="prop-input"
+                  value={timeoutSecInput}
+                  onChange={(e) => setTimeoutSecInput(e.target.value)}
+                  onKeyDown={handleInputKeyDown}
+                  placeholder="120 (5..3600)"
+                />
+              </div>
             </div>
           </div>
 

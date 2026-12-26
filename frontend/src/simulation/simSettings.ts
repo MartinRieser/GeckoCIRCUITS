@@ -6,7 +6,7 @@
  * never disagree about which tEnd / dt / solver is currently in effect.
  */
 import { formatEngineeringValue, parseEngineeringValue } from '../model/componentSchema';
-import { ControlComponentType, LkComponentType } from '../model/constants';
+import { ControlComponentType, LkComponentType, SIMULATION_DEFAULTS } from '../model/constants';
 import type { SimulationDefaults, SimRunSettings } from '../model/types';
 
 /** Built-in duration fallback used when neither settings nor defaults exist. */
@@ -167,6 +167,38 @@ export function suggestAutoTimeStep(
   };
 }
 
+/** Minimum wall-clock simulation timeout in seconds (mirrors backend SimulationLimits.MIN_TIMEOUT_SECONDS). */
+export const MIN_TIMEOUT_SECONDS = 5;
+
+/** Maximum wall-clock simulation timeout in seconds (mirrors backend SimulationLimits.MAX_TIMEOUT_SECONDS). */
+export const MAX_TIMEOUT_SECONDS = 3_600;
+
+/** Parses an optional non-negative engineering-notation time string. */
+export function parseOptionalRecordStartTime(raw?: string): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const parsed = parseEngineeringValue(trimmed);
+  return parsed !== null && Number.isFinite(parsed) && parsed >= 0 ? parsed : undefined;
+}
+
+/** Parses and clamps an optional maxPoints string into `[MIN_MAX_POINTS, MAX_MAX_POINTS]`. */
+export function parseOptionalMaxPoints(raw?: string): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const num = Math.round(Number(trimmed));
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return Math.min(SIMULATION_DEFAULTS.MAX_MAX_POINTS, Math.max(SIMULATION_DEFAULTS.MIN_MAX_POINTS, num));
+}
+
+/** Parses and clamps an optional timeoutSeconds string into `[MIN_TIMEOUT_SECONDS, MAX_TIMEOUT_SECONDS]`. */
+export function parseOptionalTimeoutSeconds(raw?: string): number | undefined {
+  const trimmed = raw?.trim();
+  if (!trimmed) return undefined;
+  const num = Math.round(Number(trimmed));
+  if (!Number.isFinite(num) || num <= 0) return undefined;
+  return Math.min(MAX_TIMEOUT_SECONDS, Math.max(MIN_TIMEOUT_SECONDS, num));
+}
+
 /** Fully resolved simulation run settings in both string and numeric form. */
 export interface ResolvedSimSettings {
   /** Effective duration in its displayed engineering-notation string form. */
@@ -179,6 +211,18 @@ export interface ResolvedSimSettings {
   tEnd: number;
   /** Parsed time step in seconds (never null; falls back to DEFAULT_DT_STR). */
   dt: number;
+  /** Raw recording start time string (empty when unset). */
+  recordStartTimeStr: string;
+  /** Parsed recording start time in seconds, when configured. */
+  recordStartTime?: number;
+  /** Raw max recorded waveform points string (empty when unset). */
+  maxPointsStr: string;
+  /** Clamped max recorded waveform points, when configured. */
+  maxPoints?: number;
+  /** Raw wall-clock timeout in seconds string (empty when unset). */
+  timeoutSecondsStr: string;
+  /** Clamped wall-clock timeout in seconds, when configured. */
+  timeoutSeconds?: number;
 }
 
 /**
@@ -202,11 +246,20 @@ export function resolveActiveSimSettings(
       ? formatCompactTime(defaults.timeStep)
       : DEFAULT_DT_STR);
   const solver = settings?.solver ?? defaults?.solverType ?? DEFAULT_SOLVER;
+  const recordStartTimeStr = settings?.recordStartTime ?? '';
+  const maxPointsStr = settings?.maxPoints ?? '';
+  const timeoutSecondsStr = settings?.timeoutSeconds ?? '';
   return {
     tEndStr,
     dtStr,
     solver,
     tEnd: parseEngineeringValue(tEndStr) ?? parseEngineeringValue(DEFAULT_T_END_STR) ?? 0.02,
     dt: parseEngineeringValue(dtStr) ?? parseEngineeringValue(DEFAULT_DT_STR) ?? 1e-6,
+    recordStartTimeStr,
+    recordStartTime: parseOptionalRecordStartTime(recordStartTimeStr),
+    maxPointsStr,
+    maxPoints: parseOptionalMaxPoints(maxPointsStr),
+    timeoutSecondsStr,
+    timeoutSeconds: parseOptionalTimeoutSeconds(timeoutSecondsStr),
   };
 }

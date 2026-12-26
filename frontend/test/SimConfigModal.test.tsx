@@ -301,4 +301,47 @@ describe('SimConfigModal Component', () => {
     fireEvent.change(tEndInput, { target: { value: '500m' } });
     expect(screen.getByText(/500 ms/i)).not.toBeNull();
   });
+
+  it('forwards recordStartTime, clamped maxPoints, and timeoutSeconds on start', () => {
+    const onRun = vi.fn();
+    const onSettingsChange = vi.fn();
+
+    render(
+      <SimConfigModal
+        isOpen={true}
+        onClose={vi.fn()}
+        circuitId="c1"
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler' }}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        components={dummyComponents}
+        onSettingsChange={onSettingsChange}
+        onRunSimulation={onRun}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Record From \(s\)/i), { target: { value: '5m' } });
+    fireEvent.change(screen.getByLabelText(/Max Points/i), { target: { value: '250000' } });
+    fireEvent.change(screen.getByLabelText(/Timeout \(s\)/i), { target: { value: '600' } });
+
+    fireEvent.click(screen.getByRole('button', { name: /Start Simulation/i }));
+    fireEvent.click(screen.getByRole('button', { name: /Run Anyway/i }));
+
+    expect(onSettingsChange).toHaveBeenCalledWith({
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'backward-euler',
+      recordStartTime: '5m',
+      maxPoints: '250000',
+      timeoutSeconds: '600',
+    });
+    expect(onRun).toHaveBeenCalledWith({
+      simulationTime: 0.02,
+      timeStep: 1e-6,
+      solverType: 'backward-euler',
+      backend: 'headless',
+      recordStartTime: 0.005,
+      maxPoints: 250000,
+      timeoutSeconds: 600,
+    });
+  });
 });

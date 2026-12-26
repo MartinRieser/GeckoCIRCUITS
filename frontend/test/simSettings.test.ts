@@ -49,6 +49,20 @@ describe('resolveActiveSimSettings', () => {
     expect(resolved.dt).toBeCloseTo(1e-6);
     expect(resolved.solver).toBe('');
   });
+
+  it('parses and clamps optional recordStartTime, maxPoints, and timeoutSeconds', () => {
+    const resolved = resolveActiveSimSettings(null, {
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'backward-euler',
+      recordStartTime: '5m',
+      maxPoints: '50', // clamped to 100
+      timeoutSeconds: '9999', // clamped to 3600
+    });
+    expect(resolved.recordStartTime).toBeCloseTo(0.005);
+    expect(resolved.maxPoints).toBe(100);
+    expect(resolved.timeoutSeconds).toBe(3600);
+  });
 });
 
 describe('detectMaxCircuitFrequency & suggestAutoTimeStep', () => {

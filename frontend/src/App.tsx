@@ -313,12 +313,16 @@ export function App() {
   const handleQuickRun = useCallback(() => {
     if (!state.circuitId) return;
     if (simState.status === 'RUNNING' || simState.status === 'PENDING') return;
-    const { tEnd, dt, solver } = resolveActiveSimSettings(simState.defaults, simState.simSettings);
+    const { tEnd, dt, solver, recordStartTime, maxPoints, timeoutSeconds } =
+      resolveActiveSimSettings(simState.defaults, simState.simSettings);
     actions.runSimulation({
       simulationTime: tEnd,
       timeStep: dt,
       solverType: solver,
       backend: 'headless',
+      ...(recordStartTime !== undefined ? { recordStartTime } : {}),
+      ...(maxPoints !== undefined ? { maxPoints } : {}),
+      ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
     });
   }, [state.circuitId, simState.status, simState.defaults, simState.simSettings, actions]);
 
@@ -1508,6 +1512,7 @@ export function App() {
             onQuickRun={handleQuickRun}
             onPause={actions.pauseSimulation}
             onResume={actions.resumeSimulation}
+            onContinue={actions.continueSimulation}
             onCancel={actions.cancelSimulation}
             onOpenConfigModal={() => setSimConfigOpen(true)}
             onStatusMessage={(status) => dispatch({ type: 'STATUS', status })}

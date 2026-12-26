@@ -424,4 +424,48 @@ describe('SimToolbarStrip', () => {
     expect(screen.queryByTestId('toolbar-timing-popover')).toBeNull();
     expect(document.activeElement).toBe(chip);
   });
+
+  it('edits timeout in the timing popover and triggers +Continue when COMPLETED', () => {
+    const onSettingsChange = vi.fn();
+    const onContinue = vi.fn();
+
+    render(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status="COMPLETED"
+        progress={1}
+        settings={{
+          tEnd: '20m',
+          dt: '1u',
+          solver: 'backward-euler',
+          maxPoints: '200000',
+          timeoutSeconds: '300',
+        }}
+        components={[]}
+        onSettingsChange={onSettingsChange}
+        onQuickRun={vi.fn()}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onContinue={onContinue}
+        onCancel={vi.fn()}
+        onOpenConfigModal={vi.fn()}
+      />,
+    );
+
+    fireEvent.click(screen.getByTestId('toolbar-continue-btn'));
+    expect(onContinue).toHaveBeenCalledWith(0.02, 300);
+
+    fireEvent.click(screen.getByTestId('toolbar-timing-chip'));
+    const timeoutInput = screen.getByTestId('toolbar-timeout-input') as HTMLInputElement;
+    expect(timeoutInput.value).toBe('300');
+    fireEvent.change(timeoutInput, { target: { value: '600' } });
+    expect(onSettingsChange).toHaveBeenCalledWith({
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'backward-euler',
+      maxPoints: '200000',
+      timeoutSeconds: '600',
+    });
+  });
 });
