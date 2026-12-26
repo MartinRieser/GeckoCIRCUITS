@@ -30,6 +30,10 @@ export interface ControlBlockPinsEditorProps {
   onSetLabel?: (component: string, side: 'x' | 'y', index: number, label: string) => void;
   onInCountChange?: (nextCount: number) => void;
   onOutCountChange?: (nextCount: number) => void;
+  /** Optional callback to insert `in.<name>` / `out.<name>` into the active code editor. */
+  onInsertToken?: (token: string) => void;
+  /** Compact mode for the schematic PropertiesPanel sidebar (hides the redundant mini-schematic preview). */
+  compact?: boolean;
 }
 
 type PinKey = `x:${number}` | `y:${number}`;
@@ -46,6 +50,24 @@ function updatePinArray(
   }));
   if (index >= 0 && index < next.length) {
     next[index] = { ...next[index], ...patch };
+  }
+  return next;
+}
+
+function swapPinConfigs(
+  current: PinConfig[],
+  length: number,
+  fromIdx: number,
+  toIdx: number,
+): PinConfig[] {
+  const next = Array.from({ length }, (_, i) => ({
+    alias: current[i]?.alias ?? '',
+    immediate: Boolean(current[i]?.immediate),
+  }));
+  if (fromIdx >= 0 && fromIdx < next.length && toIdx >= 0 && toIdx < next.length) {
+    const tmp = next[fromIdx];
+    next[fromIdx] = next[toIdx];
+    next[toIdx] = tmp;
   }
   return next;
 }
@@ -156,6 +178,7 @@ const TerminalCountStepper: React.FC<TerminalCountStepperProps> = ({
 interface PinRowProps {
   side: 'x' | 'y';
   index: number;
+  totalCount: number;
   netVal: string;
   rawAlias: string;
   resolvedName: string;
@@ -172,11 +195,14 @@ interface PinRowProps {
   onClearAlias: () => void;
   onToggleAlias: (currentlyVisible: boolean) => void;
   onToggleImmediate?: () => void;
+  onMove?: (direction: -1 | 1) => void;
+  onInsertToken?: () => void;
 }
 
 const PinRow: React.FC<PinRowProps> = ({
   side,
   index,
+  totalCount,
   netVal,
   rawAlias,
   resolvedName,
@@ -193,12 +219,14 @@ const PinRow: React.FC<PinRowProps> = ({
   onClearAlias,
   onToggleAlias,
   onToggleImmediate,
+  onMove,
+  onInsertToken,
 }) => {
   const isInput = side === 'x';
   const codePrefix = isInput ? 'in' : 'out';
   const hasDistinctAlias = Boolean(rawAlias.trim() && rawAlias.trim() !== netVal);
   const showAliasRow = isAliasExpanded ?? hasDistinctAlias;
-  const gridCols = isInput ? '36px minmax(0, 1fr) auto' : '36px minmax(0, 1fr) auto auto';
+  const showReorder = Boolean(onMove && totalCount > 1);
 
   return (
     <div
@@ -216,7 +244,7 @@ const PinRow: React.FC<PinRowProps> = ({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: gridCols,
+          gridTemplateColumns: '36px minmax(0, 1fr) auto',
           gap: 5,
           alignItems: 'center',
         }}
@@ -254,45 +282,89 @@ const PinRow: React.FC<PinRowProps> = ({
           onBlur={onDeactivate}
           onChange={(e) => onChangeNet(e.target.value)}
         />
-        <button
-          type="button"
-          className="script-ide-btn"
-          style={{
-            padding: '2px 5px',
-            fontSize: 10,
-            opacity: showAliasRow ? 1 : 0.65,
-            borderColor: hasDistinctAlias ? 'var(--accent)' : undefined,
-            color: hasDistinctAlias ? 'var(--accent)' : undefined,
-          }}
-          onClick={() => onToggleAlias(showAliasRow)}
-          title={
-            hasDistinctAlias
-              ? `Aliased in code as ${codePrefix}.${resolvedName} (click to ${showAliasRow ? 'collapse' : 'edit'})`
-              : showAliasRow
-                ? 'Hide local code alias field'
-                : 'Set a separate local code alias without renaming the schematic net'
-          }
-        >
-          as
-        </button>
-        {!isInput && onToggleImmediate && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+          {showReorder && (
+            <>
+              <button
+                type="button"
+                className="script-ide-btn"
+                style={{ padding: '2px 4px', fontSize: 9.5, opacity: index === 0 ? 0.3 : 0.7 }}
+                disabled={index === 0}
+                onClick={() => onMove?.(-1)}
+                title={`Move ${side}${index} up`}
+                aria-label={`Move ${side}${index} up`}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="script-ide-btn"
+                style={{
+                  padding: '2px 4px',
+                  fontSize: 9.5,
+                  opacity: index >= totalCount - 1 ? 0.3 : 0.7,
+                }}
+                disabled={index >= totalCount - 1}
+                onClick={() => onMove?.(1)}
+                title={`Move ${side}${index} down`}
+                aria-label={`Move ${side}${index} down`}
+              >
+                ↓
+              </button>
+            </>
+          )}
+          {onInsertToken && (
+            <button
+              type="button"
+              className="script-ide-btn"
+              style={{ padding: '2px 4px', fontSize: 10, opacity: 0.75 }}
+              onClick={onInsertToken}
+              title={`Insert ${codePrefix}.${resolvedName} into script`}
+              aria-label={`Insert ${codePrefix}.${resolvedName}`}
+            >
+              ↵
+            </button>
+          )}
           <button
             type="button"
             className="script-ide-btn"
-            aria-pressed={immVal}
             style={{
               padding: '2px 5px',
               fontSize: 10,
-              opacity: immVal ? 1 : 0.55,
-              borderColor: immVal ? '#f59e0b' : undefined,
-              color: immVal ? '#f59e0b' : undefined,
+              opacity: showAliasRow ? 1 : 0.65,
+              borderColor: hasDistinctAlias ? 'var(--accent)' : undefined,
+              color: hasDistinctAlias ? 'var(--accent)' : undefined,
             }}
-            onClick={onToggleImmediate}
-            title="Immediate: bypass per-task shadow-register pipeline delay on this output"
+            onClick={() => onToggleAlias(showAliasRow)}
+            title={
+              hasDistinctAlias
+                ? `Aliased in code as ${codePrefix}.${resolvedName} (click to ${showAliasRow ? 'collapse' : 'edit'})`
+                : showAliasRow
+                  ? 'Hide local code alias field'
+                  : 'Set a separate local code alias without renaming the schematic net'
+            }
           >
-            ⚡
+            as
           </button>
-        )}
+          {!isInput && onToggleImmediate && (
+            <button
+              type="button"
+              className="script-ide-btn"
+              aria-pressed={immVal}
+              style={{
+                padding: '2px 5px',
+                fontSize: 10,
+                opacity: immVal ? 1 : 0.55,
+                borderColor: immVal ? '#f59e0b' : undefined,
+                color: immVal ? '#f59e0b' : undefined,
+              }}
+              onClick={onToggleImmediate}
+              title="Immediate: bypass per-task shadow-register pipeline delay on this output"
+            >
+              ⚡
+            </button>
+          )}
+        </div>
       </div>
 
       {showAliasRow && (
@@ -349,6 +421,8 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
   onSetLabel,
   onInCountChange,
   onOutCountChange,
+  onInsertToken,
+  compact = false,
 }) => {
   const triggerPins = getTriggeredInputPins(config);
   const [activePin, setActivePin] = useState<PinKey | null>(null);
@@ -378,6 +452,53 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
 
   const toggleAliasRow = (key: PinKey, currentlyVisible: boolean) => {
     setExpandedAliases((prev) => ({ ...prev, [key]: !currentlyVisible }));
+  };
+
+  const handleMovePin = (side: 'x' | 'y', fromIdx: number, direction: -1 | 1) => {
+    const count = side === 'x' ? inCount : outCount;
+    const toIdx = fromIdx + direction;
+    if (toIdx < 0 || toIdx >= count) return;
+
+    // 1. Swap schematic wire net labels
+    if (onSetLabel) {
+      const labels = side === 'x' ? component.inputLabels : component.outputLabels;
+      const fromNet = cleanNetLabel(labels?.[fromIdx]);
+      const toNet = cleanNetLabel(labels?.[toIdx]);
+      onSetLabel(component.name, side, fromIdx, toNet);
+      onSetLabel(component.name, side, toIdx, fromNet);
+    }
+
+    // 2. Swap per-pin config (alias, immediate) and remap PIN_EDGE task triggerPin for inputs
+    if (side === 'x') {
+      const nextTasks = config.tasks.map((task) => {
+        if (task.triggerMode !== 'PIN_EDGE') return task;
+        if (task.triggerPin === fromIdx) return { ...task, triggerPin: toIdx };
+        if (task.triggerPin === toIdx) return { ...task, triggerPin: fromIdx };
+        return task;
+      });
+      onChangeConfig({
+        ...config,
+        inputPins: swapPinConfigs(config.inputPins, inCount, fromIdx, toIdx),
+        tasks: nextTasks,
+      });
+    } else {
+      onChangeConfig({
+        ...config,
+        outputPins: swapPinConfigs(config.outputPins, outCount, fromIdx, toIdx),
+      });
+    }
+
+    // 3. Keep any open alias editor state aligned with the moved pin
+    const fromKey: PinKey = `${side}:${fromIdx}`;
+    const toKey: PinKey = `${side}:${toIdx}`;
+    setExpandedAliases((prev) => {
+      const next = { ...prev };
+      const tmp = next[fromKey];
+      next[fromKey] = next[toKey];
+      next[toKey] = tmp;
+      return next;
+    });
+    setActivePin(toKey);
   };
 
   const focusPinInput = (key: PinKey) => {
@@ -413,7 +534,8 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      {/* Live Mini-Schematic Pinout Preview */}
+      {/* Live Mini-Schematic Pinout Preview (hidden in compact sidebar mode where schematic is already visible) */}
+      {!compact && (
       <div
         className="pinout-preview-card"
         style={{
@@ -486,15 +608,29 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                 onMouseLeave={() => setActivePin((cur) => (cur === key ? null : cur))}
                 onFocus={() => setActivePin(key)}
                 onBlur={() => setActivePin((cur) => (cur === key ? null : cur))}
-                onClick={() => focusPinInput(key)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
+                onClick={(e) => {
+                  if (e.shiftKey && onInsertToken) {
+                    onInsertToken(`in.${inResolved[idx]}`);
+                  } else {
                     focusPinInput(key);
                   }
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (e.shiftKey && onInsertToken) {
+                      onInsertToken(`in.${inResolved[idx]}`);
+                    } else {
+                      focusPinInput(key);
+                    }
+                  }
+                }}
               >
-                <title>{`x${idx} → in.${inResolved[idx]} (click to edit)`}</title>
+                <title>
+                  {onInsertToken
+                    ? `x${idx} → in.${inResolved[idx]} (click to edit · Shift+click to insert)`
+                    : `x${idx} → in.${inResolved[idx]} (click to edit)`}
+                </title>
                 <rect x={4} y={y - 8} width={svgW / 2 - 6} height={16} fill="transparent" />
                 {isHighlighted && (
                   <rect
@@ -578,15 +714,29 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                 onMouseLeave={() => setActivePin((cur) => (cur === key ? null : cur))}
                 onFocus={() => setActivePin(key)}
                 onBlur={() => setActivePin((cur) => (cur === key ? null : cur))}
-                onClick={() => focusPinInput(key)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
+                onClick={(e) => {
+                  if (e.shiftKey && onInsertToken) {
+                    onInsertToken(`out.${outResolved[idx]}`);
+                  } else {
                     focusPinInput(key);
                   }
                 }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    if (e.shiftKey && onInsertToken) {
+                      onInsertToken(`out.${outResolved[idx]}`);
+                    } else {
+                      focusPinInput(key);
+                    }
+                  }
+                }}
               >
-                <title>{`y${idx} → out.${outResolved[idx]}${immVal ? ' (immediate)' : ''} (click to edit)`}</title>
+                <title>
+                  {onInsertToken
+                    ? `y${idx} → out.${outResolved[idx]}${immVal ? ' (immediate)' : ''} (click to edit · Shift+click to insert)`
+                    : `y${idx} → out.${outResolved[idx]}${immVal ? ' (immediate)' : ''} (click to edit)`}
+                </title>
                 <rect x={svgW / 2 + 2} y={y - 8} width={svgW / 2 - 6} height={16} fill="transparent" />
                 {isHighlighted && (
                   <rect
@@ -681,6 +831,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* Input Pins */}
       <div>
@@ -726,7 +877,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
             >
               <span>Pin</span>
               <span>Port / Net Name</span>
-              <span title="Optional local code alias (different from wire net)">Alias</span>
+              <span>Actions</span>
             </div>
             {Array.from({ length: inCount }, (_, idx) => {
               const key: PinKey = `x:${idx}`;
@@ -737,6 +888,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   key={`in-${idx}`}
                   side="x"
                   index={idx}
+                  totalCount={inCount}
                   netVal={netVal}
                   rawAlias={rawAlias}
                   resolvedName={inResolved[idx] ?? `in${idx}`}
@@ -764,6 +916,12 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                     setExpandedAliases((prev) => ({ ...prev, [key]: false }));
                   }}
                   onToggleAlias={(currentlyVisible) => toggleAliasRow(key, currentlyVisible)}
+                  onMove={(dir) => handleMovePin('x', idx, dir)}
+                  onInsertToken={
+                    onInsertToken
+                      ? () => onInsertToken(`in.${inResolved[idx] ?? `in${idx}`}`)
+                      : undefined
+                  }
                 />
               );
             })}
@@ -805,7 +963,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           <div
             style={{
               display: 'grid',
-              gridTemplateColumns: '36px minmax(0, 1fr) auto auto',
+              gridTemplateColumns: '36px minmax(0, 1fr) auto',
               gap: 5,
               fontSize: 9.5,
               opacity: 0.55,
@@ -814,8 +972,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           >
             <span>Pin</span>
             <span>Port / Net Name</span>
-            <span title="Optional local code alias">Alias</span>
-            <span title="Immediate: bypass per-task pipeline delay">Imm</span>
+            <span>Actions</span>
           </div>
           {Array.from({ length: outCount }, (_, idx) => {
             const key: PinKey = `y:${idx}`;
@@ -827,6 +984,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                 key={`out-${idx}`}
                 side="y"
                 index={idx}
+                totalCount={outCount}
                 netVal={netVal}
                 rawAlias={rawAlias}
                 resolvedName={outResolved[idx] ?? `out${idx}`}
@@ -861,6 +1019,12 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                       immediate: !immVal,
                     }),
                   })
+                }
+                onMove={(dir) => handleMovePin('y', idx, dir)}
+                onInsertToken={
+                  onInsertToken
+                    ? () => onInsertToken(`out.${outResolved[idx] ?? `out${idx}`}`)
+                    : undefined
                 }
               />
             );

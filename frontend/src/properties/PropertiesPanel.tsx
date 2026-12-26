@@ -16,8 +16,16 @@ import {
   useScriptBlockEditorState,
 } from './scriptBlockShared';
 import { ScriptCodeEditor } from './ScriptCodeEditor';
+import { ControlBlockPinsEditor } from './ControlBlockPinsEditor';
 import { FemFluxMapModal } from './FemFluxMapModal';
 import { NativeCHeaderModal } from './NativeCHeaderModal';
+import {
+  BLOCK_CONFIG_PARAM_KEY,
+  isCodeBlockComponent,
+  parseControlBlockConfig,
+  serializeControlBlockConfig,
+  type ControlBlockConfig,
+} from '../model/controlBlockConfig';
 import {
   CTRL_TYPE,
   getComponentMeta,
@@ -52,7 +60,7 @@ import { CHANNEL_TRACE_COLORS, CHANNEL_TRACE_COLORS_LIGHT } from '../simulation/
 import { terminalPositions } from '../model/geometry';
 import { SymbolPreview } from '../canvas/symbols';
 import { computeCurrentDirectionHint } from '../canvas/sheetGuides';
-import { LkComponentType, SENTINEL_UNSET, SCRIPT_TERMINAL_LIMIT } from '../model/constants';
+import { LkComponentType, SENTINEL_UNSET } from '../model/constants';
 import { stepEngineeringValue, type StepMode } from './valueStep';
 import { groupComponentParameters } from './paramGroups';
 
@@ -1662,11 +1670,17 @@ export function PropertiesPanel({
         {(component.type === CTRL_TYPE.SCRIPT ||
           component.type === CTRL_TYPE.LEGACY_JAVA_FUNCTION ||
           meta.name === 'CTRL_SCRIPT') ? (
-          <ScriptBlockEditor component={component} onSetParameter={onSetParameter} debug={scriptDebug} />
+          <ScriptBlockEditor
+            component={component}
+            onSetParameter={onSetParameter}
+            onSetLabel={onSetLabel}
+            debug={scriptDebug}
+          />
         ) : (component.type === CTRL_TYPE.NATIVE_C || meta.name === 'C_NATIVE_C_FUNCTION') ? (
           <NativeCBlockEditor
             component={component}
             onSetParameter={onSetParameter}
+            onSetLabel={onSetLabel}
             onAttachNativeLibrary={onAttachNativeLibrary}
           />
         ) : isTextboxComponent(component) ? (
@@ -1949,7 +1963,7 @@ export function PropertiesPanel({
               + Add Channel (CH{component.inputLabels.length + 1})
             </button>
           </div>
-        ) : !isTextboxComponent(component) ? (
+        ) : !isTextboxComponent(component) && !isCodeBlockComponent(component) ? (
           /* General Component Terminal Net Labels */
           <div className="prop-section">
             <div className="prop-section-title">Terminal Net Labels</div>
@@ -2403,16 +2417,22 @@ function TerminalLabelRow({
 function ScriptBlockEditor({
   component,
   onSetParameter,
+  onSetLabel,
   debug,
 }: {
   component: EditorComponent;
   onSetParameter: (name: string, key: string, value: number | string) => void;
+  onSetLabel: (component: string, side: 'x' | 'y', indexOrLabel: number | string, maybeLabel?: string) => void;
   debug?: ScriptDebugPanelState;
 }) {
   const { code, setCode, inCount, setInCount, outCount, setOutCount } =
     useScriptBlockEditorState(component);
   const [syntaxOpen, setSyntaxOpen] = useState(false);
   const [isSaved, setIsSaved] = useState(false);
+  const blockConfig = useMemo(() => parseControlBlockConfig(component), [component]);
+  const handleChangeConfig = (next: ControlBlockConfig) => {
+    onSetParameter(component.name, BLOCK_CONFIG_PARAM_KEY, serializeControlBlockConfig(next));
+  };
 
   const breakpoints = debug?.breakpoints[component.name] ?? [];
   const simActive = debug?.status === 'RUNNING' || debug?.status === 'PAUSED';
@@ -2493,45 +2513,19 @@ function ScriptBlockEditor({
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '10px' }}>
-        <div className="prop-field">
-          <label className="prop-label">Input Terminals</label>
-          <input
-            type="number"
-            min={0}
-            max={16}
-            className="prop-input"
-            value={inCount}
-            onChange={(e) => {
-              const raw = parseInt(e.target.value, 10);
-              if (!isNaN(raw)) {
-                handleInCountChange(raw);
-              } else if (e.target.value === '') {
-                setInCount(0);
-              }
-            }}
-            onBlur={() => handleInCountChange(inCount)}
-          />
-        </div>
-        <div className="prop-field">
-          <label className="prop-label">Output Terminals</label>
-          <input
-            type="number"
-            min={1}
-            max={16}
-            className="prop-input"
-            value={outCount}
-            onChange={(e) => {
-              const raw = parseInt(e.target.value, 10);
-              if (!isNaN(raw)) {
-                handleOutCountChange(raw);
-              } else if (e.target.value === '') {
-                setOutCount(1);
-              }
-            }}
-            onBlur={() => handleOutCountChange(outCount)}
-          />
-        </div>
+      <div style={{ marginBottom: '10px' }}>
+        <ControlBlockPinsEditor
+          compact
+          component={component}
+          inCount={inCount}
+          outCount={outCount}
+          config={blockConfig}
+          onChangeConfig={handleChangeConfig}
+          onInCountChange={handleInCountChange}
+          onOutCountChange={handleOutCountChange}
+          onInsertToken={(tok) => setCode((prev) => (prev ? `${prev}\n${tok}` : tok))}
+          onSetLabel={(name, side, idx, label) => onSetLabel(name, side, idx, label)}
+        />
       </div>
 
       <div className="prop-field">
@@ -2902,10 +2896,12 @@ export function TextboxEditor({
 function NativeCBlockEditor({
   component,
   onSetParameter,
+  onSetLabel,
   onAttachNativeLibrary,
 }: {
   component: EditorComponent;
   onSetParameter: (componentName: string, paramKey: string, value: string | number) => void;
+  onSetLabel: (component: string, side: 'x' | 'y', indexOrLabel: number | string, maybeLabel?: string) => void;
   onAttachNativeLibrary?: (componentName: string, file: File) => void | Promise<void>;
 }) {
   const storedPath = String(
@@ -2919,6 +2915,10 @@ function NativeCBlockEditor({
   const [attachFeedback, setAttachFeedback] = useState(false);
   const [headerModalOpen, setHeaderModalOpen] = useState(false);
   const libFileInputRef = useRef<HTMLInputElement>(null);
+  const blockConfig = useMemo(() => parseControlBlockConfig(component), [component]);
+  const handleChangeConfig = (next: ControlBlockConfig) => {
+    onSetParameter(component.name, BLOCK_CONFIG_PARAM_KEY, serializeControlBlockConfig(next));
+  };
 
   useEffect(() => {
     setLibraryPath(
@@ -3018,44 +3018,25 @@ function NativeCBlockEditor({
           </span>
         </div>
 
-        <div style={{ display: 'flex', gap: '8px' }}>
-          <div className="prop-field" style={{ flex: 1 }}>
-            <label className="prop-label" htmlFor="nativec-inputs">
-              Inputs (n_in)
-            </label>
-            <input
-              id="nativec-inputs"
-              type="number"
-              className="prop-input"
-              min={0}
-              max={SCRIPT_TERMINAL_LIMIT}
-              value={inCount}
-              onChange={(e) => {
-                const v = clampInputTerminalCount(parseInt(e.target.value, 10) || 0);
-                setInCount(v);
-                onSetParameter(component.name, 'anzXIN', v);
-              }}
-            />
-          </div>
-          <div className="prop-field" style={{ flex: 1 }}>
-            <label className="prop-label" htmlFor="nativec-outputs">
-              Outputs (n_out)
-            </label>
-            <input
-              id="nativec-outputs"
-              type="number"
-              className="prop-input"
-              min={1}
-              max={SCRIPT_TERMINAL_LIMIT}
-              value={outCount}
-              onChange={(e) => {
-                const v = clampOutputTerminalCount(parseInt(e.target.value, 10) || 1);
-                setOutCount(v);
-                onSetParameter(component.name, 'anzYOUT', v);
-              }}
-            />
-          </div>
-        </div>
+        <ControlBlockPinsEditor
+          compact
+          component={component}
+          inCount={inCount}
+          outCount={outCount}
+          config={blockConfig}
+          onChangeConfig={handleChangeConfig}
+          onInCountChange={(next) => {
+            const v = clampInputTerminalCount(next);
+            setInCount(v);
+            onSetParameter(component.name, 'anzXIN', v);
+          }}
+          onOutCountChange={(next) => {
+            const v = clampOutputTerminalCount(next);
+            setOutCount(v);
+            onSetParameter(component.name, 'anzYOUT', v);
+          }}
+          onSetLabel={(name, side, idx, label) => onSetLabel(name, side, idx, label)}
+        />
       </div>
 
       {/* Multi-Rate Microcontroller SIL Scheduling */}

@@ -681,15 +681,18 @@ describe('PropertiesPanel Overhaul', () => {
     });
     expect(libInput.value).toBe('new_ctrl.dll');
 
-    const inInput = screen.getByLabelText(/Inputs \(n_in\)/i) as HTMLInputElement;
+    const inInput = screen.getByLabelText(/Input Terminals/i) as HTMLInputElement;
     expect(inInput.value).toBe('3');
     fireEvent.change(inInput, { target: { value: '5' } });
     expect(onSetParameter).toHaveBeenCalledWith('CNATC.1', 'anzXIN', 5);
 
-    const outInput = screen.getByLabelText(/Outputs \(n_out\)/i) as HTMLInputElement;
+    const outInput = screen.getByLabelText(/Output Terminals/i) as HTMLInputElement;
     expect(outInput.value).toBe('4');
     fireEvent.change(outInput, { target: { value: '6' } });
     expect(onSetParameter).toHaveBeenCalledWith('CNATC.1', 'anzYOUT', 6);
+
+    // Compact ControlBlockPinsEditor replaces the generic Terminal Net Labels section
+    expect(screen.queryByText('Terminal Net Labels')).toBeNull();
   });
 });
 

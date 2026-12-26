@@ -206,4 +206,75 @@ describe('ScriptViewTab Component', () => {
     fireEvent.blur(inInput);
     expect(inInput.value).toBe('1');
   });
+
+  it('reorders pins with up/down buttons, remaps PIN_EDGE triggers, and inserts tokens via row button or Shift+click preview', () => {
+    const onSetParameter = vi.fn();
+    const onSetLabel = vi.fn();
+    const multiPinScript: EditorComponent = {
+      type: ControlComponentType.SCRIPT,
+      family: 'CONTROL',
+      name: 'SCRIPT.2',
+      position: [10, 10],
+      orientation: 502,
+      parameters: {
+        sourceCode: 'out.d_u = in.v_dc;',
+        anzXIN: '2',
+        anzYOUT: '2',
+        blockConfig: JSON.stringify({
+          inputPins: [
+            { alias: 'v_bus', immediate: false },
+            { alias: '', immediate: false },
+          ],
+          outputPins: [
+            { alias: '', immediate: true },
+            { alias: '', immediate: false },
+          ],
+          tasks: [
+            {
+              name: 'isr',
+              triggerMode: 'PIN_EDGE',
+              triggerPin: 0,
+              edgeMode: 'RISING',
+              threshold: 0.5,
+              code: 'out.d_u = in.v_bus;',
+            },
+          ],
+          boxHalfWidth: 3,
+          headerPath: '',
+          headerAutoSync: false,
+        }),
+      },
+      inputLabels: ['v_dc', 'i_u'],
+      outputLabels: ['d_u', 'd_v'],
+    };
+
+    const { container } = render(
+      <ScriptViewTab
+        component={multiPinScript}
+        onSetParameter={onSetParameter}
+        onSetLabel={onSetLabel}
+      />,
+    );
+
+    // Move input pin x0 down -> swaps net labels, swaps alias, and remaps PIN_EDGE triggerPin 0 -> 1
+    fireEvent.click(screen.getByRole('button', { name: 'Move x0 down' }));
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.2', 'x', 0, 'i_u');
+    expect(onSetLabel).toHaveBeenCalledWith('SCRIPT.2', 'x', 1, 'v_dc');
+    const cfgCall = onSetParameter.mock.calls.find((c) => c[1] === 'blockConfig');
+    expect(cfgCall).toBeDefined();
+    const savedCfg = JSON.parse(String(cfgCall![2]));
+    expect(savedCfg.inputPins[0].alias).toBe('');
+    expect(savedCfg.inputPins[1].alias).toBe('v_bus');
+    expect(savedCfg.tasks[0].triggerPin).toBe(1);
+
+    // Click row insert button (↵) for output y0 -> appends out.d_u to code
+    fireEvent.click(screen.getByRole('button', { name: 'Insert out.d_u' }));
+    const textarea = container.querySelector('textarea')!;
+    expect(textarea.value).toContain('out.d_u');
+
+    // Shift+click preview pin x0 -> appends in.v_bus (or updated resolved name) to code
+    const previewPin = screen.getByRole('button', { name: /Edit input pin x0/i });
+    fireEvent.click(previewPin, { shiftKey: true });
+    expect(textarea.value).toMatch(/in\.(v_bus|v_dc|i_u)/);
+  });
 });

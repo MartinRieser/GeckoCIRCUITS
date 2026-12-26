@@ -482,6 +482,7 @@ export function ScriptViewTab({
               onChangeConfig={persistConfig}
               onInCountChange={handleInCountChange}
               onOutCountChange={handleOutCountChange}
+              onInsertToken={handleInsertToken}
               onSetLabel={
                 onSetLabel ? (name, side, idx, label) => onSetLabel(name, side, idx, label) : undefined
               }
