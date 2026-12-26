@@ -663,9 +663,10 @@ describe('sheetGuides: resolveChannelDisplayLabel & buildTerminalLabelItems', ()
     const vInItems = items.filter((item) => item.label === 'v_in_meas');
     expect(vInItems).toHaveLength(1);
     expect(vInItems[0].componentName).toBe('VOLT_IN');
-    // Unwired output/consumer stays labeled on producer, while Osci scope keeps its own channel label
+    // Code blocks (CNATC.1) render port names inside their chassis, so outside pin badges
+    // are suppressed on CNATC.1 while Osci 1 keeps its own channel label.
     const pwmItems = items.filter((item) => item.label === 'pwm');
-    expect(pwmItems.map((i) => i.componentName)).toEqual(['CNATC.1', 'Osci 1']);
+    expect(pwmItems.map((i) => i.componentName)).toEqual(['Osci 1']);
   });
 });
 
