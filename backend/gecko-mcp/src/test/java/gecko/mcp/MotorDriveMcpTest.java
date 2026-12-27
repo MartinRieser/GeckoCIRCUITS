@@ -154,4 +154,63 @@ class MotorDriveMcpTest {
                 .filter(c -> "PI_SPD".equals(c.getName())).findFirst().orElseThrow();
         assertEquals(1007, pi.getType(), "1-input PI must remain native CTRL_PI (1007), not ScriptBlock");
     }
+
+    @Test
+    void avgInverterEnableToggleUpdatesMatrixAAndBlocksCurrent(@TempDir Path tempDir) throws Exception {
+        Path out = tempDir.resolve("avg_inv_enable_toggle.ipes");
+        Map<String, Object> spec = Map.of(
+                "output_path", out.toString(),
+                "simulation", Map.of("duration", 0.006, "dt", 1e-5, "solver", 0),
+                "components", List.of(
+                        Map.of("name", "V_DC", "type", "DC_VOLTAGE", "nodes", List.of("dc_p", "0"),
+                                "parameters", Map.of("voltage", 100.0)),
+                        Map.of("name", "INV", "type", "AVG_INVERTER",
+                                "nodes", List.of("dc_p", "0", "u_inv", "v_inv", "w_inv"),
+                                "parameters", Map.of("r_on", 0.1,
+                                        "duty_signals", List.of("d_u", "d_v", "d_w"),
+                                        "enable_signal", "inv_en")),
+                        Map.of("name", "R_U", "type", "RESISTOR", "nodes", List.of("u_inv", "n_star"),
+                                "parameters", Map.of("resistance", 10.0)),
+                        Map.of("name", "R_V", "type", "RESISTOR", "nodes", List.of("v_inv", "n_star"),
+                                "parameters", Map.of("resistance", 10.0)),
+                        Map.of("name", "R_W", "type", "RESISTOR", "nodes", List.of("w_inv", "n_star"),
+                                "parameters", Map.of("resistance", 10.0))),
+                "control", Map.of(
+                        "probes", List.of(
+                                Map.of("name", "AM_U", "type", "AMMETER", "target_component", "R_U", "signal_name", "i_u")),
+                        "script_blocks", List.of(Map.of(
+                                "name", "CTRL",
+                                "in_signals", List.of(),
+                                "out_signals", List.of("d_u", "d_v", "d_w", "inv_en"),
+                                "code", "yOUT[0] = 0.8; yOUT[1] = 0.2; yOUT[2] = 0.5; "
+                                        + "yOUT[3] = (t >= 0.002 && t < 0.004) ? 0.0 : 1.0; return yOUT;"))));
+
+        Map<String, Object> created = CircuitBuilder.create(spec);
+        assertEquals("CREATED", created.get("status"));
+
+        // Verify enable_signal actually bound to parameterStrings[3]
+        CircuitModel model = new CircuitFileParser().parse(
+                new ByteArrayInputStream(Files.readAllBytes(out)), "avg_inv_enable_toggle.ipes");
+        CircuitModel.ComponentData inv = model.getCircuitComponents().stream()
+                .filter(c -> "INV".equals(c.getName())).findFirst().orElseThrow();
+        assertEquals("inv_en", inv.getParameterStrings()[3], "enable_signal must bind to parameterStrings[3]");
+
+        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(out, Map.of(
+                "duration", 0.006, "dt", 1e-5, "solver", 0, "signals", List.of("i_u", "inv_en")));
+        List<Double> time = csv.columns().get("time");
+        List<Double> iu = csv.columns().get("i_u");
+        assertNotNull(iu);
+
+        double maxOn1 = 0.0, maxOff = 0.0, maxOn2 = 0.0;
+        for (int i = 0; i < time.size(); i++) {
+            double t = time.get(i);
+            double ai = Math.abs(iu.get(i));
+            if (t >= 0.0005 && t < 0.0019) maxOn1 = Math.max(maxOn1, ai);
+            else if (t >= 0.0022 && t < 0.0038) maxOff = Math.max(maxOff, ai);
+            else if (t >= 0.0042 && t < 0.0058) maxOn2 = Math.max(maxOn2, ai);
+        }
+        assertTrue(maxOn1 > 2.0, "Expected significant current when enabled (window 1), got " + maxOn1);
+        assertTrue(maxOff < 1e-2, "Expected near-zero current when disabled (r_on->1e6 in Matrix A), got " + maxOff);
+        assertTrue(maxOn2 > 2.0, "Expected current to resume when re-enabled (window 2), got " + maxOn2);
+    }
 }

@@ -538,10 +538,14 @@ public final class ControlCalculatorBuilder {
          * time step t is stamped with the control value computed at t-1: the
          * gates applied here lag the logged values by one step.
          */
-        public void applyGateSignals(CircuitNetlist netlist) {
+        public boolean applyGateSignals(CircuitNetlist netlist) {
+            boolean changed = false;
             for (GateDrive drive : gateDrives) {
-                drive.applyTo(netlist);
+                if (drive.applyTo(netlist)) {
+                    changed = true;
+                }
             }
+            return changed;
         }
 
         /** Refreshes voltmeter/ammeter outputs from the solved circuit. */
@@ -607,7 +611,7 @@ public final class ControlCalculatorBuilder {
             return 0.0;
         }
 
-        private void applyTo(CircuitNetlist netlist) {
+        private boolean applyTo(CircuitNetlist netlist) {
             double[] params = netlist.getParameter(elementIndex);
             double signal = previousSignal;
             previousSignal = gateSignal();
@@ -616,32 +620,54 @@ public final class ControlCalculatorBuilder {
                 // The piecewise-linear state machine in ComponentCurrentCalculator
                 // owns the resistance flip; it only sees the 0/1 gate status.
                 if (params.length > PARAM_GATE) {
-                    params[PARAM_GATE] = on ? 1.0 : 0.0;
+                    double nextGate = on ? 1.0 : 0.0;
+                    boolean changed = params[PARAM_GATE] != nextGate;
+                    params[PARAM_GATE] = nextGate;
+                    return changed;
                 }
-                return;
+                return false;
             }
             if (switchType == CircuitTypCore.LK_MOSFET) {
                 boolean wasGateOn = params.length > PARAM_GATE && params[PARAM_GATE] > 0.5;
+                boolean changed = false;
                 if (params.length > PARAM_GATE) {
-                    params[PARAM_GATE] = on ? 1.0 : 0.0;
+                    double nextGate = on ? 1.0 : 0.0;
+                    if (params[PARAM_GATE] != nextGate) {
+                        params[PARAM_GATE] = nextGate;
+                        changed = true;
+                    }
                 }
                 int onSlot = onResistanceSlot();
                 int offSlot = offResistanceSlot();
                 if (on && onSlot < params.length) {
-                    params[PARAM_RESISTANCE] = params[onSlot];
+                    if (params[PARAM_RESISTANCE] != params[onSlot]) {
+                        params[PARAM_RESISTANCE] = params[onSlot];
+                        changed = true;
+                    }
                 } else if (!on && wasGateOn && offSlot < params.length) {
-                    params[PARAM_RESISTANCE] = params[offSlot];
+                    if (params[PARAM_RESISTANCE] != params[offSlot]) {
+                        params[PARAM_RESISTANCE] = params[offSlot];
+                        changed = true;
+                    }
                 }
-                return;
+                return changed;
             }
+            boolean changed = false;
             if (params.length > PARAM_GATE) {
-                params[PARAM_GATE] = signal;
+                if (params[PARAM_GATE] != signal) {
+                    params[PARAM_GATE] = signal;
+                    changed = true;
+                }
             }
             int onSlot = onResistanceSlot();
             int offSlot = offResistanceSlot();
             double resistance = on && onSlot < params.length ? params[onSlot]
                     : (!on && offSlot < params.length ? params[offSlot] : params[PARAM_RESISTANCE]);
-            params[PARAM_RESISTANCE] = resistance;
+            if (params[PARAM_RESISTANCE] != resistance) {
+                params[PARAM_RESISTANCE] = resistance;
+                changed = true;
+            }
+            return changed;
         }
     }
 

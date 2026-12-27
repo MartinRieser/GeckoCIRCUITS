@@ -58,8 +58,13 @@ final class SweepRunner {
 
         List<String> keys = new ArrayList<>();
         List<List<Double>> valueLists = new ArrayList<>();
+        java.util.Set<String> seenKeys = new java.util.LinkedHashSet<>();
         for (Map.Entry<?, ?> entry : paramMap.entrySet()) {
-            String key = String.valueOf(entry.getKey());
+            String key = RunOptions.stripSurroundingQuotes(String.valueOf(entry.getKey()));
+            if (!seenKeys.add(key)) {
+                throw new IllegalArgumentException(
+                        "Duplicate sweep parameter key after normalization: '" + key + "'");
+            }
             List<Double> vals = expandAxis(entry.getValue(), key);
             if (vals.isEmpty()) {
                 throw new IllegalArgumentException("Sweep axis '" + key + "' produced no values");
@@ -75,14 +80,43 @@ final class SweepRunner {
         baseArgs.remove("parameters");
         baseArgs.remove("max_runs");
         baseArgs.remove("max_parallel");
+        int maxPoints = args.get("max_points") instanceof Number n
+                ? Math.max(100, Math.min(2_000_000, n.intValue())) : 50_000;
+        baseArgs.remove("max_points");
 
         Map<String, Object> existingOverrides = new LinkedHashMap<>();
         if (args.get("parameter_overrides") instanceof Map<?, ?> eo) {
-            eo.forEach((k, v) -> existingOverrides.put(String.valueOf(k), v));
+            eo.forEach((k, v) -> existingOverrides.put(RunOptions.stripSurroundingQuotes(String.valueOf(k)), v));
         }
 
         // Fail fast if any swept component does not exist in the circuit
         gecko.core.io.CircuitModel parsedModel = new gecko.core.io.CircuitFileParser().parse(path.toString());
+
+        List<String> warnings = new ArrayList<>();
+        // Validate explicit data_logging_interval when supplied; otherwise auto-decimate
+        // to prevent OOM on long parallel sweeps (e.g., 5 s at dt = 1 us).
+        if (baseArgs.containsKey("data_logging_interval") && baseArgs.get("data_logging_interval") != null) {
+            int parsedInterval = parseLoggingInterval(baseArgs.get("data_logging_interval"));
+            baseArgs.put("data_logging_interval", parsedInterval);
+        } else {
+            double effDuration = baseArgs.get("duration") instanceof Number dn && dn.doubleValue() > 0.0
+                    ? dn.doubleValue() : parsedModel.getSimulationDuration();
+            double effDt = baseArgs.get("dt") instanceof Number dtn && dtn.doubleValue() > 0.0
+                    ? dtn.doubleValue() : parsedModel.getTimeStep();
+            if (effDuration > 0.0 && effDt > 0.0) {
+                long expectedSteps = (long) Math.ceil(effDuration / effDt);
+                if (expectedSteps > maxPoints) {
+                    int interval = Math.max(1, (int) Math.ceil((double) expectedSteps / maxPoints));
+                    baseArgs.put("data_logging_interval", interval);
+                    if (interval > 1) {
+                        warnings.add("Auto-decimated data_logging_interval=" + interval
+                                + " to cap logged rows near max_points=" + maxPoints
+                                + "; high-frequency switching peaks/ripple in metrics may be smoothed. "
+                                + "Pass explicit data_logging_interval=1 or increase max_points for full resolution.");
+                    }
+                }
+            }
+        }
         for (String paramKey : keys) {
             int lastDot = paramKey.lastIndexOf('.');
             if (lastDot > 0) {
@@ -160,9 +194,37 @@ final class SweepRunner {
         out.put("succeeded", succeeded);
         out.put("failed", failed);
         out.put("parameters_swept", keys);
+        if (baseArgs.get("data_logging_interval") instanceof Number dli) {
+            out.put("data_logging_interval", dli.intValue());
+        }
+        if (!warnings.isEmpty()) {
+            out.put("warnings", warnings);
+        }
         out.put("rows", rows);
         out.put("best_by_signal", bestBySignal);
         return out;
+    }
+
+    private static int parseLoggingInterval(Object raw) {
+        double parsed;
+        if (raw instanceof Number n) {
+            parsed = n.doubleValue();
+        } else if (raw instanceof String s && !s.isBlank()) {
+            try {
+                parsed = Double.parseDouble(s.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(
+                        "Invalid 'data_logging_interval': '" + s + "' (expected positive integer)", e);
+            }
+        } else {
+            throw new IllegalArgumentException(
+                    "Invalid 'data_logging_interval': expected positive integer, got " + raw);
+        }
+        if (!Double.isFinite(parsed) || parsed < 1.0) {
+            throw new IllegalArgumentException(
+                    "Invalid 'data_logging_interval': must be >= 1, got " + raw);
+        }
+        return (int) Math.round(parsed);
     }
 
     private static Map<String, Object> executePoint(

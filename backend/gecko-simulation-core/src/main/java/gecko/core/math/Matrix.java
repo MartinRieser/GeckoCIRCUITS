@@ -721,6 +721,24 @@ public class Matrix implements Cloneable, java.io.Serializable {
         }
     }
 
+    /**
+     * Solves {@code A * x = b} using the cached LU decomposition without allocating
+     * temporary {@link Matrix} wrappers.
+     *
+     * @param b right-hand side vector (length {@code >= m})
+     * @param x output solution vector (length {@code >= n}; must not alias {@code b})
+     */
+    public void solveVector(final double[] b, final double[] x) {
+        if (m == n) {
+            if (luDecomp == null) {
+                luDecomp = new LUDecomposition(this);
+            }
+            luDecomp.solveVector(b, x);
+        } else {
+            throw new IllegalArgumentException("Matrix must be square.");
+        }
+    }
+
     public void resetLUDecomp() {
         luDecomp = null;
     }

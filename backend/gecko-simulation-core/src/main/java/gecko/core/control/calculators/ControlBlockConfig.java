@@ -115,6 +115,36 @@ public record ControlBlockConfig(
                     "", PWM_VALLEY, 0.0, 1,
                     "", 0, code);
         }
+
+        /** Returns a copy of this task with its code replaced. */
+        public TaskConfig withCode(String newCode) {
+            return new TaskConfig(
+                    name, triggerMode, freqHz, phaseOffsetSec,
+                    triggerPin, triggerSignal, edgeMode, threshold,
+                    pwmBlock, pwmEvent, pwmPhase, divider,
+                    parentTask, pipelineDelay, newCode);
+        }
+
+        /** Returns an ordered map representation containing all task fields. */
+        public Map<String, Object> toMap() {
+            Map<String, Object> tm = new LinkedHashMap<>();
+            tm.put("name", name);
+            tm.put("triggerMode", triggerMode);
+            tm.put("freqHz", freqHz);
+            tm.put("phaseOffsetSec", phaseOffsetSec);
+            tm.put("triggerPin", triggerPin);
+            tm.put("triggerSignal", triggerSignal);
+            tm.put("edgeMode", edgeMode);
+            tm.put("threshold", threshold);
+            tm.put("pwmBlock", pwmBlock);
+            tm.put("pwmEvent", pwmEvent);
+            tm.put("pwmPhase", pwmPhase);
+            tm.put("divider", divider);
+            tm.put("parentTask", parentTask);
+            tm.put("pipelineDelay", pipelineDelay);
+            tm.put("code", code);
+            return tm;
+        }
     }
 
     public ControlBlockConfig {

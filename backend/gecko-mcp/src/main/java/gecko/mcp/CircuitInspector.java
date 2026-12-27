@@ -16,6 +16,7 @@ package gecko.mcp;
 import gecko.core.circuit.circuitcomponents.CircuitTypCore;
 import gecko.core.circuit.netlist.CircuitNetlist;
 import gecko.core.circuit.netlist.NetlistBuilder;
+import gecko.core.control.calculators.ControlBlockConfig;
 import gecko.core.io.CircuitFileParser;
 import gecko.core.io.CircuitModel;
 
@@ -132,6 +133,25 @@ final class CircuitInspector {
         Object staticVariables = comp.getParameters().get("staticVariables");
         if (staticVariables != null && !String.valueOf(staticVariables).isBlank()) {
             entry.put("staticVariables", String.valueOf(staticVariables));
+        }
+        Object rawCfg = comp.getParameters().get(ControlBlockConfig.NAMED_PARAM_KEY);
+        if (rawCfg instanceof String s && !s.isBlank()) {
+            ControlBlockConfig cfg = ControlBlockConfig.fromJson(s);
+            if (!cfg.tasks().isEmpty()) {
+                List<Map<String, Object>> taskList = new ArrayList<>(cfg.tasks().size());
+                for (ControlBlockConfig.TaskConfig t : cfg.tasks()) {
+                    taskList.add(t.toMap());
+                }
+                entry.put("tasks", taskList);
+            }
+            if (!cfg.inputPins().isEmpty()) {
+                entry.put("input_pins", cfg.inputPins().stream().map(p -> Map.of(
+                        "alias", p.alias(), "immediate", p.immediate())).toList());
+            }
+            if (!cfg.outputPins().isEmpty()) {
+                entry.put("output_pins", cfg.outputPins().stream().map(p -> Map.of(
+                        "alias", p.alias(), "immediate", p.immediate())).toList());
+            }
         }
         for (String nativeKey : new String[]{"libraryPath", "nativeCLibrary", "nativeCLibraries"}) {
             Object nativeVal = comp.getParameters().get(nativeKey);

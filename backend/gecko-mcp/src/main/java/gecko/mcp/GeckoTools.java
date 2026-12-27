@@ -398,22 +398,29 @@ final class GeckoTools {
     private static ToolSpec setScriptCode() {
         return new ToolSpec("gecko_set_script_code",
                 "Update microcontroller source code and state variables in a CTRL_SCRIPT or "
-                        + "JAVA_FUNCTION block.",
+                        + "JAVA_FUNCTION block. Supports multi-task blockConfig via 'task_name' or 'tasks'.",
                 objectSchema(properties(
                         Map.of("circuit_path", str("Path to the .ipes file")),
                         Map.of("block_name", str("Script block name, e.g. CTRL_MCU")),
-                        Map.of("source_code", str("New script source code")),
+                        Map.of("source_code", str("New script source code (or code for 'task_name')")),
                         Map.of("static_variables", str("New static variables code")),
                         Map.of("static_code", str("New static initialization code")),
+                        Map.of("task_name", str("Optional task name to update inside a multi-task blockConfig")),
+                        Map.of("tasks", arrayOf("Optional full task list replacement for multi-task blockConfig: [{name, triggerMode, freqHz, pwmBlock, pwmEvent, code}]", "object")),
                         Map.of("output_path", str("Optional output path; default overwrites input"))),
-                        List.of("circuit_path", "block_name", "source_code")),
-                args -> CircuitPatcher.setScriptCode(
-                        str_(args, "circuit_path", null),
-                        str_(args, "block_name", null),
-                        str_(args, "source_code", ""),
-                        str_(args, "static_variables", ""),
-                        str_(args, "static_code", ""),
-                        strOrNull(args, "output_path")));
+                        List.of("circuit_path", "block_name")),
+                args -> {
+                    List<Map<String, Object>> tasks = CircuitPatcher.validateTaskList(args.get("tasks"));
+                    return CircuitPatcher.setScriptCode(
+                            str_(args, "circuit_path", null),
+                            str_(args, "block_name", null),
+                            strOrNull(args, "source_code"),
+                            strOrNull(args, "static_variables"),
+                            strOrNull(args, "static_code"),
+                            strOrNull(args, "task_name"),
+                            tasks,
+                            strOrNull(args, "output_path"));
+                });
     }
 
     private static ToolSpec simulate() {
@@ -790,6 +797,8 @@ final class GeckoTools {
                         Map.of("dt", num("Simulation timestep in seconds")),
                         Map.of("start_time", num("Optional steady-state analysis start time in seconds")),
                         Map.of("solver", str("Solver: be, trz, or gs")),
+                        Map.of("data_logging_interval", num("Optional explicit logging decimation interval (positive integer; auto-computed from max_points when omitted, which may smooth switching peaks/ripple in metrics)")),
+                        Map.of("max_points", num("Auto-decimation cap on logged rows per run (default 50000; lower values increase decimation and may smooth switching peaks/ripple in metrics)")),
                         Map.of("max_parallel", num("Max concurrent simulation runs (default 4)")),
                         Map.of("max_runs", num("Safety cap on total grid points (default 64)"))
                 ), List.of("circuit_path", "parameters")),

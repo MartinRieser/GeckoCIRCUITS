@@ -755,6 +755,12 @@ public class HeadlessSimulationEngine {
         final double recordStartTime = config.getRecordStartTime();
         final int lastGridRow = (int) Math.floor(duration / dt + GRID_ALIGNMENT_EPSILON);
         int loggedGridRows = s.loggedGridRows;
+        boolean matrixADirty = true;
+        double lastMatrixADt = Double.NaN;
+        final boolean dynamicMatrixA = (nrController != null)
+                || !thermalCouplings.isEmpty()
+                || !schematicPvBindings.isEmpty()
+                || !magneticRuntimes.isEmpty();
 
         long lastProgressTime = startTime;
 
@@ -796,9 +802,11 @@ public class HeadlessSimulationEngine {
 
             // Gate-driven switches: rewrite the switch resistance from the
             // current control signals before the matrix is built
-            controlCoupling.applyGateSignals(circuitNetlist);
-            if (!avgInverterRuntimes.isEmpty()) {
-                applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
+            boolean gatesChanged = controlCoupling.applyGateSignals(circuitNetlist);
+            boolean avgInvResistanceChanged = !avgInverterRuntimes.isEmpty()
+                    && applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
+            if (gatesChanged || avgInvResistanceChanged || dynamicMatrixA || attemptDt != lastMatrixADt) {
+                matrixADirty = true;
             }
 
             // Step-start element state for adaptive rollback / shadow evaluation
@@ -816,7 +824,11 @@ public class HeadlessSimulationEngine {
                 // Real MNA solver: build and solve circuit matrices
                 if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
                     prepareSlewRateClamps(circuitNetlist, matrixSolver, attemptDt);
-                    matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                    if (matrixADirty || attemptDt != lastMatrixADt) {
+                        matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                        matrixADirty = false;
+                        lastMatrixADt = attemptDt;
+                    }
                     matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
                     matrixSolver.solve();
 
@@ -862,7 +874,13 @@ public class HeadlessSimulationEngine {
                         if (errorCounter > 2) {
                             stoergroesse *= 0.99;
                         }
-                        matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                        // Companion voltage sources (machines / avg inverters) only affect RHS vector b.
+                        boolean subIterDirtyA = statesChanged || !diodesConverged
+                                || opAmpClampsChanged || nonlinRelChanged || dynamicMatrixA;
+                        if (subIterDirtyA) {
+                            matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                            lastMatrixADt = attemptDt;
+                        }
                         matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
                         matrixSolver.solve();
                     }
@@ -889,6 +907,7 @@ public class HeadlessSimulationEngine {
                 } else {
                     // Roll back the element state and retry with the smaller width
                     restoreElementParameters(circuitNetlist, preAttemptParameters);
+                    matrixADirty = true;
                     attemptDt = decision.nextStepWidth();
                 }
             }
@@ -932,7 +951,9 @@ public class HeadlessSimulationEngine {
                 // Closed electric-machine loop: commit converged currents/voltages,
                 // advance shaft ODE / rotor lock, and seed next-step companion EMF
                 if (!machineRuntimes.isEmpty()) {
-                    stepMachineRuntimes(attemptDt, currentTime);
+                    if (stepMachineRuntimes(attemptDt, currentTime)) {
+                        matrixADirty = true;
+                    }
                     updateViewMotorProbes();
                 }
             }
@@ -1970,7 +1991,8 @@ public class HeadlessSimulationEngine {
         }
     }
 
-    private void applyAvgInverterDuties(final CircuitNetlist netlist, final double[] pVec) {
+    private boolean applyAvgInverterDuties(final CircuitNetlist netlist, final double[] pVec) {
+        boolean resistanceChanged = false;
         for (final AvgInverterRuntime rt : avgInverterRuntimes) {
             rt.duties[0] = clamp01(readTapOrDefault(rt.dutyUTap, 0.5));
             rt.duties[1] = clamp01(readTapOrDefault(rt.dutyVTap, 0.5));
@@ -1986,10 +2008,15 @@ public class HeadlessSimulationEngine {
                 }
                 final double[] rp = netlist.getParameter(rt.binding.rElemIndices()[k]);
                 if (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE) {
-                    rp[ResistorParameters.INDEX_RESISTANCE] = rt.enabled ? rt.binding.rOn() : 1.0e6;
+                    final double nextR = rt.enabled ? rt.binding.rOn() : 1.0e6;
+                    if (rp[ResistorParameters.INDEX_RESISTANCE] != nextR) {
+                        rp[ResistorParameters.INDEX_RESISTANCE] = nextR;
+                        resistanceChanged = true;
+                    }
                 }
             }
         }
+        return resistanceChanged;
     }
 
     private boolean updateAvgInverterFeedback(final CircuitNetlist netlist, final double[] pVec) {
@@ -2146,7 +2173,8 @@ public class HeadlessSimulationEngine {
         return changed;
     }
 
-    private void stepMachineRuntimes(final double dt, final double time) {
+    private boolean stepMachineRuntimes(final double dt, final double time) {
+        boolean resistanceChanged = false;
         final double[] pVec = matrixSolver.getP();
         for (final MachineRuntime rt : machineRuntimes) {
             final int nBranches = rt.binding.rElemIndices().length;
@@ -2188,10 +2216,15 @@ public class HeadlessSimulationEngine {
                 }
                 final double[] rp = circuitNetlist.getParameter(rt.binding.rElemIndices()[k]);
                 if (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE) {
-                    rp[ResistorParameters.INDEX_RESISTANCE] = rt.model.getBranchResistance(k);
+                    double nextR = rt.model.getBranchResistance(k);
+                    if (rp[ResistorParameters.INDEX_RESISTANCE] != nextR) {
+                        rp[ResistorParameters.INDEX_RESISTANCE] = nextR;
+                        resistanceChanged = true;
+                    }
                 }
             }
         }
+        return resistanceChanged;
     }
 
     /**

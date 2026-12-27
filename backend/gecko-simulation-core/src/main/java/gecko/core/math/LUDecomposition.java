@@ -330,6 +330,54 @@ public class LUDecomposition implements java.io.Serializable {
       return Xmat;
    }
 
+   /**
+    * Solves {@code A * x = b} in-place without allocating temporary matrices.
+    *
+    * @param b right-hand side vector (length {@code >= m})
+    * @param x output solution vector (length {@code >= n}; must not alias {@code b})
+    * @throws IllegalArgumentException if vector dimensions are insufficient
+    * @throws RuntimeException if the matrix is singular
+    */
+   public void solveVector (final double[] b, final double[] x) {
+      if (b == x) {
+         throw new IllegalArgumentException("Output vector x must not alias input vector b.");
+      }
+      if (b == null || x == null || b.length < m || x.length < n) {
+         throw new IllegalArgumentException("Vector dimensions must agree with matrix size.");
+      }
+      if (!this.isNonsingular()) {
+         throw new RuntimeException("Matrix of size " + n + " is singular.");
+      }
+
+      // Copy right-hand side with pivoting
+      for (int i = 0; i < m; i++) {
+         x[i] = b[piv[i]];
+      }
+
+      // Solve L * y = b(piv)
+      for (int k = 0; k < n; k++) {
+         final double xk = x[k];
+         if (xk == 0.0) {
+            continue;
+         }
+         for (int i = k + 1; i < n; i++) {
+            x[i] -= xk * LU[i][k];
+         }
+      }
+
+      // Solve U * x = y
+      for (int k = n - 1; k >= 0; k--) {
+         final double xk = x[k] / LU[k][k];
+         x[k] = xk;
+         if (xk == 0.0) {
+            continue;
+         }
+         for (int i = 0; i < k; i++) {
+            x[i] -= xk * LU[i][k];
+         }
+      }
+   }
+
 
    
 }

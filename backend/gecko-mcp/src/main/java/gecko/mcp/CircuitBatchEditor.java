@@ -209,7 +209,6 @@ final class CircuitBatchEditor {
                 }
                 case "set_script_code" -> {
                     String name = reqCompName(edit);
-                    String src = reqStr(edit, "source_code");
                     ComponentData block = CircuitPatcher.findComponent(model, name);
                     if (block == null) {
                         throw new IllegalArgumentException("Edit #" + i + ": script block '" + name + "' not found");
@@ -218,15 +217,26 @@ final class CircuitBatchEditor {
                             && block.getType() != CircuitTypCore.CTRL_SCRIPT.getTypeNumber()) {
                         throw new IllegalArgumentException("Edit #" + i + ": '" + name + "' is not a script block");
                     }
-                    block.setParameter("sourceCode", src.strip());
-                    if (edit.get("static_variables") instanceof String sv && !sv.isEmpty()) {
-                        block.setParameter("staticVariables", sv.strip());
-                    }
-                    if (edit.get("static_code") instanceof String sc && !sc.isEmpty()) {
-                        block.setParameter("staticCode", sc.strip());
-                    }
-                    CircuitPatcher.stripScriptExtraLines(block);
+                    String src = edit.get("source_code") instanceof String s ? s : null;
+                    String sv = edit.get("static_variables") instanceof String s ? s : null;
+                    String sc = edit.get("static_code") instanceof String s ? s : null;
+                    String taskName = edit.get("task_name") instanceof String s ? s : null;
+                    List<Map<String, Object>> tasks = CircuitPatcher.validateTaskList(edit.get("tasks"));
+                    CircuitPatcher.ScriptUpdateReport report =
+                            CircuitPatcher.applyScriptUpdate(block, src, sv, sc, taskName, tasks);
                     summary.put("component", name);
+                    if (taskName != null && !taskName.isBlank()) {
+                        summary.put("task_name", taskName.trim());
+                    }
+                    if (tasks != null && !tasks.isEmpty()) {
+                        summary.put("tasks_updated", tasks.size());
+                    }
+                    if (!report.addedTasks().isEmpty()) {
+                        summary.put("tasks_added", report.addedTasks());
+                    }
+                    if (!report.removedTasks().isEmpty()) {
+                        summary.put("tasks_removed", report.removedTasks());
+                    }
                 }
                 case "set_sim_settings" -> {
                     if (edit.get("duration") instanceof Number dur && dur.doubleValue() > 0) {

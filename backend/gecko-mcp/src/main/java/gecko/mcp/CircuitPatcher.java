@@ -14,6 +14,7 @@
 package gecko.mcp;
 
 import gecko.core.circuit.circuitcomponents.CircuitTypCore;
+import gecko.core.control.calculators.ControlBlockConfig;
 import gecko.core.io.CircuitFileParser;
 import gecko.core.io.CircuitFileWriter;
 import gecko.core.io.CircuitModel;
@@ -22,9 +23,11 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * .ipes patching through the full-fidelity model path: the file is parsed
@@ -35,6 +38,23 @@ import java.util.Map;
  * ({"param0": 25}).
  */
 final class CircuitPatcher {
+
+    private static final Set<String> ALLOWED_TASK_KEYS = Set.of(
+            "name",
+            "triggerMode", "trigger_mode",
+            "freqHz", "freq_hz",
+            "phaseOffsetSec", "phase_offset_sec",
+            "triggerPin", "trigger_pin",
+            "triggerSignal", "trigger_signal",
+            "edgeMode", "edge_mode",
+            "threshold",
+            "pwmBlock", "pwm_block",
+            "pwmEvent", "pwm_event",
+            "pwmPhase", "pwm_phase",
+            "divider",
+            "parentTask", "parent_task",
+            "pipelineDelay", "pipeline_delay",
+            "code", "source_code");
 
     private CircuitPatcher() {
     }
@@ -131,6 +151,39 @@ final class CircuitPatcher {
         return null;
     }
 
+    /** Summary of task-list additions/removals performed by {@link #applyScriptUpdate}. */
+    record ScriptUpdateReport(List<String> addedTasks, List<String> removedTasks) {
+        static final ScriptUpdateReport EMPTY = new ScriptUpdateReport(List.of(), List.of());
+    }
+
+    /**
+     * Validates that {@code rawTasks} is either {@code null} or a list of map objects,
+     * copying each entry into a {@code LinkedHashMap<String, Object>}.
+     */
+    static List<Map<String, Object>> validateTaskList(Object rawTasks) {
+        if (rawTasks == null) {
+            return null;
+        }
+        if (!(rawTasks instanceof List<?> list)) {
+            throw new IllegalArgumentException("'tasks' must be a list of task objects");
+        }
+        List<Map<String, Object>> validated = new ArrayList<>(list.size());
+        for (int i = 0; i < list.size(); i++) {
+            Object item = list.get(i);
+            if (!(item instanceof Map<?, ?> map)) {
+                throw new IllegalArgumentException(
+                        "tasks[" + i + "] must be an object, got: "
+                                + (item == null ? "null" : item.getClass().getSimpleName()));
+            }
+            Map<String, Object> copy = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> entry : map.entrySet()) {
+                copy.put(String.valueOf(entry.getKey()), entry.getValue());
+            }
+            validated.add(copy);
+        }
+        return validated;
+    }
+
     /**
      * Replaces the Java script code of a {@code JAVA_SCRIPT} / {@code C_JAVA_FUNCTION}
      * control block inside a {@code .ipes} file and writes the updated model to disk.
@@ -149,6 +202,19 @@ final class CircuitPatcher {
                                              String staticVariables, String staticCode,
                                              String outputPath) throws IOException,
             CircuitFileParser.CircuitParseException {
+        return setScriptCode(circuitPath, blockName, sourceCode, staticVariables, staticCode,
+                null, null, outputPath);
+    }
+
+    /**
+     * Replaces script code in either legacy single-task mode ({@code sourceCode})
+     * or multi-task {@link ControlBlockConfig} mode ({@code taskName} or {@code tasks}).
+     */
+    static Map<String, Object> setScriptCode(String circuitPath, String blockName, String sourceCode,
+                                             String staticVariables, String staticCode,
+                                             String taskName, List<Map<String, Object>> tasks,
+                                             String outputPath) throws IOException,
+            CircuitFileParser.CircuitParseException {
         Path path = IpesSupport.resolve(circuitPath);
         if (!IpesSupport.exists(path)) {
             throw new IllegalArgumentException("Circuit file not found: " + path);
@@ -164,14 +230,7 @@ final class CircuitPatcher {
                     + "(typ " + block.getType() + ")");
         }
 
-        block.setParameter("sourceCode", sourceCode.strip());
-        if (staticVariables != null && !staticVariables.isEmpty()) {
-            block.setParameter("staticVariables", staticVariables.strip());
-        }
-        if (staticCode != null && !staticCode.isEmpty()) {
-            block.setParameter("staticCode", staticCode.strip());
-        }
-        stripScriptExtraLines(block);
+        ScriptUpdateReport report = applyScriptUpdate(block, sourceCode, staticVariables, staticCode, taskName, tasks);
 
         Path target = outputPath != null ? IpesSupport.resolve(outputPath) : path;
         boolean compress = target.toString().toLowerCase(Locale.ROOT).endsWith(".gz")
@@ -180,8 +239,227 @@ final class CircuitPatcher {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("status", "SUCCESS");
         result.put("block", blockName);
+        if (taskName != null && !taskName.isBlank()) {
+            result.put("task_name", taskName.trim());
+        }
+        if (tasks != null && !tasks.isEmpty()) {
+            result.put("tasks_updated", tasks.size());
+        }
+        if (!report.addedTasks().isEmpty()) {
+            result.put("tasks_added", report.addedTasks());
+        }
+        if (!report.removedTasks().isEmpty()) {
+            result.put("tasks_removed", report.removedTasks());
+        }
         result.put("updated_file", target.toString());
         return result;
+    }
+
+    /**
+     * Applies script code updates to a {@code CTRL_SCRIPT} / {@code C_JAVA_FUNCTION}
+     * component, supporting both multi-task {@link ControlBlockConfig} blocks and
+     * legacy single-task scripts.
+     */
+    static ScriptUpdateReport applyScriptUpdate(CircuitModel.ComponentData block, String sourceCode,
+                                                String staticVariables, String staticCode,
+                                                String taskName, List<Map<String, Object>> tasks) {
+        Object rawCfg = block.getParameters().get(ControlBlockConfig.NAMED_PARAM_KEY);
+        ControlBlockConfig cfg = rawCfg instanceof String s && !s.isBlank()
+                ? ControlBlockConfig.fromJson(s) : ControlBlockConfig.empty();
+        boolean hasTaskArg = taskName != null && !taskName.isBlank();
+        boolean hasTasksArg = tasks != null && !tasks.isEmpty();
+
+        if (!hasTaskArg && !hasTasksArg
+                && (sourceCode == null || sourceCode.isEmpty())
+                && (staticVariables == null || staticVariables.isEmpty())
+                && (staticCode == null || staticCode.isEmpty())) {
+            throw new IllegalArgumentException(
+                    "Provide at least one of 'source_code', 'static_variables', 'static_code', 'task_name', or 'tasks'.");
+        }
+        if (hasTaskArg && hasTasksArg) {
+            throw new IllegalArgumentException("Provide either 'task_name' or 'tasks', not both.");
+        }
+        if (hasTaskArg && sourceCode == null) {
+            throw new IllegalArgumentException("'task_name' requires 'source_code'.");
+        }
+
+        if (!cfg.tasks().isEmpty() && !hasTaskArg && !hasTasksArg
+                && sourceCode != null && !sourceCode.isEmpty()) {
+            List<String> names = cfg.tasks().stream().map(ControlBlockConfig.TaskConfig::name).toList();
+            throw new IllegalArgumentException(
+                    "Script block '" + block.getName() + "' uses multi-task blockConfig with tasks "
+                            + names + "; pass 'task_name' or 'tasks' instead of bare 'source_code'.");
+        }
+
+        ScriptUpdateReport report = ScriptUpdateReport.EMPTY;
+        if (hasTaskArg || hasTasksArg) {
+            List<ControlBlockConfig.TaskConfig> updatedTasks;
+            if (hasTasksArg) {
+                Map<String, ControlBlockConfig.TaskConfig> existingByName = new LinkedHashMap<>();
+                for (ControlBlockConfig.TaskConfig t : cfg.tasks()) {
+                    existingByName.put(t.name().toLowerCase(Locale.ROOT), t);
+                }
+                updatedTasks = new ArrayList<>(tasks.size());
+                List<String> added = new ArrayList<>();
+                Set<String> newNamesLower = new LinkedHashSet<>();
+                for (Map<String, Object> tm : tasks) {
+                    String name = String.valueOf(tm.getOrDefault("name", "step"));
+                    String key = ControlBlockConfig.sanitizeIdentifierLower(name, "step");
+                    ControlBlockConfig.TaskConfig base = existingByName.get(key);
+                    ControlBlockConfig.TaskConfig next = buildTaskConfig(tm, base);
+                    if (!newNamesLower.add(next.name().toLowerCase(Locale.ROOT))) {
+                        throw new IllegalArgumentException(
+                                "Duplicate task name in 'tasks': '" + next.name() + "'");
+                    }
+                    updatedTasks.add(next);
+                    if (base == null) {
+                        added.add(next.name());
+                    }
+                }
+                List<String> removed = new ArrayList<>();
+                for (ControlBlockConfig.TaskConfig t : cfg.tasks()) {
+                    if (!newNamesLower.contains(t.name().toLowerCase(Locale.ROOT))) {
+                        removed.add(t.name());
+                    }
+                }
+                report = new ScriptUpdateReport(List.copyOf(added), List.copyOf(removed));
+            } else {
+                String wanted = ControlBlockConfig.sanitizeIdentifierLower(taskName, "");
+                boolean matched = false;
+                updatedTasks = new ArrayList<>(cfg.tasks().size());
+                for (ControlBlockConfig.TaskConfig t : cfg.tasks()) {
+                    if (t.name().equalsIgnoreCase(wanted)) {
+                        updatedTasks.add(t.withCode(sourceCode.strip()));
+                        matched = true;
+                    } else {
+                        updatedTasks.add(t);
+                    }
+                }
+                if (!matched) {
+                    List<String> names = cfg.tasks().stream().map(ControlBlockConfig.TaskConfig::name).toList();
+                    throw new IllegalArgumentException(
+                            "Task '" + taskName + "' not found in '" + block.getName()
+                                    + "'. Available tasks: " + names);
+                }
+            }
+            ControlBlockConfig updatedCfg = new ControlBlockConfig(
+                    cfg.inputPins(), cfg.outputPins(), updatedTasks,
+                    cfg.boxHalfWidth(), cfg.headerPath(), cfg.headerAutoSync());
+            block.setParameter(ControlBlockConfig.NAMED_PARAM_KEY, updatedCfg.toJson());
+            stripNamedParamsExtraLines(block);
+        } else if (sourceCode != null) {
+            block.setParameter("sourceCode", sourceCode.strip());
+        }
+
+        boolean updatedStatic = false;
+        if (staticVariables != null && !staticVariables.isEmpty()) {
+            block.setParameter("staticVariables", staticVariables.strip());
+            updatedStatic = true;
+        }
+        if (staticCode != null && !staticCode.isEmpty()) {
+            block.setParameter("staticCode", staticCode.strip());
+            updatedStatic = true;
+        }
+        if (updatedStatic && (hasTaskArg || hasTasksArg || !cfg.tasks().isEmpty())) {
+            block.getParameters().putIfAbsent("sourceCode", "// multi-task block");
+        }
+        if ((!hasTaskArg && !hasTasksArg) || updatedStatic) {
+            stripScriptExtraLines(block);
+        }
+        return report;
+    }
+
+    private static ControlBlockConfig.TaskConfig buildTaskConfig(
+            Map<String, Object> m, ControlBlockConfig.TaskConfig base) {
+        for (String k : m.keySet()) {
+            if (!ALLOWED_TASK_KEYS.contains(k)) {
+                throw new IllegalArgumentException(
+                        "Unknown task field '" + k + "'. Allowed fields: " + ALLOWED_TASK_KEYS);
+            }
+        }
+        String name = strOr(m, "name", base != null ? base.name() : "step");
+        String triggerMode = strOr(m, "triggerMode", strOr(m, "trigger_mode",
+                base != null ? base.triggerMode() : ControlBlockConfig.TRIGGER_EVERY_STEP));
+        double freqHz = numOr(m, "freqHz", numOr(m, "freq_hz", base != null ? base.freqHz() : 0.0));
+        double phaseOffsetSec = numOr(m, "phaseOffsetSec", numOr(m, "phase_offset_sec",
+                base != null ? base.phaseOffsetSec() : 0.0));
+        int triggerPin = (int) Math.round(numOr(m, "triggerPin", numOr(m, "trigger_pin",
+                base != null ? base.triggerPin() : 0)));
+        String triggerSignal = strOr(m, "triggerSignal", strOr(m, "trigger_signal",
+                base != null ? base.triggerSignal() : ""));
+        String edgeMode = strOr(m, "edgeMode", strOr(m, "edge_mode",
+                base != null ? base.edgeMode() : ControlBlockConfig.EDGE_RISING));
+        double threshold = numOr(m, "threshold", base != null ? base.threshold() : 0.5);
+        String pwmBlock = strOr(m, "pwmBlock", strOr(m, "pwm_block",
+                base != null ? base.pwmBlock() : ""));
+        String pwmEvent = strOr(m, "pwmEvent", strOr(m, "pwm_event",
+                base != null ? base.pwmEvent() : ControlBlockConfig.PWM_VALLEY));
+        double pwmPhase = numOr(m, "pwmPhase", numOr(m, "pwm_phase",
+                base != null ? base.pwmPhase() : 0.0));
+        int divider = (int) Math.round(numOr(m, "divider", base != null ? base.divider() : 1));
+        String parentTask = strOr(m, "parentTask", strOr(m, "parent_task",
+                base != null ? base.parentTask() : ""));
+        int pipelineDelay = (int) Math.round(numOr(m, "pipelineDelay", numOr(m, "pipeline_delay",
+                base != null ? base.pipelineDelay() : 0)));
+        String code = m.containsKey("code") ? strOr(m, "code", "").strip()
+                : (m.containsKey("source_code") ? strOr(m, "source_code", "").strip()
+                : (base != null ? base.code() : ""));
+        return new ControlBlockConfig.TaskConfig(name, triggerMode, freqHz, phaseOffsetSec,
+                triggerPin, triggerSignal, edgeMode, threshold,
+                pwmBlock, pwmEvent, pwmPhase, divider, parentTask, pipelineDelay, code);
+    }
+
+    private static String strOr(Map<String, Object> m, String key, String fallback) {
+        Object v = m.get(key);
+        if (v == null) {
+            return fallback;
+        }
+        if (v instanceof String s) {
+            return s;
+        }
+        throw new IllegalArgumentException(
+                "Task field '" + key + "' must be a string, got: " + v.getClass().getSimpleName());
+    }
+
+    private static double numOr(Map<String, Object> m, String key, double fallback) {
+        Object v = m.get(key);
+        if (v instanceof Number n) return n.doubleValue();
+        if (v instanceof String s && !s.isBlank()) {
+            try {
+                return Double.parseDouble(s.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(
+                        "Invalid numeric value for task field '" + key + "': '" + s + "'", e);
+            }
+        }
+        return fallback;
+    }
+
+    /**
+     * Removes any raw {@code <namedParams>} block from {@code extraLines}.
+     * Lossless because {@code CircuitFileParser} decodes all {@code <namedParams>}
+     * entries into {@code ComponentData.getParameters()} and
+     * {@code ComponentNamedParams.persistedEntries} re-emits them all on save.
+     */
+    static void stripNamedParamsExtraLines(CircuitModel.ComponentData block) {
+        List<String> stripped = new ArrayList<>();
+        boolean inside = false;
+        for (String line : block.getExtraLines()) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("<namedParams>")) {
+                inside = true;
+                continue;
+            }
+            if (inside && trimmed.startsWith("<\\namedParams>")) {
+                inside = false;
+                continue;
+            }
+            if (!inside) {
+                stripped.add(line);
+            }
+        }
+        block.getExtraLines().clear();
+        block.getExtraLines().addAll(stripped);
     }
 
     /**

@@ -155,10 +155,10 @@ final class RunOptions {
         Map<String, Object> resolved = new LinkedHashMap<>();
         boolean changed = false;
         for (Map.Entry<?, ?> entry : rawOverrides.entrySet()) {
-            String key = String.valueOf(entry.getKey());
+            String key = stripSurroundingQuotes(String.valueOf(entry.getKey()));
             Object val = entry.getValue();
             String rewritten = rewriteCatalogOverrideKey(model, key);
-            if (!rewritten.equals(key)) {
+            if (!rewritten.equals(key) || !key.equals(String.valueOf(entry.getKey()))) {
                 changed = true;
             }
             resolved.put(rewritten, val);
@@ -314,15 +314,29 @@ final class RunOptions {
         }
         Map<String, Double> parsed = new LinkedHashMap<>();
         for (Map.Entry<?, ?> entry : overrides.entrySet()) {
+            String cleanKey = stripSurroundingQuotes(String.valueOf(entry.getKey()));
             if (!(entry.getValue() instanceof Number number)) {
                 throw new IllegalArgumentException(
-                        "parameter_overrides values must be numbers: " + entry.getKey());
+                        "parameter_overrides values must be numbers: " + cleanKey);
             }
-            parsed.put(String.valueOf(entry.getKey()), number.doubleValue());
+            parsed.put(cleanKey, number.doubleValue());
         }
         if (!parsed.isEmpty()) {
             builder.withParameters(parsed);
         }
+    }
+
+    static String stripSurroundingQuotes(String key) {
+        if (key == null) {
+            return null;
+        }
+        String trimmed = key.trim();
+        while (trimmed.length() >= 2
+                && ((trimmed.startsWith("\"") && trimmed.endsWith("\""))
+                || (trimmed.startsWith("'") && trimmed.endsWith("'")))) {
+            trimmed = trimmed.substring(1, trimmed.length() - 1).trim();
+        }
+        return trimmed;
     }
 
     private static void applyMatrixSolver(SimulationConfig.Builder builder, Map<String, Object> args) {

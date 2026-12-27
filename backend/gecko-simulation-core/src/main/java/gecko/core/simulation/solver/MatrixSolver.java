@@ -784,22 +784,6 @@ public class MatrixSolver implements MnaSolver {
      * stores the node potentials in {@code p}.
      */
     protected void substitute() {
-        // Create column vector B from b[] (nx1 matrix)
-        double[][] bArray = new double[matrixSize][1];
-        for (int i = 0; i < matrixSize; i++) {
-            bArray[i][0] = bVector[i];
-        }
-        Matrix bMatrix = new Matrix(bArray);
-
-        // Solve Ax=b using LU decomposition
-        // This internally caches the LU decomposition on first call,
-        // and reuses it on subsequent calls (efficient for multiple RHS)
-        Matrix xMatrix = matrixSolverA.solve(bMatrix);
-
-        // Extract solution back to p[] array
-        double[][] x = xMatrix.getArray();
-        for (int i = 0; i < matrixSize; i++) {
-            p[i] = x[i][0];
-        }
+        matrixSolverA.solveVector(bVector, p);
     }
 }
