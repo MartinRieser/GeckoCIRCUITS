@@ -13,9 +13,13 @@
  */
 package gecko.core.io;
 
+import gecko.core.circuit.circuitcomponents.CircuitTypCore;
+import gecko.core.control.calculators.ScriptBlockCalculator;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Applies parameter overrides to a {@link CircuitModel} before simulation.
@@ -39,6 +43,9 @@ import java.util.Map;
  * }</pre>
  */
 public final class ParameterOverrideApplicator {
+
+    private static final Set<String> RESERVED_SCRIPT_KEYS = Set.of(
+            "sourceCode", "staticCode", "staticVariables", "importCode", "blockConfig", "anzXIN", "anzYOUT");
 
     private ParameterOverrideApplicator() {
         // utility class
@@ -99,10 +106,34 @@ public final class ParameterOverrideApplicator {
                 continue;
             }
 
+            CircuitModel.ComponentData comp = cp.component();
+            String key = cp.parameterKey();
+
+            // Reject non-finite values up front so downstream layers never drop them silently
+            if (value == null || !Double.isFinite(value)) {
+                unmatchedPaths.add(path);
+                continue;
+            }
+
             // Override if the parameter key already exists or is a recognized semantic alias
-            if (cp.component().getParameters().containsKey(cp.parameterKey())
-                    || isKnownSemanticAlias(cp.component(), cp.parameterKey())) {
-                cp.component().setParameter(cp.parameterKey(), value);
+            // (checked before scriptVar.* so existing keys like BLOCK.value are never shadowed)
+            if (comp.getParameters().containsKey(key)
+                    || isKnownSemanticAlias(comp, key)) {
+                comp.setParameter(key, value);
+                appliedPaths.add(path);
+                continue;
+            }
+
+            // Script-block static variable overrides: validate declaration before storing
+            if (isScriptBlock(comp)
+                    && !RESERVED_SCRIPT_KEYS.contains(key)
+                    && !isValidIndexedParamKey(key)
+                    && !key.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)
+                    && ScriptBlockCalculator.hasDeclaredVariable(
+                            stringParam(comp, "staticVariables"),
+                            stringParam(comp, "staticCode"),
+                            key)) {
+                comp.setParameter(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX + key, value);
                 appliedPaths.add(path);
             } else {
                 unmatchedPaths.add(path);
@@ -143,7 +174,21 @@ public final class ParameterOverrideApplicator {
                 continue;
             }
 
-            cp.component().setParameter(cp.parameterKey(), value);
+            CircuitModel.ComponentData comp = cp.component();
+            String key = cp.parameterKey();
+            if (value == null || !Double.isFinite(value)) {
+                unmatchedPaths.add(path);
+                continue;
+            }
+            if (isScriptBlock(comp)
+                    && !RESERVED_SCRIPT_KEYS.contains(key)
+                    && !isValidIndexedParamKey(key)
+                    && !key.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)
+                    && !comp.getParameters().containsKey(key)) {
+                comp.setParameter(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX + key, value);
+            } else {
+                comp.setParameter(key, value);
+            }
             appliedPaths.add(path);
         }
 
@@ -175,6 +220,16 @@ public final class ParameterOverrideApplicator {
             }
         }
         return null;
+    }
+
+    private static boolean isScriptBlock(CircuitModel.ComponentData comp) {
+        return comp != null && (comp.getType() == CircuitTypCore.CTRL_SCRIPT.getTypeNumber()
+                || comp.getType() == CircuitTypCore.C_JAVA_FUNCTION.getTypeNumber());
+    }
+
+    private static String stringParam(CircuitModel.ComponentData comp, String key) {
+        Object val = comp.getParameters().get(key);
+        return val instanceof String s ? s : "";
     }
 
     private static boolean isKnownSemanticAlias(CircuitModel.ComponentData comp, String key) {

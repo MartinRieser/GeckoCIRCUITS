@@ -56,6 +56,7 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -726,6 +727,84 @@ public class HeadlessSimulationEngine {
         return runLoop(session, startTime);
     }
 
+    /** Maximum number of distinct switch-state LU factorizations cached per run. */
+    private static final int MAX_LU_CACHE_ENTRIES = 64;
+
+    private static int[] collectSwitchElementIndices(final CircuitNetlist netlist) {
+        if (netlist == null) {
+            return new int[0];
+        }
+        final int count = netlist.getElementCount();
+        int n = 0;
+        for (int i = 0; i < count; i++) {
+            if (isSwitchElementType(netlist.getType(i))) {
+                n++;
+            }
+        }
+        final int[] indices = new int[n];
+        int k = 0;
+        for (int i = 0; i < count; i++) {
+            if (isSwitchElementType(netlist.getType(i))) {
+                indices[k++] = i;
+            }
+        }
+        return indices;
+    }
+
+    private static boolean isSwitchElementType(final CircuitTypCore type) {
+        return type == CircuitTypCore.LK_S
+                || type == CircuitTypCore.LK_D
+                || type == CircuitTypCore.LK_MOSFET
+                || type == CircuitTypCore.LK_IGBT
+                || type == CircuitTypCore.LK_THYR;
+    }
+
+    /** Zero-allocation lookup key over raw IEEE-754 bits of each switch/diode resistance slot. */
+    private static final class SwitchStateKey {
+        private final long[] bits;
+        private int hash;
+
+        SwitchStateKey(final int size) {
+            this.bits = new long[size];
+        }
+
+        private SwitchStateKey(final long[] bits, final int hash) {
+            this.bits = bits;
+            this.hash = hash;
+        }
+
+        void capture(final CircuitNetlist netlist, final int[] switchIndices) {
+            int h = 1;
+            for (int k = 0; k < switchIndices.length; k++) {
+                final double[] p = netlist.getParameter(switchIndices[k]);
+                final long b = (p != null && p.length > 0) ? Double.doubleToRawLongBits(p[0]) : 0L;
+                bits[k] = b;
+                h = 31 * h + Long.hashCode(b);
+            }
+            hash = h;
+        }
+
+        SwitchStateKey copy() {
+            return new SwitchStateKey(bits.clone(), hash);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(final Object obj) {
+            if (this == obj) {
+                return true;
+            }
+            if (!(obj instanceof SwitchStateKey other)) {
+                return false;
+            }
+            return this.hash == other.hash && Arrays.equals(this.bits, other.bits);
+        }
+    }
+
     /** Executes the time-stepping loop from {@code currentTime} until {@code s.targetDuration}. */
     private SimulationResult runLoop(SessionState s, long startTime) {
         final SimulationConfig config = s.config;
@@ -758,6 +837,19 @@ public class HeadlessSimulationEngine {
         final boolean matrixACacheEnabled = config.isMatrixACacheEnabled();
         boolean matrixADirty = true;
         double lastMatrixADt = Double.NaN;
+        final int[] switchIndices = (matrixACacheEnabled && nrController == null)
+                ? collectSwitchElementIndices(circuitNetlist) : new int[0];
+        final Map<SwitchStateKey, Object> luCache = (switchIndices.length > 0)
+                ? new LinkedHashMap<>(MAX_LU_CACHE_ENTRIES, 0.75f, true) {
+                    @Override
+                    protected boolean removeEldestEntry(Map.Entry<SwitchStateKey, Object> eldest) {
+                        return size() > MAX_LU_CACHE_ENTRIES;
+                    }
+                }
+                : null;
+        final SwitchStateKey switchProbe = luCache != null ? new SwitchStateKey(switchIndices.length) : null;
+        long luCacheHits = 0L;
+        long luCacheMisses = 0L;
 
         long lastProgressTime = startTime;
 
@@ -802,6 +894,9 @@ public class HeadlessSimulationEngine {
             boolean gatesChanged = controlCoupling.applyGateSignals(circuitNetlist);
             boolean avgInvResistanceChanged = !avgInverterRuntimes.isEmpty()
                     && applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
+            if (avgInvResistanceChanged && luCache != null) {
+                luCache.clear();
+            }
             if (gatesChanged || avgInvResistanceChanged || nrController != null) {
                 matrixADirty = true;
             }
@@ -821,13 +916,36 @@ public class HeadlessSimulationEngine {
                 // Real MNA solver: build and solve circuit matrices
                 if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
                     prepareSlewRateClamps(circuitNetlist, matrixSolver, attemptDt);
-                    if (!matrixACacheEnabled || matrixADirty || attemptDt != lastMatrixADt) {
-                        matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                    final boolean dtChanged = attemptDt != lastMatrixADt;
+                    if (dtChanged && luCache != null) {
+                        luCache.clear();
+                    }
+                    boolean capturedNewFactorization = false;
+                    if (!matrixACacheEnabled || matrixADirty || dtChanged) {
+                        if (luCache != null && matrixACacheEnabled) {
+                            switchProbe.capture(circuitNetlist, switchIndices);
+                            final Object cachedFact = luCache.get(switchProbe);
+                            if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
+                                luCacheHits++;
+                            } else {
+                                luCacheMisses++;
+                                matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                                capturedNewFactorization = true;
+                            }
+                        } else {
+                            matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                        }
                         matrixADirty = false;
                         lastMatrixADt = attemptDt;
                     }
                     matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
                     matrixSolver.solve();
+                    if (capturedNewFactorization) {
+                        final Object fact = matrixSolver.captureFactorization();
+                        if (fact != null) {
+                            luCache.put(switchProbe.copy(), fact);
+                        }
+                    }
 
                     // Semiconductor state machine (port of legacy
                     // doDiodeErrorsRecalculations): flip diode/thyristor/IGBT states
@@ -871,16 +989,38 @@ public class HeadlessSimulationEngine {
                         if (errorCounter > 2) {
                             stoergroesse *= 0.99;
                         }
+                        if ((opAmpClampsChanged || nonlinRelChanged || nrController != null) && luCache != null) {
+                            luCache.clear();
+                        }
                         // Companion voltage sources (machines / avg inverters) only affect RHS vector b.
                         boolean subIterDirtyA = !matrixACacheEnabled || statesChanged || !diodesConverged
                                 || opAmpClampsChanged || nonlinRelChanged || nrController != null;
+                        boolean subCaptured = false;
                         if (subIterDirtyA) {
-                            matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                            if (luCache != null && matrixACacheEnabled) {
+                                switchProbe.capture(circuitNetlist, switchIndices);
+                                final Object cachedFact = luCache.get(switchProbe);
+                                if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
+                                    luCacheHits++;
+                                } else {
+                                    luCacheMisses++;
+                                    matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                                    subCaptured = true;
+                                }
+                            } else {
+                                matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                            }
                             matrixADirty = false;
                             lastMatrixADt = attemptDt;
                         }
                         matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
                         matrixSolver.solve();
+                        if (subCaptured) {
+                            final Object fact = matrixSolver.captureFactorization();
+                            if (fact != null) {
+                                luCache.put(switchProbe.copy(), fact);
+                            }
+                        }
                     }
                 }
 
@@ -906,6 +1046,9 @@ public class HeadlessSimulationEngine {
                     // Roll back the element state and retry with the smaller width
                     restoreElementParameters(circuitNetlist, preAttemptParameters);
                     matrixADirty = true;
+                    if (luCache != null) {
+                        luCache.clear();
+                    }
                     attemptDt = decision.nextStepWidth();
                 }
             }
@@ -932,18 +1075,27 @@ public class HeadlessSimulationEngine {
                 // Update schematic TH_PvCHIP coupled heat-flow sources from live device losses
                 if (!schematicPvBindings.isEmpty() && stepSchematicPvBindings()) {
                     matrixADirty = true;
+                    if (luCache != null) {
+                        luCache.clear();
+                    }
                 }
 
                 // Closed electro-thermal loop: losses -> heat flows -> thermal
                 // solve -> temperature feedback into the electrical parameters
                 if (!thermalCouplings.isEmpty() && stepThermalDomain(attemptDt, currentTime)) {
                     matrixADirty = true;
+                    if (luCache != null) {
+                        luCache.clear();
+                    }
                 }
 
                 // Closed magnetic loop: winding currents -> reluctance solve ->
                 // induced EMF into the coupled electrical winding sources
                 if (!magneticRuntimes.isEmpty() && stepMagneticDomain(attemptDt)) {
                     matrixADirty = true;
+                    if (luCache != null) {
+                        luCache.clear();
+                    }
                 }
 
                 // Closed electric-machine loop: commit converged currents/voltages,
@@ -951,6 +1103,9 @@ public class HeadlessSimulationEngine {
                 if (!machineRuntimes.isEmpty()) {
                     if (stepMachineRuntimes(attemptDt, currentTime)) {
                         matrixADirty = true;
+                        if (luCache != null) {
+                            luCache.clear();
+                        }
                     }
                     updateViewMotorProbes();
                 }
@@ -1100,6 +1255,10 @@ public class HeadlessSimulationEngine {
                 .metadata("maxJunctionTemperature",
                         thermalCouplings.isEmpty() ? 0.0 : maxJunctionTemperature)
                 .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux);
+        if (luCache != null) {
+            resultBuilder.metadata("luFactorizationCacheHits", luCacheHits);
+            resultBuilder.metadata("luFactorizationCacheMisses", luCacheMisses);
+        }
         if (lastOverrideResult != null && !lastOverrideResult.unmatchedPaths().isEmpty()) {
             resultBuilder.metadata("parameterOverridesUnmatched",
                     List.copyOf(lastOverrideResult.unmatchedPaths()));

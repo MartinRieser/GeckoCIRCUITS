@@ -13,7 +13,7 @@ GeckoCIRCUITS ships a native [Model Context Protocol (MCP)](https://modelcontext
 | **Requirements** | Bundled Java 25 runtime (zero external dependencies) |
 | **Transports** | `stdio` |
 | **Simulation** | In-process headless simulation engine |
-| **Tools Exposed** | **28 tools** (authoring, live GUI bridge, atomic batch edits, SPICE import, PNG visual feedback, sweeps, verification, FFT/Bode, specs, HTML reports) |
+| **Tools Exposed** | **29 tools** (authoring, live GUI bridge, atomic batch edits, SPICE import, PNG visual feedback, sweeps, scenario test suites, verification, FFT/Bode, specs, HTML reports) |
 | **Resources** | **8** (catalog, script language, control blocks, workflow, multi-domain, topologies, examples, live session) |
 | **Prompts** | **6** (`design-buck`, `design-llc`, `thermal-audit`, `debug-convergence`, `emi-filter-design`, `compare-pfc-topologies`) |
 | **CLI Modes** | `java -jar gecko-mcp.jar [mcp \| tools \| version]` |
@@ -106,7 +106,7 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 
 ---
 
-## Complete Tools Reference (28 Tools)
+## Complete Tools Reference (29 Tools)
 
 | Tool | Category | Description |
 |---|---|---|
@@ -124,6 +124,7 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 | `gecko_get_waveforms` | Waveforms | Returns downsampled time series (with optional `start_time` window slicing) plus per-signal statistics and measured-current / `R_LOAD`-based output power. |
 | `gecko_measure_metrics` | Analytics | DC average, peak-to-peak ripple, RMS, power factor, power and efficiency figures of merit. |
 | `gecko_sweep` | Optimization | Parallel parametric sweep / corner matrix executed on virtual threads using `parameter_overrides` (optional `start_time` steady-state window). |
+| `gecko_run_test_suite` | Verification | Runs heterogeneous named scenarios in parallel with windowed/event metrics, declarative pass/fail checks (`PASS`/`MONITORED`/`FAIL`), and Markdown/HTML5 campaign reports. |
 | `gecko_verify_simulation` | Verification | Automated self-verification: timestep convergence (`dt` vs `dt/2`), solver cross-check (`BE` vs `TRZ`), steady-state drift, and NaN/Inf checks. |
 | `gecko_fft_analysis` | Frequency | Steady-state radix-2 FFT, THD %, harmonic table (H1..H40), and optional IEC 61000-3-2 Class A check. |
 | `gecko_bode_sweep` | Control | Parallel stepped-sine small-signal Bode sweep across switching or linear circuits (gain, phase, crossover, phase/gain margin). |

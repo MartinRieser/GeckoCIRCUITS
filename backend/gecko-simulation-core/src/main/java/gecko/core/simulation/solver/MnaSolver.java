@@ -172,4 +172,27 @@ public interface MnaSolver {
      * @return list of skip warnings collected since initialization
      */
     List<String> getSkippedElementWarnings();
+
+    /**
+     * Captures the solver's currently active immutable linear factorization
+     * (e.g., dense {@code LUDecomposition} or {@code SparseLU}) for topology-keyed
+     * reuse across recurring switch states, or {@code null} if unsupported.
+     *
+     * @return cached factorization object, or {@code null}
+     */
+    default Object captureFactorization() {
+        return null;
+    }
+
+    /**
+     * Restores a factorization previously returned by {@link #captureFactorization()}
+     * and clears the refactorization flag so the next {@link #solve()} performs
+     * substitution directly.
+     *
+     * @param factorization cached factorization object
+     * @return {@code true} if restored successfully
+     */
+    default boolean restoreFactorization(Object factorization) {
+        return false;
+    }
 }

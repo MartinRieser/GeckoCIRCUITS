@@ -1252,6 +1252,18 @@ public final class ControlCalculatorBuilder {
                     layout[0], layout[1], sourceCode, staticCode, staticVariables,
                     parseBlockConfig(comp), comp.getTerminalXLabels(), comp.getTerminalYLabels());
             script.setBlockName(comp.getName());
+            Map<String, Double> varOverrides = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : comp.getParameters().entrySet()) {
+                String k = entry.getKey();
+                if (k != null && k.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)
+                        && entry.getValue() instanceof Number n) {
+                    varOverrides.put(k.substring(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX.length()),
+                            n.doubleValue());
+                }
+            }
+            if (!varOverrides.isEmpty()) {
+                script.setInitialVariableOverrides(varOverrides);
+            }
             return script;
         }
         double[] params = comp.getRawParameters();

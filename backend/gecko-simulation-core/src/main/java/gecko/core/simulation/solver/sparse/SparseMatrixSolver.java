@@ -62,6 +62,12 @@ public class SparseMatrixSolver extends MatrixSolver {
     }
 
     @Override
+    public void initializeMatrices(final int nodeCount, final int voltageSourceCount, final int elementCount) {
+        super.initializeMatrices(nodeCount, voltageSourceCount, elementCount);
+        factorization = null;
+    }
+
+    @Override
     protected void factorize() {
         factorization = SparseLU.factorize(
                 SparseMatrix.fromTriplets(getMatrixSize(), tripletAccumulator));
@@ -70,5 +76,20 @@ public class SparseMatrixSolver extends MatrixSolver {
     @Override
     protected void substitute() {
         factorization.solve(getb(), getP());
+    }
+
+    @Override
+    public Object captureFactorization() {
+        return factorization;
+    }
+
+    @Override
+    public boolean restoreFactorization(final Object cached) {
+        if (cached instanceof SparseLU lu) {
+            this.factorization = lu;
+            this.matrixChanged = false;
+            return true;
+        }
+        return false;
     }
 }

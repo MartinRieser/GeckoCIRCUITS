@@ -275,7 +275,12 @@ public final class ComponentCatalog {
                         new ParameterDef("load_p5", "number", "", 0.0, 51, "Load model parameter 5 (mode-dependent)"),
                         new ParameterDef("load_p6", "number", "", 0.0, 52, "Load model parameter 6 (mode-dependent)"),
                         new ParameterDef("load_p7", "number", "", 0.0, 53, "Load model parameter 7 (mode-dependent)"),
-                        new ParameterDef("load_p8", "number", "", 0.0, 54, "Load model parameter 8 (mode-dependent)")
+                        new ParameterDef("load_p8", "number", "", 0.0, 54, "Load model parameter 8 (mode-dependent)"),
+                        new ParameterDef("thermal_preset", "number", "", 0.0, 55, "Dynamic 3-node thermal preset: 0=Disabled, 1=TEFC Industrial, 2=EV Water-Cooled, 3=Appliance Fan"),
+                        new ParameterDef("t_amb", "number", "degC", 0.0, 56, "Ambient cooling temperature for dynamic thermal network (0=use t_ref)"),
+                        new ParameterDef("t_overtemp", "number", "degC", 0.0, 57, "Over-temperature fault threshold (0=preset default)"),
+                        new ParameterDef("t_demag", "number", "degC", 0.0, 58, "Magnet demagnetization temperature threshold (0=preset default)"),
+                        new ParameterDef("i_demag", "number", "A", 0.0, 59, "Irreversible demagnetizing |i_d| current limit (0=disabled)")
                 ),
                 "MNA-coupled three-phase Permanent Magnet Synchronous Machine (SPMSM, IPMSM, BLDC, SynRM) "
                         + "with dq flux-linkage core, saturation, harmonics, core loss, rotor lock, and thermal hooks. "

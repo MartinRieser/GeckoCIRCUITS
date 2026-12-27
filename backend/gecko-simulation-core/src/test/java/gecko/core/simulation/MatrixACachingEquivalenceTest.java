@@ -55,10 +55,34 @@ class MatrixACachingEquivalenceTest {
         double dt = model.getTimeStep() > 0.0 ? model.getTimeStep() : 1e-6;
         double duration = Math.min(model.getSimulationDuration(), Math.max(dt * 300.0, 2e-3));
 
-        assertBitExactEquivalence(() -> SimulationConfig.builder()
+        SimulationResult cached = assertBitExactEquivalence(() -> SimulationConfig.builder()
                 .circuitFile(path.toString())
                 .stepWidth(dt)
                 .simulationDuration(duration), exampleFile);
+        if (exampleFile.equals("buck.ipes")
+                || exampleFile.equals("closed_loop_buck.ipes")) {
+            Object hits = cached.getMetadata().get("luFactorizationCacheHits");
+            assertInstanceOf(Number.class, hits, exampleFile + " should report LU cache hits");
+            assertTrue(((Number) hits).longValue() > 0L,
+                    exampleFile + " should hit switching-state LU cache, got " + hits);
+        }
+    }
+
+    @Test
+    void cachedAndUncachedMatchInSparseSolverMode() throws Exception {
+        Path path = resolveExample("buck.ipes");
+        CircuitModel model = new CircuitFileParser().parse(path.toString());
+        double dt = model.getTimeStep() > 0.0 ? model.getTimeStep() : 1e-6;
+        double duration = Math.min(model.getSimulationDuration(), 300.0 * dt);
+
+        SimulationResult cached = assertBitExactEquivalence(() -> SimulationConfig.builder()
+                .circuitFile(path.toString())
+                .stepWidth(dt)
+                .simulationDuration(duration)
+                .matrixSolverKind(MatrixSolverKind.SPARSE), "buck.ipes (sparse)");
+        Object hits = cached.getMetadata().get("luFactorizationCacheHits");
+        assertInstanceOf(Number.class, hits);
+        assertTrue(((Number) hits).longValue() > 0L, "Expected sparse LU cache hits > 0, got " + hits);
     }
 
     @Test

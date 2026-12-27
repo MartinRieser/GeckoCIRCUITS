@@ -135,8 +135,8 @@ class AnalysisAndVerificationToolsTest {
     @Test
     void buildsCliToolsManifestAndVersionString() {
         Map<String, Object> manifest = GeckoMcpServer.buildToolsManifest();
-        assertEquals(28, manifest.get("tool_count"));
-        assertEquals("gecko-circuits 2.0.0 (tools=28, resources=8, prompts=6)", GeckoMcpServer.formatVersion());
+        assertEquals(29, manifest.get("tool_count"));
+        assertEquals("gecko-circuits 2.0.0 (tools=29, resources=8, prompts=6)", GeckoMcpServer.formatVersion());
     }
 
     @Test

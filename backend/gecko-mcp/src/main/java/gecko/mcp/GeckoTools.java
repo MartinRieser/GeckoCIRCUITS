@@ -42,7 +42,7 @@ final class GeckoTools {
                 liveListCircuits(), liveEdit(),
                 applyEdits(), importSpice(),
                 renderSchematicPng(), plotWaveformsPng(), exportReport(),
-                sweep(), verifySimulation(), fftAnalysis(), bodeSweep(), checkSpecs());
+                sweep(), runTestSuite(), verifySimulation(), fftAnalysis(), bodeSweep(), checkSpecs());
     }
 
     // ---------- schemas ----------
@@ -803,6 +803,34 @@ final class GeckoTools {
                         Map.of("max_runs", num("Safety cap on total grid points (default 64)"))
                 ), List.of("circuit_path", "parameters")),
                 args -> SweepRunner.runSweep(args));
+    }
+
+    private static ToolSpec runTestSuite() {
+        return new ToolSpec("gecko_run_test_suite",
+                "Run a heterogeneous list of named test scenarios in parallel across virtual threads, "
+                        + "computing windowed/event metrics, evaluating pass/fail checks, and optionally "
+                        + "writing printable Markdown and HTML5 campaign reports with inline SVG sparklines.",
+                objectSchema(properties(
+                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("title", str("Optional report/suite title")),
+                        Map.of("scenarios", arrayOf("List of scenario objects: {name, category, parameter_overrides, duration, dt, solver, matrix_solver, data_logging_interval, signals, adaptive, semiconductor_model, switching_losses, thermal, magnetic, metrics, checks}", "object")),
+                        Map.of("metrics", arrayOf("Optional default metrics applied to every scenario: {name, signal, metric, t_start, t_end, threshold, ref_signal, scale, target, tolerance}", "object")),
+                        Map.of("checks", arrayOf("Optional default checks applied to every scenario: {name, signal, metric, min, max, target, tolerance, tolerance_pct, must_reach}", "object")),
+                        Map.of("signals", arrayOf("Signals to record", "string")),
+                        Map.of("sparkline_signals", arrayOf("Up to 3 signals to plot as inline SVG sparklines in the HTML report", "string")),
+                        Map.of("parameter_overrides", objectOf("Optional base parameter overrides inherited by every scenario", null)),
+                        Map.of("duration", num("Default simulation duration in seconds")),
+                        Map.of("dt", num("Default simulation timestep in seconds")),
+                        Map.of("solver", str("Default solver: be, trz, or gs")),
+                        Map.of("matrix_solver", str("Default matrix solver: auto, dense, or sparse")),
+                        Map.of("data_logging_interval", num("Optional explicit logging decimation interval (positive integer)")),
+                        Map.of("max_points", num("Auto-decimation cap on logged rows per run (default 50000)")),
+                        Map.of("max_parallel", num("Max concurrent simulation runs (explicit values clamped 1..16; default half CPU threads, clamped 2..8)")),
+                        Map.of("max_scenarios", num("Safety cap on scenario count (default 64, max 256)")),
+                        Map.of("report_markdown_path", str("Optional output path for Markdown campaign report")),
+                        Map.of("report_html_path", str("Optional output path for self-contained HTML5 campaign report"))
+                ), List.of("circuit_path", "scenarios")),
+                args -> TestSuiteRunner.runSuite(args));
     }
 
     private static ToolSpec verifySimulation() {

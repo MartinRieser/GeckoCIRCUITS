@@ -10,8 +10,10 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -76,9 +78,13 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private static final Logger LOGGER = LogManager.getLogger(ScriptBlockCalculator.class);
 
+    /** Parameter-map key prefix for initial {@code staticVariables} overrides. */
+    public static final String VAR_OVERRIDE_PREFIX = "scriptVar.";
+
     private final String rawSourceCode;
     private final String initCode;
     private final String variablesCode;
+    private Map<String, Double> initialVariableOverrides = Map.of();
     private final int numInputs;
     private final int numOutputs;
     private final ControlBlockConfig blockConfig;
@@ -255,6 +261,169 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         return outputPortNames;
     }
 
+    /**
+     * Registers initial overrides applied to declared {@code staticVariables} during
+     * simulation-start initialization right after each variable's declaration executes
+     * (so subsequent derived initializers see the overridden value).
+     */
+    public void setInitialVariableOverrides(Map<String, Double> overrides) {
+        if (overrides == null || overrides.isEmpty()) {
+            this.initialVariableOverrides = Map.of();
+            return;
+        }
+        Map<String, Double> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, Double> entry : overrides.entrySet()) {
+            String key = entry.getKey();
+            Double val = entry.getValue();
+            if (key != null && !key.isBlank() && val != null && Double.isFinite(val)) {
+                copy.put(key.trim(), val);
+            }
+        }
+        this.initialVariableOverrides = copy.isEmpty() ? Map.of() : Collections.unmodifiableMap(copy);
+    }
+
+    /**
+     * Returns {@code true} if {@code varName} is declared as a top-level scalar variable
+     * in {@code staticVariables} or {@code staticCode} (ignoring comments and function bodies).
+     */
+    public static boolean hasDeclaredVariable(String staticVariables, String staticCode, String varName) {
+        if (varName == null || !varName.matches("^[A-Za-z_][A-Za-z0-9_]*$")) {
+            return false;
+        }
+        String combined = (staticVariables != null ? staticVariables : "") + "\n"
+                + (staticCode != null ? staticCode : "");
+        String stripped = stripCommentsAndLiterals(combined);
+        StringBuilder topLevel = new StringBuilder(stripped.length());
+        int braceDepth = 0;
+        for (int i = 0; i < stripped.length(); i++) {
+            char c = stripped.charAt(i);
+            if (c == '{') {
+                braceDepth++;
+                topLevel.append(';');
+            } else if (c == '}') {
+                if (braceDepth > 0) {
+                    braceDepth--;
+                }
+                topLevel.append(';');
+            } else if (braceDepth == 0) {
+                topLevel.append(c);
+            }
+        }
+        Pattern declHeader = Pattern.compile(
+                "^(?:(?:private|public|static|final)\\s+)*(?:double|int|float|long|boolean)\\s+(.+)$",
+                Pattern.DOTALL);
+        for (String stmt : topLevel.toString().split(";")) {
+            String t = stmt.trim();
+            if (t.isEmpty()) {
+                continue;
+            }
+            Matcher m = declHeader.matcher(t);
+            if (!m.matches()) {
+                continue;
+            }
+            String rest = m.group(1);
+            // Skip function declarations
+            if (rest.indexOf('(') >= 0 && (rest.indexOf('=') < 0 || rest.indexOf('(') < rest.indexOf('='))) {
+                continue;
+            }
+            for (String item : splitTopLevelCommas(rest)) {
+                String decl = item.trim();
+                int eq = decl.indexOf('=');
+                String lhs = (eq >= 0 ? decl.substring(0, eq) : decl).trim();
+                if (lhs.indexOf('[') >= 0 || lhs.indexOf(']') >= 0) {
+                    continue;
+                }
+                if (varName.equals(lhs)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static List<String> splitTopLevelCommas(String input) {
+        List<String> parts = new ArrayList<>();
+        int parenDepth = 0;
+        int bracketDepth = 0;
+        int start = 0;
+        for (int i = 0; i < input.length(); i++) {
+            char c = input.charAt(i);
+            if (c == '(') {
+                parenDepth++;
+            } else if (c == ')' && parenDepth > 0) {
+                parenDepth--;
+            } else if (c == '[') {
+                bracketDepth++;
+            } else if (c == ']' && bracketDepth > 0) {
+                bracketDepth--;
+            } else if (c == ',' && parenDepth == 0 && bracketDepth == 0) {
+                parts.add(input.substring(start, i));
+                start = i + 1;
+            }
+        }
+        parts.add(input.substring(start));
+        return parts;
+    }
+
+    private static String stripCommentsAndLiterals(String src) {
+        StringBuilder out = new StringBuilder(src.length());
+        int n = src.length();
+        boolean inLine = false;
+        boolean inBlock = false;
+        boolean inString = false;
+        boolean inChar = false;
+        for (int i = 0; i < n; i++) {
+            char c = src.charAt(i);
+            char next = i + 1 < n ? src.charAt(i + 1) : '\0';
+            if (inLine) {
+                if (c == '\n') {
+                    inLine = false;
+                    out.append(c);
+                }
+            } else if (inBlock) {
+                if (c == '*' && next == '/') {
+                    inBlock = false;
+                    i++;
+                }
+            } else if (inString) {
+                if (c == '\\' && i + 1 < n) {
+                    out.append("  ");
+                    i++;
+                } else if (c == '"') {
+                    inString = false;
+                    out.append(' ');
+                } else {
+                    out.append(' ');
+                }
+            } else if (inChar) {
+                if (c == '\\' && i + 1 < n) {
+                    out.append("  ");
+                    i++;
+                } else if (c == '\'') {
+                    inChar = false;
+                    out.append(' ');
+                } else {
+                    out.append(' ');
+                }
+            } else if (c == '/' && next == '/') {
+                inLine = true;
+                i++;
+            } else if (c == '/' && next == '*') {
+                inBlock = true;
+                i++;
+            } else if (c == '"') {
+                inString = true;
+                out.append(' ');
+            } else if (c == '\'') {
+                inChar = true;
+                out.append(' ');
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
     /** True when the script compiled without errors. */
     public boolean isCompiled() {
         return compileError == null;
@@ -291,7 +460,28 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         // Init/static code is not debuggable: its combined line numbers do not
         // refer to the step code's source lines the breakpoints anchor to
         ctx.debugEnabled = false;
-        executeStatements(compiledInitStatements, ctx);
+        if (initialVariableOverrides.isEmpty()) {
+            executeStatements(compiledInitStatements, ctx);
+        } else {
+            // Apply each override right after its declaration executes so subsequent
+            // derived initializers in staticVariables/staticCode see the overridden value.
+            Set<String> appliedOverrides = new HashSet<>();
+            for (Statement stmt : compiledInitStatements) {
+                executeStatements(List.of(stmt), ctx);
+                for (Map.Entry<String, Double> ov : initialVariableOverrides.entrySet()) {
+                    String var = ov.getKey();
+                    if (!appliedOverrides.contains(var) && ctx.variables.containsKey(var)) {
+                        ctx.variables.put(var, ov.getValue());
+                        appliedOverrides.add(var);
+                    }
+                }
+            }
+            for (Map.Entry<String, Double> ov : initialVariableOverrides.entrySet()) {
+                if (!appliedOverrides.contains(ov.getKey())) {
+                    ctx.variables.put(ov.getKey(), ov.getValue());
+                }
+            }
+        }
         // Persist variables and arrays initialized in init block
         synchronized (stateLock) {
             stateVariables.putAll(ctx.variables);

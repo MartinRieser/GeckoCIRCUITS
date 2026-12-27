@@ -35,7 +35,7 @@ Run simulations with one keystroke (`F5` or the toolbar button) and immediately 
 - **Thermal & loss analysis** -- junction temperature, Foster/Cauer networks, heatsink design, and configurable per-device switching losses
 - **EMI filter design** -- common-mode/differential-mode filter analysis and IEC 61000-3-2 harmonic checks
 - **Scriptable** -- built-in `SCRIPT` blocks (`ScriptBlockCalculator` with `for`/`while` loops, 1D arrays, persistent state, and compile/divide-by-zero diagnostics), C/C++ firmware (`NativeC`), REST API, and Python SDK (`geckopy`)
-- **Model Context Protocol (MCP) Server** -- **28 tools, 8 resources, and 6 prompts** for autonomous AI/LLM circuit synthesis, atomic batch edits, DRC with live script compilation, SPICE/LTspice import, SVG/PNG rendering, Markdown reports, parallel sweeps, FFT/Bode analysis, solver verification, configurable switching losses, and live GUI co-editing
+- **Model Context Protocol (MCP) Server** -- **29 tools, 8 resources, and 6 prompts** for autonomous AI/LLM circuit synthesis, atomic batch edits, DRC with live script compilation, SPICE/LTspice import, SVG/PNG rendering, Markdown reports, parallel sweeps, scenario test suites, FFT/Bode analysis, solver verification, configurable switching losses, and live GUI co-editing
 - **Cross-platform** -- runs on Windows, Linux, and macOS
 
 ## Quick Start
@@ -54,12 +54,12 @@ microcontroller code in the simulation.
 
 ### AI & LLM Integration (MCP Server)
 
-GeckoCIRCUITS provides a native [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server (**28 tools, 8 resources, and 6 prompts**) enabling LLMs to autonomously design, validate, simulate, visualize, and optimize power electronics circuits — headlessly or co-editing live with the GUI:
+GeckoCIRCUITS provides a native [Model Context Protocol (MCP)](https://modelcontextprotocol.io) server (**29 tools, 8 resources, and 6 prompts**) enabling LLMs to autonomously design, validate, simulate, visualize, and optimize power electronics circuits — headlessly or co-editing live with the GUI:
 
 - **Authoring & Import**: `gecko_create_circuit` (power/control/thermal/magnetic synthesis with collision-free routing and auto-gated `SCRIPT` switches), `gecko_apply_edits` (atomic batch edits), and `gecko_import_spice` (SPICE/LTspice import).
 - **Validation & Verification**: `gecko_validate_circuit` (connectivity, passive DRC checks, and in-memory `ScriptBlockCalculator` compilation) and `gecko_verify_simulation` (timestep and solver cross-checks).
 - **Analytics, Losses & Control**: `gecko_measure_metrics` (efficiency $\eta$, PF, THD, ripple, crest factor), `gecko_fft_analysis` (boxcar anti-aliasing, auto single-cycle window fallback, IEC 61000-3-2 limits), `gecko_bode_sweep` (detrended stepped-sine with `settling_time`), `gecko_check_specs`, and configurable per-device `switching_losses` (`{"enabled": false}` or datasheet $E_{on}/E_{off}$).
-- **Sweeps, Visuals & Reports**: `gecko_sweep` (parallel parameter sweeps), `gecko_export_schematic_svg`, `gecko_render_schematic_png`, `gecko_plot_waveforms_png`, and `gecko_export_report`.
+- **Sweeps, Visuals & Reports**: `gecko_sweep` (parallel parameter sweeps), `gecko_run_test_suite` (heterogeneous scenario test suites with windowed/event metrics and Markdown/HTML5 campaign reports), `gecko_export_schematic_svg`, `gecko_render_schematic_png`, `gecko_plot_waveforms_png`, and `gecko_export_report`.
 - **Live GUI Bridge & Generators**: `gecko_live_list_circuits` / `gecko_live_edit` for live co-editing with AI edit lock, plus turnkey generators `gecko_setup_pfc_project`, `gecko_setup_llc_project`, and `gecko_tune_pfc`.
 
 Connect your LLM agent (e.g., Google Antigravity, Claude Desktop, Cursor) using the built-in **MCP Setup** modal in the GUI, `scripts/desktop/launch-mcp.py`, or the bundled desktop launcher. See the [full MCP Guide](docs/mcp.md) for tool documentation, JSON schemas, and client configuration.
@@ -143,7 +143,7 @@ GeckoCIRCUITS
 ├── Magnetic Domain (reluctance networks, REL_INDUCTOR windings, NONLIN_REL 4-curve cores)
 ├── EMI Domain (native LK_LISN CISPR/MIL-STD presets, CM/DM analysis, IEC 61000-3-2)
 ├── Visualization (oscilloscope, FFT, Bode, THD, RMS, SVG/PNG export)
-└── Integration (REST API, WebSocket streaming, MCP server: 28 tools + live GUI bridge, Python SDK)
+└── Integration (REST API, WebSocket streaming, MCP server: 29 tools + live GUI bridge, Python SDK)
 ```
 
 ## Documentation

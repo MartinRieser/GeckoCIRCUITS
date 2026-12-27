@@ -54,7 +54,7 @@ class StdioEndToEndIT {
                     "server instructions should guide clients to gecko://reference/workflow");
 
             McpSchema.ListToolsResult tools = client.listTools();
-            assertEquals(28, tools.tools().size(), "server should expose the 28 tools");
+            assertEquals(29, tools.tools().size(), "server should expose the 29 tools");
 
             McpSchema.ListResourcesResult resources = client.listResources();
             assertEquals(8, resources.resources().size(), "server should expose 8 MCP resources");

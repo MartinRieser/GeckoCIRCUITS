@@ -128,6 +128,13 @@ class CatalogSlotCrossCheckTest {
         assertEquals(gecko.core.machine.PmsmParameters.INDEX_T_ROTOR, slotOf("PMSM_MOTOR", "t_rotor"));
         assertEquals(gecko.core.machine.PmsmParameters.INDEX_LOAD_P0, slotOf("PMSM_MOTOR", "load_p0"));
         assertEquals(gecko.core.machine.PmsmParameters.INDEX_LOAD_P8, slotOf("PMSM_MOTOR", "load_p8"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_THERMAL_PRESET, slotOf("PMSM_MOTOR", "thermal_preset"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_T_AMB, slotOf("PMSM_MOTOR", "t_amb"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_T_OVERTEMP, slotOf("PMSM_MOTOR", "t_overtemp"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_T_DEMAG, slotOf("PMSM_MOTOR", "t_demag"));
+        assertEquals(gecko.core.machine.PmsmParameters.INDEX_I_DEMAG, slotOf("PMSM_MOTOR", "i_demag"));
+        assertEquals(0.0, ComponentCatalog.get("PMSM_MOTOR").parameters().stream()
+                .filter(p -> "t_amb".equals(p.name())).findFirst().orElseThrow().defaultValue());
         assertEquals(7, slotOf("PWM_3PH", "sample_phase_2"));
         assertEquals(gecko.core.machine.SynchronousMachineParameters.INDEX_MFD, slotOf("SYNC_MOTOR_SALIENT", "mf"));
         assertEquals(gecko.core.machine.SynchronousMachineParameters.INDEX_RF, slotOf("SYNC_MOTOR_SALIENT", "rf"));

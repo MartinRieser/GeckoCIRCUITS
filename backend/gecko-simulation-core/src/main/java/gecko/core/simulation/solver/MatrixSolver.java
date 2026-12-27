@@ -25,6 +25,7 @@ import gecko.core.circuit.parameters.CapacitorParameters;
 import gecko.core.circuit.parameters.DiodeParameters;
 import gecko.core.circuit.parameters.InductorParameters;
 import gecko.core.circuit.parameters.SourceParameters;
+import gecko.core.math.LUDecomposition;
 import gecko.core.math.Matrix;
 
 /**
@@ -58,7 +59,8 @@ public class MatrixSolver implements MnaSolver {
 
     // LU decomposition solver state
     private Matrix matrixSolverA;     // Cached Matrix wrapper for A
-    private boolean matrixChanged;    // Flag to indicate A matrix needs refactorization
+    private LUDecomposition currentLU; // Active immutable LU factorization snapshot
+    protected boolean matrixChanged;  // Flag to indicate A matrix needs refactorization
 
     // Write-through target for the per-element stamps; dense by default,
     // replaced by a triplet collector in the sparse subclass
@@ -79,6 +81,7 @@ public class MatrixSolver implements MnaSolver {
     public MatrixSolver(SolverType solverType) {
         this.solverType = solverType;
         this.matrixSolverA = null;
+        this.currentLU = null;
         this.matrixChanged = true;
         this.stamperRegistry = StamperRegistry.createDefault(solverType);
     }
@@ -118,6 +121,7 @@ public class MatrixSolver implements MnaSolver {
 
         skippedElements.clear();
         matrixSolverA = null;
+        currentLU = null;
         matrixChanged = true;
     }
 
@@ -762,21 +766,18 @@ public class MatrixSolver implements MnaSolver {
     /**
      * Factorizes the accumulated system matrix A.
      *
-     * <p>The dense reference implementation wraps the storage in a
-     * {@link Matrix} and delegates to its lazily cached LU decomposition; a
-     * sparse subclass replaces this with its own factorization. Called only
+     * <p>The dense reference implementation constructs a fresh immutable
+     * {@link LUDecomposition} snapshot ({@code currentLU}) from {@code a[][]};
+     * a sparse subclass replaces this with its own factorization. Called only
      * when {@code matrixChanged} is set.
      */
     protected void factorize() {
         if (matrixSolverA == null) {
             // First time: create Matrix wrapper from a[][]
             matrixSolverA = new Matrix(a, matrixSize, matrixSize);
-        } else {
-            // Matrix changed: reset cached LU decomposition and update wrapper
-            matrixSolverA.resetLUDecomp();
-            // The underlying a[][] is already modified by buildMatrixA(),
-            // so Matrix wrapper points to updated data
         }
+        // LUDecomposition copies a[][] internally, so currentLU is an immutable snapshot
+        currentLU = new LUDecomposition(matrixSolverA);
     }
 
     /**
@@ -784,6 +785,26 @@ public class MatrixSolver implements MnaSolver {
      * stores the node potentials in {@code p}.
      */
     protected void substitute() {
-        matrixSolverA.solveVector(bVector, p);
+        currentLU.solveVector(bVector, p);
+    }
+
+    @Override
+    public Object captureFactorization() {
+        return currentLU;
+    }
+
+    /**
+     * Restores a cached {@link LUDecomposition}. Note that {@code a[][]} (and
+     * sparse triplets in subclasses) are intentionally not rewritten on a cache
+     * hit because {@link #substitute()} reads only the restored factorization.
+     */
+    @Override
+    public boolean restoreFactorization(final Object factorization) {
+        if (factorization instanceof LUDecomposition lu) {
+            this.currentLU = lu;
+            this.matrixChanged = false;
+            return true;
+        }
+        return false;
     }
 }

@@ -159,7 +159,7 @@ class ToolsTest {
                 "gecko_live_list_circuits", "gecko_live_edit",
                 "gecko_apply_edits", "gecko_import_spice",
                 "gecko_render_schematic_png", "gecko_plot_waveforms_png", "gecko_export_report",
-                "gecko_sweep", "gecko_verify_simulation", "gecko_fft_analysis",
+                "gecko_sweep", "gecko_run_test_suite", "gecko_verify_simulation", "gecko_fft_analysis",
                 "gecko_bode_sweep", "gecko_check_specs"), names);
     }
 
