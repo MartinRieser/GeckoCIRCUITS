@@ -26,7 +26,54 @@ import java.util.Map;
  */
 public final class MachineParameterUtils {
 
+    /** Absolute zero in degrees Celsius; values {@code <=} this are treated as unset sentinels. */
+    public static final double ABSOLUTE_ZERO_C = -273.15;
+
+    /** Explicit sentinel marking an optional temperature slot as unset (inherits {@code T_ref}). */
+    public static final double TEMP_UNSET_SENTINEL = -1000.0;
+
     private MachineParameterUtils() {
+    }
+
+    /**
+     * Detects legacy zero-filled parameter arrays where the thermal block
+     * ({@code alpha_cu}, {@code alpha_pm/rotor/f}, {@code T_ref}) was never populated
+     * (all exactly {@code 0.0}). In such arrays, {@code 0.0} in temperature slots is
+     * treated as unset for backward compatibility. Modern arrays (where
+     * {@code alpha_cu != 0} or {@code T_ref != 0}) and {@code NaN}-padded arrays
+     * honor exact {@code 0.0 °C}.
+     */
+    public static boolean isLegacyZeroThermalBlock(final double[] p,
+                                                   final int idxAlphaCu,
+                                                   final int idxAlphaSecondary,
+                                                   final int idxTRef) {
+        return p != null
+                && p.length > idxTRef
+                && p[idxTRef] == 0.0
+                && p[idxAlphaCu] == 0.0
+                && p[idxAlphaSecondary] == 0.0;
+    }
+
+    /**
+     * Reads a temperature value in degrees Celsius, honoring exact {@code 0.0 °C}
+     * unless {@code legacyZeroThermal} is true. Non-finite values and values
+     * {@code <= -273.15} (such as {@link #TEMP_UNSET_SENTINEL}) return {@code def}.
+     */
+    public static double getTemperatureC(final double[] p,
+                                         final int idx,
+                                         final boolean legacyZeroThermal,
+                                         final double def) {
+        if (p == null || idx < 0 || idx >= p.length) {
+            return def;
+        }
+        final double v = p[idx];
+        if (!Double.isFinite(v) || v <= ABSOLUTE_ZERO_C) {
+            return def;
+        }
+        if (legacyZeroThermal && v == 0.0) {
+            return def;
+        }
+        return v;
     }
 
     /**

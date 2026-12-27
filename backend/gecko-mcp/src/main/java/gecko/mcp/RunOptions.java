@@ -27,6 +27,7 @@ import gecko.core.magnetic.MagneticNode;
 import gecko.core.magnetic.MagneticWinding;
 import gecko.core.magnetic.NonlinearReluctance;
 import gecko.core.magnetic.ReluctanceBranch;
+import gecko.core.simulation.EarlyStopCondition;
 import gecko.core.simulation.HeadlessSimulationEngine;
 import gecko.core.simulation.MatrixSolverKind;
 import gecko.core.simulation.SemiconductorModelKind;
@@ -279,6 +280,8 @@ final class RunOptions {
         }
         applyParameterOverrides(builder, args);
         applyMatrixSolver(builder, args);
+        applyMatrixADeadband(builder, args);
+        applyEarlyStop(builder, args);
         applyAdaptive(builder, args);
         applySemiconductorModel(builder, args);
         applySwitchingLosses(builder, args);
@@ -348,6 +351,89 @@ final class RunOptions {
             default -> throw new IllegalArgumentException(
                     "matrix_solver must be auto | dense | sparse, got: " + kind);
         }
+    }
+
+    private static void applyMatrixADeadband(SimulationConfig.Builder builder, Map<String, Object> args) {
+        Object raw = args.get("matrix_a_deadband");
+        if (raw == null) {
+            return;
+        }
+        double val = parseFiniteDouble(raw, "matrix_a_deadband");
+        if (val < 0.0 || val >= 1.0) {
+            throw new IllegalArgumentException(
+                    "matrix_a_deadband must be finite and in [0, 1), got: " + raw);
+        }
+        builder.matrixAParameterDeadband(val);
+    }
+
+    private static double parseFiniteDouble(Object raw, String fieldName) {
+        double val;
+        if (raw instanceof Number n) {
+            val = n.doubleValue();
+        } else if (raw instanceof String s && !s.isBlank()) {
+            try {
+                val = Double.parseDouble(s.trim());
+            } catch (NumberFormatException e) {
+                throw new IllegalArgumentException(fieldName + " must be a finite number, got: " + raw, e);
+            }
+        } else {
+            throw new IllegalArgumentException(fieldName + " must be a finite number, got: " + raw);
+        }
+        if (!Double.isFinite(val)) {
+            throw new IllegalArgumentException(fieldName + " must be a finite number, got: " + raw);
+        }
+        return val;
+    }
+
+    private static void applyEarlyStop(SimulationConfig.Builder builder, Map<String, Object> args) {
+        Object raw = args.get("early_stop");
+        if (raw == null) {
+            return;
+        }
+        if (raw instanceof Map<?, ?> single) {
+            builder.earlyStopCondition(parseEarlyStopCondition(single));
+            return;
+        }
+        if (raw instanceof List<?> list) {
+            for (Object item : list) {
+                builder.earlyStopCondition(parseEarlyStopCondition(asMap(item, "early_stop entry")));
+            }
+            return;
+        }
+        throw new IllegalArgumentException("early_stop must be an object or array of objects");
+    }
+
+    private static EarlyStopCondition parseEarlyStopCondition(Map<?, ?> spec) {
+        String signal = str(spec, "signal", "");
+        if (signal.isBlank()) {
+            throw new IllegalArgumentException("early_stop condition requires 'signal'");
+        }
+        String opRaw = str(spec, "operator", "ge").trim().toLowerCase(Locale.ROOT);
+        EarlyStopCondition.Operator op = switch (opRaw) {
+            case "ge", ">=" -> EarlyStopCondition.Operator.GE;
+            case "le", "<=" -> EarlyStopCondition.Operator.LE;
+            case "abs_ge", "abs>=" -> EarlyStopCondition.Operator.ABS_GE;
+            case "abs_le", "abs<=" -> EarlyStopCondition.Operator.ABS_LE;
+            case "within_band", "band" -> EarlyStopCondition.Operator.WITHIN_BAND;
+            default -> throw new IllegalArgumentException(
+                    "early_stop operator must be ge | le | abs_ge | abs_le | within_band, got: " + opRaw);
+        };
+        double threshold = spec.containsKey("threshold")
+                ? optionalDouble(spec, "threshold", Double.NaN)
+                : optionalDouble(spec, "target", Double.NaN);
+        if (!Double.isFinite(threshold)) {
+            throw new IllegalArgumentException(
+                    "early_stop condition requires finite 'threshold' (or 'target')");
+        }
+        double tolerance = optionalDouble(spec, "tolerance", 0.0);
+        if (op == EarlyStopCondition.Operator.WITHIN_BAND && (!Double.isFinite(tolerance) || tolerance <= 0.0)) {
+            throw new IllegalArgumentException(
+                    "early_stop 'within_band' requires tolerance > 0, got: " + tolerance);
+        }
+        double holdDuration = optionalDouble(spec, "hold_duration", 0.0);
+        double minTime = optionalDouble(spec, "min_time", 0.0);
+        String label = spec.get("label") instanceof String s ? s : null;
+        return new EarlyStopCondition(signal, op, threshold, tolerance, holdDuration, minTime, label);
     }
 
     private static void applyAdaptive(SimulationConfig.Builder builder, Map<String, Object> args) {

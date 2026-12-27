@@ -133,7 +133,7 @@ class CatalogSlotCrossCheckTest {
         assertEquals(gecko.core.machine.PmsmParameters.INDEX_T_OVERTEMP, slotOf("PMSM_MOTOR", "t_overtemp"));
         assertEquals(gecko.core.machine.PmsmParameters.INDEX_T_DEMAG, slotOf("PMSM_MOTOR", "t_demag"));
         assertEquals(gecko.core.machine.PmsmParameters.INDEX_I_DEMAG, slotOf("PMSM_MOTOR", "i_demag"));
-        assertEquals(0.0, ComponentCatalog.get("PMSM_MOTOR").parameters().stream()
+        assertEquals(gecko.core.machine.PmsmParameters.TEMP_UNSET, ComponentCatalog.get("PMSM_MOTOR").parameters().stream()
                 .filter(p -> "t_amb".equals(p.name())).findFirst().orElseThrow().defaultValue());
         assertEquals(7, slotOf("PWM_3PH", "sample_phase_2"));
         assertEquals(gecko.core.machine.SynchronousMachineParameters.INDEX_MFD, slotOf("SYNC_MOTOR_SALIENT", "mf"));

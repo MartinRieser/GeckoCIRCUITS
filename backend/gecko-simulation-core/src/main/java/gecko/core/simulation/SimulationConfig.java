@@ -59,6 +59,8 @@ public final class SimulationConfig {
     private final List<MagneticNetworkSolver> magneticNetworks;
     private final List<SwitchingLossConfig> switchingLossConfigs;
     private final boolean matrixACacheEnabled;
+    private final double matrixAParameterDeadband;
+    private final List<EarlyStopCondition> earlyStopConditions;
 
     private SimulationConfig(Builder builder) {
         this.solverSettings = builder.solverSettings.copy();
@@ -82,6 +84,8 @@ public final class SimulationConfig {
         this.magneticNetworks = List.copyOf(builder.magneticNetworks);
         this.switchingLossConfigs = List.copyOf(builder.switchingLossConfigs);
         this.matrixACacheEnabled = builder.matrixACacheEnabled;
+        this.matrixAParameterDeadband = builder.matrixAParameterDeadband;
+        this.earlyStopConditions = List.copyOf(builder.earlyStopConditions);
     }
 
     /**
@@ -213,6 +217,22 @@ public final class SimulationConfig {
     }
 
     /**
+     * Returns the relative deadband for slow-varying thermal/magnetic/machine parameters
+     * before Matrix A and the LU cache are invalidated. {@code 0.0} (default) keeps
+     * bit-exact invalidation on every floating-point change.
+     */
+    public double getMatrixAParameterDeadband() {
+        return matrixAParameterDeadband;
+    }
+
+    /**
+     * Returns optional early-stop triggers evaluated on accepted time steps.
+     */
+    public List<EarlyStopCondition> getEarlyStopConditions() {
+        return earlyStopConditions;
+    }
+
+    /**
      * Checks if the thermal co-simulation domain is enabled.
      *
      * @return true if the configured thermal couplings are simulated and their
@@ -316,6 +336,8 @@ public final class SimulationConfig {
         private final List<MagneticNetworkSolver> magneticNetworks = new ArrayList<>();
         private final List<SwitchingLossConfig> switchingLossConfigs = new ArrayList<>();
         private boolean matrixACacheEnabled = true;
+        private double matrixAParameterDeadband = 0.0;
+        private final List<EarlyStopCondition> earlyStopConditions = new ArrayList<>();
 
         private Builder() {
         }
@@ -544,6 +566,42 @@ public final class SimulationConfig {
          */
         public Builder matrixACacheEnabled(boolean enabled) {
             this.matrixACacheEnabled = enabled;
+            return this;
+        }
+
+        /**
+         * Sets the relative deadband for slow thermal/magnetic/machine parameter drift
+         * before invalidating Matrix A and the LU cache (default {@code 0.0} = bit-exact).
+         */
+        public Builder matrixAParameterDeadband(double deadband) {
+            if (!Double.isFinite(deadband) || deadband < 0.0 || deadband >= 1.0) {
+                throw new IllegalArgumentException(
+                        "matrixAParameterDeadband must be finite and in [0, 1), got: " + deadband);
+            }
+            this.matrixAParameterDeadband = deadband;
+            return this;
+        }
+
+        /**
+         * Adds an early-stop condition evaluated on every accepted time step.
+         */
+        public Builder earlyStopCondition(EarlyStopCondition condition) {
+            if (condition == null) {
+                throw new IllegalArgumentException("EarlyStopCondition must not be null");
+            }
+            this.earlyStopConditions.add(condition);
+            return this;
+        }
+
+        /**
+         * Adds multiple early-stop conditions evaluated on every accepted time step.
+         */
+        public Builder earlyStopConditions(List<EarlyStopCondition> conditions) {
+            if (conditions != null) {
+                for (EarlyStopCondition c : conditions) {
+                    earlyStopCondition(c);
+                }
+            }
             return this;
         }
 

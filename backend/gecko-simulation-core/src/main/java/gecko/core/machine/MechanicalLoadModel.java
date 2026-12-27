@@ -93,9 +93,12 @@ public interface MechanicalLoadModel {
     }
 
     /**
-     * Constant opposing load torque [N·m].
+     * Constant unidirectional load torque [N·m] (e.g. gravity/hoist).
+     * Positive values oppose positive speed ({@code +omega}) and assist negative
+     * speed ({@code -omega}). For friction/braking that always opposes motion in
+     * either direction, use {@link OpposingConstantLoad} ({@code load_type = 7}).
      *
-     * @param torqueNm constant load torque [N·m]
+     * @param torqueNm constant unidirectional load torque [N·m]
      */
     record ConstantTorqueLoad(double torqueNm) implements MechanicalLoadModel {
         @Override
@@ -103,6 +106,39 @@ public interface MechanicalLoadModel {
                                     final double time, final double dt,
                                     final double externalSignal) {
             return torqueNm;
+        }
+    }
+
+    /**
+     * Direction-aware opposing constant (Coulomb/friction/brake) load torque:
+     * {@code T_L(w) = |torqueNm| * tanh(w / omegaEps)}.
+     * Always opposes rotation regardless of shaft direction and passes smoothly
+     * through zero at standstill to avoid zero-crossing chatter.
+     *
+     * @param torqueNm opposing torque magnitude [N·m]
+     * @param omegaEps smoothing width for {@code tanh(w / omegaEps)} [rad/s]
+     */
+    record OpposingConstantLoad(double torqueNm, double omegaEps) implements MechanicalLoadModel {
+        /** Default smoothing threshold [rad/s] preventing zero-crossing chatter. */
+        public static final double DEFAULT_OMEGA_EPS = 0.5;
+        /** Minimum allowed smoothing threshold [rad/s] guarding division by zero. */
+        private static final double MIN_OMEGA_EPS = 1e-6;
+
+        /**
+         * Creates an opposing constant load with the default smoothing threshold.
+         *
+         * @param torqueNm opposing torque magnitude [N·m]
+         */
+        public OpposingConstantLoad(final double torqueNm) {
+            this(torqueNm, DEFAULT_OMEGA_EPS);
+        }
+
+        @Override
+        public double computeTorque(final double omegaM, final double thetaM,
+                                    final double time, final double dt,
+                                    final double externalSignal) {
+            final double eps = omegaEps > MIN_OMEGA_EPS ? omegaEps : DEFAULT_OMEGA_EPS;
+            return Math.abs(torqueNm) * Math.tanh(omegaM / eps);
         }
     }
 

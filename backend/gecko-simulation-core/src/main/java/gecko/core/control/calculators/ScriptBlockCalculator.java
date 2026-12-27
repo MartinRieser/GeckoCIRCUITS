@@ -121,7 +121,21 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     + "([a-zA-Z_][a-zA-Z0-9_]*)([^;]*);"
     );
 
-    private record UserFunction(String name, List<String> paramNames, Set<String> localVars, List<Statement> body) {}
+    private record UserFunction(String name, List<String> paramNames, Set<String> localVars, List<Statement> body,
+                                int[] paramSlots, int[] scopedVarSlots, int[] scopedArrSlots) {
+        UserFunction withSlots(int[] paramSlots, int[] scopedVarSlots, int[] scopedArrSlots) {
+            return new UserFunction(name, paramNames, localVars, body, paramSlots, scopedVarSlots, scopedArrSlots);
+        }
+    }
+
+    private enum VarKind { TIME, DT, INPUT_ALIAS, USER_SLOT }
+    private enum ArrayKind { USER_ARRAY, INPUT_ARRAY, OUTPUT_ARRAY }
+    private enum BinOp { ADD, SUB, MUL, DIV, MOD, POW, LT, LE, GT, GE, EQ, NE, AND, OR }
+    private enum BuiltinOp {
+        ARRLEN, SIN, COS, TAN, ASIN, ACOS, ATAN, ATAN2,
+        SINH, COSH, TANH, SQRT, CBRT, ABS, EXP, LOG, LOG10,
+        POW, MIN, MAX, FLOOR, CEIL, ROUND, SIGNUM, USER_FN
+    }
 
     private List<Statement> compiledStatements = new ArrayList<>();
     private List<Statement> compiledInitStatements = new ArrayList<>();
@@ -130,8 +144,22 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     private final List<Map<String, UserFunction>> taskVisibleFunctions = new ArrayList<>();
     private final Map<String, UserFunction> sourceFunctions = new HashMap<>();
     private Map<String, UserFunction> sourceVisibleFunctions = Map.of();
-    private final Map<String, Double> stateVariables = new HashMap<>();
-    private final Map<String, double[]> stateArrays = new HashMap<>();
+
+    // Compile-time slot symbol tables for zero-HashMap step execution
+    private final Map<String, Integer> varSlotByName = new HashMap<>();
+    private final List<String> varSlotNames = new ArrayList<>();
+    private boolean[] varSlotPersistable = new boolean[0];
+    private double[] persistentVarValues = new double[0];
+    private boolean[] persistentVarAssigned = new boolean[0];
+
+    private final Map<String, Integer> arraySlotByName = new HashMap<>();
+    private final List<String> arraySlotNames = new ArrayList<>();
+    private boolean[] arraySlotPersistable = new boolean[0];
+    private double[][] persistentArrays = new double[0][];
+
+    /** Fallback map for initial overrides whose variable name is not referenced in code. */
+    private final Map<String, Double> extraOverrideVars = new HashMap<>();
+
     private boolean hasLoggedError = false;
     private boolean hasWarnedDivideByZero = false;
     private boolean hasWarnedLoopCap = false;
@@ -238,6 +266,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     validateFunctionCalls(fn.body(), sourceVisibleFunctions);
                 }
             }
+
+            // Build flat slot tables and bind every AST node to array indices once at compile time
+            bindAllSlots();
         } catch (Exception e) {
             compileError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             LOGGER.error("Failed to compile script block, outputs stay at their initial value: {} -- source: {}",
@@ -445,8 +476,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     @Override
     public void initializeAtSimulationStart(double deltaT) {
         synchronized (stateLock) {
-            stateVariables.clear();
-            stateArrays.clear();
+            java.util.Arrays.fill(persistentVarValues, 0.0);
+            java.util.Arrays.fill(persistentVarAssigned, false);
+            java.util.Arrays.fill(persistentArrays, null);
+            extraOverrideVars.clear();
         }
         hasLoggedError = false;
         hasWarnedDivideByZero = false;
@@ -460,6 +493,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         // Init/static code is not debuggable: its combined line numbers do not
         // refer to the step code's source lines the breakpoints anchor to
         ctx.debugEnabled = false;
+        Map<String, Double> pendingExtras = new LinkedHashMap<>();
         if (initialVariableOverrides.isEmpty()) {
             executeStatements(compiledInitStatements, ctx);
         } else {
@@ -470,24 +504,36 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 executeStatements(List.of(stmt), ctx);
                 for (Map.Entry<String, Double> ov : initialVariableOverrides.entrySet()) {
                     String var = ov.getKey();
-                    if (!appliedOverrides.contains(var) && ctx.variables.containsKey(var)) {
-                        ctx.variables.put(var, ov.getValue());
-                        appliedOverrides.add(var);
+                    if (!appliedOverrides.contains(var)) {
+                        Integer slot = varSlotByName.get(var);
+                        if (slot != null && ctx.varAssigned[slot]) {
+                            ctx.varValues[slot] = ov.getValue();
+                            appliedOverrides.add(var);
+                        }
                     }
                 }
             }
             for (Map.Entry<String, Double> ov : initialVariableOverrides.entrySet()) {
-                if (!appliedOverrides.contains(ov.getKey())) {
-                    ctx.variables.put(ov.getKey(), ov.getValue());
+                String var = ov.getKey();
+                if (!appliedOverrides.contains(var)) {
+                    Integer slot = varSlotByName.get(var);
+                    if (slot != null) {
+                        ctx.varValues[slot] = ov.getValue();
+                        ctx.varAssigned[slot] = true;
+                    } else {
+                        pendingExtras.put(var, ov.getValue());
+                    }
                 }
             }
         }
         // Persist variables and arrays initialized in init block
         synchronized (stateLock) {
-            stateVariables.putAll(ctx.variables);
-            for (Map.Entry<String, double[]> entry : ctx.arrays.entrySet()) {
-                stateArrays.put(entry.getKey(), entry.getValue().clone());
+            System.arraycopy(ctx.varValues, 0, persistentVarValues, 0, persistentVarValues.length);
+            System.arraycopy(ctx.varAssigned, 0, persistentVarAssigned, 0, persistentVarAssigned.length);
+            for (int i = 0; i < persistentArrays.length; i++) {
+                persistentArrays[i] = ctx.arrayValues[i] != null ? ctx.arrayValues[i].clone() : null;
             }
+            extraOverrideVars.putAll(pendingExtras);
         }
     }
 
@@ -545,10 +591,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         ctx.activeFunctions = sourceVisibleFunctions;
         // Load persistent state
         synchronized (stateLock) {
-            ctx.variables.putAll(stateVariables);
-            for (Map.Entry<String, double[]> entry : stateArrays.entrySet()) {
-                ctx.arrays.put(entry.getKey(), entry.getValue().clone());
-            }
+            loadStateLocked(ctx);
         }
 
         try {
@@ -606,10 +649,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 // Preserve outputs written by earlier tasks on this same tick
                 System.arraycopy(sharedOutputs, 0, ctx.outputs, 0, numOutputs);
                 synchronized (stateLock) {
-                    ctx.variables.putAll(stateVariables);
-                    for (Map.Entry<String, double[]> entry : stateArrays.entrySet()) {
-                        ctx.arrays.put(entry.getKey(), entry.getValue().clone());
-                    }
+                    loadStateLocked(ctx);
                 }
 
                 List<Statement> stmts = slot.index < compiledTaskStatements.size()
@@ -634,18 +674,26 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
+    private void loadStateLocked(ExecutionContext ctx) {
+        System.arraycopy(persistentVarValues, 0, ctx.varValues, 0, persistentVarValues.length);
+        System.arraycopy(persistentVarAssigned, 0, ctx.varAssigned, 0, persistentVarAssigned.length);
+        for (int i = 0; i < persistentArrays.length; i++) {
+            double[] arr = persistentArrays[i];
+            ctx.arrayValues[i] = arr != null ? arr.clone() : null;
+        }
+    }
+
     private void persistState(ExecutionContext ctx) {
         synchronized (stateLock) {
-            for (Map.Entry<String, Double> entry : ctx.variables.entrySet()) {
-                String key = entry.getKey();
-                if (!isReservedKeyword(key)) {
-                    stateVariables.put(key, entry.getValue());
+            for (int i = 0; i < persistentVarValues.length; i++) {
+                if (varSlotPersistable[i] && ctx.varAssigned[i]) {
+                    persistentVarValues[i] = ctx.varValues[i];
+                    persistentVarAssigned[i] = true;
                 }
             }
-            for (Map.Entry<String, double[]> entry : ctx.arrays.entrySet()) {
-                String key = entry.getKey();
-                if (!isReservedKeyword(key)) {
-                    stateArrays.put(key, entry.getValue().clone());
+            for (int i = 0; i < persistentArrays.length; i++) {
+                if (arraySlotPersistable[i] && ctx.arrayValues[i] != null) {
+                    persistentArrays[i] = ctx.arrayValues[i].clone();
                 }
             }
         }
@@ -678,8 +726,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
      */
     public ScriptDebugSnapshot snapshot() {
         synchronized (stateLock) {
+            Map<String, Double> vars = new HashMap<>(extraOverrideVars);
+            for (int i = 0; i < varSlotNames.size(); i++) {
+                if (persistentVarAssigned[i]) {
+                    vars.put(varSlotNames.get(i), persistentVarValues[i]);
+                }
+            }
             return new ScriptDebugSnapshot(blockName, -1, getSimulationTime(), lastDeltaT,
-                    new HashMap<>(stateVariables), inputValues(), outputValues());
+                    vars, inputValues(), outputValues());
         }
     }
 
@@ -962,7 +1016,8 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             Set<String> localVars = extractDeclaredLocalVars(bodyRaw, paramNames);
             String normalizedBody = normalizeCode("\n".repeat(bodyLineOffset) + bodyRaw, true);
             List<Statement> bodyStmts = normalizedBody.isBlank() ? List.of() : parseStatements(normalizedBody, true);
-            outFunctions.put(lowerName, new UserFunction(fnName, paramNames, localVars, bodyStmts));
+            outFunctions.put(lowerName, new UserFunction(fnName, paramNames, localVars, bodyStmts,
+                    new int[0], new int[0], new int[0]));
 
             String extracted = cleaned.substring(foundStart, closeBrace + 1);
             int newlines = 0;
@@ -1114,34 +1169,359 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
+    private int internVarSlot(String name) {
+        Integer existing = varSlotByName.get(name);
+        if (existing != null) {
+            return existing;
+        }
+        int slot = varSlotNames.size();
+        varSlotNames.add(name);
+        varSlotByName.put(name, slot);
+        return slot;
+    }
+
+    private int internArraySlot(String name) {
+        Integer existing = arraySlotByName.get(name);
+        if (existing != null) {
+            return existing;
+        }
+        int slot = arraySlotNames.size();
+        arraySlotNames.add(name);
+        arraySlotByName.put(name, slot);
+        return slot;
+    }
+
+    private void bindAllSlots() {
+        varSlotByName.clear();
+        varSlotNames.clear();
+        arraySlotByName.clear();
+        arraySlotNames.clear();
+
+        bindStatements(compiledInitStatements);
+        for (UserFunction fn : new ArrayList<>(sharedFunctions.values())) {
+            bindStatements(fn.body());
+        }
+        if (multiTaskMode) {
+            for (int i = 0; i < compiledTaskStatements.size(); i++) {
+                bindStatements(compiledTaskStatements.get(i));
+                for (UserFunction fn : taskFunctions.get(i).values()) {
+                    bindStatements(fn.body());
+                }
+            }
+        } else {
+            bindStatements(compiledStatements);
+            for (UserFunction fn : sourceFunctions.values()) {
+                bindStatements(fn.body());
+            }
+        }
+
+        // Intern parameter and local-var slots on every user function and update visible maps
+        Map<String, UserFunction> boundShared = new HashMap<>();
+        for (Map.Entry<String, UserFunction> e : sharedFunctions.entrySet()) {
+            boundShared.put(e.getKey(), bindUserFunctionSlots(e.getValue()));
+        }
+        sharedFunctions.clear();
+        sharedFunctions.putAll(boundShared);
+
+        if (multiTaskMode) {
+            for (int i = 0; i < taskFunctions.size(); i++) {
+                Map<String, UserFunction> local = taskFunctions.get(i);
+                Map<String, UserFunction> boundLocal = new HashMap<>();
+                for (Map.Entry<String, UserFunction> e : local.entrySet()) {
+                    boundLocal.put(e.getKey(), bindUserFunctionSlots(e.getValue()));
+                }
+                local.clear();
+                local.putAll(boundLocal);
+                Map<String, UserFunction> vis = new HashMap<>(sharedFunctions);
+                vis.putAll(local);
+                taskVisibleFunctions.set(i, vis);
+                relinkResolvedFunctions(compiledTaskStatements.get(i), vis);
+                for (UserFunction fn : local.values()) {
+                    relinkResolvedFunctions(fn.body(), vis);
+                }
+            }
+        } else {
+            Map<String, UserFunction> boundSrc = new HashMap<>();
+            for (Map.Entry<String, UserFunction> e : sourceFunctions.entrySet()) {
+                boundSrc.put(e.getKey(), bindUserFunctionSlots(e.getValue()));
+            }
+            sourceFunctions.clear();
+            sourceFunctions.putAll(boundSrc);
+            Map<String, UserFunction> vis = new HashMap<>(sharedFunctions);
+            vis.putAll(sourceFunctions);
+            sourceVisibleFunctions = vis;
+            relinkResolvedFunctions(compiledStatements, vis);
+            for (UserFunction fn : sourceFunctions.values()) {
+                relinkResolvedFunctions(fn.body(), vis);
+            }
+        }
+        relinkResolvedFunctions(compiledInitStatements, sharedFunctions);
+        for (UserFunction fn : sharedFunctions.values()) {
+            relinkResolvedFunctions(fn.body(), sharedFunctions);
+        }
+
+        int nv = varSlotNames.size();
+        varSlotPersistable = new boolean[nv];
+        persistentVarValues = new double[nv];
+        persistentVarAssigned = new boolean[nv];
+        for (int i = 0; i < nv; i++) {
+            varSlotPersistable[i] = !isReservedKeyword(varSlotNames.get(i));
+        }
+
+        int na = arraySlotNames.size();
+        arraySlotPersistable = new boolean[na];
+        persistentArrays = new double[na][];
+        for (int i = 0; i < na; i++) {
+            arraySlotPersistable[i] = !isReservedKeyword(arraySlotNames.get(i));
+        }
+    }
+
+    private UserFunction bindUserFunctionSlots(UserFunction fn) {
+        int[] pSlots = new int[fn.paramNames().size()];
+        for (int i = 0; i < pSlots.length; i++) {
+            pSlots[i] = internVarSlot(fn.paramNames().get(i));
+        }
+        List<Integer> vList = new ArrayList<>();
+        List<Integer> aList = new ArrayList<>();
+        for (String local : fn.localVars()) {
+            Integer vs = varSlotByName.get(local);
+            if (vs != null) {
+                vList.add(vs);
+            }
+            Integer as = arraySlotByName.get(local);
+            if (as != null) {
+                aList.add(as);
+            }
+        }
+        int[] sVarSlots = vList.stream().mapToInt(Integer::intValue).toArray();
+        int[] sArrSlots = aList.stream().mapToInt(Integer::intValue).toArray();
+        return fn.withSlots(pSlots, sVarSlots, sArrSlots);
+    }
+
+    private void bindStatements(List<Statement> stmts) {
+        if (stmts == null) return;
+        for (Statement s : stmts) {
+            if (s instanceof AssignmentStatement a) {
+                if (a.indexExpr != null) {
+                    if (!a.isOutputArray && !a.isInputArray) {
+                        a.arraySlot = internArraySlot(a.varName);
+                    }
+                    bindExpr(a.indexExpr);
+                } else if (!a.isOutputArray) {
+                    a.varSlot = internVarSlot(a.varName);
+                }
+                bindExpr(a.valueExpr);
+            } else if (s instanceof PortAssignmentStatement pa) {
+                String ns = pa.namespace.toLowerCase(Locale.ROOT);
+                if ("out".equals(ns) || "yout".equals(ns)) {
+                    pa.isOutput = true;
+                    Integer idx = outputIndexByName.get(pa.fieldName.toLowerCase(Locale.ROOT));
+                    pa.portIndex = idx != null ? idx : -1;
+                } else if ("in".equals(ns) || "xin".equals(ns)) {
+                    pa.isOutput = false;
+                    Integer idx = inputIndexByName.get(pa.fieldName.toLowerCase(Locale.ROOT));
+                    pa.portIndex = idx != null ? idx : -1;
+                } else {
+                    pa.portIndex = -1;
+                }
+                bindExpr(pa.valueExpr);
+            } else if (s instanceof IfStatement i) {
+                bindExpr(i.condition);
+                bindStatements(i.thenBranch);
+                bindStatements(i.elseBranch);
+            } else if (s instanceof ForStatement f) {
+                if (f.init != null) bindStatements(List.of(f.init));
+                bindExpr(f.condition);
+                if (f.update != null) bindStatements(List.of(f.update));
+                bindStatements(f.body);
+            } else if (s instanceof WhileStatement w) {
+                bindExpr(w.condition);
+                bindStatements(w.body);
+            } else if (s instanceof ReturnStatement r) {
+                bindExpr(r.value);
+            } else if (s instanceof VoidCallStatement vc) {
+                bindExpr(vc.expr);
+            } else if (s instanceof ExpressionStatement e) {
+                bindExpr(e.expr);
+            } else if (s instanceof ArrayLiteralAssignmentStatement al) {
+                al.arraySlot = internArraySlot(al.varName);
+                for (Expr e : al.elements) {
+                    bindExpr(e);
+                }
+            } else if (s instanceof ArrayAllocStatement aa) {
+                aa.arraySlot = internArraySlot(aa.varName);
+                bindExpr(aa.sizeExpr);
+            }
+        }
+    }
+
+    private void bindExpr(Expr e) {
+        if (e == null) return;
+        if (e instanceof VariableExpr ve) {
+            String lower = ve.name.toLowerCase(Locale.ROOT);
+            if (lower.equals("t") || lower.equals("time")) {
+                ve.kind = VarKind.TIME;
+                return;
+            }
+            if (lower.equals("dt") || lower.equals("deltat")) {
+                ve.kind = VarKind.DT;
+                return;
+            }
+            if (ve.name.length() > 1 && (ve.name.charAt(0) == 'u' || ve.name.charAt(0) == 'U')) {
+                try {
+                    int idx = Integer.parseInt(ve.name.substring(1)) - 1;
+                    if (idx >= 0 && idx < numInputs) {
+                        ve.kind = VarKind.INPUT_ALIAS;
+                        ve.slotOrIndex = idx;
+                        return;
+                    }
+                } catch (NumberFormatException ignored) { // fall through to user variable
+                }
+            }
+            ve.kind = VarKind.USER_SLOT;
+            ve.slotOrIndex = internVarSlot(ve.name);
+            if (lower.equals("pi")) {
+                ve.unsetFallback = Math.PI;
+            } else if (lower.equals("e")) {
+                ve.unsetFallback = Math.E;
+            } else {
+                ve.unsetFallback = 0.0;
+            }
+        } else if (e instanceof PortAccessExpr pa) {
+            String ns = pa.namespace.toLowerCase(Locale.ROOT);
+            if ("in".equals(ns) || "xin".equals(ns)) {
+                pa.isInput = true;
+                Integer idx = inputIndexByName.get(pa.fieldName.toLowerCase(Locale.ROOT));
+                pa.portIndex = idx != null ? idx : -1;
+            } else if ("out".equals(ns) || "yout".equals(ns)) {
+                pa.isInput = false;
+                Integer idx = outputIndexByName.get(pa.fieldName.toLowerCase(Locale.ROOT));
+                pa.portIndex = idx != null ? idx : -1;
+            } else {
+                pa.portIndex = -1;
+            }
+        } else if (e instanceof ArrayAccessExpr aa) {
+            String lower = aa.name.toLowerCase(Locale.ROOT);
+            if (lower.equals("xin") || lower.equals("in")) {
+                aa.arrayKind = ArrayKind.INPUT_ARRAY;
+            } else if (lower.equals("yout") || lower.equals("y")) {
+                aa.arrayKind = ArrayKind.OUTPUT_ARRAY;
+            } else {
+                aa.arrayKind = ArrayKind.USER_ARRAY;
+                aa.arraySlot = internArraySlot(aa.name);
+            }
+            bindExpr(aa.indexExpr);
+        } else if (e instanceof FunctionCallExpr fc) {
+            if (fc.op == BuiltinOp.ARRLEN && !fc.args.isEmpty() && fc.args.get(0) instanceof VariableExpr ve) {
+                String lower = ve.name.toLowerCase(Locale.ROOT);
+                if (lower.equals("xin") || lower.equals("in")) {
+                    fc.arrLenKind = ArrayKind.INPUT_ARRAY;
+                } else if (lower.equals("yout") || lower.equals("y")) {
+                    fc.arrLenKind = ArrayKind.OUTPUT_ARRAY;
+                } else {
+                    fc.arrLenKind = ArrayKind.USER_ARRAY;
+                    fc.arrLenSlot = internArraySlot(ve.name);
+                }
+                return;
+            }
+            for (Expr arg : fc.args) {
+                bindExpr(arg);
+            }
+        } else if (e instanceof BinaryOpExpr b) {
+            bindExpr(b.left);
+            bindExpr(b.right);
+        } else if (e instanceof UnaryOpExpr u) {
+            bindExpr(u.operand);
+        } else if (e instanceof TernaryExpr t) {
+            bindExpr(t.condition);
+            bindExpr(t.thenExpr);
+            bindExpr(t.elseExpr);
+        }
+    }
+
+    private void relinkResolvedFunctions(List<Statement> stmts, Map<String, UserFunction> visible) {
+        if (stmts == null) return;
+        for (Statement s : stmts) {
+            if (s instanceof AssignmentStatement a) {
+                relinkExpr(a.indexExpr, visible);
+                relinkExpr(a.valueExpr, visible);
+            } else if (s instanceof PortAssignmentStatement pa) {
+                relinkExpr(pa.valueExpr, visible);
+            } else if (s instanceof IfStatement i) {
+                relinkExpr(i.condition, visible);
+                relinkResolvedFunctions(i.thenBranch, visible);
+                relinkResolvedFunctions(i.elseBranch, visible);
+            } else if (s instanceof ForStatement f) {
+                if (f.init != null) relinkResolvedFunctions(List.of(f.init), visible);
+                relinkExpr(f.condition, visible);
+                if (f.update != null) relinkResolvedFunctions(List.of(f.update), visible);
+                relinkResolvedFunctions(f.body, visible);
+            } else if (s instanceof WhileStatement w) {
+                relinkExpr(w.condition, visible);
+                relinkResolvedFunctions(w.body, visible);
+            } else if (s instanceof ReturnStatement r) {
+                relinkExpr(r.value, visible);
+            } else if (s instanceof VoidCallStatement vc) {
+                relinkExpr(vc.expr, visible);
+            } else if (s instanceof ExpressionStatement e) {
+                relinkExpr(e.expr, visible);
+            } else if (s instanceof ArrayLiteralAssignmentStatement al) {
+                for (Expr e : al.elements) relinkExpr(e, visible);
+            } else if (s instanceof ArrayAllocStatement aa) {
+                relinkExpr(aa.sizeExpr, visible);
+            }
+        }
+    }
+
+    private void relinkExpr(Expr e, Map<String, UserFunction> visible) {
+        if (e == null) return;
+        if (e instanceof FunctionCallExpr fc) {
+            if (fc.op == BuiltinOp.USER_FN) {
+                fc.resolvedFn = visible.get(fc.funcName);
+            }
+            for (Expr arg : fc.args) relinkExpr(arg, visible);
+        } else if (e instanceof BinaryOpExpr b) {
+            relinkExpr(b.left, visible);
+            relinkExpr(b.right, visible);
+        } else if (e instanceof UnaryOpExpr u) {
+            relinkExpr(u.operand, visible);
+        } else if (e instanceof TernaryExpr t) {
+            relinkExpr(t.condition, visible);
+            relinkExpr(t.thenExpr, visible);
+            relinkExpr(t.elseExpr, visible);
+        } else if (e instanceof ArrayAccessExpr aa) {
+            relinkExpr(aa.indexExpr, visible);
+        }
+    }
+
     private double callUserFunction(UserFunction fn, double[] argValues, ExecutionContext ctx) {
         if (ctx.callDepth >= MAX_CALL_DEPTH) {
             ctx.warnCallDepth();
             return 0.0;
         }
-        // Snapshot both parameters and typed local declarations (scalars & arrays) so none leak into persistent state
-        List<String> scoped = new ArrayList<>(fn.localVars());
-        boolean[] hadPrev = new boolean[scoped.size()];
-        double[] prevVals = new double[scoped.size()];
-        boolean[] hadPrevArr = new boolean[scoped.size()];
-        double[][] prevArrs = new double[scoped.size()][];
-        for (int i = 0; i < scoped.size(); i++) {
-            String name = scoped.get(i);
-            Double prev = ctx.variables.get(name);
-            if (prev != null) {
-                hadPrev[i] = true;
-                prevVals[i] = prev;
-            }
-            double[] prevArr = ctx.arrays.get(name);
-            if (prevArr != null) {
-                hadPrevArr[i] = true;
-                prevArrs[i] = prevArr.clone();
+        int[] vSlots = fn.scopedVarSlots();
+        boolean[] hadPrevVar = new boolean[vSlots.length];
+        double[] prevVals = new double[vSlots.length];
+        for (int i = 0; i < vSlots.length; i++) {
+            int s = vSlots[i];
+            if (ctx.varAssigned[s]) {
+                hadPrevVar[i] = true;
+                prevVals[i] = ctx.varValues[s];
             }
         }
-        // Bind arguments to parameter names
-        List<String> params = fn.paramNames();
-        for (int i = 0; i < params.size(); i++) {
-            ctx.variables.put(params.get(i), i < argValues.length ? argValues[i] : 0.0);
+        int[] aSlots = fn.scopedArrSlots();
+        double[][] prevArrs = aSlots.length > 0 ? new double[aSlots.length][] : null;
+        for (int i = 0; i < aSlots.length; i++) {
+            double[] arr = ctx.arrayValues[aSlots[i]];
+            if (arr != null) {
+                prevArrs[i] = arr.clone();
+            }
+        }
+        int[] pSlots = fn.paramSlots();
+        for (int i = 0; i < pSlots.length; i++) {
+            int s = pSlots[i];
+            ctx.varValues[s] = i < argValues.length ? argValues[i] : 0.0;
+            ctx.varAssigned[s] = true;
         }
 
         boolean savedReturning = ctx.returning;
@@ -1163,18 +1543,15 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             ctx.returnValue = savedReturnValue;
             ctx.breakRequested = savedBreak;
             ctx.continueRequested = savedContinue;
-            for (int i = 0; i < scoped.size(); i++) {
-                String name = scoped.get(i);
-                if (hadPrev[i]) {
-                    ctx.variables.put(name, prevVals[i]);
-                } else {
-                    ctx.variables.remove(name);
+            for (int i = 0; i < vSlots.length; i++) {
+                int s = vSlots[i];
+                ctx.varAssigned[s] = hadPrevVar[i];
+                if (hadPrevVar[i]) {
+                    ctx.varValues[s] = prevVals[i];
                 }
-                if (hadPrevArr[i]) {
-                    ctx.arrays.put(name, prevArrs[i]);
-                } else {
-                    ctx.arrays.remove(name);
-                }
+            }
+            for (int i = 0; i < aSlots.length; i++) {
+                ctx.arrayValues[aSlots[i]] = prevArrs[i];
             }
         }
         return result;
@@ -1214,8 +1591,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final double dt;
         final double[] inputs;
         final double[] outputs;
-        final Map<String, Double> variables = new HashMap<>();
-        final Map<String, double[]> arrays = new HashMap<>();
+        final double[] varValues;
+        final boolean[] varAssigned;
+        final double[][] arrayValues;
         boolean breakRequested;
         boolean continueRequested;
         boolean returning;
@@ -1241,81 +1619,55 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                     this.outputs[i] = _outputSignal[i][0];
                 }
             }
+            this.varValues = new double[varSlotNames.size()];
+            this.varAssigned = new boolean[varSlotNames.size()];
+            this.arrayValues = new double[arraySlotNames.size()][];
         }
 
-        double getVariable(String name) {
-            String lower = name.toLowerCase(Locale.ROOT);
-            if (lower.equals("t") || lower.equals("time")) {
-                return time;
+        void setVarSlot(int slot, double val) {
+            if (slot >= 0) {
+                varValues[slot] = val;
+                varAssigned[slot] = true;
             }
-            if (lower.equals("dt") || lower.equals("deltat")) {
-                return dt;
+        }
+
+        void setArraySlot(int slot, double[] values) {
+            if (slot >= 0) {
+                arrayValues[slot] = values != null ? values : new double[0];
             }
-            // Check inputs: u1, u2... (explicitly stay bound to input signals)
-            if (name.length() > 1 && (name.charAt(0) == 'u' || name.charAt(0) == 'U')) {
-                try {
-                    int idx = Integer.parseInt(name.substring(1)) - 1;
-                    if (idx >= 0 && idx < inputs.length) {
-                        return inputs[idx];
-                    }
-                } catch (NumberFormatException ignored) { // ALLOWED: lenient control-expression parsing falls through to variable/constant lookup
+        }
+
+        double getArraySlotElement(int slot, int idx) {
+            if (slot >= 0) {
+                double[] arr = arrayValues[slot];
+                if (arr != null && idx >= 0 && idx < arr.length) {
+                    return arr[idx];
                 }
             }
-            // User-assigned variables take precedence over math constants (e.g. control error `e`)
-            Double userVal = variables.get(name);
-            if (userVal != null) {
-                return userVal;
-            }
-            if (lower.equals("pi")) {
-                return Math.PI;
-            }
-            if (lower.equals("e")) {
-                return Math.E;
-            }
             return 0.0;
         }
 
-        void setVariable(String name, double val) {
-            variables.put(name, val);
-        }
-
-        void setArray(String name, double[] values) {
-            arrays.put(name, values != null ? values : new double[0]);
-        }
-
-        double getArrayElement(String name, int idx) {
-            double[] arr = arrays.get(name);
-            if (arr != null && idx >= 0 && idx < arr.length) {
-                return arr[idx];
-            }
-            return 0.0;
-        }
-
-        void setArrayElement(String name, int idx, double val) {
-            if (idx < 0 || idx >= MAX_ARRAY_SIZE) {
+        void setArraySlotElement(int slot, int idx, double val) {
+            if (slot < 0 || idx < 0 || idx >= MAX_ARRAY_SIZE) {
                 return;
             }
-            double[] arr = arrays.get(name);
+            double[] arr = arrayValues[slot];
             if (arr == null) {
                 arr = new double[idx + 1];
-                arrays.put(name, arr);
+                arrayValues[slot] = arr;
             } else if (idx >= arr.length) {
                 arr = java.util.Arrays.copyOf(arr, idx + 1);
-                arrays.put(name, arr);
+                arrayValues[slot] = arr;
             }
             arr[idx] = val;
         }
 
-        int getArrayLength(String name) {
-            String lower = name.toLowerCase(Locale.ROOT);
-            if (lower.equals("xin") || lower.equals("in")) {
-                return inputs.length;
-            }
-            if (lower.equals("yout") || lower.equals("y")) {
-                return outputs.length;
-            }
-            double[] arr = arrays.get(name);
-            return arr != null ? arr.length : 0;
+        int getArraySlotLength(ArrayKind kind, int slot) {
+            return switch (kind) {
+                case INPUT_ARRAY -> inputs.length;
+                case OUTPUT_ARRAY -> outputs.length;
+                case USER_ARRAY -> (slot >= 0 && arrayValues[slot] != null) ? arrayValues[slot].length : 0;
+            };
         }
 
         double getInput(int index) {
@@ -1329,39 +1681,6 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         void setOutput(int index, double val) {
             if (index >= 0 && index < outputs.length) {
                 outputs[index] = val;
-            }
-        }
-
-        int resolveInputIndex(String fieldName) {
-            Integer idx = inputIndexByName.get(fieldName.toLowerCase(Locale.ROOT));
-            return idx != null ? idx : -1;
-        }
-
-        int resolveOutputIndex(String fieldName) {
-            Integer idx = outputIndexByName.get(fieldName.toLowerCase(Locale.ROOT));
-            return idx != null ? idx : -1;
-        }
-
-        double getPortValue(String namespace, String fieldName) {
-            String ns = namespace.toLowerCase(Locale.ROOT);
-            if ("in".equals(ns) || "xin".equals(ns)) {
-                return getInput(resolveInputIndex(fieldName));
-            }
-            if ("out".equals(ns) || "yout".equals(ns)) {
-                return getOutput(resolveOutputIndex(fieldName));
-            }
-            return 0.0;
-        }
-
-        void setPortValue(String namespace, String fieldName, double val) {
-            String ns = namespace.toLowerCase(Locale.ROOT);
-            if ("out".equals(ns) || "yout".equals(ns)) {
-                setOutput(resolveOutputIndex(fieldName), val);
-            } else if ("in".equals(ns) || "xin".equals(ns)) {
-                int idx = resolveInputIndex(fieldName);
-                if (idx >= 0 && idx < inputs.length) {
-                    inputs[idx] = val;
-                }
             }
         }
 
@@ -1390,7 +1709,13 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         @Override
         public Map<String, Double> userVariables() {
-            return variables;
+            Map<String, Double> vars = new HashMap<>(extraOverrideVars);
+            for (int i = 0; i < varSlotNames.size(); i++) {
+                if (varAssigned[i]) {
+                    vars.put(varSlotNames.get(i), varValues[i]);
+                }
+            }
+            return vars;
         }
 
         @Override
@@ -1403,11 +1728,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             return outputs;
         }
 
-        double callUserFunction(String lowerName, double[] args) {
-            UserFunction fn = activeFunctions.get(lowerName);
-            if (fn == null) {
-                return 0.0;
-            }
+        double callUserFunction(UserFunction fn, double[] args) {
             return ScriptBlockCalculator.this.callUserFunction(fn, args, this);
         }
 
@@ -1467,6 +1788,8 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final boolean isOutputArray;
         final boolean isInputArray;
         final int line;
+        int varSlot = -1;
+        int arraySlot = -1;
 
         AssignmentStatement(String varName, Expr indexExpr, Expr valueExpr, int line) {
             this.varName = varName;
@@ -1491,18 +1814,17 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 if (isOutputArray) {
                     ctx.setOutput(idx, val);
                 } else if (isInputArray) {
-                    // write to local input shadow if desired
                     if (idx >= 0 && idx < ctx.inputs.length) {
                         ctx.inputs[idx] = val;
                     }
                 } else {
-                    ctx.setArrayElement(varName, idx, val);
+                    ctx.setArraySlotElement(arraySlot, idx, val);
                 }
             } else {
                 if (isOutputArray) {
                     ctx.setOutput(0, val);
                 } else {
-                    ctx.setVariable(varName, val);
+                    ctx.setVarSlot(varSlot, val);
                 }
             }
         }
@@ -1513,6 +1835,8 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final String fieldName;
         final Expr valueExpr;
         final int line;
+        boolean isOutput;
+        int portIndex = -1;
 
         PortAssignmentStatement(String namespace, String fieldName, Expr valueExpr, int line) {
             this.namespace = namespace;
@@ -1528,13 +1852,23 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         @Override
         public void execute(ExecutionContext ctx) {
-            ctx.setPortValue(namespace, fieldName, valueExpr.eval(ctx));
+            double val = valueExpr.eval(ctx);
+            if (portIndex < 0) {
+                return;
+            }
+            if (isOutput) {
+                ctx.setOutput(portIndex, val);
+            } else if (portIndex < ctx.inputs.length) {
+                ctx.inputs[portIndex] = val;
+            }
         }
     }
 
     private static class PortAccessExpr implements Expr {
         final String namespace;
         final String fieldName;
+        boolean isInput;
+        int portIndex = -1;
 
         PortAccessExpr(String namespace, String fieldName) {
             this.namespace = namespace;
@@ -1543,7 +1877,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         @Override
         public double eval(ExecutionContext ctx) {
-            return ctx.getPortValue(namespace, fieldName);
+            if (portIndex < 0) {
+                return 0.0;
+            }
+            return isInput ? ctx.getInput(portIndex) : ctx.getOutput(portIndex);
         }
     }
 
@@ -1584,6 +1921,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final String varName;
         final List<Expr> elements;
         final int line;
+        int arraySlot = -1;
 
         ArrayLiteralAssignmentStatement(String varName, List<Expr> elements, int line) {
             this.varName = varName;
@@ -1602,7 +1940,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             for (int i = 0; i < elements.size(); i++) {
                 values[i] = elements.get(i).eval(ctx);
             }
-            ctx.setArray(varName, values);
+            ctx.setArraySlot(arraySlot, values);
         }
     }
 
@@ -1610,6 +1948,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final String varName;
         final Expr sizeExpr;
         final int line;
+        int arraySlot = -1;
 
         ArrayAllocStatement(String varName, Expr sizeExpr, int line) {
             this.varName = varName;
@@ -1626,7 +1965,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         public void execute(ExecutionContext ctx) {
             int size = (int) Math.round(sizeExpr.eval(ctx));
             size = Math.max(0, Math.min(size, MAX_ARRAY_SIZE));
-            ctx.setArray(varName, new double[size]);
+            ctx.setArraySlot(arraySlot, new double[size]);
         }
     }
 
@@ -1844,6 +2183,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private static class VariableExpr implements Expr {
         final String name;
+        VarKind kind = VarKind.USER_SLOT;
+        int slotOrIndex = -1;
+        double unsetFallback = 0.0;
 
         VariableExpr(String name) {
             this.name = name;
@@ -1851,13 +2193,20 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
         @Override
         public double eval(ExecutionContext ctx) {
-            return ctx.getVariable(name);
+            return switch (kind) {
+                case TIME -> ctx.time;
+                case DT -> ctx.dt;
+                case INPUT_ALIAS -> ctx.inputs[slotOrIndex];
+                case USER_SLOT -> ctx.varAssigned[slotOrIndex] ? ctx.varValues[slotOrIndex] : unsetFallback;
+            };
         }
     }
 
     private static class ArrayAccessExpr implements Expr {
         final String name;
         final Expr indexExpr;
+        ArrayKind arrayKind = ArrayKind.USER_ARRAY;
+        int arraySlot = -1;
 
         ArrayAccessExpr(String name, Expr indexExpr) {
             this.name = name;
@@ -1867,69 +2216,106 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         @Override
         public double eval(ExecutionContext ctx) {
             int idx = (int) Math.round(indexExpr.eval(ctx));
-            String lower = name.toLowerCase(Locale.ROOT);
-            if (lower.equals("xin") || lower.equals("in")) {
-                return ctx.getInput(idx);
-            }
-            if (lower.equals("yout") || lower.equals("y")) {
-                return ctx.getOutput(idx);
-            }
-            return ctx.getArrayElement(name, idx);
+            return switch (arrayKind) {
+                case INPUT_ARRAY -> ctx.getInput(idx);
+                case OUTPUT_ARRAY -> ctx.getOutput(idx);
+                case USER_ARRAY -> ctx.getArraySlotElement(arraySlot, idx);
+            };
         }
     }
 
     private static class FunctionCallExpr implements Expr {
         final String originalName;
         final String funcName;
+        final BuiltinOp op;
         final List<Expr> args;
         final int line;
+        UserFunction resolvedFn;
+        ArrayKind arrLenKind = ArrayKind.USER_ARRAY;
+        int arrLenSlot = -1;
 
         FunctionCallExpr(String funcName, List<Expr> args, int line) {
             this.originalName = funcName;
             this.funcName = funcName.toLowerCase(Locale.ROOT);
+            this.op = resolveBuiltinOp(this.funcName);
             this.args = args;
             this.line = line;
         }
 
+        private static BuiltinOp resolveBuiltinOp(String name) {
+            return switch (name) {
+                case "__arrlen" -> BuiltinOp.ARRLEN;
+                case "sin" -> BuiltinOp.SIN;
+                case "cos" -> BuiltinOp.COS;
+                case "tan" -> BuiltinOp.TAN;
+                case "asin" -> BuiltinOp.ASIN;
+                case "acos" -> BuiltinOp.ACOS;
+                case "atan" -> BuiltinOp.ATAN;
+                case "atan2" -> BuiltinOp.ATAN2;
+                case "sinh" -> BuiltinOp.SINH;
+                case "cosh" -> BuiltinOp.COSH;
+                case "tanh" -> BuiltinOp.TANH;
+                case "sqrt" -> BuiltinOp.SQRT;
+                case "cbrt" -> BuiltinOp.CBRT;
+                case "abs" -> BuiltinOp.ABS;
+                case "exp" -> BuiltinOp.EXP;
+                case "log", "ln" -> BuiltinOp.LOG;
+                case "log10" -> BuiltinOp.LOG10;
+                case "pow" -> BuiltinOp.POW;
+                case "min" -> BuiltinOp.MIN;
+                case "max" -> BuiltinOp.MAX;
+                case "floor" -> BuiltinOp.FLOOR;
+                case "ceil" -> BuiltinOp.CEIL;
+                case "round" -> BuiltinOp.ROUND;
+                case "signum", "sign", "sgn" -> BuiltinOp.SIGNUM;
+                default -> BuiltinOp.USER_FN;
+            };
+        }
+
         @Override
         public double eval(ExecutionContext ctx) {
-            if (funcName.equals("__arrlen") && !args.isEmpty() && args.get(0) instanceof VariableExpr ve) {
-                return ctx.getArrayLength(ve.name);
+            if (op == BuiltinOp.ARRLEN) {
+                return ctx.getArraySlotLength(arrLenKind, arrLenSlot);
             }
-            if (!BUILTIN_FUNCTIONS.contains(funcName)) {
-                double[] argVals = new double[args.size()];
-                for (int i = 0; i < args.size(); i++) {
+            if (op == BuiltinOp.USER_FN) {
+                UserFunction fn = resolvedFn != null ? resolvedFn : ctx.activeFunctions.get(funcName);
+                if (fn == null) {
+                    return 0.0;
+                }
+                int n = args.size();
+                double[] argVals = new double[n];
+                for (int i = 0; i < n; i++) {
                     argVals[i] = args.get(i).eval(ctx);
                 }
-                return ctx.callUserFunction(funcName, argVals);
+                return ctx.callUserFunction(fn, argVals);
             }
             double a0 = !args.isEmpty() ? args.get(0).eval(ctx) : 0.0;
             double a1 = args.size() > 1 ? args.get(1).eval(ctx) : 0.0;
 
-            return switch (funcName) {
-                case "sin" -> Math.sin(a0);
-                case "cos" -> Math.cos(a0);
-                case "tan" -> Math.tan(a0);
-                case "asin" -> Math.asin(a0);
-                case "acos" -> Math.acos(a0);
-                case "atan" -> Math.atan(a0);
-                case "atan2" -> Math.atan2(a0, a1);
-                case "sinh" -> Math.sinh(a0);
-                case "cosh" -> Math.cosh(a0);
-                case "tanh" -> Math.tanh(a0);
-                case "sqrt" -> Math.sqrt(a0);
-                case "cbrt" -> Math.cbrt(a0);
-                case "abs" -> Math.abs(a0);
-                case "exp" -> Math.exp(a0);
-                case "log", "ln" -> Math.log(a0);
-                case "log10" -> Math.log10(a0);
-                case "pow" -> Math.pow(a0, a1);
-                case "min" -> Math.min(a0, a1);
-                case "max" -> Math.max(a0, a1);
-                case "floor" -> Math.floor(a0);
-                case "ceil" -> Math.ceil(a0);
-                case "round" -> Math.round(a0);
-                case "signum", "sign", "sgn" -> Math.signum(a0);
+            return switch (op) {
+                case SIN -> Math.sin(a0);
+                case COS -> Math.cos(a0);
+                case TAN -> Math.tan(a0);
+                case ASIN -> Math.asin(a0);
+                case ACOS -> Math.acos(a0);
+                case ATAN -> Math.atan(a0);
+                case ATAN2 -> Math.atan2(a0, a1);
+                case SINH -> Math.sinh(a0);
+                case COSH -> Math.cosh(a0);
+                case TANH -> Math.tanh(a0);
+                case SQRT -> Math.sqrt(a0);
+                case CBRT -> Math.cbrt(a0);
+                case ABS -> Math.abs(a0);
+                case EXP -> Math.exp(a0);
+                case LOG -> Math.log(a0);
+                case LOG10 -> Math.log10(a0);
+                case POW -> Math.pow(a0, a1);
+                case MIN -> Math.min(a0, a1);
+                case MAX -> Math.max(a0, a1);
+                case FLOOR -> Math.floor(a0);
+                case CEIL -> Math.ceil(a0);
+                case ROUND -> Math.round(a0);
+                case SIGNUM -> Math.signum(a0);
                 default -> 0.0;
             };
         }
@@ -1952,12 +2338,28 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     }
 
     private static class BinaryOpExpr implements Expr {
-        final String op;
+        final BinOp op;
         final Expr left;
         final Expr right;
 
         BinaryOpExpr(String op, Expr left, Expr right) {
-            this.op = op;
+            this.op = switch (op) {
+                case "+" -> BinOp.ADD;
+                case "-" -> BinOp.SUB;
+                case "*" -> BinOp.MUL;
+                case "/" -> BinOp.DIV;
+                case "%" -> BinOp.MOD;
+                case "^" -> BinOp.POW;
+                case "<" -> BinOp.LT;
+                case "<=" -> BinOp.LE;
+                case ">" -> BinOp.GT;
+                case ">=" -> BinOp.GE;
+                case "==" -> BinOp.EQ;
+                case "!=" -> BinOp.NE;
+                case "&&" -> BinOp.AND;
+                case "||" -> BinOp.OR;
+                default -> throw new IllegalArgumentException("Unsupported binary operator: " + op);
+            };
             this.left = left;
             this.right = right;
         }
@@ -1967,21 +2369,20 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             double l = left.eval(ctx);
             double r = right.eval(ctx);
             return switch (op) {
-                case "+" -> l + r;
-                case "-" -> l - r;
-                case "*" -> l * r;
-                case "/" -> r != 0.0 ? l / r : warnAndZero(ctx);
-                case "%" -> r != 0.0 ? l % r : warnAndZero(ctx);
-                case "^" -> Math.pow(l, r);
-                case "<" -> l < r ? 1.0 : 0.0;
-                case "<=" -> l <= r ? 1.0 : 0.0;
-                case ">" -> l > r ? 1.0 : 0.0;
-                case ">=" -> l >= r ? 1.0 : 0.0;
-                case "==" -> Math.abs(l - r) < 1e-12 ? 1.0 : 0.0;
-                case "!=" -> Math.abs(l - r) >= 1e-12 ? 1.0 : 0.0;
-                case "&&" -> (l != 0.0 && r != 0.0) ? 1.0 : 0.0;
-                case "||" -> (l != 0.0 || r != 0.0) ? 1.0 : 0.0;
-                default -> 0.0;
+                case ADD -> l + r;
+                case SUB -> l - r;
+                case MUL -> l * r;
+                case DIV -> r != 0.0 ? l / r : warnAndZero(ctx);
+                case MOD -> r != 0.0 ? l % r : warnAndZero(ctx);
+                case POW -> Math.pow(l, r);
+                case LT -> l < r ? 1.0 : 0.0;
+                case LE -> l <= r ? 1.0 : 0.0;
+                case GT -> l > r ? 1.0 : 0.0;
+                case GE -> l >= r ? 1.0 : 0.0;
+                case EQ -> Math.abs(l - r) < 1e-12 ? 1.0 : 0.0;
+                case NE -> Math.abs(l - r) >= 1e-12 ? 1.0 : 0.0;
+                case AND -> (l != 0.0 && r != 0.0) ? 1.0 : 0.0;
+                case OR -> (l != 0.0 || r != 0.0) ? 1.0 : 0.0;
             };
         }
 

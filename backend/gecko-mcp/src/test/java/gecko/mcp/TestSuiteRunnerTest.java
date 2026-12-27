@@ -193,4 +193,86 @@ class TestSuiteRunnerTest {
         assertTrue(((Number) checks.get(5).get("measured")).doubleValue() < 1.0,
                 "Expected min near 0.0 rather than reused mean, got " + checks.get(5).get("measured"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void dualFidelityScreeningEarlyStopAndEmbeddedScopeFigures(@TempDir Path tempDir) throws Exception {
+        Path fixture = createTestFixture(tempDir.resolve("suite_screen_fixture.ipes"));
+        Path figDir = tempDir.resolve("figs");
+        Path mdReport = tempDir.resolve("screen_report.md");
+        Path htmlReport = tempDir.resolve("screen_report.html");
+
+        java.util.Map<String, Object> req = new java.util.LinkedHashMap<>();
+        req.put("title", "Screening & Figures Test");
+        req.put("circuit_path", fixture.toString());
+        req.put("duration", 0.004);
+        req.put("dt", 1e-5);
+        req.put("signals", List.of("v_dc", "cfg_out"));
+        req.put("metrics", List.of(Map.of("name", "cfg_mean", "signal", "cfg_out", "metric", "mean", "t_start", 0.0005)));
+        req.put("screening", Map.of(
+                "dt", 5e-5,
+                "promote_on_fail", true,
+                "promote_top_k", 1,
+                "rank_metric", "cfg_mean",
+                "rank_order", "max"));
+        req.put("include_dashboard", true);
+        req.put("figures_dir", figDir.toString());
+        req.put("figure_scenarios", "first_and_failed");
+        req.put("figure_panels", List.of(Map.of(
+                "title", "DC Bus & Scaled Output",
+                "y_label", "V",
+                "series", List.of(
+                        Map.of("signal", "v_dc", "label", "v_dc", "color", "blue"),
+                        Map.of("signal", "cfg_out", "label", "cfg_out", "color", "red", "dashed", true)))));
+        req.put("report_markdown_path", mdReport.toString());
+        req.put("report_html_path", htmlReport.toString());
+        req.put("scenarios", List.of(
+                Map.of(
+                        "name", "nom_pass",
+                        "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 2.0),
+                        "checks", List.of(Map.of("name", "cfg_mean", "min", 150.0))),
+                Map.of(
+                        "name", "early_stop_ok",
+                        "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 1.0),
+                        "early_stop", Map.of("signal", "cfg_out", "operator", "ge", "threshold", 95.0,
+                                "hold_duration", 0.0002, "min_time", 0.001, "label", "cfg_hit_95"),
+                        "checks", List.of(Map.of("name", "cfg_mean", "min", 50.0))),
+                Map.of(
+                        "name", "fail_promoted",
+                        "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 0.4),
+                        "checks", List.of(Map.of("name", "cfg_mean", "min", 90.0)))));
+        Map<String, Object> result = TestSuiteRunner.runSuite(req);
+
+        Map<String, Object> screenInfo = (Map<String, Object>) result.get("screening");
+        assertNotNull(screenInfo);
+        assertEquals(3, screenInfo.get("total_screened"));
+        assertTrue(((Number) screenInfo.get("promoted_count")).intValue() >= 2);
+        assertNotNull(screenInfo.get("screen_wall_time_ms"));
+        assertNotNull(screenInfo.get("verify_wall_time_ms"));
+
+        List<Map<String, Object>> scenarios = (List<Map<String, Object>>) result.get("scenarios");
+        assertEquals("FULL_VERIFIED", scenarios.get(0).get("fidelity"));
+        assertEquals("SCREEN_ONLY", scenarios.get(1).get("fidelity"));
+        assertEquals("FULL_VERIFIED", scenarios.get(2).get("fidelity"));
+        assertNotNull(scenarios.get(0).get("screen_summary"));
+
+        // Finding #6: early_stop is stripped from coarse SCREEN_ONLY runs so metrics/ranking stay intact
+        Map<String, Object> earlyMeta = (Map<String, Object>) scenarios.get(1).get("metadata");
+        assertEquals(Boolean.FALSE, earlyMeta.get("earlyStopped"));
+
+        assertTrue(Files.exists(figDir.resolve("dashboard.png")));
+        assertTrue(Files.exists(figDir.resolve("nom_pass_scope.png")));
+        assertTrue(Files.exists(figDir.resolve("fail_promoted_scope.png")));
+
+        String md = Files.readString(mdReport);
+        String html = Files.readString(htmlReport);
+        assertTrue(md.contains("dashboard.png"));
+        assertTrue(md.contains("nom_pass_scope.png"));
+        assertTrue(html.contains("data:image/png;base64,"));
+        assertTrue(html.contains("Campaign Dashboard"));
+
+        // Invalid string boolean for promote_on_fail rejected
+        req.put("screening", Map.of("dt", 5e-5, "promote_on_fail", "maybe"));
+        assertThrows(IllegalArgumentException.class, () -> TestSuiteRunner.runSuite(req));
+    }
 }

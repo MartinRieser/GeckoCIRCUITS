@@ -106,12 +106,26 @@ describe('Phase 1 Motor Drives & SIL Frontend Integration', () => {
     });
   });
 
-  it('exposes Phase 2 load suite options (0..6) and shared slots param46..54 on LK_MOTOR_PMSM', () => {
+  it('exposes load suite options (0..7), shared slots param46..54, and TEMP_UNSET param56 on LK_MOTOR_PMSM', () => {
     const meta = getComponentMeta(LkComponentType.MOTOR_PMSM, 'LK', 'PMSM1');
     const loadType = meta.parameters.find((p) => p.key === 'param33');
-    expect(loadType?.options?.map((o) => o.value)).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(loadType?.options?.map((o) => o.value)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     for (let slot = 46; slot <= 54; slot++) {
       expect(meta.parameters.some((p) => p.key === `param${slot}`)).toBe(true);
+    }
+    const loadP0 = meta.parameters.find((p) => p.key === 'param46');
+    expect(loadP0?.visibleWhen?.values).toContain(7);
+    const tAmb = meta.parameters.find((p) => p.key === 'param56');
+    expect(tAmb?.defaultValue).toBe(-1000);
+  });
+
+  it('exposes thermal reference/coefficient slots param41..43 on synchronous motors', () => {
+    for (const type of [LkComponentType.MOTOR_SM_SALIENT, LkComponentType.MOTOR_SM_ROUND]) {
+      const meta = getComponentMeta(type, 'LK', 'SM1');
+      expect(meta.parameters.some((p) => p.key === 'param41')).toBe(true);
+      expect(meta.parameters.some((p) => p.key === 'param42')).toBe(true);
+      const tRef = meta.parameters.find((p) => p.key === 'param43');
+      expect(tRef?.defaultValue).toBe(25);
     }
   });
 

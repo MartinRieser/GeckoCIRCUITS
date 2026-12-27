@@ -96,6 +96,8 @@ public final class PmsmParameters {
     public static final double DEFAULT_ALPHA_CU = 0.00393;
     public static final double DEFAULT_ALPHA_PM = -0.0012;
     public static final double DEFAULT_T_REF = 25.0;
+    /** Explicit sentinel marking an optional temperature slot as unset (inherits {@code T_ref}). */
+    public static final double TEMP_UNSET = MachineParameterUtils.TEMP_UNSET_SENTINEL;
 
     private PmsmParameters() {
     }
@@ -275,6 +277,9 @@ public final class PmsmParameters {
                     0.0,
                     getPos(p, INDEX_LOAD_P7, 9.0),
                     getPos(p, INDEX_LOAD_P8, 0.96));
+            case 7 -> new MechanicalLoadModel.OpposingConstantLoad(
+                    loadTorque(p),
+                    getPos(p, INDEX_LOAD_P0, MechanicalLoadModel.OpposingConstantLoad.DEFAULT_OMEGA_EPS));
             default -> new MechanicalLoadModel.ConstantTorqueLoad(loadTorque(p));
         };
     }
@@ -316,20 +321,23 @@ public final class PmsmParameters {
 
     /** Returns the reference ambient temperature {@code T_ref} [degC]. */
     public static double tRef(final double[] p) {
-        return (p.length > INDEX_T_REF && Double.isFinite(p[INDEX_T_REF]) && p[INDEX_T_REF] != 0.0)
-                ? p[INDEX_T_REF] : DEFAULT_T_REF;
+        final boolean legacy = MachineParameterUtils.isLegacyZeroThermalBlock(
+                p, INDEX_ALPHA_CU, INDEX_ALPHA_PM, INDEX_T_REF);
+        return MachineParameterUtils.getTemperatureC(p, INDEX_T_REF, legacy, DEFAULT_T_REF);
     }
 
     /** Returns the initial/operating stator winding temperature [degC]. */
     public static double tStator(final double[] p) {
-        return (p.length > INDEX_T_STATOR && Double.isFinite(p[INDEX_T_STATOR]) && p[INDEX_T_STATOR] != 0.0)
-                ? p[INDEX_T_STATOR] : tRef(p);
+        final boolean legacy = MachineParameterUtils.isLegacyZeroThermalBlock(
+                p, INDEX_ALPHA_CU, INDEX_ALPHA_PM, INDEX_T_REF);
+        return MachineParameterUtils.getTemperatureC(p, INDEX_T_STATOR, legacy, tRef(p));
     }
 
     /** Returns the initial/operating rotor magnet temperature [degC]. */
     public static double tRotor(final double[] p) {
-        return (p.length > INDEX_T_ROTOR && Double.isFinite(p[INDEX_T_ROTOR]) && p[INDEX_T_ROTOR] != 0.0)
-                ? p[INDEX_T_ROTOR] : tRef(p);
+        final boolean legacy = MachineParameterUtils.isLegacyZeroThermalBlock(
+                p, INDEX_ALPHA_CU, INDEX_ALPHA_PM, INDEX_T_REF);
+        return MachineParameterUtils.getTemperatureC(p, INDEX_T_ROTOR, legacy, tRef(p));
     }
 
     /**
@@ -408,8 +416,9 @@ public final class PmsmParameters {
     /** Builds the optional 3-node {@link MachineThermalMonitor} from parameter slots {@code 55..59}. */
     public static MachineThermalMonitor createThermalMonitor(final double[] p) {
         final int presetCode = (int) Math.round(getFinite(p, INDEX_THERMAL_PRESET, 0.0));
-        final double tAmbVal = (p.length > INDEX_T_AMB && Double.isFinite(p[INDEX_T_AMB]) && p[INDEX_T_AMB] != 0.0)
-                ? p[INDEX_T_AMB] : tRef(p);
+        final boolean legacy = MachineParameterUtils.isLegacyZeroThermalBlock(
+                p, INDEX_ALPHA_CU, INDEX_ALPHA_PM, INDEX_T_REF);
+        final double tAmbVal = MachineParameterUtils.getTemperatureC(p, INDEX_T_AMB, legacy, tRef(p));
         return new MachineThermalMonitor(
                 presetCode,
                 tAmbVal,

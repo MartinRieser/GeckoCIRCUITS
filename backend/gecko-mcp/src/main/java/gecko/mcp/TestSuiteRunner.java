@@ -16,6 +16,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -91,20 +93,178 @@ final class TestSuiteRunner {
         Semaphore sem = new Semaphore(maxParallel);
         List<ScenarioOutcome> outcomes = new ArrayList<>(specs.size());
         List<String> finalSparklines = sparklineSignals;
-        try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
-            List<Future<ScenarioOutcome>> futures = new ArrayList<>(specs.size());
-            for (ScenarioSpec spec : specs) {
-                futures.add(exec.submit(() -> {
-                    sem.acquire();
-                    try {
-                        return executeScenario(path, spec, finalSparklines);
-                    } finally {
-                        sem.release();
-                    }
-                }));
+
+        // C9 figure configuration
+        List<?> figurePanels = args.get("figure_panels") instanceof List<?> fp && !fp.isEmpty() ? fp : null;
+        String figureTheme = args.get("theme") instanceof String s && !s.isBlank() ? s.trim() : "light";
+        boolean figDark = "dark".equalsIgnoreCase(figureTheme);
+        Object figScenariosSpec = args.get("figure_scenarios");
+        String figDirStr = args.get("figures_dir") instanceof String s && !s.isBlank() ? s.trim() : null;
+        String mdPathStr = args.get("report_markdown_path") instanceof String s && !s.isBlank() ? s.trim() : null;
+        String htmlPathStr = args.get("report_html_path") instanceof String s && !s.isBlank() ? s.trim() : null;
+        boolean includeDashboard = args.get("include_dashboard") instanceof Boolean b
+                ? b : ((htmlPathStr != null || mdPathStr != null) && specs.size() >= 2);
+
+        // A3 dual-fidelity screening configuration
+        Map<?, ?> screeningCfg = args.get("screening") instanceof Map<?, ?> sm && !sm.isEmpty() ? sm : null;
+        Map<String, Object> screeningSummary = null;
+
+        if (screeningCfg != null) {
+            Path screenPath = screeningCfg.get("circuit_path") instanceof String sp && !sp.isBlank()
+                    ? IpesSupport.resolve(sp.trim()) : path;
+            if (!Files.exists(screenPath)) {
+                throw new IllegalArgumentException("Screening circuit file not found: " + screenPath);
             }
-            for (Future<ScenarioOutcome> f : futures) {
-                outcomes.add(f.get());
+            boolean promoteOnFail = parseBooleanFlag(screeningCfg.get("promote_on_fail"), true, "screening.promote_on_fail");
+            int promoteTopK = screeningCfg.get("promote_top_k") instanceof Number n
+                    ? Math.max(0, n.intValue()) : 0;
+            String rankMetric = screeningCfg.get("rank_metric") instanceof String rm && !rm.isBlank()
+                    ? rm.trim() : null;
+            boolean rankAsc = "min".equalsIgnoreCase(String.valueOf(screeningCfg.get("rank_order")));
+            Double marginThreshold = optFiniteDouble(
+                    toStringObjectMap(screeningCfg), "margin_threshold");
+
+            long screenStartMs = System.currentTimeMillis();
+            List<ScenarioOutcome> screenOutcomes = new ArrayList<>(specs.size());
+            try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
+                List<Future<ScenarioOutcome>> futures = new ArrayList<>(specs.size());
+                for (int i = 0; i < specs.size(); i++) {
+                    ScenarioSpec spec = specs.get(i);
+                    Map<String, Object> screenRunArgs = new LinkedHashMap<>(spec.runArgs);
+                    screenRunArgs.remove("early_stop");
+                    for (String k : List.of("dt", "duration", "data_logging_interval", "matrix_a_deadband", "early_stop")) {
+                        if (screeningCfg.containsKey(k) && screeningCfg.get(k) != null) {
+                            screenRunArgs.put(k, screeningCfg.get(k));
+                        }
+                    }
+                    if (screenRunArgs.containsKey("data_logging_interval")) {
+                        screenRunArgs.put("data_logging_interval", parseLoggingInterval(screenRunArgs.get("data_logging_interval")));
+                    }
+                    ScenarioSpec screenSpec = new ScenarioSpec(spec.name, spec.category, spec.overrides,
+                            screenRunArgs, spec.metrics, spec.checks, spec.autoWarnings);
+                    futures.add(exec.submit(() -> {
+                        sem.acquire();
+                        try {
+                            return executeScenario(screenPath, screenSpec, finalSparklines, figurePanels, figDark, "SCREEN_ONLY", null);
+                        } finally {
+                            sem.release();
+                        }
+                    }));
+                }
+                for (Future<ScenarioOutcome> f : futures) {
+                    screenOutcomes.add(f.get());
+                }
+            }
+            long screenWallMs = System.currentTimeMillis() - screenStartMs;
+
+            Set<Integer> promoted = new LinkedHashSet<>();
+            for (int i = 0; i < screenOutcomes.size(); i++) {
+                ScenarioOutcome so = screenOutcomes.get(i);
+                if (promoteOnFail && "FAIL".equals(so.status)) {
+                    promoted.add(i);
+                }
+                if (marginThreshold != null) {
+                    Double mm = minCheckMargin(so.checks);
+                    if (mm != null && mm < marginThreshold) {
+                        promoted.add(i);
+                    }
+                }
+            }
+            if (promoteTopK > 0) {
+                List<Integer> ranked = new ArrayList<>();
+                for (int i = 0; i < screenOutcomes.size(); i++) ranked.add(i);
+                ranked.sort(Comparator.comparingDouble((Integer i) -> {
+                    ScenarioOutcome so = screenOutcomes.get(i);
+                    if (rankMetric != null) {
+                        Object rv = so.metrics.get(rankMetric);
+                        if (rv instanceof Number n && Double.isFinite(n.doubleValue())) {
+                            return rankAsc ? n.doubleValue() : -n.doubleValue();
+                        }
+                        return Double.POSITIVE_INFINITY;
+                    }
+                    Double mm = minCheckMargin(so.checks);
+                    return mm != null ? mm : Double.POSITIVE_INFINITY;
+                }));
+                for (int k = 0; k < Math.min(promoteTopK, ranked.size()); k++) {
+                    promoted.add(ranked.get(k));
+                }
+            }
+
+            long verifyStartMs = System.currentTimeMillis();
+            List<String> promotedNames = new ArrayList<>();
+            Map<Integer, ScenarioOutcome> fullResults = new LinkedHashMap<>();
+            if (!promoted.isEmpty()) {
+                try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
+                    List<Integer> pIdxList = new ArrayList<>(promoted);
+                    List<Future<ScenarioOutcome>> futures = new ArrayList<>(pIdxList.size());
+                    for (int idx : pIdxList) {
+                        ScenarioSpec spec = specs.get(idx);
+                        ScenarioOutcome so = screenOutcomes.get(idx);
+                        promotedNames.add(spec.name);
+                        Map<String, Object> screenSnap = Map.of(
+                                "status", so.status,
+                                "execution_time_ms", so.executionTimeMs,
+                                "metrics", so.metrics);
+                        futures.add(exec.submit(() -> {
+                            sem.acquire();
+                            try {
+                                return executeScenario(path, spec, finalSparklines, figurePanels, figDark, "FULL_VERIFIED", screenSnap);
+                            } finally {
+                                sem.release();
+                            }
+                        }));
+                    }
+                    for (int k = 0; k < pIdxList.size(); k++) {
+                        fullResults.put(pIdxList.get(k), futures.get(k).get());
+                    }
+                }
+            }
+            long verifyWallMs = System.currentTimeMillis() - verifyStartMs;
+            for (int i = 0; i < screenOutcomes.size(); i++) {
+                outcomes.add(fullResults.getOrDefault(i, screenOutcomes.get(i)));
+            }
+            if (figurePanels != null) {
+                for (int i = 0; i < outcomes.size(); i++) {
+                    ScenarioOutcome o = outcomes.get(i);
+                    if (!shouldRenderFigure(o.name, i, o.status, figurePanels, figScenariosSpec)) {
+                        outcomes.set(i, o.withoutScopePng());
+                    }
+                }
+            }
+            screeningSummary = new LinkedHashMap<>();
+            screeningSummary.put("screen_circuit_path", screenPath.toString());
+            screeningSummary.put("total_screened", screenOutcomes.size());
+            screeningSummary.put("promoted_count", promoted.size());
+            screeningSummary.put("promoted_scenarios", promotedNames);
+            screeningSummary.put("screen_wall_time_ms", screenWallMs);
+            screeningSummary.put("verify_wall_time_ms", verifyWallMs);
+        } else {
+            try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
+                List<Future<ScenarioOutcome>> futures = new ArrayList<>(specs.size());
+                for (int i = 0; i < specs.size(); i++) {
+                    final int idx = i;
+                    ScenarioSpec spec = specs.get(i);
+                    futures.add(exec.submit(() -> {
+                        sem.acquire();
+                        try {
+                            return executeScenario(path, spec, finalSparklines, figurePanels, figDark, null, null);
+                        } finally {
+                            sem.release();
+                        }
+                    }));
+                }
+                for (Future<ScenarioOutcome> f : futures) {
+                    outcomes.add(f.get());
+                }
+            }
+            // Trim scope PNGs to only scenarios matching figure_scenarios policy
+            if (figurePanels != null) {
+                for (int i = 0; i < outcomes.size(); i++) {
+                    ScenarioOutcome o = outcomes.get(i);
+                    if (!shouldRenderFigure(o.name, i, o.status, figurePanels, figScenariosSpec)) {
+                        outcomes.set(i, o.withoutScopePng());
+                    }
+                }
             }
         }
 
@@ -133,32 +293,99 @@ final class TestSuiteRunner {
         out.put("failed", failed);
         out.put("monitored", monitored);
         out.put("wall_time_ms", wallMs);
+        if (screeningSummary != null) {
+            out.put("screening", screeningSummary);
+        }
         out.put("scenarios", scenarioMaps);
+
+        // Render optional C9 campaign dashboard PNG + save figures if directory/markdown requested
+        byte[] dashboardPng = null;
+        if (includeDashboard && !outcomes.isEmpty()) {
+            List<VisualRenderer.DashboardScenario> dList = outcomes.stream()
+                    .map(o -> new VisualRenderer.DashboardScenario(o.name, o.status, o.executionTimeMs, o.metrics))
+                    .toList();
+            List<String> metricKeys = new ArrayList<>();
+            for (Map<String, Object> m : baseMetrics) {
+                String lbl = metricLabel(m);
+                if (!metricKeys.contains(lbl)) metricKeys.add(lbl);
+                if (metricKeys.size() >= 2) break;
+            }
+            if (metricKeys.size() < 2) {
+                for (ScenarioOutcome o : outcomes) {
+                    for (Map.Entry<String, Object> me : o.metrics.entrySet()) {
+                        if (me.getValue() instanceof Number n && Double.isFinite(n.doubleValue())
+                                && !metricKeys.contains(me.getKey())) {
+                            metricKeys.add(me.getKey());
+                            if (metricKeys.size() >= 2) break;
+                        }
+                    }
+                    if (metricKeys.size() >= 2) break;
+                }
+            }
+            dashboardPng = VisualRenderer.renderCampaignDashboardPng(title, dList, metricKeys, figDark, 1280, 720);
+        }
+
+        List<String> generatedFigures = new ArrayList<>();
+        String dashboardMdLink = null;
+        Map<String, String> mdFigureLinks = new LinkedHashMap<>();
+        Path figDir = null;
+        if (figDirStr != null) {
+            figDir = IpesSupport.resolve(figDirStr);
+        } else if (mdPathStr != null && (dashboardPng != null || outcomes.stream().anyMatch(o -> o.scopePng != null))) {
+            Path mdParent = IpesSupport.resolve(mdPathStr).getParent();
+            figDir = (mdParent != null ? mdParent : Path.of(".")).resolve("figures");
+        }
+        if (figDir != null && (dashboardPng != null || outcomes.stream().anyMatch(o -> o.scopePng != null))) {
+            Files.createDirectories(figDir);
+            Set<String> usedFileNames = new LinkedHashSet<>();
+            if (dashboardPng != null) {
+                Path p = figDir.resolve("dashboard.png");
+                usedFileNames.add("dashboard.png");
+                Files.write(p, dashboardPng);
+                generatedFigures.add(p.toString());
+                dashboardMdLink = relOrName(mdPathStr, p);
+            }
+            for (ScenarioOutcome o : outcomes) {
+                if (o.scopePng != null) {
+                    String baseName = sanitizeFileName(o.name) + "_scope";
+                    String fileName = baseName + ".png";
+                    int suffix = 2;
+                    while (!usedFileNames.add(fileName)) {
+                        fileName = baseName + "_" + (suffix++) + ".png";
+                    }
+                    Path p = figDir.resolve(fileName);
+                    Files.write(p, o.scopePng);
+                    generatedFigures.add(p.toString());
+                    mdFigureLinks.put(o.name, relOrName(mdPathStr, p));
+                }
+            }
+        }
+        if (!generatedFigures.isEmpty()) {
+            out.put("generated_figures", generatedFigures);
+        }
 
         double effDt = args.get("dt") instanceof Number dn && dn.doubleValue() > 0.0
                 ? dn.doubleValue() : parsedModel.getTimeStep();
         double effDuration = args.get("duration") instanceof Number dn && dn.doubleValue() > 0.0
                 ? dn.doubleValue() : parsedModel.getSimulationDuration();
 
-        String mdPathStr = args.get("report_markdown_path") instanceof String s && !s.isBlank() ? s.trim() : null;
         if (mdPathStr != null) {
             Path mdPath = IpesSupport.resolve(mdPathStr);
             if (mdPath.getParent() != null) {
                 Files.createDirectories(mdPath.getParent());
             }
             Files.writeString(mdPath, renderMarkdownReport(title, path, effDt, effDuration, overallStatus,
-                    passed, failed, monitored, wallMs, outcomes), StandardCharsets.UTF_8);
+                    passed, failed, monitored, wallMs, outcomes, dashboardMdLink, mdFigureLinks), StandardCharsets.UTF_8);
             out.put("report_markdown_path", mdPath.toString());
         }
 
-        String htmlPathStr = args.get("report_html_path") instanceof String s && !s.isBlank() ? s.trim() : null;
         if (htmlPathStr != null) {
             Path htmlPath = IpesSupport.resolve(htmlPathStr);
             if (htmlPath.getParent() != null) {
                 Files.createDirectories(htmlPath.getParent());
             }
             Files.writeString(htmlPath, renderHtmlReport(title, path, effDt, effDuration, overallStatus,
-                    passed, failed, monitored, wallMs, outcomes), StandardCharsets.UTF_8);
+                    passed, failed, monitored, wallMs, outcomes, dashboardPng), StandardCharsets.UTF_8);
             out.put("report_html_path", htmlPath.toString());
         }
         return out;
@@ -190,13 +417,28 @@ final class TestSuiteRunner {
             List<String> warnings,
             Map<String, Object> metadata,
             String error,
-            List<SparklineTrace> sparklines
+            List<SparklineTrace> sparklines,
+            String fidelity,
+            Map<String, Object> screenSummary,
+            byte[] scopePng
     ) {
+        ScenarioOutcome withoutScopePng() {
+            return scopePng == null ? this : new ScenarioOutcome(name, category, status, overrides,
+                    executionTimeMs, totalSteps, metrics, checks, warnings, metadata, error,
+                    sparklines, fidelity, screenSummary, null);
+        }
+
         Map<String, Object> toJsonMap() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", name);
             m.put("category", category);
             m.put("status", status);
+            if (fidelity != null) {
+                m.put("fidelity", fidelity);
+            }
+            if (screenSummary != null) {
+                m.put("screen_summary", screenSummary);
+            }
             m.put("parameter_overrides", overrides);
             m.put("execution_time_ms", executionTimeMs);
             m.put("total_steps", totalSteps);
@@ -239,9 +481,9 @@ final class TestSuiteRunner {
         overrides.putAll(normalizeOverrideMap(sm.get("parameter_overrides")));
 
         Map<String, Object> runArgs = new LinkedHashMap<>();
-        for (String key : List.of("duration", "dt", "solver", "matrix_solver", "signals",
-                "data_logging_interval", "adaptive", "semiconductor_model", "switching_losses",
-                "thermal", "magnetic")) {
+        for (String key : List.of("duration", "dt", "solver", "matrix_solver", "matrix_a_deadband",
+                "early_stop", "signals", "data_logging_interval", "adaptive", "semiconductor_model",
+                "switching_losses", "thermal", "magnetic")) {
             if (topArgs.containsKey(key) && topArgs.get(key) != null) {
                 runArgs.put(key, topArgs.get(key));
             }
@@ -286,14 +528,17 @@ final class TestSuiteRunner {
     }
 
     private static ScenarioOutcome executeScenario(
-            Path path, ScenarioSpec spec, List<String> sparklineSignals) {
+            Path path, ScenarioSpec spec, List<String> sparklineSignals,
+            List<?> figurePanels, boolean figDark,
+            String fidelity, Map<String, Object> screenSummary) {
         List<String> warnings = new ArrayList<>(spec.autoWarnings);
         try {
             SimulationResult res = RunOptions.runRaw(path, spec.runArgs);
             if (!res.isSuccess()) {
                 return new ScenarioOutcome(spec.name, spec.category, "FAIL", spec.overrides,
                         res.getExecutionTimeMs(), res.getTotalTimeSteps(), Map.of(), List.of(),
-                        warnings, new LinkedHashMap<>(res.getMetadata()), res.getErrorMessage(), List.of());
+                        warnings, new LinkedHashMap<>(res.getMetadata()), res.getErrorMessage(),
+                        List.of(), fidelity, screenSummary, null);
             }
             if (!res.getWarnings().isEmpty()) {
                 warnings.addAll(res.getWarnings());
@@ -330,14 +575,39 @@ final class TestSuiteRunner {
             String status = spec.checks.isEmpty()
                     ? "MONITORED"
                     : (anyFailed ? "FAIL" : "PASS");
+
+            byte[] scopePng = null;
+            if (figurePanels != null && !figurePanels.isEmpty() && time.length > 0) {
+                Map<String, double[]> dCols = new LinkedHashMap<>();
+                for (Map.Entry<String, float[]> e : dataMap.entrySet()) {
+                    float[] f = e.getValue();
+                    double[] d = new double[f.length];
+                    for (int k = 0; k < f.length; k++) d[k] = f[k];
+                    dCols.put(e.getKey(), d);
+                }
+                List<String> missingFigSignals = new ArrayList<>();
+                List<VisualRenderer.PanelSpec> panels = VisualRenderer.buildPanelsFromSpecs(
+                        figurePanels, time, dCols, figDark, missingFigSignals);
+                if (!missingFigSignals.isEmpty()) {
+                    warnings.add("Scope figure missing signals: " + missingFigSignals);
+                }
+                boolean anySeries = panels.stream().anyMatch(p -> !p.series().isEmpty());
+                if (!panels.isEmpty() && anySeries) {
+                    int h = Math.max(360, Math.min(2000, 210 * panels.size() + 80));
+                    String sub = status + " · " + formatOverrides(spec.overrides);
+                    scopePng = VisualRenderer.renderMultiPanelPng(spec.name, sub, panels, figDark, 1280, h);
+                }
+            }
             return new ScenarioOutcome(spec.name, spec.category, status, spec.overrides,
                     res.getExecutionTimeMs(), res.getTotalTimeSteps(),
                     computedMetrics, evaluatedChecks, warnings,
-                    new LinkedHashMap<>(res.getMetadata()), null, sparklines);
+                    new LinkedHashMap<>(res.getMetadata()), null, sparklines,
+                    fidelity, screenSummary, scopePng);
         } catch (Exception e) {
             return new ScenarioOutcome(spec.name, spec.category, "FAIL", spec.overrides,
                     0L, 0, Map.of(), List.of(), warnings, Map.of(),
-                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(), List.of());
+                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
+                    List.of(), fidelity, screenSummary, null);
         }
     }
 
@@ -480,12 +750,15 @@ final class TestSuiteRunner {
 
         row.put("measured", measured);
         boolean ok = true;
+        double minMargin = Double.POSITIVE_INFINITY;
         if (minBound != null) {
             row.put("min", minBound);
+            minMargin = Math.min(minMargin, measured - minBound);
             if (measured < minBound) ok = false;
         }
         if (maxBound != null) {
             row.put("max", maxBound);
+            minMargin = Math.min(minMargin, maxBound - measured);
             if (measured > maxBound) ok = false;
         }
         if (targetVal != null) {
@@ -493,8 +766,11 @@ final class TestSuiteRunner {
                     : (tolPctVal != null ? Math.abs(targetVal) * (tolPctVal / 100.0) : 0.0);
             row.put("target", targetVal);
             row.put("tolerance", tol);
-            row.put("margin", tol - Math.abs(measured - targetVal));
+            minMargin = Math.min(minMargin, tol - Math.abs(measured - targetVal));
             if (Math.abs(measured - targetVal) > tol) ok = false;
+        }
+        if (Double.isFinite(minMargin)) {
+            row.put("margin", minMargin);
         }
         row.put("passed", ok);
         return row;
@@ -666,9 +942,10 @@ final class TestSuiteRunner {
 
     private static String renderMarkdownReport(
             String title, Path path, double effDt, double effDuration, String overallStatus,
-            int passed, int failed, int monitored, long wallMs, List<ScenarioOutcome> outcomes) {
+            int passed, int failed, int monitored, long wallMs, List<ScenarioOutcome> outcomes,
+            String dashboardMdLink, Map<String, String> mdFigureLinks) {
         StringBuilder md = new StringBuilder(4096);
-        md.append("# ").append(title).append("\n\n");
+        md.append("# ").append(mdCell(title)).append("\n\n");
         md.append("- **Circuit:** `").append(path.getFileName()).append("`\n");
         md.append("- **Generated:** ").append(Instant.now()).append("\n");
         md.append("- **Overall Status:** **").append(overallStatus).append("**\n");
@@ -679,14 +956,19 @@ final class TestSuiteRunner {
         md.append("- **Defaults:** `dt=").append(effDt)
                 .append(" s`, `t_end=").append(effDuration).append(" s`\n\n");
 
+        if (dashboardMdLink != null) {
+            md.append("![Campaign Dashboard](<").append(mdLinkDest(dashboardMdLink)).append(">)\n\n");
+        }
+
         Map<String, List<ScenarioOutcome>> byCat = groupByCategory(outcomes);
         for (Map.Entry<String, List<ScenarioOutcome>> entry : byCat.entrySet()) {
-            md.append("## ").append(entry.getKey()).append("\n\n");
+            md.append("## ").append(mdCell(entry.getKey())).append("\n\n");
             md.append("| Scenario | Status | Runtime | Overrides | Metrics |\n");
             md.append("|---|---|---:|---|---|\n");
             for (ScenarioOutcome o : entry.getValue()) {
+                String st = o.fidelity != null ? o.status + " (" + o.fidelity + ")" : o.status;
                 md.append("| ").append(mdCell(o.name))
-                        .append(" | **").append(mdCell(o.status)).append("**")
+                        .append(" | **").append(mdCell(st)).append("**")
                         .append(" | ").append(String.format(Locale.ROOT, "%.1f s", o.executionTimeMs / 1000.0))
                         .append(" | `").append(mdCell(formatOverrides(o.overrides))).append("`")
                         .append(" | ").append(mdCell(formatMetricsCompact(o.metrics)))
@@ -695,11 +977,21 @@ final class TestSuiteRunner {
             md.append("\n");
         }
 
+        List<ScenarioOutcome> withFigs = outcomes.stream()
+                .filter(o -> mdFigureLinks.containsKey(o.name)).toList();
+        if (!withFigs.isEmpty()) {
+            md.append("## Scope Figures\n\n");
+            for (ScenarioOutcome o : withFigs) {
+                md.append("### ").append(mdCell(o.name)).append("\n\n");
+                md.append("![").append(mdAlt(o.name)).append("](<").append(mdLinkDest(mdFigureLinks.get(o.name))).append(">)\n\n");
+            }
+        }
+
         List<ScenarioOutcome> failedList = outcomes.stream().filter(o -> "FAIL".equals(o.status)).toList();
         if (!failedList.isEmpty()) {
             md.append("## Failed Scenarios\n\n");
             for (ScenarioOutcome o : failedList) {
-                md.append("### ").append(o.name).append("\n");
+                md.append("### ").append(mdCell(o.name)).append("\n");
                 if (o.error != null) {
                     md.append("- Error: `").append(mdCell(o.error)).append("`\n");
                 }
@@ -717,7 +1009,8 @@ final class TestSuiteRunner {
 
     private static String renderHtmlReport(
             String title, Path path, double effDt, double effDuration, String overallStatus,
-            int passed, int failed, int monitored, long wallMs, List<ScenarioOutcome> outcomes) {
+            int passed, int failed, int monitored, long wallMs, List<ScenarioOutcome> outcomes,
+            byte[] dashboardPng) {
         StringBuilder h = new StringBuilder(8192);
         h.append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/>")
                 .append("<title>").append(esc(title)).append("</title>")
@@ -728,6 +1021,7 @@ final class TestSuiteRunner {
                 .append(".cards{display:grid;grid-template-columns:repeat(5,1fr);gap:12px}")
                 .append(".kpi{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px}.kpi .val{font-size:22px;font-weight:700}")
                 .append(".card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:16px 20px;break-inside:avoid}")
+                .append(".card img{max-width:100%;height:auto;border:1px solid #e2e8f0;border-radius:6px;margin-top:8px}")
                 .append("h1{margin:0;font-size:20px}h2{margin:0 0 10px;font-size:15px;border-bottom:1px solid #e2e8f0;padding-bottom:6px}")
                 .append("table{width:100%;border-collapse:collapse;font-size:12px}th,td{padding:6px 8px;border-bottom:1px solid #f1f5f9;text-align:left;vertical-align:top}")
                 .append(".mono{font-family:ui-monospace,Consolas,monospace;font-size:11px}")
@@ -750,18 +1044,34 @@ final class TestSuiteRunner {
                 .append(kpiCard("Wall Time", String.format(Locale.ROOT, "%.1f s", wallMs / 1000.0)))
                 .append("</div>");
 
+        if (dashboardPng != null) {
+            h.append("<section class=\"card\"><h2>Campaign Dashboard</h2>")
+                    .append("<img alt=\"Campaign Dashboard\" src=\"data:image/png;base64,")
+                    .append(Base64.getEncoder().encodeToString(dashboardPng)).append("\"/></section>");
+        }
+
         for (Map.Entry<String, List<ScenarioOutcome>> entry : groupByCategory(outcomes).entrySet()) {
             h.append("<section class=\"card\"><h2>").append(esc(entry.getKey())).append("</h2>")
                     .append("<table><thead><tr><th>Scenario</th><th>Status</th><th>Time</th><th>Overrides</th><th>Metrics</th><th>Sparkline</th></tr></thead><tbody>");
             for (ScenarioOutcome o : entry.getValue()) {
+                String fid = o.fidelity != null ? " <span class=\"mono\">(" + esc(o.fidelity) + ")</span>" : "";
                 h.append("<tr><td><strong>").append(esc(o.name)).append("</strong></td>")
-                        .append("<td><span class=\"pill ").append(esc(o.status)).append("\">").append(esc(o.status)).append("</span></td>")
+                        .append("<td><span class=\"pill ").append(esc(o.status)).append("\">").append(esc(o.status)).append("</span>").append(fid).append("</td>")
                         .append("<td class=\"mono\">").append(String.format(Locale.ROOT, "%.1f s", o.executionTimeMs / 1000.0)).append("</td>")
                         .append("<td class=\"mono\">").append(esc(formatOverrides(o.overrides))).append("</td>")
                         .append("<td class=\"mono\">").append(esc(formatMetricsCompact(o.metrics))).append("</td>")
                         .append("<td>").append(renderSparklinesSvg(o.sparklines)).append("</td></tr>");
             }
             h.append("</tbody></table></section>");
+        }
+
+        List<ScenarioOutcome> withPng = outcomes.stream().filter(o -> o.scopePng != null).toList();
+        if (!withPng.isEmpty()) {
+            for (ScenarioOutcome o : withPng) {
+                h.append("<section class=\"card\"><h2>Scope Figure — ").append(esc(o.name)).append("</h2>")
+                        .append("<img alt=\"").append(esc(o.name)).append("\" src=\"data:image/png;base64,")
+                        .append(Base64.getEncoder().encodeToString(o.scopePng)).append("\"/></section>");
+            }
         }
 
         List<ScenarioOutcome> failedList = outcomes.stream().filter(o -> "FAIL".equals(o.status)).toList();
@@ -789,6 +1099,81 @@ final class TestSuiteRunner {
         }
         h.append("</div></body></html>");
         return h.toString();
+    }
+
+    private static boolean shouldRenderFigure(
+            String name, int index, String status, List<?> figurePanels, Object figScenariosSpec) {
+        if (figurePanels == null || figurePanels.isEmpty()) {
+            return false;
+        }
+        if (figScenariosSpec instanceof List<?> list) {
+            for (Object o : list) {
+                if (name.equalsIgnoreCase(String.valueOf(o).trim())) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        String mode = figScenariosSpec instanceof String s && !s.isBlank()
+                ? s.trim().toLowerCase(Locale.ROOT) : "first_and_failed";
+        return switch (mode) {
+            case "all" -> true;
+            case "failed" -> "FAIL".equals(status);
+            default -> index == 0 || "FAIL".equals(status);
+        };
+    }
+
+    private static Double minCheckMargin(List<Map<String, Object>> checks) {
+        double min = Double.POSITIVE_INFINITY;
+        boolean found = false;
+        for (Map<String, Object> c : checks) {
+            if (c.get("margin") instanceof Number n && Double.isFinite(n.doubleValue())) {
+                min = Math.min(min, n.doubleValue());
+                found = true;
+            }
+        }
+        return found ? min : null;
+    }
+
+    private static boolean parseBooleanFlag(Object raw, boolean defaultVal, String field) {
+        if (raw == null) return defaultVal;
+        if (raw instanceof Boolean b) return b;
+        if (raw instanceof String s) {
+            if ("true".equalsIgnoreCase(s.trim())) return true;
+            if ("false".equalsIgnoreCase(s.trim())) return false;
+        }
+        throw new IllegalArgumentException(field + " must be a boolean, got: " + raw);
+    }
+
+    private static String mdAlt(String s) {
+        if (s == null) return "";
+        return mdCell(s).replace("[", "\\[").replace("]", "\\]");
+    }
+
+    private static String mdLinkDest(String path) {
+        if (path == null) return "";
+        return path.replace("<", "%3C").replace(">", "%3E").replace("\r", "").replace("\n", "");
+    }
+
+    private static Map<String, Object> toStringObjectMap(Map<?, ?> m) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        m.forEach((k, v) -> out.put(String.valueOf(k), v));
+        return out;
+    }
+
+    private static String sanitizeFileName(String name) {
+        return name.replaceAll("[^A-Za-z0-9._-]+", "_");
+    }
+
+    private static String relOrName(String mdPathStr, Path figPath) {
+        if (mdPathStr == null) return figPath.getFileName().toString();
+        Path mdParent = IpesSupport.resolve(mdPathStr).getParent();
+        if (mdParent == null) return figPath.getFileName().toString();
+        try {
+            return mdParent.relativize(figPath).toString().replace('\\', '/');
+        } catch (IllegalArgumentException e) {
+            return figPath.toString().replace('\\', '/');
+        }
     }
 
     private static String kpiCard(String label, String val) {

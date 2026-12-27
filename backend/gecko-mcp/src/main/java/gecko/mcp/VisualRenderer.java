@@ -26,6 +26,7 @@ import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
 import java.awt.RenderingHints;
+import java.awt.Stroke;
 import java.awt.geom.AffineTransform;
 import java.awt.geom.Path2D;
 import java.awt.image.BufferedImage;
@@ -297,7 +298,26 @@ final class VisualRenderer {
      * @return {@link GeckoTools.RichToolResult} bundling metrics JSON metadata and base64 PNG data
      * @throws IOException if saving the optional {@code output_path} fails
      */
+    /** Styled waveform trace for multi-panel oscilloscope rendering. */
+    record SeriesSpec(String label, double[] time, double[] values, Color color,
+                      float strokeWidth, boolean wrapDeg, boolean dashed) {}
+
+    /** Dashed horizontal reference line rendered across a panel. */
+    record HLineSpec(String label, double y, Color color) {}
+
+    /** One stacked subplot inside a multi-panel oscilloscope PNG. */
+    record PanelSpec(String title, String yLabel, double tStart, double tEnd,
+                     List<SeriesSpec> series, List<HLineSpec> hlines,
+                     Double yMin, Double yMax, String note) {}
+
+    /** Compact scenario summary consumed by the campaign dashboard renderer. */
+    record DashboardScenario(String name, String status, long executionTimeMs,
+                             Map<String, Object> metrics) {}
+
     static GeckoTools.RichToolResult renderWaveformsPng(Path ipesPath, Map<String, Object> args) throws IOException {
+        if (args.get("panels") instanceof List<?> panelList && !panelList.isEmpty()) {
+            return renderMultiPanelFromSim(ipesPath, args, panelList);
+        }
         SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(ipesPath, args);
         boolean dark = "dark".equalsIgnoreCase(args.get("theme") != null ? String.valueOf(args.get("theme")) : "dark");
         int imgW = args.get("width") instanceof Number n ? Math.max(480, Math.min(2400, n.intValue())) : 1024;
@@ -450,6 +470,641 @@ final class VisualRenderer {
         meta.put("total_samples", time.size());
         meta.put("bytes", png.length);
         return new GeckoTools.RichToolResult(meta, Base64.getEncoder().encodeToString(png), "image/png");
+    }
+
+    private static final int MAX_MULTI_PANELS = 12;
+
+    private static GeckoTools.RichToolResult renderMultiPanelFromSim(
+            Path ipesPath, Map<String, Object> args, List<?> rawPanels) throws IOException {
+        if (rawPanels.size() > MAX_MULTI_PANELS) {
+            throw new IllegalArgumentException(
+                    "Too many panels: " + rawPanels.size() + " (max " + MAX_MULTI_PANELS + ")");
+        }
+        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(ipesPath, args);
+        List<Double> rawTime = csv.columns().getOrDefault("time", List.of());
+        if (rawTime.isEmpty()) {
+            throw new IllegalStateException("No samples produced by simulation.");
+        }
+        double[] time = toDoubleArray(rawTime);
+        Map<String, double[]> cols = new LinkedHashMap<>();
+        for (Map.Entry<String, List<Double>> e : csv.columns().entrySet()) {
+            if (!"time".equalsIgnoreCase(e.getKey())) {
+                cols.put(e.getKey().toLowerCase(Locale.ROOT), toDoubleArray(e.getValue()));
+            }
+        }
+        boolean dark = "dark".equalsIgnoreCase(args.get("theme") != null ? String.valueOf(args.get("theme")) : "dark");
+        int imgW = args.get("width") instanceof Number n ? Math.max(600, Math.min(2400, n.intValue())) : 1440;
+        int imgH = args.get("height") instanceof Number n
+                ? Math.max(360, Math.min(2200, n.intValue()))
+                : Math.max(360, Math.min(2200, 220 * rawPanels.size() + 80));
+        String title = args.get("title") instanceof String s && !s.isBlank()
+                ? s.trim() : "Waveforms — " + ipesPath.getFileName();
+        String subtitle = args.get("subtitle") instanceof String s ? s.trim()
+                : String.format(Locale.ROOT, "%d samples · t = [%.4g, %.4g] s", time.length, time[0], time[time.length - 1]);
+
+        List<String> missingSignals = new ArrayList<>();
+        List<PanelSpec> panels = buildPanelsFromSpecs(rawPanels, time, cols, dark, missingSignals);
+        boolean anySeries = panels.stream().anyMatch(p -> !p.series().isEmpty());
+        if (panels.isEmpty() || !anySeries) {
+            throw new IllegalArgumentException("No plottable series could be constructed from 'panels' specification."
+                    + (missingSignals.isEmpty() ? "" : " Missing signals: " + missingSignals));
+        }
+        byte[] png = renderMultiPanelPng(title, subtitle, panels, dark, imgW, imgH);
+
+        Path outputPath = args.get("output_path") != null
+                ? IpesSupport.resolve(String.valueOf(args.get("output_path"))) : null;
+        if (outputPath != null) {
+            if (outputPath.getParent() != null) Files.createDirectories(outputPath.getParent());
+            Files.write(outputPath, png);
+        }
+
+        Map<String, Object> meta = new LinkedHashMap<>();
+        meta.put("status", "SUCCESS");
+        meta.put("circuit_file", ipesPath.toString());
+        if (outputPath != null) meta.put("output_path", outputPath.toString());
+        meta.put("layout", "multi_panel");
+        meta.put("panels_rendered", panels.size());
+        if (!missingSignals.isEmpty()) meta.put("missing_signals", missingSignals);
+        meta.put("width", imgW);
+        meta.put("height", imgH);
+        meta.put("theme", dark ? "dark" : "light");
+        meta.put("total_samples", time.length);
+        meta.put("bytes", png.length);
+        return new GeckoTools.RichToolResult(meta, Base64.getEncoder().encodeToString(png), "image/png");
+    }
+
+    /** Builds panel specs from JSON definitions against live signal arrays. */
+    static List<PanelSpec> buildPanelsFromSpecs(
+            List<?> rawPanels, double[] time, Map<String, double[]> cols, boolean dark) {
+        return buildPanelsFromSpecs(rawPanels, time, cols, dark, null);
+    }
+
+    static List<PanelSpec> buildPanelsFromSpecs(
+            List<?> rawPanels, double[] time, Map<String, double[]> cols, boolean dark,
+            List<String> missingSignals) {
+        Color[] palette = dark ? TRACE_COLORS_DARK : TRACE_COLORS_LIGHT;
+        double defaultT0 = time.length > 0 ? time[0] : 0.0;
+        double defaultT1 = time.length > 0 ? time[time.length - 1] : 1.0;
+        List<PanelSpec> out = new ArrayList<>();
+        for (Object item : rawPanels) {
+            if (!(item instanceof Map<?, ?> pm)) continue;
+            String pTitle = pm.get("title") != null ? String.valueOf(pm.get("title")) : "Panel";
+            String yLabel = pm.get("y_label") != null ? String.valueOf(pm.get("y_label")) : "";
+            double tStart = pm.get("start_time") instanceof Number n ? n.doubleValue() : defaultT0;
+            double tEnd = pm.get("end_time") instanceof Number n ? n.doubleValue() : defaultT1;
+            Double yMin = pm.get("y_min") instanceof Number n && Double.isFinite(n.doubleValue()) ? n.doubleValue() : null;
+            Double yMax = pm.get("y_max") instanceof Number n && Double.isFinite(n.doubleValue()) ? n.doubleValue() : null;
+            String note = pm.get("note") != null ? String.valueOf(pm.get("note")) : null;
+
+            List<SeriesSpec> series = new ArrayList<>();
+            if (pm.get("series") instanceof List<?> sList) {
+                int cIdx = 0;
+                for (Object so : sList) {
+                    if (!(so instanceof Map<?, ?> sm)) continue;
+                    Color defaultCol = palette[cIdx++ % palette.length];
+                    SeriesSpec spec = evaluateSeriesFromData(sm, time, cols, defaultCol);
+                    if (spec != null) {
+                        series.add(spec);
+                    } else if (missingSignals != null && sm.get("signal") != null) {
+                        missingSignals.add(String.valueOf(sm.get("signal")));
+                    }
+                }
+            }
+            List<HLineSpec> hlines = new ArrayList<>();
+            if (pm.get("hlines") instanceof List<?> hList) {
+                for (Object ho : hList) {
+                    if (!(ho instanceof Map<?, ?> hm)) continue;
+                    if (!(hm.get("y") instanceof Number yn) || !Double.isFinite(yn.doubleValue())) continue;
+                    String hLabel = hm.get("label") != null ? String.valueOf(hm.get("label")) : "";
+                    Color hColor = parseColor(hm.get("color"), new Color(0xdc, 0x26, 0x26));
+                    hlines.add(new HLineSpec(hLabel, yn.doubleValue(), hColor));
+                }
+            }
+            out.add(new PanelSpec(pTitle, yLabel, tStart, tEnd, series, hlines, yMin, yMax, note));
+        }
+        return out;
+    }
+
+    /** Evaluates raw or derived series ({@code wrap_deg}, {@code angle_error_deg}, {@code diff}). */
+    static SeriesSpec evaluateSeriesFromData(
+            Map<?, ?> sm, double[] time, Map<String, double[]> cols, Color defaultColor) {
+        String sigName = sm.get("signal") != null ? String.valueOf(sm.get("signal")) : null;
+        if (sigName == null || sigName.isBlank()) {
+            return null;
+        }
+        double[] raw = cols.get(sigName.toLowerCase(Locale.ROOT));
+        if (raw == null || raw.length == 0) {
+            return null;
+        }
+        String expr = sm.get("expr") != null
+                ? String.valueOf(sm.get("expr")).trim().toLowerCase(Locale.ROOT) : "raw";
+        double scale = sm.get("scale") instanceof Number n ? n.doubleValue() : 1.0;
+        double offset = sm.get("offset") instanceof Number n ? n.doubleValue() : 0.0;
+        boolean wrapDeg = Boolean.TRUE.equals(sm.get("wrap_deg")) || "wrap_deg".equals(expr);
+        boolean dashed = Boolean.TRUE.equals(sm.get("dashed"));
+        float width = sm.get("width") instanceof Number n ? Math.max(0.5f, Math.min(5.0f, n.floatValue())) : 1.5f;
+        Color color = parseColor(sm.get("color"), defaultColor);
+        String label = sm.get("label") != null ? String.valueOf(sm.get("label")) : sigName;
+
+        int n = Math.min(time.length, raw.length);
+        double[] y = new double[n];
+        if ("wrap_deg".equals(expr)) {
+            for (int i = 0; i < n; i++) {
+                y[i] = Double.isFinite(raw[i]) ? Math.toDegrees(wrap2Pi(raw[i] * scale + offset)) : Double.NaN;
+            }
+        } else if ("angle_error_deg".equals(expr) || "diff".equals(expr)) {
+            String refName = sm.get("ref_signal") != null ? String.valueOf(sm.get("ref_signal")) : null;
+            if (refName == null || refName.isBlank()) {
+                return null;
+            }
+            double[] ref = cols.get(refName.toLowerCase(Locale.ROOT));
+            if (ref == null || ref.length < n) {
+                return null;
+            }
+            boolean isAngleErr = "angle_error_deg".equals(expr);
+            for (int i = 0; i < n; i++) {
+                if (!Double.isFinite(raw[i]) || !Double.isFinite(ref[i])) {
+                    y[i] = Double.NaN;
+                } else {
+                    double d = raw[i] - scale * ref[i];
+                    y[i] = isAngleErr ? Math.toDegrees(wrapPi(d)) + offset : d + offset;
+                }
+            }
+        } else {
+            for (int i = 0; i < n; i++) {
+                y[i] = raw[i] * scale + offset;
+            }
+        }
+        return new SeriesSpec(label, time, y, color, width, wrapDeg, dashed);
+    }
+
+    /** Renders stacked high-DPI oscilloscope panels with min/max envelopes and wrap-aware angle traces. */
+    static byte[] renderMultiPanelPng(
+            String title, String subtitle, List<PanelSpec> panels,
+            boolean dark, int width, int height) throws IOException {
+        if (panels.size() > MAX_MULTI_PANELS) {
+            throw new IllegalArgumentException(
+                    "Too many panels: " + panels.size() + " (max " + MAX_MULTI_PANELS + ")");
+        }
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        try {
+            enableQuality(g);
+            Color bg = dark ? new Color(0x0f, 0x17, 0x2a) : Color.WHITE;
+            Color panelBg = dark ? new Color(0x08, 0x0d, 0x1a) : new Color(0xfc, 0xfd, 0xff);
+            Color grid = dark ? new Color(0x1e, 0x29, 0x3b) : new Color(0xe2, 0xe8, 0xf0);
+            Color border = dark ? new Color(0x47, 0x55, 0x69) : new Color(0x94, 0xa3, 0xb8);
+            Color textMain = dark ? new Color(0xf1, 0xf5, 0xf9) : new Color(0x0f, 0x17, 0x2a);
+            Color textDim = dark ? new Color(0x94, 0xa3, 0xb8) : new Color(0x47, 0x55, 0x69);
+
+            g.setColor(bg);
+            g.fillRect(0, 0, width, height);
+
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
+            g.setColor(textMain);
+            g.drawString(title, 20, 26);
+            if (subtitle != null && !subtitle.isBlank()) {
+                g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
+                g.setColor(textDim);
+                g.drawString(subtitle, 20, 42);
+            }
+
+            int padL = 82;
+            int padR = 24;
+            int padT = 56;
+            int padB = 28;
+            int count = Math.max(1, panels.size());
+            int availH = Math.max(count * 24, height - padT - padB);
+            int gap = count > 1 ? Math.max(14, Math.min(28, availH / (count * 4))) : 0;
+            int plotW = width - padL - padR;
+            int panelH = Math.max(18, (availH - gap * (count - 1)) / count);
+
+            for (int pIdx = 0; pIdx < panels.size(); pIdx++) {
+                PanelSpec p = panels.get(pIdx);
+                int yTop = padT + pIdx * (panelH + gap);
+                double t0 = p.tStart();
+                double t1 = Math.max(t0 + 1e-12, p.tEnd());
+                double tSpan = t1 - t0;
+
+                if (p.yMin() != null && p.yMax() != null && p.yMax() <= p.yMin()) {
+                    throw new IllegalArgumentException(
+                            "Panel '" + p.title() + "' has invalid y bounds: y_max (" + p.yMax() + ") <= y_min (" + p.yMin() + ")");
+                }
+                double minY = p.yMin() != null ? p.yMin() : Double.POSITIVE_INFINITY;
+                double maxY = p.yMax() != null ? p.yMax() : Double.NEGATIVE_INFINITY;
+                if (p.yMin() == null || p.yMax() == null) {
+                    for (SeriesSpec s : p.series()) {
+                        int n = Math.min(s.time().length, s.values().length);
+                        for (int i = 0; i < n; i++) {
+                            double tv = s.time()[i];
+                            if (tv < t0 || tv > t1) continue;
+                            double yv = s.values()[i];
+                            if (!Double.isFinite(yv)) continue;
+                            if (p.yMin() == null && yv < minY) minY = yv;
+                            if (p.yMax() == null && yv > maxY) maxY = yv;
+                        }
+                    }
+                    for (HLineSpec hl : p.hlines()) {
+                        if (p.yMin() == null && hl.y() < minY) minY = hl.y();
+                        if (p.yMax() == null && hl.y() > maxY) maxY = hl.y();
+                    }
+                    if (!Double.isFinite(minY) && !Double.isFinite(maxY)) {
+                        minY = -1.0;
+                        maxY = 1.0;
+                    } else if (!Double.isFinite(minY)) {
+                        minY = maxY - (Math.abs(maxY) > 1e-6 ? Math.abs(maxY) * 0.2 : 1.0);
+                    } else if (!Double.isFinite(maxY)) {
+                        maxY = minY + (Math.abs(minY) > 1e-6 ? Math.abs(minY) * 0.2 : 1.0);
+                    }
+                    if (maxY <= minY) {
+                        if (p.yMin() != null) maxY = minY + 1.0;
+                        else if (p.yMax() != null) minY = maxY - 1.0;
+                        else { minY -= 0.5; maxY += 0.5; }
+                    }
+                    double span = maxY - minY;
+                    double padY = span > 0 ? span * 0.08 : 1.0;
+                    if (p.yMin() == null) minY -= padY;
+                    if (p.yMax() == null) maxY += padY;
+                }
+                double ySpan = Math.max(1e-12, maxY - minY);
+
+                // Panel background & grid
+                g.setColor(panelBg);
+                g.fillRect(padL, yTop, plotW, panelH);
+                g.setColor(grid);
+                g.setStroke(new BasicStroke(1.0f));
+                for (int k = 1; k < 5; k++) {
+                    int gx = padL + (plotW * k) / 5;
+                    g.drawLine(gx, yTop, gx, yTop + panelH);
+                }
+                for (int k = 1; k < 4; k++) {
+                    int gy = yTop + (panelH * k) / 4;
+                    g.drawLine(padL, gy, padL + plotW, gy);
+                }
+                g.setColor(border);
+                g.drawRect(padL, yTop, plotW, panelH);
+
+                // Panel title + y-axis ticks
+                g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
+                g.setColor(textMain);
+                g.drawString(p.title(), padL, yTop - 6);
+                g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
+                g.setColor(textDim);
+                FontMetrics fm = g.getFontMetrics();
+                String topLbl = formatCompact(maxY);
+                String midLbl = formatCompact(0.5 * (minY + maxY));
+                String botLbl = formatCompact(minY);
+                g.drawString(topLbl, padL - fm.stringWidth(topLbl) - 6, yTop + 10);
+                g.drawString(midLbl, padL - fm.stringWidth(midLbl) - 6, yTop + panelH / 2 + 4);
+                g.drawString(botLbl, padL - fm.stringWidth(botLbl) - 6, yTop + panelH - 2);
+                if (p.yLabel() != null && !p.yLabel().isBlank()) {
+                    AffineTransform orig = g.getTransform();
+                    g.translate(16, yTop + panelH / 2.0);
+                    g.rotate(-Math.PI / 2.0);
+                    int lw = fm.stringWidth(p.yLabel());
+                    g.drawString(p.yLabel(), -lw / 2, 0);
+                    g.setTransform(orig);
+                }
+
+                // Clip traces inside plot area
+                java.awt.Shape origClip = g.getClip();
+                g.setClip(padL, yTop, plotW, panelH);
+
+                // Reference hlines
+                Stroke dashedStroke = new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_MITER,
+                        8f, new float[]{5f, 4f}, 0f);
+                for (HLineSpec hl : p.hlines()) {
+                    int py = yTop + panelH - (int) Math.round(((hl.y() - minY) / ySpan) * panelH);
+                    g.setColor(hl.color());
+                    g.setStroke(dashedStroke);
+                    g.drawLine(padL, py, padL + plotW, py);
+                    if (hl.label() != null && !hl.label().isBlank()) {
+                        g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 9));
+                        g.drawString(hl.label(), padL + 6, Math.max(yTop + 10, py - 3));
+                    }
+                }
+
+                // Traces
+                for (SeriesSpec s : p.series()) {
+                    if (s.wrapDeg()) {
+                        drawWrappedAngleTrace(g, s, t0, tSpan, padL, yTop, plotW, panelH, minY, ySpan);
+                    } else {
+                        drawEnvelopeTrace(g, s, t0, tSpan, padL, yTop, plotW, panelH, minY, ySpan);
+                    }
+                }
+                g.setClip(origClip);
+
+                // Inline legend (right-aligned above plot)
+                int legX = padL + plotW;
+                g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 10));
+                FontMetrics lfm = g.getFontMetrics();
+                for (int i = p.series().size() - 1; i >= 0; i--) {
+                    SeriesSpec s = p.series().get(i);
+                    int tw = lfm.stringWidth(s.label());
+                    legX -= (tw + 18);
+                    g.setColor(s.color());
+                    g.fillRect(legX, yTop - 13, 10, 4);
+                    g.setColor(textDim);
+                    g.drawString(s.label(), legX + 13, yTop - 7);
+                }
+
+                if (p.note() != null && !p.note().isBlank()) {
+                    g.setFont(new Font(Font.SANS_SERIF, Font.ITALIC, 10));
+                    g.setColor(textDim);
+                    g.drawString(p.note(), padL + 6, yTop + panelH - 5);
+                }
+
+                // X-axis ticks under each panel
+                g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 9));
+                g.setColor(textDim);
+                for (int k = 0; k <= 5; k++) {
+                    double tv = t0 + (tSpan * k) / 5.0;
+                    String tl = formatCompact(tv) + "s";
+                    int gx = padL + (plotW * k) / 5;
+                    int lw = g.getFontMetrics().stringWidth(tl);
+                    int tx = k == 0 ? gx : (k == 5 ? gx - lw : gx - lw / 2);
+                    g.drawString(tl, tx, yTop + panelH + 12);
+                }
+            }
+        } finally {
+            g.dispose();
+        }
+        return encodePng(img);
+    }
+
+    private static void drawEnvelopeTrace(
+            Graphics2D g, SeriesSpec s, double t0, double tSpan,
+            int x, int y, int w, int h, double minY, double ySpan) {
+        int n = Math.min(s.time().length, s.values().length);
+        if (n == 0 || w <= 0) return;
+        double[] colMin = new double[w];
+        double[] colMax = new double[w];
+        double[] colFirst = new double[w];
+        double[] colLast = new double[w];
+        boolean[] has = new boolean[w];
+        for (int c = 0; c < w; c++) {
+            colMin[c] = Double.POSITIVE_INFINITY;
+            colMax[c] = Double.NEGATIVE_INFINITY;
+        }
+        double t1 = t0 + tSpan;
+        for (int i = 0; i < n; i++) {
+            double tv = s.time()[i];
+            if (tv < t0 || tv > t1) continue;
+            double v = s.values()[i];
+            if (!Double.isFinite(v)) continue;
+            int col = Math.max(0, Math.min(w - 1, (int) Math.floor(((tv - t0) / tSpan) * w)));
+            if (!has[col]) {
+                has[col] = true;
+                colFirst[col] = v;
+                colMin[col] = v;
+                colMax[col] = v;
+            } else {
+                if (v < colMin[col]) colMin[col] = v;
+                if (v > colMax[col]) colMax[col] = v;
+            }
+            colLast[col] = v;
+        }
+        g.setColor(s.color());
+        g.setStroke(s.dashed()
+                ? new BasicStroke(s.strokeWidth(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
+                8f, new float[]{6f, 4f}, 0f)
+                : new BasicStroke(s.strokeWidth(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        int prevX = -1;
+        int prevY = -1;
+        for (int c = 0; c < w; c++) {
+            if (!has[c]) continue;
+            int px = x + c;
+            int pyFirst = y + h - (int) Math.round(((colFirst[c] - minY) / ySpan) * h);
+            int pyMin = y + h - (int) Math.round(((colMin[c] - minY) / ySpan) * h);
+            int pyMax = y + h - (int) Math.round(((colMax[c] - minY) / ySpan) * h);
+            int pyLast = y + h - (int) Math.round(((colLast[c] - minY) / ySpan) * h);
+            if (prevX >= 0) {
+                g.drawLine(prevX, prevY, px, pyFirst);
+            }
+            if (pyMax != pyMin) {
+                g.drawLine(px, pyMin, px, pyMax);
+            }
+            prevX = px;
+            prevY = pyLast;
+        }
+    }
+
+    private static void drawWrappedAngleTrace(
+            Graphics2D g, SeriesSpec s, double t0, double tSpan,
+            int x, int y, int w, int h, double minY, double ySpan) {
+        int n = Math.min(s.time().length, s.values().length);
+        if (n == 0 || w <= 0) return;
+        double t1 = t0 + tSpan;
+        g.setColor(s.color());
+        g.setStroke(s.dashed()
+                ? new BasicStroke(s.strokeWidth(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
+                8f, new float[]{6f, 4f}, 0f)
+                : new BasicStroke(s.strokeWidth(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+        Path2D path = new Path2D.Double();
+        boolean penDown = false;
+        double prevDeg = Double.NaN;
+        for (int i = 0; i < n; i++) {
+            double tv = s.time()[i];
+            if (tv < t0 || tv > t1) {
+                penDown = false;
+                prevDeg = Double.NaN;
+                continue;
+            }
+            double deg = s.values()[i];
+            if (!Double.isFinite(deg)) {
+                penDown = false;
+                prevDeg = Double.NaN;
+                continue;
+            }
+            double px = x + ((tv - t0) / tSpan) * w;
+            double py = y + h - ((deg - minY) / ySpan) * h;
+            if (!penDown || Math.abs(deg - prevDeg) > 180.0) {
+                path.moveTo(px, py);
+                penDown = true;
+            } else {
+                path.lineTo(px, py);
+            }
+            prevDeg = deg;
+        }
+        g.draw(path);
+    }
+
+    /** Renders a 4-panel campaign summary bar dashboard PNG for test-suite reports. */
+    static byte[] renderCampaignDashboardPng(
+            String title, List<DashboardScenario> scenarios, List<String> metricKeys,
+            boolean dark, int width, int height) throws IOException {
+        BufferedImage img = new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = img.createGraphics();
+        try {
+            enableQuality(g);
+            Color bg = dark ? new Color(0x0f, 0x17, 0x2a) : Color.WHITE;
+            Color cardBg = dark ? new Color(0x11, 0x1b, 0x2e) : new Color(0xf8, 0xfa, 0xfc);
+            Color border = dark ? new Color(0x33, 0x41, 0x55) : new Color(0xe2, 0xe8, 0xf0);
+            Color textMain = dark ? new Color(0xf1, 0xf5, 0xf9) : new Color(0x0f, 0x17, 0x2a);
+            Color textDim = dark ? new Color(0x94, 0xa3, 0xb8) : new Color(0x47, 0x55, 0x69);
+            Color cPass = new Color(0x16, 0xa3, 0x4a);
+            Color cFail = new Color(0xdc, 0x26, 0x26);
+            Color cMon = new Color(0x02, 0x84, 0xc7);
+            Color cBar = new Color(0x25, 0x63, 0xeb);
+
+            g.setColor(bg);
+            g.fillRect(0, 0, width, height);
+            g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
+            g.setColor(textMain);
+            g.drawString(title + " — Campaign Dashboard", 20, 28);
+
+            int pad = 20;
+            int top = 46;
+            int gap = 16;
+            int colW = (width - 2 * pad - gap) / 2;
+            int rowH = (height - top - pad - gap) / 2;
+
+            // Card 1: Status breakdown horizontal stacked bar
+            drawDashboardCard(g, cardBg, border, textMain, pad, top, colW, rowH, "Status Distribution");
+            int pass = 0, fail = 0, mon = 0;
+            for (DashboardScenario s : scenarios) {
+                switch (s.status()) {
+                    case "PASS" -> pass++;
+                    case "FAIL" -> fail++;
+                    default -> mon++;
+                }
+            }
+            int tot = Math.max(1, scenarios.size());
+            int bx = pad + 20, by = top + 56, bw = colW - 40, bh = 38;
+            int wp = (int) Math.round(bw * (pass / (double) tot));
+            int wf = (int) Math.round(bw * (fail / (double) tot));
+            int wm = Math.max(0, bw - wp - wf);
+            if (wp > 0) { g.setColor(cPass); g.fillRect(bx, by, wp, bh); }
+            if (wf > 0) { g.setColor(cFail); g.fillRect(bx + wp, by, wf, bh); }
+            if (wm > 0) { g.setColor(cMon); g.fillRect(bx + wp + wf, by, wm, bh); }
+            g.setFont(new Font(Font.MONOSPACED, Font.BOLD, 12));
+            g.setColor(textDim);
+            g.drawString(String.format(Locale.ROOT, "PASS: %d   FAIL: %d   MONITORED: %d   TOTAL: %d",
+                    pass, fail, mon, scenarios.size()), bx, by + bh + 28);
+
+            // Card 2: Runtime per scenario
+            double[] runtimes = scenarios.stream().mapToDouble(s -> s.executionTimeMs() / 1000.0).toArray();
+            drawBarCard(g, cardBg, border, textMain, textDim, cMon,
+                    pad + colW + gap, top, colW, rowH, "Runtime per Scenario [s]", scenarios, runtimes);
+
+            // Card 3 & 4: Up to 2 numeric metric bar charts
+            String m1 = metricKeys.size() >= 1 ? metricKeys.get(0) : null;
+            String m2 = metricKeys.size() >= 2 ? metricKeys.get(1) : null;
+            if (m1 != null) {
+                double[] v1 = scenarios.stream().mapToDouble(s ->
+                        s.metrics().get(m1) instanceof Number n ? n.doubleValue() : Double.NaN).toArray();
+                drawBarCard(g, cardBg, border, textMain, textDim, cBar,
+                        pad, top + rowH + gap, colW, rowH, m1, scenarios, v1);
+            } else {
+                drawDashboardCard(g, cardBg, border, textMain, pad, top + rowH + gap, colW, rowH, "Metric 1 (none)");
+            }
+            if (m2 != null) {
+                double[] v2 = scenarios.stream().mapToDouble(s ->
+                        s.metrics().get(m2) instanceof Number n ? n.doubleValue() : Double.NaN).toArray();
+                drawBarCard(g, cardBg, border, textMain, textDim, new Color(0x7c, 0x3a, 0xed),
+                        pad + colW + gap, top + rowH + gap, colW, rowH, m2, scenarios, v2);
+            } else {
+                drawDashboardCard(g, cardBg, border, textMain, pad + colW + gap, top + rowH + gap, colW, rowH, "Metric 2 (none)");
+            }
+        } finally {
+            g.dispose();
+        }
+        return encodePng(img);
+    }
+
+    private static void drawDashboardCard(Graphics2D g, Color bg, Color border, Color textMain,
+                                          int x, int y, int w, int h, String title) {
+        g.setColor(bg);
+        g.fillRoundRect(x, y, w, h, 8, 8);
+        g.setColor(border);
+        g.drawRoundRect(x, y, w, h, 8, 8);
+        g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 12));
+        g.setColor(textMain);
+        g.drawString(title, x + 14, y + 22);
+    }
+
+    private static void drawBarCard(Graphics2D g, Color bg, Color border, Color textMain, Color textDim,
+                                    Color barColor, int x, int y, int w, int h, String title,
+                                    List<DashboardScenario> scenarios, double[] values) {
+        drawDashboardCard(g, bg, border, textMain, x, y, w, h, title);
+        int n = scenarios.size();
+        if (n == 0) return;
+        double minV = 0.0;
+        double maxV = 0.0;
+        boolean anyFinite = false;
+        for (double v : values) {
+            if (Double.isFinite(v)) {
+                minV = Math.min(minV, v);
+                maxV = Math.max(maxV, v);
+                anyFinite = true;
+            }
+        }
+        if (!anyFinite || maxV == minV) {
+            maxV = minV + 1.0;
+        }
+        double span = maxV - minV;
+        int px = x + 16, py = y + 36, pw = w - 32, ph = h - 62;
+        int zeroY = py + (int) Math.round((maxV / span) * ph);
+        g.setColor(border);
+        g.drawLine(px, zeroY, px + pw, zeroY);
+        int slotW = Math.max(4, pw / n);
+        int barW = Math.max(2, slotW - 4);
+        for (int i = 0; i < n; i++) {
+            double v = values[i];
+            if (!Double.isFinite(v)) continue;
+            int valY = py + (int) Math.round(((maxV - v) / span) * ph);
+            int by = Math.min(zeroY, valY);
+            int bh = Math.max(2, Math.abs(zeroY - valY));
+            int bx = px + i * slotW + 2;
+            g.setColor("FAIL".equals(scenarios.get(i).status()) ? new Color(0xdc, 0x26, 0x26) : barColor);
+            g.fillRect(bx, by, barW, bh);
+        }
+        g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 10));
+        g.setColor(textDim);
+        g.drawString("min: " + formatCompact(minV) + "  max: " + formatCompact(maxV), px, y + h - 8);
+    }
+
+    private static double[] toDoubleArray(List<Double> list) {
+        double[] out = new double[list.size()];
+        for (int i = 0; i < list.size(); i++) out[i] = list.get(i);
+        return out;
+    }
+
+    private static double wrap2Pi(double a) {
+        double twoPi = 2.0 * Math.PI;
+        double r = a % twoPi;
+        return r < 0.0 ? r + twoPi : r;
+    }
+
+    private static double wrapPi(double a) {
+        double twoPi = 2.0 * Math.PI;
+        double r = a % twoPi;
+        if (r > Math.PI) r -= twoPi;
+        if (r < -Math.PI) r += twoPi;
+        return r;
+    }
+
+    private static Color parseColor(Object raw, Color fallback) {
+        if (raw instanceof String s) {
+            String t = s.trim();
+            if (t.startsWith("#") && t.length() == 7) {
+                try {
+                    return new Color(Integer.parseInt(t.substring(1), 16));
+                } catch (NumberFormatException ignored) {
+                    return fallback;
+                }
+            }
+            return switch (t.toLowerCase(Locale.ROOT)) {
+                case "blue" -> new Color(0x1d, 0x4e, 0xd8);
+                case "red" -> new Color(0xdc, 0x26, 0x26);
+                case "green" -> new Color(0x16, 0xa3, 0x4a);
+                case "amber", "orange" -> new Color(0xd9, 0x77, 0x06);
+                case "purple" -> new Color(0x7c, 0x3a, 0xed);
+                case "cyan" -> new Color(0x08, 0x91, 0xb2);
+                default -> fallback;
+            };
+        }
+        return fallback;
     }
 
     private static void drawPlotFrame(

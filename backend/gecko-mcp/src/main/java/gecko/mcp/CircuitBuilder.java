@@ -61,6 +61,190 @@ public final class CircuitBuilder {
     private static final int ORIENT_EAST_WEST = 504;
 
     /** Web catalog control type numbers of the specially-placed blocks. */
+    /**
+     * Expands {@code BRAKE_CHOPPER} / {@code DC_BRAKE_CHOPPER} macro entries into
+     * standard resistor + ideal switch + voltmeter + hysteresis script block + gate
+     * entries using mutable copies so caller maps are never modified.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> expandBrakeChoppers(
+            Map<String, Object> request,
+            List<Map<String, Object>> rawComponents,
+            List<String> warnings) {
+        boolean any = false;
+        for (Map<String, Object> c : rawComponents) {
+            String t = String.valueOf(c.getOrDefault("type", "")).trim().toUpperCase(Locale.ROOT);
+            if ("BRAKE_CHOPPER".equals(t) || "DC_BRAKE_CHOPPER".equals(t)) {
+                any = true;
+                break;
+            }
+        }
+        if (!any) {
+            return request;
+        }
+        Set<String> usedCompNames = new HashSet<>();
+        Set<String> usedNetNames = new HashSet<>();
+        for (Map<String, Object> c : rawComponents) {
+            String t = String.valueOf(c.getOrDefault("type", "")).trim().toUpperCase(Locale.ROOT);
+            if (!"BRAKE_CHOPPER".equals(t) && !"DC_BRAKE_CHOPPER".equals(t)) {
+                Object n = c.get("name");
+                if (n != null && !String.valueOf(n).isBlank()) {
+                    usedCompNames.add(String.valueOf(n).trim());
+                }
+            }
+            if (c.get("nodes") instanceof List<?> nl) {
+                for (Object node : nl) {
+                    if (node != null && !String.valueOf(node).isBlank()) {
+                        usedNetNames.add(String.valueOf(node).trim());
+                    }
+                }
+            }
+        }
+        if (request.get("control") instanceof Map<?, ?> cm) {
+            for (String key : List.of("probes", "script_blocks", "blocks", "gates")) {
+                if (cm.get(key) instanceof List<?> cl) {
+                    for (Object item : cl) {
+                        if (item instanceof Map<?, ?> im && im.get("name") != null) {
+                            String nm = String.valueOf(im.get("name")).trim();
+                            if (!nm.isEmpty()) usedCompNames.add(nm);
+                        }
+                    }
+                }
+            }
+        }
+
+        Map<String, Object> outReq = new LinkedHashMap<>(request);
+        List<Map<String, Object>> expandedComps = new ArrayList<>();
+        Map<String, Object> ctrl = request.get("control") instanceof Map<?, ?> cm
+                ? new LinkedHashMap<>((Map<String, Object>) cm)
+                : new LinkedHashMap<>();
+        List<Map<String, Object>> probes = ctrl.get("probes") instanceof List<?> l
+                ? new ArrayList<>((List<Map<String, Object>>) l) : new ArrayList<>();
+        List<Map<String, Object>> scriptBlocks = ctrl.get("script_blocks") instanceof List<?> l
+                ? new ArrayList<>((List<Map<String, Object>>) l) : new ArrayList<>();
+        List<Map<String, Object>> gates = ctrl.get("gates") instanceof List<?> l
+                ? new ArrayList<>((List<Map<String, Object>>) l) : new ArrayList<>();
+
+        Set<String> knownParams = Set.of("r_brake", "v_on", "v_off", "r_on", "r_off");
+        int bcIdx = 1;
+        for (Map<String, Object> c : rawComponents) {
+            String t = String.valueOf(c.getOrDefault("type", "")).trim().toUpperCase(Locale.ROOT);
+            if (!"BRAKE_CHOPPER".equals(t) && !"DC_BRAKE_CHOPPER".equals(t)) {
+                expandedComps.add(c);
+                continue;
+            }
+            Object rawName = c.get("name");
+            String bcName;
+            if (rawName == null) {
+                do {
+                    bcName = "BC" + (bcIdx++);
+                } while (usedCompNames.contains(bcName));
+            } else {
+                bcName = String.valueOf(rawName).trim();
+                if (bcName.isEmpty()) {
+                    throw new IllegalArgumentException("BRAKE_CHOPPER 'name' must not be blank");
+                }
+            }
+            if (!usedCompNames.add(bcName)) {
+                throw new IllegalArgumentException("Duplicate component/macro name: '" + bcName + "'");
+            }
+            List<String> nodes = (List<String>) c.getOrDefault("nodes", List.of());
+            if (nodes.size() != 2) {
+                throw new IllegalArgumentException(
+                        "BRAKE_CHOPPER '" + bcName + "' expects 2 nodes [dc_pos, dc_neg], got " + nodes.size());
+            }
+            Object pObj = c.get("parameters");
+            if (pObj == null) pObj = c.get("params");
+            Map<String, Object> params = pObj instanceof Map<?, ?> pm
+                    ? (Map<String, Object>) pm : Map.of();
+            for (Map.Entry<String, Object> pe : params.entrySet()) {
+                if (!knownParams.contains(pe.getKey())) {
+                    warnings.add("BRAKE_CHOPPER '" + bcName + "' unknown parameter '" + pe.getKey() + "' ignored.");
+                } else if (!(pe.getValue() instanceof Number)) {
+                    throw new IllegalArgumentException(
+                            "BRAKE_CHOPPER '" + bcName + "' parameter '" + pe.getKey() + "' must be numeric, got: " + pe.getValue());
+                }
+            }
+            double rBrake = getDouble(params, "r_brake", 40.0);
+            double vOn = getDouble(params, "v_on", 390.0);
+            double vOff = getDouble(params, "v_off", 370.0);
+            double rOn = getDouble(params, "r_on", 0.05);
+            double rOff = getDouble(params, "r_off", 1e6);
+            if (!(rBrake > 0.0) || !Double.isFinite(rBrake)) {
+                throw new IllegalArgumentException("BRAKE_CHOPPER '" + bcName + "' r_brake must be > 0");
+            }
+            if (!(rOn > 0.0) || !Double.isFinite(rOn) || !(rOff > rOn) || !Double.isFinite(rOff)) {
+                throw new IllegalArgumentException("BRAKE_CHOPPER '" + bcName + "' requires 0 < r_on < r_off");
+            }
+            if (!(vOff > 0.0) || !(vOn > vOff) || !Double.isFinite(vOn) || !Double.isFinite(vOff)) {
+                throw new IllegalArgumentException("BRAKE_CHOPPER '" + bcName + "' requires 0 < v_off < v_on");
+            }
+
+            String dcPos = nodes.get(0);
+            String dcNeg = nodes.get(1);
+            String mid = bcName + "_mid";
+            if (!usedNetNames.add(mid)) {
+                throw new IllegalArgumentException(
+                        "BRAKE_CHOPPER '" + bcName + "' generated net '" + mid + "' collides with an existing net");
+            }
+            String swName = bcName + "_SW";
+            String rName = bcName + "_R";
+            String vName = bcName + "_V";
+            String ctrlName = bcName + "_CTRL";
+            String gateName = bcName + "_GATE";
+            for (String gen : List.of(rName, swName, vName, ctrlName, gateName)) {
+                if (!usedCompNames.add(gen)) {
+                    throw new IllegalArgumentException(
+                            "BRAKE_CHOPPER '" + bcName + "' generated component '" + gen + "' collides with an existing component");
+                }
+            }
+            String vSig = bcName + "_vdc";
+            String gSig = bcName + "_gate";
+
+            expandedComps.add(Map.of(
+                    "type", "RESISTOR",
+                    "name", rName,
+                    "nodes", List.of(dcPos, mid),
+                    "parameters", Map.of("resistance", rBrake)));
+            expandedComps.add(Map.of(
+                    "type", "IDEAL_SWITCH",
+                    "name", swName,
+                    "nodes", List.of(mid, dcNeg),
+                    "parameters", Map.of("r_on", rOn, "r_off", rOff)));
+
+            Map<String, Object> probe = new LinkedHashMap<>();
+            probe.put("type", "VOLTMETER");
+            probe.put("name", vName);
+            probe.put("node_a", dcPos);
+            probe.put("node_b", dcNeg);
+            probe.put("signal_name", vSig);
+            probes.add(probe);
+
+            Map<String, Object> script = new LinkedHashMap<>();
+            script.put("name", ctrlName);
+            script.put("in_signals", List.of(vSig));
+            script.put("out_signals", List.of(gSig));
+            script.put("static_variables", String.format(Locale.ROOT,
+                    "double state = 0.0;%ndouble v_on = %.12g;%ndouble v_off = %.12g;%n", vOn, vOff));
+            script.put("code", "if (xIN[0] >= v_on) { state = 1.0; } else if (xIN[0] <= v_off) { state = 0.0; }\n"
+                    + "yOUT[0] = state;\nreturn yOUT;");
+            scriptBlocks.add(script);
+
+            Map<String, Object> gate = new LinkedHashMap<>();
+            gate.put("name", gateName);
+            gate.put("in_signal", gSig);
+            gate.put("target_switch", swName);
+            gates.add(gate);
+        }
+
+        ctrl.put("probes", probes);
+        ctrl.put("script_blocks", scriptBlocks);
+        ctrl.put("gates", gates);
+        outReq.put("components", expandedComps);
+        outReq.put("control", ctrl);
+        return outReq;
+    }
+
     private static final int TYP_PROBE_VOLT = CircuitTypCore.CTRL_VOLT.getTypeNumber();
     private static final int TYP_PROBE_AMP = CircuitTypCore.CTRL_AMP.getTypeNumber();
     private static final int TYP_SCRIPT = CircuitTypCore.CTRL_SCRIPT.getTypeNumber();
@@ -100,13 +284,19 @@ public final class CircuitBuilder {
 
         boolean compress = Boolean.TRUE.equals(request.get("compress"));
 
-        // 2. Power components
+        // 2. Power components (expanding high-level macros such as BRAKE_CHOPPER)
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> rawComponentsInput =
+                (List<Map<String, Object>>) request.getOrDefault("components", List.of());
+        if (rawComponentsInput.isEmpty()) {
+            throw new IllegalArgumentException("at least one power component is required");
+        }
+        List<String> macroWarnings = new ArrayList<>();
+        Map<String, Object> effectiveRequest = expandBrakeChoppers(request, rawComponentsInput, macroWarnings);
+        request = effectiveRequest;
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> rawComponents =
                 (List<Map<String, Object>>) request.getOrDefault("components", List.of());
-        if (rawComponents.isEmpty()) {
-            throw new IllegalArgumentException("at least one power component is required");
-        }
 
         CircuitModel model = new CircuitModel();
         model.setTimeStep(dt);
@@ -123,7 +313,7 @@ public final class CircuitBuilder {
 
         // power nets: net name -> terminal points (one ConnectionData per net)
         Map<String, Set<Point>> netToPoints = new LinkedHashMap<>();
-        List<String> warnings = new ArrayList<>();
+        List<String> warnings = new ArrayList<>(macroWarnings);
         Set<String> knownTopLevel = Set.of(
                 "output_path", "simulation", "compress", "components",
                 "thermal_components", "thermal_networks", "control",

@@ -59,4 +59,47 @@ class VisualAndReportToolsTest {
         assertTrue(html.contains("<svg"));
         assertTrue(html.contains("@media print"));
     }
+
+    @Test
+    void rendersMultiPanelScopeWithDerivedAndWrappedChannels(@TempDir Path dir) throws Exception {
+        Path circuit = copyFixture(dir, "rc-lowpass.ipes");
+        Path outPng = dir.resolve("multipanel.png");
+        GeckoTools.RichToolResult res = VisualRenderer.renderWaveformsPng(circuit, Map.of(
+                "duration", 0.002,
+                "dt", 1e-5,
+                "signals", java.util.List.of("n1", "u_out"),
+                "theme", "light",
+                "title", "Multi-Panel Scope",
+                "subtitle", "RC lowpass test",
+                "output_path", outPng.toString(),
+                "panels", java.util.List.of(
+                        Map.of(
+                                "title", "Voltages",
+                                "y_label", "V",
+                                "hlines", java.util.List.of(Map.of("label", "ref", "y", 5.0, "color", "red")),
+                                "series", java.util.List.of(
+                                        Map.of("signal", "n1", "label", "v_in", "color", "blue", "width", 1.8),
+                                        Map.of("signal", "u_out", "label", "v_out", "color", "green", "dashed", true))),
+                        Map.of(
+                                "title", "Derived Difference & Wrapped Angle",
+                                "y_label", "deg / V",
+                                "series", java.util.List.of(
+                                        Map.of("signal", "n1", "ref_signal", "u_out", "expr", "diff", "label", "n1 - u_out"),
+                                        Map.of("signal", "u_out", "expr", "wrap_deg", "scale", 0.5, "label", "wrapped"),
+                                        Map.of("signal", "n1", "ref_signal", "u_out", "expr", "angle_error_deg", "scale", 1.0, "label", "ang_err"))))));
+        assertEquals("image/png", res.mimeType());
+        assertEquals("multi_panel", res.metadata().get("layout"));
+        assertEquals(2, res.metadata().get("panels_rendered"));
+        byte[] bytes = Base64.getDecoder().decode(res.base64Data());
+        assertEquals((byte) 0x89, bytes[0]);
+        assertEquals((byte) 0x50, bytes[1]);
+        assertTrue(Files.size(outPng) > 2000);
+
+        // Unknown signal throws clearly instead of returning blank SUCCESS
+        assertThrows(IllegalArgumentException.class, () -> VisualRenderer.renderWaveformsPng(circuit, Map.of(
+                "duration", 0.001, "dt", 1e-5,
+                "panels", java.util.List.of(Map.of(
+                        "title", "Missing",
+                        "series", java.util.List.of(Map.of("signal", "does_not_exist")))))));
+    }
 }

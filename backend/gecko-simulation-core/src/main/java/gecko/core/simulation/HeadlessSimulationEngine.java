@@ -212,6 +212,8 @@ public class HeadlessSimulationEngine {
         final AdaptiveStepController stepController;
         final MnaSolver shadowSolver;
         final NonlinearConvergenceController nrController;
+        final List<EarlyStopWatcher> earlyStopWatchers;
+        final boolean[] earlyStopDisarmed;
         int loggedGridRows;
         double targetDuration;
         int effectiveLoggingInterval;
@@ -227,6 +229,7 @@ public class HeadlessSimulationEngine {
                      boolean[] signalIsMachine, int[] machineSignalIndex, String[] machineSignalKey,
                      AdaptiveStepController stepController, MnaSolver shadowSolver,
                      NonlinearConvergenceController nrController,
+                     List<EarlyStopWatcher> earlyStopWatchers,
                      double targetDuration) {
             this.config = config;
             this.settings = settings;
@@ -251,6 +254,8 @@ public class HeadlessSimulationEngine {
             this.stepController = stepController;
             this.shadowSolver = shadowSolver;
             this.nrController = nrController;
+            this.earlyStopWatchers = earlyStopWatchers != null ? earlyStopWatchers : List.of();
+            this.earlyStopDisarmed = new boolean[this.earlyStopWatchers.size()];
             this.targetDuration = targetDuration;
             this.effectiveLoggingInterval = Math.max(1, config.getDataLoggingInterval());
             this.maxTotalRecordedRows = 0L;
@@ -714,13 +719,18 @@ public class HeadlessSimulationEngine {
             initialConditionSolver.setInitialConditions(matrixSolver, circuitNetlist, settings.getSolverType());
         }
 
+        // Resolve optional early-stop triggers against the full circuit namespace so they
+        // work even when the watched signal is omitted from config.getSignals().
+        final List<EarlyStopWatcher> earlyStopWatchers = resolveEarlyStopWatchers(
+                config.getEarlyStopConditions(), circuitModel, signalNames);
+
         SessionState session = new SessionState(
                 config, settings, dt, expectedSteps, dataContainer, values, signalNames,
                 signalNodes, signalVirtual, signalProbes, signalTaps,
                 signalIsLoss, signalIsThermal, thermalSignalCoupling,
                 signalIsMagnetic, magneticSignalNetwork, magneticSignalWinding,
                 signalIsMachine, machineSignalIndex, machineSignalKey,
-                stepController, shadowSolver, nrController, duration);
+                stepController, shadowSolver, nrController, earlyStopWatchers, duration);
         if (retainSessionAfterRun) {
             this.activeSession = session;
         }
@@ -835,6 +845,16 @@ public class HeadlessSimulationEngine {
         final int lastGridRow = (int) Math.floor(duration / dt + GRID_ALIGNMENT_EPSILON);
         int loggedGridRows = s.loggedGridRows;
         final boolean matrixACacheEnabled = config.isMatrixACacheEnabled();
+        final double matrixADeadband = matrixACacheEnabled ? config.getMatrixAParameterDeadband() : 0.0;
+        final List<EarlyStopWatcher> earlyStopWatchers = s.earlyStopWatchers;
+        final double[] earlyStopMatchStart = earlyStopWatchers.isEmpty() ? null : new double[earlyStopWatchers.size()];
+        if (earlyStopMatchStart != null) {
+            Arrays.fill(earlyStopMatchStart, Double.NaN);
+        }
+        boolean earlyStopped = false;
+        double earlyStopTime = Double.NaN;
+        String earlyStopSignal = null;
+        String earlyStopReason = null;
         boolean matrixADirty = true;
         double lastMatrixADt = Double.NaN;
         final int[] switchIndices = (matrixACacheEnabled && nrController == null)
@@ -1073,7 +1093,7 @@ public class HeadlessSimulationEngine {
                 }
 
                 // Update schematic TH_PvCHIP coupled heat-flow sources from live device losses
-                if (!schematicPvBindings.isEmpty() && stepSchematicPvBindings()) {
+                if (!schematicPvBindings.isEmpty() && stepSchematicPvBindings(matrixADeadband)) {
                     matrixADirty = true;
                     if (luCache != null) {
                         luCache.clear();
@@ -1082,7 +1102,7 @@ public class HeadlessSimulationEngine {
 
                 // Closed electro-thermal loop: losses -> heat flows -> thermal
                 // solve -> temperature feedback into the electrical parameters
-                if (!thermalCouplings.isEmpty() && stepThermalDomain(attemptDt, currentTime)) {
+                if (!thermalCouplings.isEmpty() && stepThermalDomain(attemptDt, currentTime, matrixADeadband)) {
                     matrixADirty = true;
                     if (luCache != null) {
                         luCache.clear();
@@ -1091,7 +1111,7 @@ public class HeadlessSimulationEngine {
 
                 // Closed magnetic loop: winding currents -> reluctance solve ->
                 // induced EMF into the coupled electrical winding sources
-                if (!magneticRuntimes.isEmpty() && stepMagneticDomain(attemptDt)) {
+                if (!magneticRuntimes.isEmpty() && stepMagneticDomain(attemptDt, matrixADeadband)) {
                     matrixADirty = true;
                     if (luCache != null) {
                         luCache.clear();
@@ -1101,7 +1121,7 @@ public class HeadlessSimulationEngine {
                 // Closed electric-machine loop: commit converged currents/voltages,
                 // advance shaft ODE / rotor lock, and seed next-step companion EMF
                 if (!machineRuntimes.isEmpty()) {
-                    if (stepMachineRuntimes(attemptDt, currentTime)) {
+                    if (stepMachineRuntimes(attemptDt, currentTime, matrixADeadband)) {
                         matrixADirty = true;
                         if (luCache != null) {
                             luCache.clear();
@@ -1157,6 +1177,7 @@ public class HeadlessSimulationEngine {
                         ? (float) matrixSolver.getP()[node] : 0.0f;
             }
 
+            boolean rowLoggedThisStep = false;
             if (config.isDataLoggingEnabled()) {
                 int logInt = Math.max(1, s.effectiveLoggingInterval);
                 long maxRows = s.maxTotalRecordedRows;
@@ -1165,6 +1186,7 @@ public class HeadlessSimulationEngine {
                     if (roomForRow && currentStep % logInt == 0
                             && currentTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
                         dataContainer.insertValuesAtEnd(values, currentTime);
+                        rowLoggedThisStep = true;
                     }
                 } else {
                     // Log on the uniform base grid: each accepted step (dt <=
@@ -1183,9 +1205,52 @@ public class HeadlessSimulationEngine {
                         if (gridRoom && loggedGridRows % logInt == 0
                                 && gridTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
                             dataContainer.insertValuesAtEnd(values, gridTime);
+                            rowLoggedThisStep = true;
                         }
                         loggedGridRows++;
                     }
+                }
+            }
+
+            if (earlyStopMatchStart != null) {
+                for (int k = 0; k < earlyStopWatchers.size(); k++) {
+                    if (s.earlyStopDisarmed[k]) {
+                        continue;
+                    }
+                    EarlyStopWatcher w = earlyStopWatchers.get(k);
+                    EarlyStopCondition cond = w.condition;
+                    if (currentTime < cond.minTimeSec()) {
+                        earlyStopMatchStart[k] = Double.NaN;
+                        continue;
+                    }
+                    double sample = sampleEarlyStopWatcher(w, values);
+                    if (cond.matches(sample)) {
+                        if (Double.isNaN(earlyStopMatchStart[k])) {
+                            earlyStopMatchStart[k] = currentTime;
+                        }
+                        double held = currentTime - earlyStopMatchStart[k];
+                        if (held >= cond.holdDurationSec() - 1e-12) {
+                            if (config.isDataLoggingEnabled() && !rowLoggedThisStep
+                                    && currentTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
+                                dataContainer.insertValuesAtEnd(values, currentTime);
+                            }
+                            earlyStopped = true;
+                            earlyStopTime = currentTime;
+                            earlyStopSignal = cond.signal();
+                            earlyStopReason = cond.label()
+                                    + String.format(java.util.Locale.ROOT, " (val=%.6g at t=%.6gs)", sample, currentTime);
+                            s.earlyStopDisarmed[k] = true;
+                            s.targetDuration = earlyStopTime;
+                            break;
+                        }
+                    } else {
+                        earlyStopMatchStart[k] = Double.NaN;
+                    }
+                }
+                if (earlyStopped) {
+                    currentTime += attemptDt;
+                    currentStep++;
+                    break;
                 }
             }
 
@@ -1209,8 +1274,8 @@ public class HeadlessSimulationEngine {
 
         // Adaptive mode: the run may end between grid points; the remaining
         // grid rows are logged with the final state so the container always
-        // carries the full expectedSteps + 1 uniform rows
-        if (stepController != null) {
+        // carries the full expectedSteps + 1 uniform rows (skipped on early stop).
+        if (stepController != null && !earlyStopped) {
             int logInt = Math.max(1, s.effectiveLoggingInterval);
             long maxRows = s.maxTotalRecordedRows;
             while (loggedGridRows <= lastGridRow) {
@@ -1254,7 +1319,16 @@ public class HeadlessSimulationEngine {
                         config.getSwitchingLossConfigs().isEmpty() ? "default_estimate" : "configured")
                 .metadata("maxJunctionTemperature",
                         thermalCouplings.isEmpty() ? 0.0 : maxJunctionTemperature)
-                .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux);
+                .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux)
+                .metadata("earlyStopped", earlyStopped);
+        if (earlyStopped) {
+            resultBuilder.metadata("earlyStopTime", earlyStopTime);
+            resultBuilder.metadata("earlyStopSignal", earlyStopSignal);
+            resultBuilder.metadata("earlyStopReason", earlyStopReason);
+        }
+        if (matrixADeadband > 0.0) {
+            resultBuilder.metadata("matrixAParameterDeadband", matrixADeadband);
+        }
         if (luCache != null) {
             resultBuilder.metadata("luFactorizationCacheHits", luCacheHits);
             resultBuilder.metadata("luFactorizationCacheMisses", luCacheMisses);
@@ -1434,7 +1508,178 @@ public class HeadlessSimulationEngine {
      * @param dt accepted time step width in seconds
      * @param time current simulation time in seconds
      */
-    private boolean stepThermalDomain(final double dt, final double time) {
+    private static boolean exceedsDeadband(final double current, final double next, final double deadband) {
+        if (Double.isNaN(current) && Double.isNaN(next)) {
+            return false;
+        }
+        if (!Double.isFinite(current) || !Double.isFinite(next)) {
+            return true;
+        }
+        if (current == next) {
+            return false;
+        }
+        if (deadband <= 0.0) {
+            return true;
+        }
+        return Math.abs(next - current) > deadband * Math.max(Math.abs(current), 1e-12);
+    }
+
+    private record EarlyStopWatcher(
+            EarlyStopCondition condition,
+            int recordedIndex,
+            int nodeIndex,
+            VirtualSignal virtualSignal,
+            ControlCalculatorBuilder.Probe probe,
+            ControlCalculatorBuilder.SignalTap tap,
+            boolean isLoss,
+            int thermalCouplingIdx,
+            int magneticNetIdx,
+            String magneticWinding,
+            int machineIdx,
+            String machineKey) {
+    }
+
+    private List<EarlyStopWatcher> resolveEarlyStopWatchers(
+            final List<EarlyStopCondition> conditions,
+            final CircuitModel circuitModel,
+            final String[] recordedNames) {
+        if (conditions == null || conditions.isEmpty()) {
+            return List.of();
+        }
+        final List<EarlyStopWatcher> out = new ArrayList<>(conditions.size());
+        for (final EarlyStopCondition cond : conditions) {
+            final String sig = cond.signal();
+            int recIdx = -1;
+            for (int i = 0; i < recordedNames.length; i++) {
+                if (recordedNames[i].equals(sig)) {
+                    recIdx = i;
+                    break;
+                }
+            }
+            if (recIdx < 0) {
+                for (int i = 0; i < recordedNames.length; i++) {
+                    if (recordedNames[i].equalsIgnoreCase(sig)) {
+                        recIdx = i;
+                        break;
+                    }
+                }
+            }
+            if (recIdx >= 0) {
+                out.add(new EarlyStopWatcher(cond, recIdx, -1, null, null, null,
+                        false, -1, -1, null, -1, null));
+                continue;
+            }
+            // Not in recorded signals — resolve directly against the engine namespaces
+            VirtualSignal vs = VirtualSignal.resolve(sig, circuitModel, circuitNetlist);
+            ControlCalculatorBuilder.Probe probe = null;
+            ControlCalculatorBuilder.SignalTap tap = null;
+            if (vs == null && controlCoupling != null) {
+                for (ControlCalculatorBuilder.Probe p : controlCoupling.probes()) {
+                    if (p.name().equalsIgnoreCase(sig)
+                            || (p.componentName() != null && p.componentName().equalsIgnoreCase(sig))) {
+                        probe = p;
+                        break;
+                    }
+                }
+                if (probe == null) {
+                    for (ControlCalculatorBuilder.SignalTap t : controlCoupling.signalTaps()) {
+                        if (t.name().equalsIgnoreCase(sig)) {
+                            tap = t;
+                            break;
+                        }
+                    }
+                }
+            }
+            int nodeIdx = (vs == null && probe == null && tap == null && circuitNetlist != null)
+                    ? circuitNetlist.getLabelResolver().getIndex(sig) : -1;
+            int thermIdx = -1;
+            if (vs == null && probe == null && tap == null && sig.startsWith("Tj_")) {
+                for (int c = 0; c < thermalCouplings.size(); c++) {
+                    if (("Tj_" + thermalCouplings.get(c).deviceName).equals(sig)) {
+                        thermIdx = c;
+                        break;
+                    }
+                }
+            }
+            int magIdx = -1;
+            String magWinding = null;
+            if (vs == null && probe == null && tap == null && thermIdx < 0 && sig.startsWith("Phi_")) {
+                String wName = sig.substring("Phi_".length());
+                for (int n = 0; n < magneticRuntimes.size(); n++) {
+                    if (magneticRuntimes.get(n).windingBindings.containsKey(wName)) {
+                        magIdx = n;
+                        magWinding = wName;
+                        break;
+                    }
+                }
+            }
+            int machIdx = -1;
+            String machKey = null;
+            if (vs == null && probe == null && tap == null && thermIdx < 0 && magIdx < 0 && !machineRuntimes.isEmpty()) {
+                for (int m = 0; m < machineRuntimes.size(); m++) {
+                    String prefix = machineRuntimes.get(m).binding.name() + ".";
+                    if (sig.startsWith(prefix)) {
+                        String key = sig.substring(prefix.length());
+                        for (String supported : machineRuntimes.get(m).model.getSupportedSignalKeys()) {
+                            if (supported.equals(key)) {
+                                machIdx = m;
+                                machKey = key;
+                                break;
+                            }
+                        }
+                        if (machIdx >= 0) break;
+                    }
+                }
+            }
+            boolean isLoss = vs == null && probe == null && tap == null && nodeIdx < 0
+                    && thermIdx < 0 && magIdx < 0 && machIdx < 0
+                    && lossEngine != null && lossEngine.hasLossSignal(sig);
+
+            if (vs != null || probe != null || tap != null || nodeIdx >= 0
+                    || thermIdx >= 0 || magIdx >= 0 || machIdx >= 0 || isLoss) {
+                out.add(new EarlyStopWatcher(cond, -1, nodeIdx, vs, probe, tap,
+                        isLoss, thermIdx, magIdx, magWinding, machIdx, machKey));
+            } else if (circuitNetlist != null) {
+                circuitNetlist.addBuildWarning("EARLY_STOP_SIGNAL_NOT_FOUND: Signal '" + sig
+                        + "' could not be resolved for early-stop condition '" + cond.label() + "'.");
+            }
+        }
+        return out;
+    }
+
+    private double sampleEarlyStopWatcher(final EarlyStopWatcher w, final float[] recordedValues) {
+        if (w.recordedIndex >= 0 && w.recordedIndex < recordedValues.length) {
+            return recordedValues[w.recordedIndex];
+        }
+        if (w.thermalCouplingIdx >= 0) {
+            return thermalCouplings.get(w.thermalCouplingIdx).solver.getJunctionTemperature();
+        }
+        if (w.magneticNetIdx >= 0) {
+            return magneticRuntimes.get(w.magneticNetIdx).solver.getWindingFlux(w.magneticWinding);
+        }
+        if (w.machineIdx >= 0) {
+            return machineRuntimes.get(w.machineIdx).model.getSignalValue(w.machineKey);
+        }
+        if (w.isLoss) {
+            return lossEngine.evaluateLossSignal(w.condition.signal());
+        }
+        if (w.virtualSignal != null) {
+            return w.virtualSignal.evaluate(circuitNetlist, matrixSolver.getP());
+        }
+        if (w.probe != null) {
+            return w.probe.outputHolder()._outputSignal[0][0];
+        }
+        if (w.tap != null) {
+            int outIdx = w.tap.outputIndex();
+            return outIdx < w.tap.source()._outputSignal.length ? w.tap.source()._outputSignal[outIdx][0] : 0.0;
+        }
+        if (w.nodeIndex >= 0 && circuitNetlist != null && w.nodeIndex < matrixSolver.getP().length) {
+            return matrixSolver.getP()[w.nodeIndex];
+        }
+        return Double.NaN;
+    }
+
+    private boolean stepThermalDomain(final double dt, final double time, final double deadband) {
         final double[] deviceLosses = lossEngine != null ? lossEngine.getAllPowerLosses() : null;
 
         for (final ThermalCouplingRuntime coupling : thermalCouplings) {
@@ -1462,7 +1707,7 @@ public class HeadlessSimulationEngine {
             switch (coupling.kind) {
                 case RESISTOR -> {
                     final double nextR = coupling.resistorFeedback.resistanceAt(junctionTemperature);
-                    if (parameters[ResistorParameters.INDEX_RESISTANCE] != nextR) {
+                    if (exceedsDeadband(parameters[ResistorParameters.INDEX_RESISTANCE], nextR, deadband)) {
                         parameters[ResistorParameters.INDEX_RESISTANCE] = nextR;
                         matrixChanged = true;
                     }
@@ -1610,7 +1855,7 @@ public class HeadlessSimulationEngine {
     /**
      * Pushes live device power losses into all bound schematic {@code TH_PvCHIP} elements.
      */
-    private boolean stepSchematicPvBindings() {
+    private boolean stepSchematicPvBindings(final double deadband) {
         boolean matrixChanged = false;
         final double[] pVec = matrixSolver.getP();
         for (final SchematicPvBinding binding : schematicPvBindings) {
@@ -1682,7 +1927,7 @@ public class HeadlessSimulationEngine {
                                 && binding.nominalResistance > 0.0) {
                             final double nextR = Math.max(
                                     1e-12, binding.nominalResistance * (1.0 + binding.tempCoeff * dT));
-                            if (tp[ResistorParameters.INDEX_RESISTANCE] != nextR) {
+                            if (exceedsDeadband(tp[ResistorParameters.INDEX_RESISTANCE], nextR, deadband)) {
                                 tp[ResistorParameters.INDEX_RESISTANCE] = nextR;
                                 matrixChanged = true;
                             }
@@ -1695,12 +1940,14 @@ public class HeadlessSimulationEngine {
                             final double oldROn = tp[binding.onResistanceSlot];
                             final double newROn = Math.max(
                                     1e-12, binding.nominalResistance * (1.0 + binding.tempCoeff * dT));
-                            tp[binding.onResistanceSlot] = newROn;
-                            if (tp.length > 0
-                                    && Math.abs(tp[0] - oldROn) <= 1e-6 * Math.max(1.0, Math.abs(oldROn))
-                                    && tp[0] != newROn) {
-                                tp[0] = newROn;
-                                matrixChanged = true;
+                            if (exceedsDeadband(oldROn, newROn, deadband)) {
+                                tp[binding.onResistanceSlot] = newROn;
+                                if (tp.length > 0
+                                        && Math.abs(tp[0] - oldROn) <= 1e-6 * Math.max(1.0, Math.abs(oldROn))
+                                        && tp[0] != newROn) {
+                                    tp[0] = newROn;
+                                    matrixChanged = true;
+                                }
                             }
                         }
                     }
@@ -2345,7 +2592,7 @@ public class HeadlessSimulationEngine {
         return changed;
     }
 
-    private boolean stepMachineRuntimes(final double dt, final double time) {
+    private boolean stepMachineRuntimes(final double dt, final double time, final double deadband) {
         boolean resistanceChanged = false;
         final double[] pVec = matrixSolver.getP();
         for (final MachineRuntime rt : machineRuntimes) {
@@ -2389,7 +2636,7 @@ public class HeadlessSimulationEngine {
                 final double[] rp = circuitNetlist.getParameter(rt.binding.rElemIndices()[k]);
                 if (rp != null && rp.length > ResistorParameters.INDEX_RESISTANCE) {
                     double nextR = rt.model.getBranchResistance(k);
-                    if (rp[ResistorParameters.INDEX_RESISTANCE] != nextR) {
+                    if (exceedsDeadband(rp[ResistorParameters.INDEX_RESISTANCE], nextR, deadband)) {
                         rp[ResistorParameters.INDEX_RESISTANCE] = nextR;
                         resistanceChanged = true;
                     }
@@ -2510,7 +2757,7 @@ public class HeadlessSimulationEngine {
      *
      * @param dt accepted time step width in seconds
      */
-    private boolean stepMagneticDomain(final double dt) {
+    private boolean stepMagneticDomain(final double dt, final double deadband) {
         boolean matrixChanged = false;
         for (final MagneticRuntime runtime : magneticRuntimes) {
             for (final Map.Entry<String, int[]> binding : runtime.windingBindings.entrySet()) {
@@ -2530,7 +2777,7 @@ public class HeadlessSimulationEngine {
                         ? rawLDiff
                         : rawLDiff * (1.0 + SHARED_CORE_LEAKAGE_FRACTION);
                 final double[] wp = circuitNetlist.getParameter(binding.getValue()[0]);
-                if (wp[InductorParameters.INDEX_INDUCTANCE] != lSelf) {
+                if (exceedsDeadband(wp[InductorParameters.INDEX_INDUCTANCE], lSelf, deadband)) {
                     wp[InductorParameters.INDEX_INDUCTANCE] = lSelf;
                     matrixChanged = true;
                 }
@@ -2541,7 +2788,7 @@ public class HeadlessSimulationEngine {
                 final double lDiffI = runtime.solver.getWindingDifferentialInductance(mb.windingA);
                 final double pDiff = (mb.turnsA > 0) ? lDiffI / (mb.turnsA * (double) mb.turnsA) : 0.0;
                 final double nextM = mb.turnsA * (double) mb.turnsB * pDiff;
-                if (mb.coupling.getMutualInductance() != nextM) {
+                if (exceedsDeadband(mb.coupling.getMutualInductance(), nextM, deadband)) {
                     mb.coupling.setMutualInductance(nextM);
                     matrixChanged = true;
                 }

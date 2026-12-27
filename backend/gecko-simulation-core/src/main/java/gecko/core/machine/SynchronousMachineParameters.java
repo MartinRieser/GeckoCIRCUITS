@@ -260,20 +260,23 @@ public final class SynchronousMachineParameters {
 
     /** Returns the reference ambient temperature {@code T_ref} [degC]. */
     public static double tRef(final double[] p) {
-        return (p.length > INDEX_T_REF && Double.isFinite(p[INDEX_T_REF]) && p[INDEX_T_REF] != 0.0)
-                ? p[INDEX_T_REF] : DEFAULT_T_REF;
+        final boolean legacy = MachineParameterUtils.isLegacyZeroThermalBlock(
+                p, INDEX_ALPHA_CU, INDEX_ALPHA_F, INDEX_T_REF);
+        return MachineParameterUtils.getTemperatureC(p, INDEX_T_REF, legacy, DEFAULT_T_REF);
     }
 
     /** Returns the operating stator winding temperature [degC]. */
     public static double tStator(final double[] p) {
-        return (p.length > INDEX_T_STATOR && Double.isFinite(p[INDEX_T_STATOR]) && p[INDEX_T_STATOR] != 0.0)
-                ? p[INDEX_T_STATOR] : tRef(p);
+        final boolean legacy = MachineParameterUtils.isLegacyZeroThermalBlock(
+                p, INDEX_ALPHA_CU, INDEX_ALPHA_F, INDEX_T_REF);
+        return MachineParameterUtils.getTemperatureC(p, INDEX_T_STATOR, legacy, tRef(p));
     }
 
     /** Returns the operating rotor field temperature [degC]. */
     public static double tRotor(final double[] p) {
-        return (p.length > INDEX_T_ROTOR && Double.isFinite(p[INDEX_T_ROTOR]) && p[INDEX_T_ROTOR] != 0.0)
-                ? p[INDEX_T_ROTOR] : tRef(p);
+        final boolean legacy = MachineParameterUtils.isLegacyZeroThermalBlock(
+                p, INDEX_ALPHA_CU, INDEX_ALPHA_F, INDEX_T_REF);
+        return MachineParameterUtils.getTemperatureC(p, INDEX_T_ROTOR, legacy, tRef(p));
     }
 
     /** Constant base stator inductance [H] stamped into MNA for contraction stability. */

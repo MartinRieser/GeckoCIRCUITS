@@ -254,7 +254,7 @@ public final class ComponentCatalog {
                         new ParameterDef("cogging_order", "number", "", 0.0, 30, "Cogging cycles per mechanical revolution"),
                         new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Parallel core-loss resistance (0=disabled)"),
                         new ParameterDef("coulomb_friction", "number", "N*m", 0.0, 32, "Smoothed Coulomb friction torque"),
-                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Heat Pump Compressor, 5=Washing Machine, 6=EV Traction"),
+                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Unidirectional Constant (Gravity/Hoist), 1=Fan, 2=External, 3=Pump, 4=Heat Pump Compressor, 5=Washing Machine, 6=EV Traction, 7=Opposing Constant (Coulomb/Brake)"),
                         new ParameterDef("load_k1", "number", "", 0.0, 34, "Linear fan load coefficient"),
                         new ParameterDef("load_k2", "number", "", 0.0, 35, "Quadratic fan load coefficient"),
                         new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
@@ -277,7 +277,7 @@ public final class ComponentCatalog {
                         new ParameterDef("load_p7", "number", "", 0.0, 53, "Load model parameter 7 (mode-dependent)"),
                         new ParameterDef("load_p8", "number", "", 0.0, 54, "Load model parameter 8 (mode-dependent)"),
                         new ParameterDef("thermal_preset", "number", "", 0.0, 55, "Dynamic 3-node thermal preset: 0=Disabled, 1=TEFC Industrial, 2=EV Water-Cooled, 3=Appliance Fan"),
-                        new ParameterDef("t_amb", "number", "degC", 0.0, 56, "Ambient cooling temperature for dynamic thermal network (0=use t_ref)"),
+                        new ParameterDef("t_amb", "number", "degC", gecko.core.machine.PmsmParameters.TEMP_UNSET, 56, "Ambient cooling temperature for dynamic thermal network (<= -273.15 or NaN uses t_ref)"),
                         new ParameterDef("t_overtemp", "number", "degC", 0.0, 57, "Over-temperature fault threshold (0=preset default)"),
                         new ParameterDef("t_demag", "number", "degC", 0.0, 58, "Magnet demagnetization temperature threshold (0=preset default)"),
                         new ParameterDef("i_demag", "number", "A", 0.0, 59, "Irreversible demagnetizing |i_d| current limit (0=disabled)")
@@ -371,7 +371,7 @@ public final class ComponentCatalog {
                         new ParameterDef("i_sat", "number", "A", 5.0, 24, "Field saturation knee current"),
                         new ParameterDef("field_leakage_frac", "number", "", 0.1, 25, "Linear leakage fraction of L_f"),
                         new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Iron-loss resistance (parallel across A1-A2 in Universal AC mode)"),
-                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Unidirectional Constant (Gravity/Hoist), 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV, 7=Opposing Constant (Coulomb/Brake)"),
                         new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
                         new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
                         new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Field winding temperature"),
@@ -407,7 +407,7 @@ public final class ComponentCatalog {
                 new ParameterDef("mfkd", "number", "H", 0.0, 29, "Field-to-kd mutual (0=auto)"),
                 new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Parallel core-loss resistance (0=disabled)"),
                 new ParameterDef("coulomb_friction", "number", "N*m", 0.0, 32, "Coulomb friction torque"),
-                new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                new ParameterDef("load_type", "number", "", 0.0, 33, "0=Unidirectional Constant (Gravity/Hoist), 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV, 7=Opposing Constant (Coulomb/Brake)"),
                 new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
                 new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
                 new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Operating stator temperature"),
@@ -452,7 +452,7 @@ public final class ComponentCatalog {
                 new ParameterDef("lm_sat", "number", "H", 0.0, 25, "Deep-saturation magnetizing inductance (0=auto 0.3*L_m0)"),
                 new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Parallel core-loss resistance (0=disabled)"),
                 new ParameterDef("coulomb_friction", "number", "N*m", 0.0, 32, "Coulomb friction torque"),
-                new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                new ParameterDef("load_type", "number", "", 0.0, 33, "0=Unidirectional Constant (Gravity/Hoist), 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV, 7=Opposing Constant (Coulomb/Brake)"),
                 new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
                 new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
                 new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Operating stator temperature"),
@@ -577,7 +577,7 @@ public final class ComponentCatalog {
                         new ParameterDef("v_brush", "number", "V", 0.0, 20, "Total two-brush voltage drop"),
                         new ParameterDef("i_brush_eps", "number", "A", 0.05, 21, "Brush tanh smoothing current"),
                         new ParameterDef("core_loss_rc", "number", "Ohm", 0.0, 31, "Rotational iron-loss resistance (0=disabled)"),
-                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Constant, 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV"),
+                        new ParameterDef("load_type", "number", "", 0.0, 33, "0=Unidirectional Constant (Gravity/Hoist), 1=Fan, 2=External, 3=Pump, 4=Compressor, 5=Washer, 6=EV, 7=Opposing Constant (Coulomb/Brake)"),
                         new ParameterDef("lock_mode", "number", "", 0.0, 36, "0=Unlocked, 1=Always Locked, 2=Lock at Time, 3=External Signal"),
                         new ParameterDef("t_ref", "number", "degC", 25.0, 43, "Reference temperature"),
                         new ParameterDef("t_stator", "number", "degC", 25.0, 44, "Magnet temperature"),
@@ -1851,6 +1851,39 @@ public final class ComponentCatalog {
 
     public static Map<String, Object> toCatalogJson(String domainFilter, String componentQuery) {
         if (componentQuery != null && !componentQuery.isBlank()) {
+            String upperQuery = componentQuery.trim().toUpperCase(Locale.ROOT);
+            if ("BRAKE_CHOPPER".equals(upperQuery) || "DC_BRAKE_CHOPPER".equals(upperQuery)) {
+                boolean allowedDomain = true;
+                if (domainFilter != null && !domainFilter.isBlank()) {
+                    String normDom = domainFilter.trim().toLowerCase(Locale.ROOT);
+                    allowedDomain = normDom.equals("macro") || normDom.equals("power")
+                            || normDom.equals("power_lk") || normDom.equals("lk");
+                }
+                if (!allowedDomain) {
+                    Map<String, Object> notFound = new LinkedHashMap<>();
+                    notFound.put("found", false);
+                    notFound.put("query", componentQuery);
+                    notFound.put("message", "BRAKE_CHOPPER macro is not in domain '" + domainFilter + "'.");
+                    return notFound;
+                }
+                Map<String, Object> macro = new LinkedHashMap<>();
+                macro.put("id", "BRAKE_CHOPPER");
+                macro.put("name", "DC-Link Brake Chopper Macro");
+                macro.put("domain", "MACRO");
+                macro.put("pins", List.of("dc_pos", "dc_neg"));
+                macro.put("parameters", List.of(
+                        Map.of("name", "r_brake", "type", "number", "unit", "Ohm", "default", 40.0, "description", "Braking resistor"),
+                        Map.of("name", "v_on", "type", "number", "unit", "V", "default", 390.0, "description", "Turn-on voltage threshold"),
+                        Map.of("name", "v_off", "type", "number", "unit", "V", "default", 370.0, "description", "Turn-off voltage threshold"),
+                        Map.of("name", "r_on", "type", "number", "unit", "Ohm", "default", 0.05, "description", "Switch on-resistance"),
+                        Map.of("name", "r_off", "type", "number", "unit", "Ohm", "default", 1e6, "description", "Switch off-resistance")));
+                macro.put("description", "Expands into resistor + ideal switch + DC-link voltmeter + hysteresis script block + gate driver to clamp regenerative DC-bus overvoltage.");
+                Map<String, Object> result = new LinkedHashMap<>();
+                result.put("found", true);
+                result.put("component", macro);
+                result.put("aliases", List.of("DC_BRAKE_CHOPPER"));
+                return result;
+            }
             ComponentDef def = get(componentQuery);
             if (def == null) {
                 Map<String, Object> notFound = new LinkedHashMap<>();
@@ -1974,6 +2007,7 @@ public final class ComponentCatalog {
         synthGuide.put("parameterized_control_blocks", "Built-in pre-verified control blocks: 'SPWM_GENERATOR' (carrier_frequency, grid_frequency, modulation_index, dead_time, three_phase, switches, in_signals, out_signals), 'PI_CONTROLLER' (kp, ki|ti, limit_min, limit_max, anti_windup, in_signals: [ref, fb], out_signals), 'DEADTIME_GENERATOR' (dead_time, in_signal, out_signals: [g_hi, g_lo], switches: [Q_hi, Q_lo]).");
         synthGuide.put("loss_modeling", "Per-device P_cond_* reports piecewise-linear conduction losses (I^2*r_on + |I|*u_forward), matching electrical (P_in - P_out). By default, P_sw_* reports a generic scaled-energy estimate (E_on=E_off=1 mJ at I_ref=10 A, V_ref=600 V), and P_loss_* = P_cond_* + P_sw_*. Always use P_cond_* (not P_loss_*) when comparing against electrical P_in - P_out, and substitute calibrated datasheet E_on/E_off/Q_rr for high-frequency trade-offs.");
         synthGuide.put("coupled_inductors", "Define coupled windings as COUPLED_INDUCTOR components, then add a MUTUAL_INDUCTANCE entry in 'components' with 'inductors': ['Lp', 'Ls'] and 'parameters': {'k': 0.999}.");
+        synthGuide.put("brake_chopper", "Add {'type': 'BRAKE_CHOPPER', 'name': 'BC1', 'nodes': ['dc_pos', 'dc_neg'], 'parameters': {'r_brake': 40.0, 'v_on': 390.0, 'v_off': 370.0}} in 'components' to auto-expand a hysteresis-controlled DC-bus clamping resistor/switch/probe/script/gate.");
         synthGuide.put("thermal_network", "Build heat networks from TH_RTH / TH_CTH between thermal nodes, inject losses with TH_FLOW, pin the reference with TH_AMBIENT, and drive junction temperatures with TH_TEMP sources. Electro-thermal feedback (R(T), Vf(T)) is configured per simulation run, see the multi-domain reference.");
         result.put("circuit_synthesis_guide", synthGuide);
 

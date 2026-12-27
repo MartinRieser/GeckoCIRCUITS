@@ -65,6 +65,13 @@ final class GeckoTools {
         return Map.of("type", "number", "description", description);
     }
 
+    private static Map<String, Object> anyOfSchema(String description, Map<String, Object> variant1, Map<String, Object> variant2) {
+        Map<String, Object> s = new LinkedHashMap<>();
+        s.put("description", description);
+        s.put("anyOf", List.of(variant1, variant2));
+        return s;
+    }
+
     private static Map<String, Object> bool(String description) {
         return Map.of("type", "boolean", "description", description);
     }
@@ -444,6 +451,9 @@ final class GeckoTools {
                         Map.of("parameter_overrides", objectOf("Parameter overrides applied before the run, "
                                 + "keyed '<component>.<param>': {\"R.load.resistance\": 4.0}", null)),
                         Map.of("matrix_solver", str("Linear solver: auto (default) | dense | sparse")),
+                        Map.of("matrix_a_deadband", num("Optional relative parameter deadband in [0, 1) (default 0.0) before invalidating Matrix A / LU cache for slow drift")),
+                        Map.of("early_stop", anyOfSchema("Optional early-stop condition or array of conditions: {signal, operator: ge|le|abs_ge|abs_le|within_band, threshold|target, tolerance?, hold_duration?, min_time?, label?}",
+                                Map.of("type", "object"), Map.of("type", "array", "items", Map.of("type", "object")))),
                         Map.of("adaptive", objectOf("Adaptive step size control: "
                                 + "{enabled, relative_tolerance, min_step, max_step}", null)),
                         Map.of("semiconductor_model", str("classic_pwl (default) | shockley_nr")),
@@ -484,6 +494,9 @@ final class GeckoTools {
                 Map.of("parameter_overrides", objectOf("Parameter overrides applied before the run, "
                         + "keyed '<component>.<param>': {\"R.load.resistance\": 4.0}", null)),
                 Map.of("matrix_solver", str("Linear solver: auto (default) | dense | sparse")),
+                Map.of("matrix_a_deadband", num("Optional relative parameter deadband in [0, 1) (default 0.0) before invalidating Matrix A / LU cache for slow thermal/magnetic/machine drift")),
+                Map.of("early_stop", anyOfSchema("Optional early-stop condition or array of conditions: {signal, operator: ge|le|abs_ge|abs_le|within_band, threshold|target, tolerance?, hold_duration?, min_time?, label?}",
+                        Map.of("type", "object"), Map.of("type", "array", "items", Map.of("type", "object")))),
                 Map.of("adaptive", objectOf("Adaptive step size control: "
                         + "{enabled, relative_tolerance, min_step, max_step}", null)),
                 Map.of("semiconductor_model", str("classic_pwl (default) | shockley_nr")),
@@ -753,10 +766,14 @@ final class GeckoTools {
                         Map.of("circuit_path", str("Path to .ipes circuit file")),
                         Map.of("output_path", str("Optional file path to also save the PNG")),
                         Map.of("signals", arrayOf("Signals to plot (defaults to top 6 non-ground signals)", "string")),
-                        Map.of("layout", str("Chart layout: 'stacked' (default) or 'overlay'")),
+                        Map.of("panels", arrayOf("Optional multi-panel oscilloscope layout: [{title, y_label?, start_time?, end_time?, y_min?, y_max?, note?, hlines?: [{label, y, color?}], series: [{signal, label?, expr?: raw|wrap_deg|angle_error_deg|diff, ref_signal?, scale?, offset?, wrap_deg?, dashed?, color?, width?}]}]", "object")),
+                        Map.of("title", str("Optional chart header title (multi-panel mode)")),
+                        Map.of("subtitle", str("Optional chart header subtitle (multi-panel mode)")),
+                        Map.of("layout", str("Chart layout: 'stacked' (default) or 'overlay' (ignored when panels is provided)")),
                         Map.of("theme", str("Color theme: 'dark' (default) or 'light'")),
                         Map.of("duration", num("Simulation duration in seconds")),
                         Map.of("dt", num("Simulation timestep in seconds")),
+                        Map.of("data_logging_interval", num("Optional logging decimation interval (positive integer)")),
                         Map.of("start_time", num("Optional plot window start time in seconds")),
                         Map.of("end_time", num("Optional plot window end time in seconds")),
                         Map.of("solver", str("Solver: be, trz, or gs")),
@@ -823,6 +840,16 @@ final class GeckoTools {
                         Map.of("dt", num("Default simulation timestep in seconds")),
                         Map.of("solver", str("Default solver: be, trz, or gs")),
                         Map.of("matrix_solver", str("Default matrix solver: auto, dense, or sparse")),
+                        Map.of("matrix_a_deadband", num("Optional relative parameter deadband in [0, 1) for slow thermal/magnetic/machine drift")),
+                        Map.of("early_stop", anyOfSchema("Optional default early-stop condition (or array of conditions) inherited by every scenario",
+                                Map.of("type", "object"), Map.of("type", "array", "items", Map.of("type", "object")))),
+                        Map.of("screening", objectOf("Optional dual-fidelity screening config: {circuit_path?, dt?, duration?, data_logging_interval?, promote_on_fail?, promote_top_k?, rank_metric?, rank_order?: max|min, margin_threshold?}", null)),
+                        Map.of("figure_panels", arrayOf("Optional multi-panel oscilloscope spec rendered as PNGs for matching scenarios (see gecko_plot_waveforms_png panels)", "object")),
+                        Map.of("figure_scenarios", anyOfSchema("Scenarios to render scope PNGs for: 'first_and_failed' (default), 'failed', 'all', or array of scenario names",
+                                Map.of("type", "string"), Map.of("type", "array", "items", Map.of("type", "string")))),
+                        Map.of("figures_dir", str("Optional directory to save generated PNG figures")),
+                        Map.of("include_dashboard", bool("Include 4-panel campaign summary dashboard PNG in HTML/Markdown report")),
+                        Map.of("theme", str("Figure color theme: 'light' (default for printable reports) or 'dark'")),
                         Map.of("data_logging_interval", num("Optional explicit logging decimation interval (positive integer)")),
                         Map.of("max_points", num("Auto-decimation cap on logged rows per run (default 50000)")),
                         Map.of("max_parallel", num("Max concurrent simulation runs (explicit values clamped 1..16; default half CPU threads, clamped 2..8)")),
