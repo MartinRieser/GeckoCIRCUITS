@@ -663,19 +663,34 @@ final class VisualRenderer {
             g.setFont(new Font(Font.SANS_SERIF, Font.BOLD, 16));
             g.setColor(textMain);
             g.drawString(title, 20, 26);
-            if (subtitle != null && !subtitle.isBlank()) {
+            boolean hasSubtitle = subtitle != null && !subtitle.isBlank();
+            if (hasSubtitle) {
                 g.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 11));
                 g.setColor(textDim);
-                g.drawString(subtitle, 20, 42);
+                FontMetrics sfm = g.getFontMetrics();
+                String sub = subtitle;
+                int maxSubW = Math.max(40, width - 40);
+                if (sfm.stringWidth(sub) > maxSubW) {
+                    String ell = "...";
+                    int ellW = sfm.stringWidth(ell);
+                    int end = sub.length();
+                    while (end > 0 && sfm.stringWidth(sub.substring(0, end)) + ellW > maxSubW) {
+                        end--;
+                    }
+                    sub = sub.substring(0, end) + ell;
+                }
+                g.drawString(sub, 20, 44);
             }
 
             int padL = 82;
             int padR = 24;
-            int padT = 56;
+            int padT = hasSubtitle ? 74 : 54;
             int padB = 28;
             int count = Math.max(1, panels.size());
-            int availH = Math.max(count * 24, height - padT - padB);
-            int gap = count > 1 ? Math.max(14, Math.min(28, availH / (count * 4))) : 0;
+            int availH = Math.max(count * 18, height - padT - padB);
+            int desiredGap = count > 1 ? Math.max(14, Math.min(36, availH / (count * 4))) : 0;
+            int maxGap = count > 1 ? Math.max(0, (availH - count * 18) / (count - 1)) : 0;
+            int gap = Math.min(desiredGap, maxGap);
             int plotW = width - padL - padR;
             int panelH = Math.max(18, (availH - gap * (count - 1)) / count);
 
