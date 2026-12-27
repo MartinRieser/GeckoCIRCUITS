@@ -58,6 +58,7 @@ public final class SimulationConfig {
     private final boolean magneticDomainEnabled;
     private final List<MagneticNetworkSolver> magneticNetworks;
     private final List<SwitchingLossConfig> switchingLossConfigs;
+    private final boolean matrixACacheEnabled;
 
     private SimulationConfig(Builder builder) {
         this.solverSettings = builder.solverSettings.copy();
@@ -80,6 +81,7 @@ public final class SimulationConfig {
         this.magneticDomainEnabled = builder.magneticDomainEnabled;
         this.magneticNetworks = List.copyOf(builder.magneticNetworks);
         this.switchingLossConfigs = List.copyOf(builder.switchingLossConfigs);
+        this.matrixACacheEnabled = builder.matrixACacheEnabled;
     }
 
     /**
@@ -202,6 +204,15 @@ public final class SimulationConfig {
     }
 
     /**
+     * Returns whether unchanged Matrix A builds/factorizations may be reused across steps.
+     *
+     * @return true when Matrix A caching is enabled (default)
+     */
+    public boolean isMatrixACacheEnabled() {
+        return matrixACacheEnabled;
+    }
+
+    /**
      * Checks if the thermal co-simulation domain is enabled.
      *
      * @return true if the configured thermal couplings are simulated and their
@@ -304,6 +315,7 @@ public final class SimulationConfig {
         private boolean magneticDomainEnabled;
         private final List<MagneticNetworkSolver> magneticNetworks = new ArrayList<>();
         private final List<SwitchingLossConfig> switchingLossConfigs = new ArrayList<>();
+        private boolean matrixACacheEnabled = true;
 
         private Builder() {
         }
@@ -520,6 +532,18 @@ public final class SimulationConfig {
          */
         public Builder semiconductorModel(SemiconductorModelKind model) {
             this.semiconductorModel = model != null ? model : SemiconductorModelKind.CLASSIC_PIECEWISE_LINEAR;
+            return this;
+        }
+
+        /**
+         * Controls whether unchanged Matrix A builds/factorizations may be reused
+         * across steps (default {@code true}).
+         *
+         * @param enabled true to cache Matrix A, false to rebuild on every solve
+         * @return this builder
+         */
+        public Builder matrixACacheEnabled(boolean enabled) {
+            this.matrixACacheEnabled = enabled;
             return this;
         }
 

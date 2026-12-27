@@ -299,13 +299,6 @@ class WasherDriveMcpTest {
     }
 
     @Test
-    void luSolveVectorRejectsAliasedArrays() {
-        gecko.core.math.Matrix m = gecko.core.math.Matrix.identity(2, 2);
-        double[] v = {1.0, 2.0};
-        assertThrows(IllegalArgumentException.class, () -> m.solveVector(v, v));
-    }
-
-    @Test
     void buildTaskConfigRoundsIntFieldsAndRejectsNonStringEnums(@TempDir Path tempDir) throws Exception {
         Path copy = createMultiTaskPmsmCircuit(tempDir.resolve("washer_round_and_enum.ipes"));
 

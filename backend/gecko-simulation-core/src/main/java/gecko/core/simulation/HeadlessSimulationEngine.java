@@ -755,12 +755,9 @@ public class HeadlessSimulationEngine {
         final double recordStartTime = config.getRecordStartTime();
         final int lastGridRow = (int) Math.floor(duration / dt + GRID_ALIGNMENT_EPSILON);
         int loggedGridRows = s.loggedGridRows;
+        final boolean matrixACacheEnabled = config.isMatrixACacheEnabled();
         boolean matrixADirty = true;
         double lastMatrixADt = Double.NaN;
-        final boolean dynamicMatrixA = (nrController != null)
-                || !thermalCouplings.isEmpty()
-                || !schematicPvBindings.isEmpty()
-                || !magneticRuntimes.isEmpty();
 
         long lastProgressTime = startTime;
 
@@ -805,7 +802,7 @@ public class HeadlessSimulationEngine {
             boolean gatesChanged = controlCoupling.applyGateSignals(circuitNetlist);
             boolean avgInvResistanceChanged = !avgInverterRuntimes.isEmpty()
                     && applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
-            if (gatesChanged || avgInvResistanceChanged || dynamicMatrixA || attemptDt != lastMatrixADt) {
+            if (gatesChanged || avgInvResistanceChanged || nrController != null) {
                 matrixADirty = true;
             }
 
@@ -824,7 +821,7 @@ public class HeadlessSimulationEngine {
                 // Real MNA solver: build and solve circuit matrices
                 if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
                     prepareSlewRateClamps(circuitNetlist, matrixSolver, attemptDt);
-                    if (matrixADirty || attemptDt != lastMatrixADt) {
+                    if (!matrixACacheEnabled || matrixADirty || attemptDt != lastMatrixADt) {
                         matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
                         matrixADirty = false;
                         lastMatrixADt = attemptDt;
@@ -875,10 +872,11 @@ public class HeadlessSimulationEngine {
                             stoergroesse *= 0.99;
                         }
                         // Companion voltage sources (machines / avg inverters) only affect RHS vector b.
-                        boolean subIterDirtyA = statesChanged || !diodesConverged
-                                || opAmpClampsChanged || nonlinRelChanged || dynamicMatrixA;
+                        boolean subIterDirtyA = !matrixACacheEnabled || statesChanged || !diodesConverged
+                                || opAmpClampsChanged || nonlinRelChanged || nrController != null;
                         if (subIterDirtyA) {
                             matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                            matrixADirty = false;
                             lastMatrixADt = attemptDt;
                         }
                         matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
@@ -932,20 +930,20 @@ public class HeadlessSimulationEngine {
                 }
 
                 // Update schematic TH_PvCHIP coupled heat-flow sources from live device losses
-                if (!schematicPvBindings.isEmpty()) {
-                    stepSchematicPvBindings();
+                if (!schematicPvBindings.isEmpty() && stepSchematicPvBindings()) {
+                    matrixADirty = true;
                 }
 
                 // Closed electro-thermal loop: losses -> heat flows -> thermal
                 // solve -> temperature feedback into the electrical parameters
-                if (!thermalCouplings.isEmpty()) {
-                    stepThermalDomain(attemptDt, currentTime);
+                if (!thermalCouplings.isEmpty() && stepThermalDomain(attemptDt, currentTime)) {
+                    matrixADirty = true;
                 }
 
                 // Closed magnetic loop: winding currents -> reluctance solve ->
                 // induced EMF into the coupled electrical winding sources
-                if (!magneticRuntimes.isEmpty()) {
-                    stepMagneticDomain(attemptDt);
+                if (!magneticRuntimes.isEmpty() && stepMagneticDomain(attemptDt)) {
+                    matrixADirty = true;
                 }
 
                 // Closed electric-machine loop: commit converged currents/voltages,
@@ -1277,7 +1275,7 @@ public class HeadlessSimulationEngine {
      * @param dt accepted time step width in seconds
      * @param time current simulation time in seconds
      */
-    private void stepThermalDomain(final double dt, final double time) {
+    private boolean stepThermalDomain(final double dt, final double time) {
         final double[] deviceLosses = lossEngine != null ? lossEngine.getAllPowerLosses() : null;
 
         for (final ThermalCouplingRuntime coupling : thermalCouplings) {
@@ -1296,14 +1294,20 @@ public class HeadlessSimulationEngine {
             coupling.solver.step(dt, time);
         }
 
+        boolean matrixChanged = false;
         int nodeOffset = 0;
         double junctionMaximum = Double.NEGATIVE_INFINITY;
         for (final ThermalCouplingRuntime coupling : thermalCouplings) {
             final double junctionTemperature = coupling.solver.getJunctionTemperature();
             final double[] parameters = circuitNetlist.getParameter(coupling.elementIndex);
             switch (coupling.kind) {
-                case RESISTOR -> parameters[ResistorParameters.INDEX_RESISTANCE] =
-                        coupling.resistorFeedback.resistanceAt(junctionTemperature);
+                case RESISTOR -> {
+                    final double nextR = coupling.resistorFeedback.resistanceAt(junctionTemperature);
+                    if (parameters[ResistorParameters.INDEX_RESISTANCE] != nextR) {
+                        parameters[ResistorParameters.INDEX_RESISTANCE] = nextR;
+                        matrixChanged = true;
+                    }
+                }
                 case DIODE -> parameters[DiodeParameters.INDEX_FORWARD_VOLTAGE] =
                         coupling.diodeFeedback.forwardVoltageAt(junctionTemperature);
             }
@@ -1315,6 +1319,7 @@ public class HeadlessSimulationEngine {
             junctionMaximum = Math.max(junctionMaximum, junctionTemperature);
         }
         maxJunctionTemperature = junctionMaximum;
+        return matrixChanged;
     }
 
     /**
@@ -1446,7 +1451,8 @@ public class HeadlessSimulationEngine {
     /**
      * Pushes live device power losses into all bound schematic {@code TH_PvCHIP} elements.
      */
-    private void stepSchematicPvBindings() {
+    private boolean stepSchematicPvBindings() {
+        boolean matrixChanged = false;
         final double[] pVec = matrixSolver.getP();
         for (final SchematicPvBinding binding : schematicPvBindings) {
             double powerW = 0.0;
@@ -1515,8 +1521,12 @@ public class HeadlessSimulationEngine {
                     if (tp != null) {
                         if (binding.isResistor && tp.length > ResistorParameters.INDEX_RESISTANCE
                                 && binding.nominalResistance > 0.0) {
-                            tp[ResistorParameters.INDEX_RESISTANCE] = Math.max(
+                            final double nextR = Math.max(
                                     1e-12, binding.nominalResistance * (1.0 + binding.tempCoeff * dT));
+                            if (tp[ResistorParameters.INDEX_RESISTANCE] != nextR) {
+                                tp[ResistorParameters.INDEX_RESISTANCE] = nextR;
+                                matrixChanged = true;
+                            }
                         } else if (binding.isDiode && tp.length > DiodeParameters.INDEX_FORWARD_VOLTAGE) {
                             tp[DiodeParameters.INDEX_FORWARD_VOLTAGE] = Math.max(
                                     0.0, binding.nominalForwardVoltage - binding.tempCoeff * dT);
@@ -1528,14 +1538,17 @@ public class HeadlessSimulationEngine {
                                     1e-12, binding.nominalResistance * (1.0 + binding.tempCoeff * dT));
                             tp[binding.onResistanceSlot] = newROn;
                             if (tp.length > 0
-                                    && Math.abs(tp[0] - oldROn) <= 1e-6 * Math.max(1.0, Math.abs(oldROn))) {
+                                    && Math.abs(tp[0] - oldROn) <= 1e-6 * Math.max(1.0, Math.abs(oldROn))
+                                    && tp[0] != newROn) {
                                 tp[0] = newROn;
+                                matrixChanged = true;
                             }
                         }
                     }
                 }
             }
         }
+        return matrixChanged;
     }
 
     private record SchematicPvBinding(
@@ -2338,7 +2351,8 @@ public class HeadlessSimulationEngine {
      *
      * @param dt accepted time step width in seconds
      */
-    private void stepMagneticDomain(final double dt) {
+    private boolean stepMagneticDomain(final double dt) {
+        boolean matrixChanged = false;
         for (final MagneticRuntime runtime : magneticRuntimes) {
             for (final Map.Entry<String, int[]> binding : runtime.windingBindings.entrySet()) {
                 final double windingCurrent = circuitNetlist.getParameter(binding.getValue()[0])
@@ -2356,17 +2370,25 @@ public class HeadlessSimulationEngine {
                 final double lSelf = runtime.mutualBindings.isEmpty()
                         ? rawLDiff
                         : rawLDiff * (1.0 + SHARED_CORE_LEAKAGE_FRACTION);
-                circuitNetlist.getParameter(binding.getValue()[0])
-                        [InductorParameters.INDEX_INDUCTANCE] = lSelf;
+                final double[] wp = circuitNetlist.getParameter(binding.getValue()[0]);
+                if (wp[InductorParameters.INDEX_INDUCTANCE] != lSelf) {
+                    wp[InductorParameters.INDEX_INDUCTANCE] = lSelf;
+                    matrixChanged = true;
+                }
                 peakFlux = Math.max(peakFlux,
                         Math.abs(runtime.solver.getWindingFlux(binding.getKey())));
             }
             for (final MutualBinding mb : runtime.mutualBindings) {
                 final double lDiffI = runtime.solver.getWindingDifferentialInductance(mb.windingA);
                 final double pDiff = (mb.turnsA > 0) ? lDiffI / (mb.turnsA * (double) mb.turnsA) : 0.0;
-                mb.coupling.setMutualInductance(mb.turnsA * (double) mb.turnsB * pDiff);
+                final double nextM = mb.turnsA * (double) mb.turnsB * pDiff;
+                if (mb.coupling.getMutualInductance() != nextM) {
+                    mb.coupling.setMutualInductance(nextM);
+                    matrixChanged = true;
+                }
             }
         }
+        return matrixChanged;
     }
 
     /** Small leakage fraction so shared-core inductance matrix remains strictly positive definite. */

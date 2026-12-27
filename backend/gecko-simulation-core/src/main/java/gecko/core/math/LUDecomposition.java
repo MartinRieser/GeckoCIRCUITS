@@ -52,6 +52,9 @@ public class LUDecomposition implements java.io.Serializable {
    */
    private int[] piv;
 
+   /** Cached nonsingularity flag computed during factorization. */
+   private final boolean nonsingular;
+
 /* ------------------------
    Constructor
  * ------------------------ */
@@ -124,12 +127,20 @@ public class LUDecomposition implements java.io.Serializable {
 
          // Compute multipliers.
 
-         if (j < m & LU[j][j] != 0.0) {
+         if (j < m && LU[j][j] != 0.0) {
             for (int i = j+1; i < m; i++) {
                LU[i][j] /= LU[j][j];
             }
          }
       }
+
+      boolean ns = (m >= n);
+      for (int j = 0; ns && j < n; j++) {
+         if (LU[j][j] == 0.0) {
+            ns = false;
+         }
+      }
+      this.nonsingular = ns;
    }
 
 /* ------------------------
@@ -185,6 +196,13 @@ public class LUDecomposition implements java.io.Serializable {
             }
          }
       }
+      boolean ns = (m >= n);
+      for (int j = 0; ns && j < n; j++) {
+         if (LU[j][j] == 0.0) {
+            ns = false;
+         }
+      }
+      this.nonsingular = ns;
    }
 
 \* ------------------------
@@ -200,11 +218,7 @@ public class LUDecomposition implements java.io.Serializable {
    */
 
    public boolean isNonsingular () {
-      for (int j = 0; j < n; j++) {
-         if (LU[j][j] == 0)
-            return false;
-      }
-      return true;
+      return nonsingular;
    }
 
    /** Return lower triangular factor
@@ -339,6 +353,9 @@ public class LUDecomposition implements java.io.Serializable {
     * @throws RuntimeException if the matrix is singular
     */
    public void solveVector (final double[] b, final double[] x) {
+      if (m != n) {
+         throw new IllegalArgumentException("Matrix must be square.");
+      }
       if (b == x) {
          throw new IllegalArgumentException("Output vector x must not alias input vector b.");
       }
@@ -354,27 +371,24 @@ public class LUDecomposition implements java.io.Serializable {
          x[i] = b[piv[i]];
       }
 
-      // Solve L * y = b(piv)
-      for (int k = 0; k < n; k++) {
-         final double xk = x[k];
-         if (xk == 0.0) {
-            continue;
+      // Solve L * y = b(piv) (row-major)
+      for (int i = 1; i < n; i++) {
+         final double[] luRow = LU[i];
+         double sum = x[i];
+         for (int k = 0; k < i; k++) {
+            sum -= luRow[k] * x[k];
          }
-         for (int i = k + 1; i < n; i++) {
-            x[i] -= xk * LU[i][k];
-         }
+         x[i] = sum;
       }
 
-      // Solve U * x = y
-      for (int k = n - 1; k >= 0; k--) {
-         final double xk = x[k] / LU[k][k];
-         x[k] = xk;
-         if (xk == 0.0) {
-            continue;
+      // Solve U * x = y (row-major)
+      for (int i = n - 1; i >= 0; i--) {
+         final double[] luRow = LU[i];
+         double sum = x[i];
+         for (int k = i + 1; k < n; k++) {
+            sum -= luRow[k] * x[k];
          }
-         for (int i = 0; i < k; i++) {
-            x[i] -= xk * LU[i][k];
-         }
+         x[i] = sum / luRow[i];
       }
    }
 

@@ -620,23 +620,16 @@ public final class ControlCalculatorBuilder {
                 // The piecewise-linear state machine in ComponentCurrentCalculator
                 // owns the resistance flip; it only sees the 0/1 gate status.
                 if (params.length > PARAM_GATE) {
-                    double nextGate = on ? 1.0 : 0.0;
-                    boolean changed = params[PARAM_GATE] != nextGate;
-                    params[PARAM_GATE] = nextGate;
-                    return changed;
+                    params[PARAM_GATE] = on ? 1.0 : 0.0;
                 }
                 return false;
             }
             if (switchType == CircuitTypCore.LK_MOSFET) {
                 boolean wasGateOn = params.length > PARAM_GATE && params[PARAM_GATE] > 0.5;
-                boolean changed = false;
                 if (params.length > PARAM_GATE) {
-                    double nextGate = on ? 1.0 : 0.0;
-                    if (params[PARAM_GATE] != nextGate) {
-                        params[PARAM_GATE] = nextGate;
-                        changed = true;
-                    }
+                    params[PARAM_GATE] = on ? 1.0 : 0.0;
                 }
+                boolean changed = false;
                 int onSlot = onResistanceSlot();
                 int offSlot = offResistanceSlot();
                 if (on && onSlot < params.length) {
@@ -652,13 +645,10 @@ public final class ControlCalculatorBuilder {
                 }
                 return changed;
             }
-            boolean changed = false;
             if (params.length > PARAM_GATE) {
-                if (params[PARAM_GATE] != signal) {
-                    params[PARAM_GATE] = signal;
-                    changed = true;
-                }
+                params[PARAM_GATE] = signal;
             }
+            boolean changed = false;
             int onSlot = onResistanceSlot();
             int offSlot = offResistanceSlot();
             double resistance = on && onSlot < params.length ? params[onSlot]

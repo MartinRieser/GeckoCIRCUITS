@@ -256,4 +256,67 @@ class LUDecompositionTest {
         assertEquals(3.0, check.get(1, 0), TOLERANCE);
         assertEquals(2.0, check.get(1, 1), TOLERANCE);
     }
+
+    @Test
+    void testSolveVector_MatchesSolveOnRandomPivotedMatrices() {
+        java.util.Random rng = new java.util.Random(42L);
+        for (int size : new int[]{1, 2, 5, 16, 40}) {
+            double[][] a = new double[size][size];
+            double[] b = new double[size];
+            double[][] bCol = new double[size][1];
+            for (int i = 0; i < size; i++) {
+                for (int j = 0; j < size; j++) {
+                    a[i][j] = rng.nextDouble() * 4.0 - 2.0;
+                }
+                // Force pivoting on larger matrices with zero diagonal entries
+                if (size >= 5 && i % 2 == 0) {
+                    a[i][i] = 0.0;
+                } else {
+                    a[i][i] += (a[i][i] >= 0.0 ? 2.0 : -2.0);
+                }
+                b[i] = rng.nextDouble() * 10.0 - 5.0;
+                bCol[i][0] = b[i];
+            }
+            Matrix A = new Matrix(a);
+            Matrix expected = A.solve(new Matrix(bCol));
+            double[] actual = new double[size];
+            A.solveVector(b, actual);
+
+            for (int i = 0; i < size; i++) {
+                assertEquals(expected.get(i, 0), actual[i], 1e-11,
+                        "Mismatch at index " + i + " for size " + size);
+            }
+            for (int i = 0; i < size; i++) {
+                double ax = 0.0;
+                for (int j = 0; j < size; j++) {
+                    ax += a[i][j] * actual[j];
+                }
+                assertEquals(b[i], ax, 1e-10,
+                        "Residual mismatch at row " + i + " for size " + size);
+            }
+        }
+    }
+
+    @Test
+    void testSolveVector_RejectsAliasedNullShortSingularAndRectangular() {
+        Matrix eye = Matrix.identity(2, 2);
+        double[] v = {1.0, 2.0};
+        assertThrows(IllegalArgumentException.class, () -> eye.solveVector(v, v));
+        assertThrows(IllegalArgumentException.class, () -> eye.solveVector(null, v));
+        assertThrows(IllegalArgumentException.class, () -> eye.solveVector(v, null));
+        assertThrows(IllegalArgumentException.class, () -> eye.solveVector(new double[]{1.0}, v));
+        assertThrows(IllegalArgumentException.class, () -> eye.solveVector(v, new double[]{1.0}));
+
+        Matrix singular = new Matrix(new double[][]{{1.0, 2.0}, {2.0, 4.0}});
+        assertThrows(RuntimeException.class, () -> singular.solveVector(new double[]{1.0, 2.0}, new double[2]));
+
+        Matrix rect = new Matrix(new double[][]{{1.0, 2.0}, {3.0, 4.0}, {5.0, 6.0}});
+        LUDecomposition rectLu = new LUDecomposition(rect);
+        assertThrows(IllegalArgumentException.class, () -> rectLu.solveVector(new double[3], new double[2]));
+
+        Matrix wide = new Matrix(new double[][]{{1.0, 2.0, 3.0}, {4.0, 5.0, 6.0}});
+        LUDecomposition wideLu = new LUDecomposition(wide);
+        assertFalse(wideLu.isNonsingular());
+        assertThrows(IllegalArgumentException.class, () -> wideLu.solveVector(new double[2], new double[3]));
+    }
 }
