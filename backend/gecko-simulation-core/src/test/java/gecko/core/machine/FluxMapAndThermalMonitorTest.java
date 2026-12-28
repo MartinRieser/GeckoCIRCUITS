@@ -21,11 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Verification tests for Phase 6 tooling and extended realism:
- * multi-format FEM flux-map validation ({@code T6.1}) and 3-node electro-thermal
- * network presets + fault flags ({@code T6.3}).
+ * Verification tests for multi-format FEM flux-map validation and 3-node
+ * electro-thermal network presets + fault flags.
  */
-class Phase6ToolingAndThermalTest {
+class FluxMapAndThermalMonitorTest {
 
     @Test
     void femFluxMapValidatesStandardFemmAndAnsysAndCatchesNonMonotonic() {

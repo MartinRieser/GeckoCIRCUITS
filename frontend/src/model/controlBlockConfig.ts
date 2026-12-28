@@ -35,6 +35,8 @@ export type TriggerMode =
 
 export type EdgeMode = 'RISING' | 'FALLING' | 'BOTH';
 export type PwmEventMode = 'VALLEY' | 'PEAK' | 'VALLEY_PEAK' | 'CUSTOM_PHASE';
+export type HeaderLanguage = 'c' | 'cpp';
+export type HeaderScalarType = 'float' | 'double';
 
 export interface PinConfig {
   /** Optional local alias overriding the schematic wire net label for internal code/structs. */
@@ -71,6 +73,10 @@ export interface ControlBlockConfig {
   headerPath: string;
   /** Auto-save generated header next to the circuit on save in desktop mode. */
   headerAutoSync: boolean;
+  /** Generated header/bridge target language (`'c'` default, or `'cpp'`). */
+  headerLanguage: HeaderLanguage;
+  /** Core scalar precision for generated structs/callbacks (`'float'` default, or `'double'`). */
+  headerScalarType: HeaderScalarType;
 }
 
 export function emptyControlBlockConfig(): ControlBlockConfig {
@@ -81,6 +87,8 @@ export function emptyControlBlockConfig(): ControlBlockConfig {
     boxHalfWidth: 0,
     headerPath: '',
     headerAutoSync: false,
+    headerLanguage: 'c',
+    headerScalarType: 'float',
   };
 }
 
@@ -173,6 +181,8 @@ export function parseControlBlockConfig(
       boxHalfWidth: rawW >= 2 ? Math.min(6, rawW) : 0,
       headerPath: typeof parsed.headerPath === 'string' ? parsed.headerPath : '',
       headerAutoSync: Boolean(parsed.headerAutoSync),
+      headerLanguage: normalizeHeaderLanguage(parsed.headerLanguage),
+      headerScalarType: normalizeHeaderScalarType(parsed.headerScalarType),
     };
   } catch {
     return emptyControlBlockConfig();
@@ -205,6 +215,34 @@ function normalizeEdgeMode(m: unknown): EdgeMode {
 function normalizePwmEvent(m: unknown): PwmEventMode {
   const s = String(m ?? '').toUpperCase();
   return s === 'PEAK' || s === 'VALLEY_PEAK' || s === 'CUSTOM_PHASE' ? s : 'VALLEY';
+}
+
+function normalizeHeaderLanguage(l: unknown): HeaderLanguage {
+  return String(l ?? '').trim().toLowerCase() === 'cpp' ? 'cpp' : 'c';
+}
+
+function normalizeHeaderScalarType(t: unknown): HeaderScalarType {
+  return String(t ?? '').trim().toLowerCase() === 'double' ? 'double' : 'float';
+}
+
+/**
+ * Updates a configured `headerPath`'s file extension to match the target language
+ * (`.h` for C99, `.hpp` for C++20), leaving blank or unrelated extensions intact.
+ */
+export function syncHeaderPathExtension(headerPath: string, language: HeaderLanguage): string {
+  if (!headerPath.trim()) {
+    return headerPath;
+  }
+  const trailing = headerPath.match(/^([\s\S]*?)(\s*)$/);
+  const body = trailing ? trailing[1] : headerPath;
+  const suffix = trailing ? trailing[2] : '';
+  if (language === 'cpp' && /\.h$/i.test(body)) {
+    return `${body.replace(/\.h$/i, '.hpp')}${suffix}`;
+  }
+  if (language === 'c' && /\.(hpp|hh|hxx)$/i.test(body)) {
+    return `${body.replace(/\.(hpp|hh|hxx)$/i, '.h')}${suffix}`;
+  }
+  return headerPath;
 }
 
 /**

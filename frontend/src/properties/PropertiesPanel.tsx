@@ -23,6 +23,7 @@ import {
   BLOCK_CONFIG_PARAM_KEY,
   isCodeBlockComponent,
   parseControlBlockConfig,
+  resolvePortNames,
   serializeControlBlockConfig,
   type ControlBlockConfig,
 } from '../model/controlBlockConfig';
@@ -2959,10 +2960,12 @@ function NativeCBlockEditor({
       {headerModalOpen && (
         <NativeCHeaderModal
           blockName={component.name}
-          inputLabels={Array.from({ length: inCount }, (_, i) => component.inputLabels?.[i] || `pin${i}`)}
-          outputLabels={Array.from({ length: outCount }, (_, j) => component.outputLabels?.[j] || `out${j}`)}
+          inputLabels={resolvePortNames(component.inputLabels, blockConfig.inputPins, inCount, 'in')}
+          outputLabels={resolvePortNames(component.outputLabels, blockConfig.outputPins, outCount, 'out')}
           execMode={Math.round(Number(component.parameters?.execMode ?? component.parameters?.param3 ?? 0))}
           slowTaskMode={Math.round(Number(component.parameters?.slowTaskMode ?? component.parameters?.param7 ?? 0))}
+          blockConfig={blockConfig}
+          onChangeConfig={handleChangeConfig}
           onClose={() => setHeaderModalOpen(false)}
         />
       )}

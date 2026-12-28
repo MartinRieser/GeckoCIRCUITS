@@ -344,7 +344,8 @@ final class CircuitPatcher {
             }
             ControlBlockConfig updatedCfg = new ControlBlockConfig(
                     cfg.inputPins(), cfg.outputPins(), updatedTasks,
-                    cfg.boxHalfWidth(), cfg.headerPath(), cfg.headerAutoSync());
+                    cfg.boxHalfWidth(), cfg.headerPath(), cfg.headerAutoSync(),
+                    cfg.headerLanguage(), cfg.headerScalarType());
             block.setParameter(ControlBlockConfig.NAMED_PARAM_KEY, updatedCfg.toJson());
             stripNamedParamsExtraLines(block);
         } else if (sourceCode != null) {

@@ -589,6 +589,7 @@ export function ScriptViewTab({
           execMode={0}
           slowTaskMode={0}
           blockConfig={localConfig}
+          onChangeConfig={persistConfig}
           circuitFilePath={circuitFilePath}
           onClose={() => setExportModalOpen(false)}
         />

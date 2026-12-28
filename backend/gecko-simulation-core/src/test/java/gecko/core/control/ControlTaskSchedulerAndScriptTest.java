@@ -46,7 +46,9 @@ class ControlTaskSchedulerAndScriptTest {
                 ),
                 3,
                 "ctrl_gecko.h",
-                true
+                true,
+                ControlBlockConfig.HEADER_LANG_CPP,
+                ControlBlockConfig.HEADER_SCALAR_DOUBLE
         );
 
         String json = original.toJson();
@@ -55,6 +57,14 @@ class ControlTaskSchedulerAndScriptTest {
         assertEquals(original.boxHalfWidth(), parsed.boxHalfWidth());
         assertEquals(original.headerPath(), parsed.headerPath());
         assertEquals(original.headerAutoSync(), parsed.headerAutoSync());
+        assertEquals("cpp", parsed.headerLanguage());
+        assertEquals("double", parsed.headerScalarType());
+
+        // Legacy JSON without headerLanguage / headerScalarType defaults to C99 + float
+        ControlBlockConfig legacy = ControlBlockConfig.fromJson(
+                "{\"inputPins\":[],\"outputPins\":[],\"tasks\":[],\"boxHalfWidth\":2,\"headerPath\":\"\",\"headerAutoSync\":false}");
+        assertEquals("c", legacy.headerLanguage());
+        assertEquals("float", legacy.headerScalarType());
         assertEquals(2, parsed.inputPins().size());
         assertEquals("i_a", parsed.inputPins().get(0).alias());
         assertTrue(parsed.outputPins().get(1).immediate());

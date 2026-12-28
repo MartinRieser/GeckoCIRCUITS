@@ -11,13 +11,18 @@
 import { useMemo, useRef, useState } from 'react';
 import type { EditorComponent, EditorWire } from '../model/types';
 import { extractAvailableSignals } from '../model/componentSchema';
-import { generateNativeCHeader } from '../model/nativeCHeaderGen';
+import {
+  generateNativeCHeader,
+  type NativeCLanguage,
+  type NativeCScalarType,
+} from '../model/nativeCHeaderGen';
 import { isDesktop, saveFileDirectNative } from '../desktop';
 import {
   BLOCK_CONFIG_PARAM_KEY,
   parseControlBlockConfig,
   resolvePortNames,
   serializeControlBlockConfig,
+  syncHeaderPathExtension,
   type ControlBlockConfig,
 } from '../model/controlBlockConfig';
 import { ControlBlockPinsEditor } from './ControlBlockPinsEditor';
@@ -94,6 +99,9 @@ export function NativeCViewTab({
     [component?.outputLabels, localConfig.outputPins, outCount],
   );
 
+  const language: NativeCLanguage = localConfig.headerLanguage;
+  const scalarType: NativeCScalarType = localConfig.headerScalarType;
+
   const generated = useMemo(
     () =>
       generateNativeCHeader({
@@ -103,8 +111,10 @@ export function NativeCViewTab({
         execMode: Math.round(Number(component?.parameters?.execMode ?? 0)),
         slowTaskMode: Math.round(Number(component?.parameters?.slowTaskMode ?? 0)),
         blockConfig: localConfig,
+        language,
+        scalarType,
       }),
-    [component?.name, component?.parameters?.execMode, component?.parameters?.slowTaskMode, inPortNames, outPortNames, localConfig],
+    [component?.name, component?.parameters?.execMode, component?.parameters?.slowTaskMode, inPortNames, outPortNames, localConfig, language, scalarType],
   );
 
   if (!component) {
@@ -158,7 +168,14 @@ export function NativeCViewTab({
     }
   };
 
-  const skeletonName = generated.headerFilename.replace(/_gecko\.h$/, '.c');
+  const skeletonName = generated.skeletonFilename;
+  const headerExt = language === 'cpp' ? '.hpp' : '.h';
+  const skeletonExt = language === 'cpp' ? '.cpp' : '.c';
+  const trimmedHeaderPath = localConfig.headerPath.trim();
+  const headerPathMismatch =
+    trimmedHeaderPath.length > 0 &&
+    ((language === 'cpp' && /\.h$/i.test(trimmedHeaderPath)) ||
+      (language === 'c' && /\.(hpp|hh|hxx)$/i.test(trimmedHeaderPath)));
 
   return (
     <div className="script-view-tab-container">
@@ -252,7 +269,55 @@ export function NativeCViewTab({
                 {skeletonName} (starter)
               </button>
             </div>
-            <div style={{ display: 'flex', gap: 6 }}>
+            <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 3, alignItems: 'center' }} role="group" aria-label="Target language">
+                <button
+                  type="button"
+                  className={`script-ide-btn${language === 'c' ? ' primary' : ''}`}
+                  style={{ fontSize: 11, padding: '2px 7px' }}
+                  onClick={() =>
+                    persistConfig({
+                      ...localConfig,
+                      headerLanguage: 'c',
+                      headerPath: syncHeaderPathExtension(localConfig.headerPath, 'c'),
+                    })
+                  }
+                >
+                  C99
+                </button>
+                <button
+                  type="button"
+                  className={`script-ide-btn${language === 'cpp' ? ' primary' : ''}`}
+                  style={{ fontSize: 11, padding: '2px 7px' }}
+                  onClick={() =>
+                    persistConfig({
+                      ...localConfig,
+                      headerLanguage: 'cpp',
+                      headerPath: syncHeaderPathExtension(localConfig.headerPath, 'cpp'),
+                    })
+                  }
+                >
+                  C++20
+                </button>
+              </div>
+              <div style={{ display: 'flex', gap: 3, alignItems: 'center' }} role="group" aria-label="Scalar precision">
+                <button
+                  type="button"
+                  className={`script-ide-btn${scalarType === 'float' ? ' primary' : ''}`}
+                  style={{ fontSize: 11, padding: '2px 7px' }}
+                  onClick={() => persistConfig({ ...localConfig, headerScalarType: 'float' })}
+                >
+                  float
+                </button>
+                <button
+                  type="button"
+                  className={`script-ide-btn${scalarType === 'double' ? ' primary' : ''}`}
+                  style={{ fontSize: 11, padding: '2px 7px' }}
+                  onClick={() => persistConfig({ ...localConfig, headerScalarType: 'double' })}
+                >
+                  double
+                </button>
+              </div>
               <button
                 type="button"
                 className="script-ide-btn"
@@ -260,7 +325,7 @@ export function NativeCViewTab({
                 onClick={() =>
                   handleCopy(
                     previewTab === 'header' ? generated.headerCode : generated.cSkeletonCode,
-                    previewTab === 'header' ? '.h' : '.c',
+                    previewTab === 'header' ? headerExt : skeletonExt,
                   )
                 }
               >
@@ -339,6 +404,11 @@ export function NativeCViewTab({
                 value={localConfig.headerPath}
                 onChange={(e) => persistConfig({ ...localConfig, headerPath: e.target.value })}
               />
+              {headerPathMismatch && (
+                <span style={{ fontSize: 11, color: '#fbbf24' }}>
+                  Extension does not match {language === 'cpp' ? 'C++20 (.hpp)' : 'C99 (.h)'}
+                </span>
+              )}
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 11, cursor: 'pointer' }}>
               <input

@@ -382,6 +382,8 @@ final class LiveBridgeClient {
             blockConfig.putIfAbsent("boxHalfWidth", 2);
             blockConfig.putIfAbsent("headerPath", "");
             blockConfig.putIfAbsent("headerAutoSync", false);
+            blockConfig.putIfAbsent("headerLanguage", "c");
+            blockConfig.putIfAbsent("headerScalarType", "float");
             try {
                 updatedParams.put("blockConfig", JSON.writeValueAsString(blockConfig));
             } catch (Exception e) {

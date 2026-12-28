@@ -30,10 +30,17 @@ public record ControlBlockConfig(
         List<TaskConfig> tasks,
         int boxHalfWidth,
         String headerPath,
-        boolean headerAutoSync
+        boolean headerAutoSync,
+        String headerLanguage,
+        String headerScalarType
 ) {
     /** Named-params key used to persist {@link ControlBlockConfig} JSON. */
     public static final String NAMED_PARAM_KEY = "blockConfig";
+
+    public static final String HEADER_LANG_C = "c";
+    public static final String HEADER_LANG_CPP = "cpp";
+    public static final String HEADER_SCALAR_FLOAT = "float";
+    public static final String HEADER_SCALAR_DOUBLE = "double";
 
     public static final String TRIGGER_EVERY_STEP = "EVERY_STEP";
     public static final String TRIGGER_FIXED_FREQ = "FIXED_FREQ";
@@ -157,10 +164,39 @@ public record ControlBlockConfig(
             boxHalfWidth = 6;
         }
         headerPath = headerPath != null ? headerPath.trim() : "";
+        headerLanguage = normalizeHeaderLanguage(headerLanguage);
+        headerScalarType = normalizeHeaderScalarType(headerScalarType);
+    }
+
+    /** Backward-compatible 6-argument constructor defaulting to C99 + float. */
+    public ControlBlockConfig(
+            List<PinConfig> inputPins,
+            List<PinConfig> outputPins,
+            List<TaskConfig> tasks,
+            int boxHalfWidth,
+            String headerPath,
+            boolean headerAutoSync) {
+        this(inputPins, outputPins, tasks, boxHalfWidth, headerPath, headerAutoSync,
+                HEADER_LANG_C, HEADER_SCALAR_FLOAT);
     }
 
     public static ControlBlockConfig empty() {
-        return new ControlBlockConfig(List.of(), List.of(), List.of(), 0, "", false);
+        return new ControlBlockConfig(List.of(), List.of(), List.of(), 0, "", false,
+                HEADER_LANG_C, HEADER_SCALAR_FLOAT);
+    }
+
+    private static String normalizeHeaderLanguage(String language) {
+        if (language != null && HEADER_LANG_CPP.equalsIgnoreCase(language.trim())) {
+            return HEADER_LANG_CPP;
+        }
+        return HEADER_LANG_C;
+    }
+
+    private static String normalizeHeaderScalarType(String scalarType) {
+        if (scalarType != null && HEADER_SCALAR_DOUBLE.equalsIgnoreCase(scalarType.trim())) {
+            return HEADER_SCALAR_DOUBLE;
+        }
+        return HEADER_SCALAR_FLOAT;
     }
 
     /** Resolved grid half-width for terminal placement (legacy default is 2). */
@@ -274,7 +310,10 @@ public record ControlBlockConfig(
             int halfW = asInt(root.get("boxHalfWidth"), 0);
             String headerPath = asString(root.get("headerPath"), "");
             boolean autoSync = asBoolean(root.get("headerAutoSync"), false);
-            return new ControlBlockConfig(inPins, outPins, tasks, halfW, headerPath, autoSync);
+            String headerLanguage = asString(root.get("headerLanguage"), HEADER_LANG_C);
+            String headerScalarType = asString(root.get("headerScalarType"), HEADER_SCALAR_FLOAT);
+            return new ControlBlockConfig(inPins, outPins, tasks, halfW, headerPath, autoSync,
+                    headerLanguage, headerScalarType);
         } catch (RuntimeException ignored) {
             return empty();
         }
@@ -294,6 +333,10 @@ public record ControlBlockConfig(
         sb.append(",\"headerPath\":");
         appendJsonString(sb, headerPath);
         sb.append(",\"headerAutoSync\":").append(headerAutoSync);
+        sb.append(",\"headerLanguage\":");
+        appendJsonString(sb, headerLanguage);
+        sb.append(",\"headerScalarType\":");
+        appendJsonString(sb, headerScalarType);
         sb.append('}');
         return sb.toString();
     }
