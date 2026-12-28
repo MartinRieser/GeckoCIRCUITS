@@ -91,8 +91,8 @@ function readStoredSignalsHeight(): number {
         return clampSignalsHeight(parsed);
       }
     }
-  } catch {
-    // Ignore storage errors (e.g. restricted environments).
+  } catch (err) {
+    console.debug('Failed to read scope signals list height:', err);
   }
   return DEFAULT_SIGNALS_LIST_HEIGHT;
 }
@@ -134,8 +134,8 @@ export function ScopePropertiesPanel({
   const persistSignalsHeight = (value: number) => {
     try {
       localStorage.setItem(SIGNALS_HEIGHT_STORAGE_KEY, String(value));
-    } catch {
-      // Ignore storage errors (e.g. restricted environments).
+    } catch (err) {
+      console.debug('Failed to persist scope signals list height:', err);
     }
   };
 
@@ -155,8 +155,8 @@ export function ScopePropertiesPanel({
     if (typeof e.currentTarget.setPointerCapture === 'function') {
       try {
         e.currentTarget.setPointerCapture(e.pointerId);
-      } catch {
-        // Ignore capture failures (e.g. synthetic test events).
+      } catch (err) {
+        console.debug('Pointer capture unavailable during scope resize:', err);
       }
     }
     setIsResizingSignals(true);

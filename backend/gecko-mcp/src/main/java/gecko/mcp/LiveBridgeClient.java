@@ -938,8 +938,11 @@ final class LiveBridgeClient {
             if (v instanceof String s && !s.isBlank()) {
                 try {
                     return Double.parseDouble(s.trim());
-                } catch (NumberFormatException ignored) {
-                    // keep checking fallback keys
+                } catch (NumberFormatException e) {
+                    System.getLogger(LiveBridgeClient.class.getName()).log(
+                            System.Logger.Level.DEBUG,
+                            () -> "Ignoring non-numeric live stat '" + key + "': " + s,
+                            e);
                 }
             }
         }

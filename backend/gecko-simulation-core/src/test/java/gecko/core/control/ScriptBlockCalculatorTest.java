@@ -122,6 +122,48 @@ class ScriptBlockCalculatorTest {
     }
 
     @Test
+    void testInputAliasUppercaseAndOutOfRangeFallback() throws Exception {
+        ScriptBlockCalculator upper = new ScriptBlockCalculator(2, 1, "yOUT[0] = U2;");
+        upper.setInputSignal(1, new ConstantCalculator(7.5), 0);
+        upper.calculateYOUT(1e-6);
+        assertTrue(upper.isCompiled(), "compile error: " + upper.getCompileError());
+        assertEquals(7.5, upper._outputSignal[0][0], 1e-12);
+
+        ScriptBlockCalculator outOfRange = new ScriptBlockCalculator(1, 1, """
+            u9 = 5;
+            yOUT[0] = u9;
+            """);
+        outOfRange.setInputSignal(0, new ConstantCalculator(1000.0), 0);
+        outOfRange.calculateYOUT(1e-6);
+        assertTrue(outOfRange.isCompiled(), "compile error: " + outOfRange.getCompileError());
+        assertEquals(5.0, outOfRange._outputSignal[0][0], 1e-12);
+    }
+
+    @Test
+    void testInputAliasRequiresAsciiDigits() throws Exception {
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(1, 1, """
+            u\u0661 = 4;
+            yOUT[0] = u\u0661;
+            """);
+        calc.setInputSignal(0, new ConstantCalculator(1000.0), 0);
+        calc.calculateYOUT(1e-6);
+        assertTrue(calc.isCompiled(), "compile error: " + calc.getCompileError());
+        assertEquals(4.0, calc._outputSignal[0][0], 1e-12);
+    }
+
+    @Test
+    void testHugeNumericSuffixFallsBackToUserVariable() throws Exception {
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(1, 1, """
+            u99999999999 = 3;
+            yOUT[0] = u99999999999;
+            """);
+        calc.setInputSignal(0, new ConstantCalculator(1000.0), 0);
+        calc.calculateYOUT(1e-6);
+        assertTrue(calc.isCompiled(), "compile error: " + calc.getCompileError());
+        assertEquals(3.0, calc._outputSignal[0][0], 1e-12);
+    }
+
+    @Test
     void testArrayDeclarationDoesNotKillScript() throws Exception {
         // Classic Java blocks declare scratch arrays; the declaration must not
         // break compilation of the rest of the script

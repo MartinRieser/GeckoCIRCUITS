@@ -424,8 +424,8 @@ export function useSimulationRunner(params: {
         if (!cancelled) {
           setDebugState(next);
         }
-      } catch {
-        // run finished between polls
+      } catch (err) {
+        console.debug('Script debug state poll ended:', err);
       }
     };
     void poll();

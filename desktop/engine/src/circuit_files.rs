@@ -78,9 +78,11 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let circuit = dir.join("circuit.ipes");
         std::fs::write(&circuit, b"GeckoSimulationProject").unwrap();
+        let circuit_upper = dir.join("upper.IPES");
+        std::fs::write(&circuit_upper, b"GeckoSimulationProject").unwrap();
 
         assert!(validate_ipes_path(circuit.to_str().unwrap()).is_ok());
-        assert!(validate_ipes_path(dir.join("circuit.IPES").to_str().unwrap()).is_ok());
+        assert!(validate_ipes_path(circuit_upper.to_str().unwrap()).is_ok());
         assert!(
             validate_ipes_path(dir.join("missing.ipes").to_str().unwrap())
                 .unwrap_err()

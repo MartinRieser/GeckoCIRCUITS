@@ -14,6 +14,7 @@
 package gecko.core.io;
 
 import gecko.core.circuit.circuitcomponents.CircuitTypCore;
+import gecko.core.control.calculators.ControlBlockConfig;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
@@ -579,5 +580,54 @@ class ComponentNamedParamsTest {
         assertArrayEquals(new String[]{ "a", "b", "c" },
                 ComponentNamedParams.effectiveParameterStrings(nullParams));
         assertTrue(ComponentNamedParams.persistedEntries(nullParams).isEmpty());
+    }
+
+    @Test
+    void codeBlockNamedParamConfigAcrossAllCodeBlockTypes() {
+        String key = ControlBlockConfig.NAMED_PARAM_KEY;
+        String cfgJson = "{\"tasks\":[]}";
+
+        for (CircuitTypCore typ : List.of(
+                CircuitTypCore.C_NATIVE_C_FUNCTION,
+                CircuitTypCore.CTRL_SCRIPT,
+                CircuitTypCore.C_JAVA_FUNCTION)) {
+            int t = type(typ);
+            assertTrue(ComponentNamedParams.isAllowed(t, key));
+
+            CircuitModel.ComponentData block = comp(typ);
+            assertTrue(ComponentNamedParams.applyPatch(block, Map.of(key, cfgJson)));
+            assertEquals(cfgJson, block.getParameters().get(key));
+
+            Map<String, Object> dto = new LinkedHashMap<>();
+            ComponentNamedParams.appendToDtoParams(block, dto);
+            assertEquals(cfgJson, dto.get(key));
+
+            List<String[]> persisted = ComponentNamedParams.persistedEntries(block);
+            assertEquals(1, persisted.size());
+            assertArrayEquals(new String[]{ key, cfgJson }, persisted.get(0));
+
+            block.setParameter(key, "   ");
+            Map<String, Object> blankDto = new LinkedHashMap<>();
+            ComponentNamedParams.appendToDtoParams(block, blankDto);
+            assertFalse(blankDto.containsKey(key));
+            assertTrue(ComponentNamedParams.persistedEntries(block).isEmpty());
+
+            block.setParameter(key, 123);
+            assertTrue(ComponentNamedParams.persistedEntries(block).isEmpty());
+
+            assertTrue(ComponentNamedParams.applyPatch(block, Map.of(key, (Object) "")));
+            assertEquals("", block.getParameters().get(key));
+        }
+
+        // Non-code-block types must reject/ignore ControlBlockConfig.NAMED_PARAM_KEY
+        int motorType = type(CircuitTypCore.LK_MOTOR);
+        assertFalse(ComponentNamedParams.isAllowed(motorType, key));
+        CircuitModel.ComponentData motor = comp(CircuitTypCore.LK_MOTOR);
+        assertFalse(ComponentNamedParams.applyPatch(motor, Map.of(key, cfgJson)));
+        motor.setParameter(key, cfgJson);
+        Map<String, Object> motorDto = new LinkedHashMap<>();
+        ComponentNamedParams.appendToDtoParams(motor, motorDto);
+        assertFalse(motorDto.containsKey(key));
+        assertTrue(ComponentNamedParams.persistedEntries(motor).isEmpty());
     }
 }

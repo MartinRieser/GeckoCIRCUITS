@@ -51,8 +51,8 @@ function readBoolPref(key: string, defaultValue: boolean): boolean {
 function writePref(key: string, value: string): void {
   try {
     localStorage.setItem(key, value);
-  } catch {
-    // ignore storage quota/privacy failures
+  } catch (err) {
+    console.debug('Failed to persist updater preference:', err);
   }
 }
 

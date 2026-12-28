@@ -1355,6 +1355,36 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
+    /**
+     * Resolves an input alias of the form {@code u<number>} or {@code U<number>}
+     * to its zero-based input slot, or returns {@code -1} when the name is not an
+     * ASCII-digit alias in the range {@code [1, numInputs]}.
+     *
+     * <p>Digits are accumulated with an early bound check so arbitrarily long
+     * numeric suffixes fall through as user variables instead of overflowing.</p>
+     */
+    private static int inputAliasIndex(String name, int numInputs) {
+        if (name.length() < 2) {
+            return -1;
+        }
+        char prefix = name.charAt(0);
+        if (prefix != 'u' && prefix != 'U') {
+            return -1;
+        }
+        long value = 0;
+        for (int i = 1; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < '0' || c > '9') {
+                return -1;
+            }
+            value = value * 10 + (c - '0');
+            if (value > numInputs) {
+                return -1;
+            }
+        }
+        return value >= 1 ? (int) (value - 1) : -1;
+    }
+
     private void bindExpr(Expr e) {
         if (e == null) return;
         if (e instanceof VariableExpr ve) {
@@ -1367,16 +1397,11 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 ve.kind = VarKind.DT;
                 return;
             }
-            if (ve.name.length() > 1 && (ve.name.charAt(0) == 'u' || ve.name.charAt(0) == 'U')) {
-                try {
-                    int idx = Integer.parseInt(ve.name.substring(1)) - 1;
-                    if (idx >= 0 && idx < numInputs) {
-                        ve.kind = VarKind.INPUT_ALIAS;
-                        ve.slotOrIndex = idx;
-                        return;
-                    }
-                } catch (NumberFormatException ignored) { // fall through to user variable
-                }
+            int aliasIdx = inputAliasIndex(ve.name, numInputs);
+            if (aliasIdx >= 0) {
+                ve.kind = VarKind.INPUT_ALIAS;
+                ve.slotOrIndex = aliasIdx;
+                return;
             }
             ve.kind = VarKind.USER_SLOT;
             ve.slotOrIndex = internVarSlot(ve.name);

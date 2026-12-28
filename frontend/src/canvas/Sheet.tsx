@@ -1897,8 +1897,8 @@ export function Sheet({
         const p = toGrid(e as unknown as ReactMouseEvent);
         actions.placeGhost(p.x, p.y, Orientation.NORTH_SOUTH, data.type, data.family || 'LK');
       }
-    } catch {
-      // ignore
+    } catch (err) {
+      console.debug('Ignoring non-component drop payload:', err);
     }
   };
 

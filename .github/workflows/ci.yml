@@ -34,7 +34,7 @@ jobs:
           cache: maven
 
       - name: Build
-        run: mvn clean install -DskipTests --no-transfer-progress
+        run: mvn clean install -DskipTests -Djacoco.skip=true --no-transfer-progress
 
       - name: Set up Python
         uses: actions/setup-python@v7
