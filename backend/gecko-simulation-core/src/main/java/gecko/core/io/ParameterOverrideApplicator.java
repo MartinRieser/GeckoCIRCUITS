@@ -14,6 +14,7 @@
 package gecko.core.io;
 
 import gecko.core.circuit.circuitcomponents.CircuitTypCore;
+import gecko.core.control.calculators.CLibraryCalculator;
 import gecko.core.control.calculators.ScriptBlockCalculator;
 
 import java.util.ArrayList;
@@ -46,6 +47,14 @@ public final class ParameterOverrideApplicator {
 
     private static final Set<String> RESERVED_SCRIPT_KEYS = Set.of(
             "sourceCode", "staticCode", "staticVariables", "importCode", "blockConfig", "anzXIN", "anzYOUT");
+
+    private static final Set<String> RESERVED_NATIVE_C_KEYS = Set.of(
+            "libraryPath", "nativeCLibrary", "nativeCLibraries", "blockConfig",
+            "anzXIN", "anzYOUT", "sourceCode", "staticCode", "staticVariables", "importCode");
+
+    private static final Set<String> STRING_NATIVE_C_KEYS = Set.of(
+            "libraryPath", "nativeCLibrary", "nativeCLibraries", "blockConfig",
+            "sourceCode", "staticCode", "staticVariables", "importCode");
 
     private ParameterOverrideApplicator() {
         // utility class
@@ -115,6 +124,21 @@ public final class ParameterOverrideApplicator {
                 continue;
             }
 
+            // Internal override storage keys are an implementation detail, never user paths.
+            if ((isScriptBlock(comp) && (key.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)
+                    || key.startsWith(CLibraryCalculator.PARAM_OVERRIDE_PREFIX)))
+                    || (isNativeCBlock(comp) && (key.startsWith(CLibraryCalculator.PARAM_OVERRIDE_PREFIX)
+                    || key.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)))) {
+                unmatchedPaths.add(path);
+                continue;
+            }
+
+            // Never overwrite string-valued NativeC configuration keys with a numeric override.
+            if (isNativeCBlock(comp) && STRING_NATIVE_C_KEYS.contains(key)) {
+                unmatchedPaths.add(path);
+                continue;
+            }
+
             // Override if the parameter key already exists or is a recognized semantic alias
             // (checked before scriptVar.* so existing keys like BLOCK.value are never shadowed)
             if (comp.getParameters().containsKey(key)
@@ -134,6 +158,19 @@ public final class ParameterOverrideApplicator {
                             stringParam(comp, "staticCode"),
                             key)) {
                 comp.setParameter(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX + key, value);
+                appliedPaths.add(path);
+                continue;
+            }
+
+            // NativeC library parameter overrides: the shared library is only loaded at
+            // simulation start, so parameter names cannot be checked here. They are passed
+            // to the library via gecko_param_set() and rejected at run time if unknown or
+            // unsupported (surfaced as warnings/unmatched by the simulation engine).
+            if (isNativeCBlock(comp)
+                    && !RESERVED_NATIVE_C_KEYS.contains(key)
+                    && !isValidIndexedParamKey(key)
+                    && CLibraryCalculator.isValidParameterName(key)) {
+                comp.setParameter(CLibraryCalculator.PARAM_OVERRIDE_PREFIX + key, value);
                 appliedPaths.add(path);
             } else {
                 unmatchedPaths.add(path);
@@ -180,12 +217,39 @@ public final class ParameterOverrideApplicator {
                 unmatchedPaths.add(path);
                 continue;
             }
+            if ((isScriptBlock(comp)
+                    && (key.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)
+                            || key.startsWith(CLibraryCalculator.PARAM_OVERRIDE_PREFIX)))
+                    || (isNativeCBlock(comp)
+                            && (key.startsWith(CLibraryCalculator.PARAM_OVERRIDE_PREFIX)
+                                    || key.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)))) {
+                unmatchedPaths.add(path);
+                continue;
+            }
+            if (isNativeCBlock(comp) && STRING_NATIVE_C_KEYS.contains(key)) {
+                unmatchedPaths.add(path);
+                continue;
+            }
             if (isScriptBlock(comp)
                     && !RESERVED_SCRIPT_KEYS.contains(key)
                     && !isValidIndexedParamKey(key)
                     && !key.startsWith(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX)
                     && !comp.getParameters().containsKey(key)) {
                 comp.setParameter(ScriptBlockCalculator.VAR_OVERRIDE_PREFIX + key, value);
+            } else if (isNativeCBlock(comp)
+                    && !comp.getParameters().containsKey(key)
+                    && !isKnownSemanticAlias(comp, key)
+                    && (RESERVED_NATIVE_C_KEYS.contains(key)
+                            || !CLibraryCalculator.isValidParameterName(key))) {
+                unmatchedPaths.add(path);
+                continue;
+            } else if (isNativeCBlock(comp)
+                    && !RESERVED_NATIVE_C_KEYS.contains(key)
+                    && !isValidIndexedParamKey(key)
+                    && !comp.getParameters().containsKey(key)
+                    && !isKnownSemanticAlias(comp, key)
+                    && CLibraryCalculator.isValidParameterName(key)) {
+                comp.setParameter(CLibraryCalculator.PARAM_OVERRIDE_PREFIX + key, value);
             } else {
                 comp.setParameter(key, value);
             }
@@ -205,13 +269,13 @@ public final class ParameterOverrideApplicator {
         int lastDot = path.lastIndexOf('.');
         String compName = path.substring(0, lastDot);
         String paramKey = path.substring(lastDot + 1);
-        CircuitModel.ComponentData found = findComponent(model, compName);
+        CircuitModel.ComponentData found = compName.isEmpty() ? null : findComponent(model, compName);
         if (found != null && !paramKey.isEmpty()) {
             return new ComponentParam(found, paramKey);
         }
         // Fallback to firstDot if lastDot didn't match (for single-dot R1.resistance)
         int firstDot = path.indexOf('.');
-        if (firstDot != lastDot) {
+        if (firstDot > 0 && firstDot != lastDot) {
             compName = path.substring(0, firstDot);
             paramKey = path.substring(firstDot + 1);
             found = findComponent(model, compName);
@@ -225,6 +289,10 @@ public final class ParameterOverrideApplicator {
     private static boolean isScriptBlock(CircuitModel.ComponentData comp) {
         return comp != null && (comp.getType() == CircuitTypCore.CTRL_SCRIPT.getTypeNumber()
                 || comp.getType() == CircuitTypCore.C_JAVA_FUNCTION.getTypeNumber());
+    }
+
+    private static boolean isNativeCBlock(CircuitModel.ComponentData comp) {
+        return comp != null && comp.getType() == CircuitTypCore.C_NATIVE_C_FUNCTION.getTypeNumber();
     }
 
     private static String stringParam(CircuitModel.ComponentData comp, String key) {

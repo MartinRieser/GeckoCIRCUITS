@@ -20,7 +20,8 @@ The repository ships the header [`gecko_c_block.h`](https://github.com/MartinRie
 Include it in your project; it provides the `GECKO_EXPORT` macro and the
 `extern "C"` guards so the same file works from C and C++.
 
-You implement up to four functions:
+You implement up to four core functions plus the optional runtime parameter
+interface:
 
 | Function | Required | Called |
 |----------|----------|--------|
@@ -28,6 +29,9 @@ You implement up to four functions:
 | `gecko_step(const double* xIN, int n_in, double* yOUT, int n_out, double t, double dt)` | **yes** | fast control ISR (every step, fixed Hz, or external PWM/ADC trigger) |
 | `gecko_slow_step(const double* xIN, int n_in, double* yOUT, int n_out, double t, double dt_slow)` | optional | slow outer-loop task (disabled, fixed Hz, or divider `M` of fast ISR) |
 | `gecko_deinit(void)` | optional | once when the simulation run ends |
+| `gecko_param_set(const char* name, double value)` | optional | once per requested runtime override, **before** `gecko_init` |
+| `gecko_param_count(void)` | optional | discovery: number of exposed runtime parameters |
+| `gecko_param_name(int index)` | optional | discovery: name of parameter `index` (`NULL` if out of range) |
 
 `xIN[0..n_in-1]` carries the block's input signals, `yOUT[0..n_out-1]` is where
 you write the outputs; `t` is the simulation time and `dt` the timestep, both
@@ -72,6 +76,14 @@ GECKO_EXPORT void gecko_slow_step(const double* xIN, int n_in,
                                   double t, double dt_slow);
 
 GECKO_EXPORT void gecko_deinit(void);
+
+/*
+ * Optional runtime parameter overrides (see "Runtime parameter overrides").
+ * gecko_param_set returns >0 if applied, 0 if the name is unknown, <0 on error.
+ */
+GECKO_EXPORT int gecko_param_count(void);
+GECKO_EXPORT const char* gecko_param_name(int index);
+GECKO_EXPORT int gecko_param_set(const char* name, double value);
 
 #ifdef __cplusplus
 }
@@ -194,6 +206,69 @@ Behavior details worth knowing:
   (`%LOCALAPPDATA%\com.geckocircuits.desktop\logs\engine\` on Windows) |
 
 Engine logs are described in the [Desktop App guide](desktop-app.md).
+
+## Runtime parameter overrides
+
+NativeC blocks expose named scalar parameters so simulations and parameter
+sweeps can override them without rebuilding the shared library, mirroring
+Script-block variables (`CTRL_MCU.<var>`):
+
+```
+CTRL_MCU.cfg_dir = -1.0
+```
+
+- **Naming**: parameter names must be unique C identifiers
+  (`[A-Za-z_][A-Za-z0-9_]*`). Values must be finite. Overrides are applied in
+  ascending parameter-name order.
+- **Timing**: GeckoCIRCUITS loads the library, calls `gecko_param_set(name,
+  value)` for each requested override, and only then calls `gecko_init()`.
+  Reset or derive controller state inside `gecko_init()` so it sees the
+  overridden values.
+- **Return codes**: `gecko_param_set` returns `> 0` when applied, `0` for an
+  unknown name, and `< 0` on error.
+- **Validation**: unknown names, missing `gecko_param_set`, invalid names, or
+  a failed library load are reported as `NATIVEC_OVERRIDE_ERROR` warnings and
+  reclassified into `parameterOverridesUnmatched` metadata (and the usual
+  unmatched-override warning). There is no silent "applied".
+- **Existing keys**: numeric component configuration keys (`execMode`,
+  `ctrlFreqHz`, `triggerDivider`, `pipelineDelaySteps`, `slowTaskMode`,
+  `slowFreqHz`, `slowDividerM`, `anzXIN`, `anzYOUT`) are still overridden
+  directly as component parameters and take precedence over a library parameter
+  of the same name. String metadata keys (`libraryPath`, `nativeCLibrary`,
+  `nativeCLibraries`, `blockConfig`, `sourceCode`, `staticCode`,
+  `staticVariables`, `importCode`), non-identifiers, and internal
+  `nativeCParam.`/`scriptVar.` prefixes are rejected as unmatched.
+
+Example:
+
+```c
+#include <string.h>
+#include "gecko_c_block.h"
+
+static double kp = 0.5;
+static double integral = 0.0;
+
+int gecko_param_count(void) { return 1; }
+const char* gecko_param_name(int index) {
+    return index == 0 ? "kp" : 0;
+}
+int gecko_param_set(const char* name, double value) {
+    if (strcmp(name, "kp") == 0) { kp = value; return 1; }
+    return 0;
+}
+
+void gecko_init(void) { integral = 0.0; }   /* runs after overrides */
+
+void gecko_step(const double* xIN, int n_in,
+                double* yOUT, int n_out, double t, double dt) {
+    integral += xIN[0] * dt;
+    if (n_out > 0) yOUT[0] = kp * xIN[0] + integral;
+}
+```
+
+`gecko_param_count`/`gecko_param_name` let GeckoCIRCUITS list available names
+in diagnostics (for example when an override name is unknown); they are
+optional when only `gecko_param_set` is implemented.
 
 ## Dual-Rate ISR Scheduling & PWM-Synchronized Triggering
 

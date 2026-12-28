@@ -343,7 +343,7 @@ describe('ScopeChannelManager Component', () => {
       const motorComponents: EditorComponent[] = [
         {
           type: LkComponentType.MOTOR_PMSM,
-          name: 'M_BSH',
+          name: 'M_PMSM',
           family: 'LK',
           position: [40, 10],
           orientation: Orientation.WEST_EAST,
@@ -356,7 +356,7 @@ describe('ScopeChannelManager Component', () => {
       render(
         <ScopeChannelManager
           {...defaultProps}
-          assignedChannels={['M_BSH.n_rpm']}
+          assignedChannels={['M_PMSM.n_rpm']}
           components={motorComponents}
           wires={[]}
           allAvailableSignals={[]}
@@ -366,11 +366,11 @@ describe('ScopeChannelManager Component', () => {
       // Assigned channel chip shows metadata unit [RPM]
       expect(screen.getByText('[RPM]')).toBeDefined();
 
-      const rpmRow = screen.getByTestId('scope-signal-row-M_BSH.n_rpm');
+      const rpmRow = screen.getByTestId('scope-signal-row-M_PMSM.n_rpm');
       expect(rpmRow.textContent).toContain('RPM');
-      const torqueRow = screen.getByTestId('scope-signal-row-M_BSH.Te');
+      const torqueRow = screen.getByTestId('scope-signal-row-M_PMSM.Te');
       expect(torqueRow.textContent).toContain('N·m');
-      const demagRow = screen.getByTestId('scope-signal-row-M_BSH.fault_demag');
+      const demagRow = screen.getByTestId('scope-signal-row-M_PMSM.fault_demag');
       expect(demagRow.textContent).toContain('Flag');
     });
   });

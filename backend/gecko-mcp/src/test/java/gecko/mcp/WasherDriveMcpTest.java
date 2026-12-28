@@ -37,7 +37,7 @@ class WasherDriveMcpTest {
                                 "parameters", Map.of("resistance", 1e-3)),
                         Map.of("name", "R_W", "type", "RESISTOR", "nodes", List.of("w_inv", "w_m"),
                                 "parameters", Map.of("resistance", 1e-3)),
-                        Map.of("name", "M_BSH", "type", "PMSM_MOTOR", "nodes", List.of("u_m", "v_m", "w_m"),
+                        Map.of("name", "M_PMSM", "type", "PMSM_MOTOR", "nodes", List.of("u_m", "v_m", "w_m"),
                                 "parameters", Map.of(
                                         "flux_linkage", 0.01, "friction", 1e-4, "inertia", 5e-4,
                                         "pole_pairs", 4.0, "rs", 0.5, "ld", 2e-3, "lq", 2e-3))),
@@ -45,7 +45,7 @@ class WasherDriveMcpTest {
                         "probes", List.of(
                                 Map.of("name", "VM_DC", "type", "VOLTMETER", "node_a", "dc_p", "node_b", "0",
                                         "signal_name", "v_dc"),
-                                Map.of("name", "MP_W", "type", "MOTOR_PROBE", "target_component", "M_BSH",
+                                Map.of("name", "MP_W", "type", "MOTOR_PROBE", "target_component", "M_PMSM",
                                         "signal_key", "omega_m", "signal_name", "omega_fb")),
                         "script_blocks", List.of(Map.of(
                                 "name", "CTRL_MCU",
@@ -194,10 +194,10 @@ class WasherDriveMcpTest {
                 "dt", 1e-6,
                 "data_logging_interval", 10,
                 "parameter_overrides", Map.of(
-                        "\"M_BSH.param14\"", 0.008,
-                        "M_BSH.lock_mode", 0.0,
-                        "M_BSH.load_torque", 0.5,
-                        "M_BSH.theta0", 0.25));
+                        "\"M_PMSM.param14\"", 0.008,
+                        "M_PMSM.lock_mode", 0.0,
+                        "M_PMSM.load_torque", 0.5,
+                        "M_PMSM.theta0", 0.25));
         SimulationResult res = RunOptions.runRaw(fixture, args);
         assertTrue(res.isSuccess(), () -> "Run failed: " + res.getErrorMessage());
         assertEquals(4, res.getMetadata().get("parameterOverridesApplied"),
@@ -215,12 +215,12 @@ class WasherDriveMcpTest {
                 "dt", 1e-6,
                 "max_points", 500,
                 "max_parallel", 2,
-                "signals", List.of("v_dc", "M_BSH.omega_m"),
-                "parameters", Map.of("\"M_BSH.theta0\"", List.of(0.0, 0.25))));
+                "signals", List.of("v_dc", "M_PMSM.omega_m"),
+                "parameters", Map.of("\"M_PMSM.theta0\"", List.of(0.0, 0.25))));
         assertEquals("COMPLETED", out.get("status"));
         assertEquals(2, out.get("succeeded"));
         assertEquals(20, out.get("data_logging_interval"));
-        assertEquals(List.of("M_BSH.theta0"), out.get("parameters_swept"));
+        assertEquals(List.of("M_PMSM.theta0"), out.get("parameters_swept"));
         List<String> warnings = (List<String>) out.get("warnings");
         assertNotNull(warnings, "Expected auto-decimation warning");
         assertFalse(warnings.isEmpty());
@@ -232,7 +232,7 @@ class WasherDriveMcpTest {
                 "duration", 0.002,
                 "dt", 1e-6,
                 "data_logging_interval", "abc",
-                "parameters", Map.of("M_BSH.theta0", List.of(0.0)))));
+                "parameters", Map.of("M_PMSM.theta0", List.of(0.0)))));
     }
 
     @Test
@@ -295,7 +295,7 @@ class WasherDriveMcpTest {
     @Test
     void stripSurroundingQuotesPreservesNull() {
         assertNull(RunOptions.stripSurroundingQuotes(null));
-        assertEquals("M_BSH.param14", RunOptions.stripSurroundingQuotes("\"M_BSH.param14\""));
+        assertEquals("M_PMSM.param14", RunOptions.stripSurroundingQuotes("\"M_PMSM.param14\""));
     }
 
     @Test

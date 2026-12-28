@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 class CLibraryCalculatorTest {
 
-    private static Path compiler(boolean cpp) {
+    static Path compiler(boolean cpp) {
         final List<String> candidates = cpp
                 ? List.of("g++", "clang++", "c++")
                 : List.of("gcc", "clang", "cc");
@@ -85,7 +85,7 @@ class CLibraryCalculatorTest {
         return CLibraryCalculatorTest.class.getResource("/gecko/nativec/" + name);
     }
 
-    private static Path buildFixtureLibrary(boolean cpp) throws Exception {
+    static Path buildFixtureLibrary(boolean cpp) throws Exception {
         Path compiler = compiler(cpp);
         assumeTrue(compiler != null, "no " + (cpp ? "C++" : "C") + " compiler on PATH - skipping NativeC test");
         String sourceName = cpp ? "gecko_test_block.cpp" : "gecko_test_block.c";

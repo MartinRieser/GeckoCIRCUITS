@@ -446,6 +446,7 @@ public class HeadlessSimulationEngine {
         controlNetlist = ControlNetlist.createEmpty();
         controlNetlist.setSortedCalculators(controlCoupling.calculators());
         controlCoupling.initialize(dt);
+        reconcileOverrideResultWithRuntimeRejections();
         attachScriptDebugHook();
 
         // Signal selection: explicit request > file's stored signals >
@@ -2820,6 +2821,36 @@ public class HeadlessSimulationEngine {
         MagneticRuntime(final MagneticNetworkSolver solver) {
             this.solver = solver;
         }
+    }
+
+    /**
+     * Reclassifies NativeC parameter overrides that were stored on the model but
+     * rejected by the library at run time (unknown name, missing setter, or load
+     * failure) as unmatched, so metadata reflects what was actually applied.
+     */
+    private void reconcileOverrideResultWithRuntimeRejections() {
+        if (lastOverrideResult == null || controlCoupling == null) {
+            return;
+        }
+        java.util.List<String> rejected = controlCoupling.rejectedOverridePaths();
+        if (rejected.isEmpty()) {
+            return;
+        }
+        java.util.Set<String> rejectedSet = new java.util.LinkedHashSet<>(rejected);
+        java.util.List<String> applied = new ArrayList<>();
+        for (String path : lastOverrideResult.appliedPaths()) {
+            if (!rejectedSet.contains(path)) {
+                applied.add(path);
+            }
+        }
+        java.util.List<String> unmatched = new ArrayList<>(lastOverrideResult.unmatchedPaths());
+        for (String path : rejected) {
+            if (!unmatched.contains(path)) {
+                unmatched.add(path);
+            }
+        }
+        lastOverrideResult = new ParameterOverrideApplicator.OverrideResult(
+                applied.size(), unmatched.size(), List.copyOf(applied), List.copyOf(unmatched));
     }
 
     /**

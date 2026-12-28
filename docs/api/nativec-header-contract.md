@@ -12,6 +12,15 @@ blocks, preparing the contract for the Phase 6 **C Header Generator** helper too
 | `gecko_step` | **Yes** | `void gecko_step(const double* xIN, int n_in, double* yOUT, int n_out, double t, double dt_isr)` | Fast control ISR callback. Receives the actual elapsed interval `dt_isr` since the previous fast call. |
 | `gecko_slow_step` | Optional | `void gecko_slow_step(const double* xIN, int n_in, double* yOUT, int n_out, double t, double dt_slow)` | Slow outer-loop task (e.g., 1 kHz speed/torque PI). Receives the actual elapsed interval `dt_slow`. |
 | `gecko_deinit` | Optional | `void gecko_deinit(void)` | Called once when the simulation completes or aborts. |
+| `gecko_param_set` | Optional | `int gecko_param_set(const char* name, double value)` | Applies a runtime parameter override before `gecko_init`; returns `>0` applied, `0` unknown name, `<0` error. |
+| `gecko_param_count` | Optional | `int gecko_param_count(void)` | Number of exposed runtime parameters (for diagnostics/discovery). |
+| `gecko_param_name` | Optional | `const char* gecko_param_name(int index)` | NUL-terminated name for `0 <= index < count`, or `NULL`. |
+
+Runtime overrides use `ComponentName.paramName = value` in simulation parameter
+overrides. Names must be valid C identifiers; overrides are applied in ascending
+name order after loading the library and before `gecko_init()`. Unknown names,
+missing `gecko_param_set`, and load failures are surfaced as
+`NATIVEC_OVERRIDE_ERROR` warnings and unmatched-override metadata.
 
 ## 2. Multi-Rate Scheduling & Execution Order
 

@@ -149,18 +149,18 @@ class ScriptVariableOverrideTest {
     @Test
     void pmsmExtendedSemanticAliasesResolveAndApply() {
         CircuitModel model = new CircuitModel();
-        CircuitModel.ComponentData pmsm = new CircuitModel.ComponentData(15, "M_BSH", 0, 0, 504);
+        CircuitModel.ComponentData pmsm = new CircuitModel.ComponentData(15, "M_PMSM", 0, 0, 504);
         pmsm.setRawParameters(new double[60]);
         model.addCircuitComponent(pmsm);
 
         ParameterOverrideApplicator.OverrideResult res = ParameterOverrideApplicator.applyOverrides(
                 model, Map.of(
-                        "M_BSH.t_stator", 120.0,
-                        "M_BSH.t_rotor", 100.0,
-                        "M_BSH.lock_hold_torque", 3.5,
-                        "M_BSH.load_p0", 10.0,
-                        "M_BSH.thermal_preset", 3.0,
-                        "M_BSH.i_demag", 18.0));
+                        "M_PMSM.t_stator", 120.0,
+                        "M_PMSM.t_rotor", 100.0,
+                        "M_PMSM.lock_hold_torque", 3.5,
+                        "M_PMSM.load_p0", 10.0,
+                        "M_PMSM.thermal_preset", 3.0,
+                        "M_PMSM.i_demag", 18.0));
         assertEquals(6, res.appliedCount(), () -> "Unmatched: " + res.unmatchedPaths());
         assertEquals(0, res.failedCount());
         assertEquals(120.0, pmsm.getRawParameters()[44], 1e-12);

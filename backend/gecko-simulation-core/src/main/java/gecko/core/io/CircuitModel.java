@@ -512,14 +512,31 @@ public class CircuitModel {
          * and updates companion/derived slots required by the MNA solver.
          */
         private void applyIndexedSlot(int idx, double val) {
+            if ("CONTROL".equals(family) && type == 88) {
+                for (Map.Entry<String, Integer> entry : ComponentNamedParams.NATIVE_C_SLOTS.entrySet()) {
+                    if (entry.getValue() == idx) {
+                        parameters.put(entry.getKey(), val);
+                        break;
+                    }
+                }
+            }
             if (rawParameters.length == 0) {
                 parameters.put("param" + idx, val);
                 return;
             }
-            boolean existed = idx < rawParameters.length;
+            int prevLen = rawParameters.length;
+            boolean existed = idx < prevLen;
             double oldVal = existed ? rawParameters[idx] : Double.NaN;
             if (!existed) {
                 rawParameters = Arrays.copyOf(rawParameters, idx + 1);
+                if ("CONTROL".equals(family) && type == 88) {
+                    // Default divider slots (triggerDivider=5, slowDividerM=9) to 1.0 when extending.
+                    for (int s = prevLen; s < idx; s++) {
+                        if (s == 5 || s == 9) {
+                            rawParameters[s] = 1.0;
+                        }
+                    }
+                }
             }
             setRawSlot(idx, val);
 
@@ -601,6 +618,16 @@ public class CircuitModel {
                     case 8, 1005 -> switch (norm) { // CTRL_PI
                         case "gain", "kp", "r0" -> 0;
                         case "timeconstant", "ti", "a1" -> 1;
+                        default -> -1;
+                    };
+                    case 88 -> switch (norm) { // C_NATIVE_C_FUNCTION schedule slots
+                        case "execmode" -> 3;
+                        case "ctrlfreqhz" -> 4;
+                        case "triggerdivider" -> 5;
+                        case "pipelinedelaysteps" -> 6;
+                        case "slowtaskmode" -> 7;
+                        case "slowfreqhz" -> 8;
+                        case "slowdividerm" -> 9;
                         default -> -1;
                     };
                     default -> -1;

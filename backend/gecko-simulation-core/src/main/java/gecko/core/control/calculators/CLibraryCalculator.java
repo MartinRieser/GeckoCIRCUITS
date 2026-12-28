@@ -18,9 +18,14 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
+import java.util.TreeMap;
+import java.util.regex.Pattern;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -57,6 +62,11 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
     public static final int SLOW_FIXED_FREQUENCY = 1;
     public static final int SLOW_DIVIDER_OF_FAST = 2;
 
+    /** Parameter-map key prefix for NativeC runtime parameter overrides. */
+    public static final String PARAM_OVERRIDE_PREFIX = "nativeCParam.";
+
+    private static final Pattern PARAM_NAME_PATTERN = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]*$");
+
     /**
      * Optional multi-rate scheduling configuration for microcontroller SIL execution.
      *
@@ -92,9 +102,17 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
     private MemorySegment ySegment;
     private MethodHandle stepHandle;
     private MethodHandle slowStepHandle;
+    private MethodHandle paramSetHandle;
+    private MethodHandle paramCountHandle;
+    private MethodHandle paramNameHandle;
     private Runnable initHook;
     private Runnable deinitHook;
     private String loadError;
+    private String blockName = "";
+    private Map<String, Double> parameterOverrides = Map.of();
+    private Map<String, String> invalidParameterOverrides = Map.of();
+    private final List<String> appliedParameterOverrides = new ArrayList<>();
+    private final Map<String, String> rejectedParameterOverrides = new LinkedHashMap<>();
     private boolean initCalled;
 
     // Scheduling state
@@ -160,8 +178,83 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         return loadError;
     }
 
+    /** Sets the schematic block name used to qualify override diagnostics. */
+    public void setBlockName(final String blockName) {
+        this.blockName = blockName != null ? blockName : "";
+    }
+
+    public String getBlockName() {
+        return blockName;
+    }
+
+    /**
+     * Registers per-run library parameter overrides (unqualified parameter
+     * names mapped to finite values) to pass to {@code gecko_param_set}
+     * before {@code gecko_init} runs.
+     */
+    public void setParameterOverrides(final Map<String, Double> overrides) {
+        if (overrides == null || overrides.isEmpty()) {
+            this.parameterOverrides = Map.of();
+            this.invalidParameterOverrides = Map.of();
+            return;
+        }
+        Map<String, Double> copy = new LinkedHashMap<>();
+        Map<String, String> invalid = new LinkedHashMap<>();
+        for (Map.Entry<String, Double> entry : overrides.entrySet()) {
+            String key = entry.getKey();
+            Double val = entry.getValue();
+            if (key == null) {
+                continue;
+            }
+            if (val == null || !Double.isFinite(val)) {
+                invalid.put(key, "value must be finite");
+                continue;
+            }
+            copy.put(key, val);
+        }
+        this.parameterOverrides = copy.isEmpty()
+                ? Map.of()
+                : Collections.unmodifiableMap(copy);
+        this.invalidParameterOverrides = invalid.isEmpty()
+                ? Map.of()
+                : Collections.unmodifiableMap(invalid);
+    }
+
+    public Map<String, Double> getParameterOverrides() {
+        return parameterOverrides;
+    }
+
+    /** Parameter names accepted by {@code gecko_param_set} during the last run. */
+    public List<String> getAppliedParameterOverrides() {
+        return List.copyOf(appliedParameterOverrides);
+    }
+
+    /** Rejected parameter overrides mapped to a human-readable reason. */
+    public Map<String, String> getRejectedParameterOverrides() {
+        return Collections.unmodifiableMap(new LinkedHashMap<>(rejectedParameterOverrides));
+    }
+
+    /** Fully qualified ({@code Block.param}) paths of rejected overrides. */
+    public List<String> getRejectedParameterOverridePaths() {
+        List<String> paths = new ArrayList<>(rejectedParameterOverrides.size());
+        for (String name : rejectedParameterOverrides.keySet()) {
+            paths.add(qualifiedParameterPath(name));
+        }
+        return paths;
+    }
+
+    public String qualifiedParameterPath(final String name) {
+        return (blockName == null || blockName.isBlank()) ? name : blockName + "." + name;
+    }
+
+    /** True for a valid NativeC parameter name ({@code [A-Za-z_][A-Za-z0-9_]*}). */
+    public static boolean isValidParameterName(final String name) {
+        return name != null && PARAM_NAME_PATTERN.matcher(name).matches();
+    }
+
     @Override
     public void initializeAtSimulationStart(final double deltaT) {
+        close();
         fastInitialized = false;
         slowInitialized = false;
         prevTrig = false;
@@ -171,7 +264,21 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         nextSlowTick = 0L;
         lastFastTime = 0.0;
         lastSlowTime = 0.0;
+        stepHandle = null;
+        slowStepHandle = null;
+        initHook = null;
+        deinitHook = null;
         taskHandles.clear();
+        appliedParameterOverrides.clear();
+        rejectedParameterOverrides.clear();
+        if (!invalidParameterOverrides.isEmpty()) {
+            rejectedParameterOverrides.putAll(invalidParameterOverrides);
+        }
+        loadError = null;
+        initCalled = false;
+        paramSetHandle = null;
+        paramCountHandle = null;
+        paramNameHandle = null;
         if (scheduler != null) {
             scheduler.reset(_outputSignal.length);
         }
@@ -183,6 +290,7 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         }
         if (libraryPath == null || libraryPath.isBlank()) {
             loadError = "no library path configured";
+            rejectAllParameterOverrides("NativeC block has no library path configured");
             LOGGER.warn("NativeC block has no library path - outputs hold at initial value");
             return;
         }
@@ -190,6 +298,7 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
             loadAndBind();
         } catch (Throwable t) {
             loadError = "cannot load '" + libraryPath + "': " + t.getMessage();
+            rejectAllParameterOverrides("NativeC library failed to load");
             LOGGER.warn("NativeC block load failed: {}", loadError);
         }
     }
@@ -300,15 +409,106 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         initHook = optionalVoid(symbols, linker, "gecko_init");
         deinitHook = optionalVoid(symbols, linker, "gecko_deinit");
 
+        final FunctionDescriptor paramSetDesc = FunctionDescriptor.of(
+                ValueLayout.JAVA_INT, ValueLayout.ADDRESS, ValueLayout.JAVA_DOUBLE);
+        final Optional<MemorySegment> paramSet = symbols.find("gecko_param_set");
+        paramSetHandle = paramSet.map(seg -> linker.downcallHandle(seg, paramSetDesc)).orElse(null);
+        final FunctionDescriptor paramCountDesc = FunctionDescriptor.of(ValueLayout.JAVA_INT);
+        paramCountHandle = symbols.find("gecko_param_count")
+                .map(seg -> linker.downcallHandle(seg, paramCountDesc)).orElse(null);
+        final FunctionDescriptor paramNameDesc = FunctionDescriptor.of(
+                ValueLayout.ADDRESS, ValueLayout.JAVA_INT);
+        paramNameHandle = symbols.find("gecko_param_name")
+                .map(seg -> linker.downcallHandle(seg, paramNameDesc)).orElse(null);
+
         xSegment = arena.allocate(ValueLayout.JAVA_DOUBLE,
                 Math.max(1, _inputSignal.length));
         ySegment = arena.allocate(ValueLayout.JAVA_DOUBLE,
                 Math.max(1, _outputSignal.length));
 
+        // Apply runtime parameter overrides after loading and before gecko_init() so
+        // initialization derives/resets controller state from the overridden values.
+        applyParameterOverrides();
+
         if (initHook != null) {
             initHook.run();
         }
         initCalled = true;
+    }
+
+    private void applyParameterOverrides() {
+        if (parameterOverrides.isEmpty()) {
+            return;
+        }
+        if (paramSetHandle == null) {
+            rejectAllParameterOverrides("library does not export gecko_param_set");
+            return;
+        }
+        for (Map.Entry<String, Double> entry : new TreeMap<>(parameterOverrides).entrySet()) {
+            final String name = entry.getKey();
+            final double value = entry.getValue();
+            if (!isValidParameterName(name)) {
+                rejectedParameterOverrides.put(name, "invalid parameter name");
+                continue;
+            }
+            try {
+                final MemorySegment nameSegment = arena.allocateFrom(name);
+                final int rc = (int) paramSetHandle.invokeExact(nameSegment, value);
+                if (rc > 0) {
+                    appliedParameterOverrides.add(name);
+                } else if (rc == 0) {
+                    rejectedParameterOverrides.put(name, unknownParameterReason());
+                } else {
+                    rejectedParameterOverrides.put(name, "rejected by library (code " + rc + ")");
+                }
+            } catch (Throwable t) {
+                rejectedParameterOverrides.put(name, "gecko_param_set failed: " + t.getMessage());
+            }
+        }
+    }
+
+    private String unknownParameterReason() {
+        final List<String> declared = declaredParameterNames();
+        if (declared.isEmpty()) {
+            return "unknown parameter";
+        }
+        return "unknown parameter (available: " + String.join(", ", declared) + ")";
+    }
+
+    private List<String> declaredParameterNames() {
+        if (paramCountHandle == null || paramNameHandle == null) {
+            return List.of();
+        }
+        try {
+            final int count = (int) paramCountHandle.invokeExact();
+            if (count <= 0) {
+                return List.of();
+            }
+            final List<String> names = new ArrayList<>();
+            final int limit = Math.min(count, 1024);
+            for (int i = 0; i < limit; i++) {
+                final MemorySegment ptr = (MemorySegment) paramNameHandle.invokeExact(i);
+                if (ptr == null || ptr.address() == 0L) {
+                    continue;
+                }
+                final String name = ptr.reinterpret(1024).getString(0);
+                if (name != null && !name.isBlank()) {
+                    names.add(name);
+                }
+            }
+            return names;
+        } catch (Throwable t) {
+            return List.of();
+        }
+    }
+
+    private void rejectAllParameterOverrides(final String reason) {
+        if (parameterOverrides.isEmpty()) {
+            return;
+        }
+        for (String name : new TreeMap<>(parameterOverrides).keySet()) {
+            rejectedParameterOverrides.put(name, reason);
+        }
     }
 
     private static Runnable optionalVoid(SymbolLookup symbols, Linker linker, String name) {

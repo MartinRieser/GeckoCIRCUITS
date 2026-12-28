@@ -784,7 +784,8 @@ public final class ComponentCatalog {
                 "Software-in-the-loop (SIL) block binding a self-built host shared library (dll/so/dylib) "
                         + "implementing the gecko_c_block.h contract (gecko_init/gecko_step/gecko_deinit + optional "
                         + "gecko_slow_step). Supports scheduling parameters execMode, ctrlFreqHz, triggerDivider, "
-                        + "pipelineDelaySteps, slowTaskMode, slowFreqHz, slowDividerM.",
+                        + "pipelineDelaySteps, slowTaskMode, slowFreqHz, slowDividerM, and runtime parameter "
+                        + "overrides via parameter_overrides (Comp.param -> gecko_param_set before gecko_init).",
                 1, true
         ));
 
@@ -2056,7 +2057,7 @@ public final class ComponentCatalog {
 
     private static Map<String, Object> parameterOverrides() {
         Map<String, Object> overrides = new LinkedHashMap<>();
-        overrides.put("syntax", "Dotted paths '<component name>.<parameter name>' applied before the netlist is built, e.g. {'R.load.resistance': 4.0, 'D1.u_forward': 1.2, 'Q1.r_on': 0.05}. Supports all catalog parameter names (semiconductors r_on/r_off/u_forward, passives, sources, control blocks) as well as raw 'param<N>' slots.");
+        overrides.put("syntax", "Dotted paths '<component name>.<parameter name>' applied before the netlist is built, e.g. {'R.load.resistance': 4.0, 'D1.u_forward': 1.2, 'Q1.r_on': 0.05}. Supports all catalog parameter names (semiconductors r_on/r_off/u_forward, passives, sources, control blocks), raw 'param<N>' slots, Script-block variables, and NativeC runtime parameters (passed to gecko_param_set before gecko_init; unknown/unsupported names are reported as NATIVEC_OVERRIDE_ERROR warnings and in metadata.parameterOverridesUnmatched).");
         overrides.put("where", "Accepted by gecko_simulate, gecko_get_waveforms, gecko_measure_metrics, gecko_sweep, and related run tools via parameter_overrides — no file edit needed for sweeps. Unmatched keys are reported in warnings and metadata.parameterOverridesUnmatched.");
         return overrides;
     }

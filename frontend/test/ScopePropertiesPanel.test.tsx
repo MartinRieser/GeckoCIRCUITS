@@ -521,7 +521,7 @@ describe('ScopePropertiesPanel Component', () => {
     const allComponents: EditorComponent[] = [
       {
         type: LkComponentType.MOTOR_PMSM,
-        name: 'M_BSH',
+        name: 'M_PMSM',
         family: 'LK',
         position: [40, 10],
         orientation: Orientation.WEST_EAST,
@@ -570,9 +570,9 @@ describe('ScopePropertiesPanel Component', () => {
       i_u: [1, 2],
       v_dc: [300, 300],
       d_u_pct: [50, 50],
-      'M_BSH.Te': [0, 1.5],
-      'M_BSH.fault_demag': [0, 0],
-      'M_BSH.n_rpm': [0, 0],
+      'M_PMSM.Te': [0, 1.5],
+      'M_PMSM.fault_demag': [0, 0],
+      'M_PMSM.n_rpm': [0, 0],
     };
 
     render(
@@ -601,7 +601,7 @@ describe('ScopePropertiesPanel Component', () => {
     expect(screen.getByTestId('scope-signal-group-probes_control').getAttribute('aria-expanded')).toBe('true');
 
     // Secondary groups start collapsed on >15-signal circuits
-    const motorGroupBtn = screen.getByTestId('scope-signal-group-motor:M_BSH');
+    const motorGroupBtn = screen.getByTestId('scope-signal-group-motor:M_PMSM');
     expect(motorGroupBtn.getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByTestId('scope-signal-group-nets').getAttribute('aria-expanded')).toBe('false');
     expect(screen.getByTestId('scope-signal-group-components').getAttribute('aria-expanded')).toBe('false');
@@ -633,28 +633,28 @@ describe('ScopePropertiesPanel Component', () => {
 
     // Switching back to All resets overrides, collapsing secondary groups on large circuits
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
-    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('scope-signal-group-motor:M_PMSM').getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText('fault_demag')).toBeNull();
 
     // Switching to Motor filter resets the manual collapse override so matching rows auto-expand
     fireEvent.click(screen.getByRole('button', { name: 'Motor' }));
-    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('scope-signal-group-motor:M_PMSM').getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('fault_demag')).not.toBeNull();
 
     // Clicking the group header while a filter is active still collapses and re-expands it
-    fireEvent.click(screen.getByTestId('scope-signal-group-motor:M_BSH'));
-    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(screen.getByTestId('scope-signal-group-motor:M_PMSM'));
+    expect(screen.getByTestId('scope-signal-group-motor:M_PMSM').getAttribute('aria-expanded')).toBe('false');
     expect(screen.queryByText('fault_demag')).toBeNull();
-    fireEvent.click(screen.getByTestId('scope-signal-group-motor:M_BSH'));
-    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(screen.getByTestId('scope-signal-group-motor:M_PMSM'));
+    expect(screen.getByTestId('scope-signal-group-motor:M_PMSM').getAttribute('aria-expanded')).toBe('true');
 
     // Switching back to All resets overrides and collapses secondary groups on large circuits
     fireEvent.click(screen.getByRole('button', { name: 'All' }));
-    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByTestId('scope-signal-group-motor:M_PMSM').getAttribute('aria-expanded')).toBe('false');
 
     // Searching for a signal inside the collapsed group still expands and shows it
     fireEvent.change(screen.getByLabelText('Search signals'), { target: { value: 'fault_demag' } });
-    expect(screen.getByTestId('scope-signal-group-motor:M_BSH').getAttribute('aria-expanded')).toBe('true');
+    expect(screen.getByTestId('scope-signal-group-motor:M_PMSM').getAttribute('aria-expanded')).toBe('true');
     expect(screen.getByText('fault_demag')).not.toBeNull();
 
     // Searching for a net auto-expands Node Voltages
@@ -667,7 +667,7 @@ describe('ScopePropertiesPanel Component', () => {
     const mockScope = createMockScopeController(['v_dc']);
     const motorComp: EditorComponent = {
       type: LkComponentType.MOTOR_PMSM,
-      name: 'M_BSH',
+      name: 'M_PMSM',
       family: 'LK',
       position: [40, 10],
       orientation: Orientation.WEST_EAST,

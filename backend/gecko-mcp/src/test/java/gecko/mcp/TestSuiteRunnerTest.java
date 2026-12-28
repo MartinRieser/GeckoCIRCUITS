@@ -34,7 +34,7 @@ class TestSuiteRunnerTest {
                                 "parameters", Map.of("resistance", 1e-3)),
                         Map.of("name", "R_W", "type", "RESISTOR", "nodes", List.of("w_inv", "w_m"),
                                 "parameters", Map.of("resistance", 1e-3)),
-                        Map.of("name", "M_BSH", "type", "PMSM_MOTOR", "nodes", List.of("u_m", "v_m", "w_m"),
+                        Map.of("name", "M_PMSM", "type", "PMSM_MOTOR", "nodes", List.of("u_m", "v_m", "w_m"),
                                 "parameters", Map.of(
                                         "flux_linkage", 0.05, "friction", 1e-4, "inertia", 5e-4,
                                         "pole_pairs", 4.0, "rs", 1.0, "ld", 2e-3, "lq", 2e-3))),
@@ -42,7 +42,7 @@ class TestSuiteRunnerTest {
                         "probes", List.of(
                                 Map.of("name", "VM_DC", "type", "VOLTMETER", "node_a", "dc_p", "node_b", "0",
                                         "signal_name", "v_dc"),
-                                Map.of("name", "MP_TH", "type", "MOTOR_PROBE", "target_component", "M_BSH",
+                                Map.of("name", "MP_TH", "type", "MOTOR_PROBE", "target_component", "M_PMSM",
                                         "signal_key", "theta_m", "signal_name", "th_m")),
                         "script_blocks", List.of(Map.of(
                                 "name", "CTRL_MCU",
@@ -68,7 +68,7 @@ class TestSuiteRunnerTest {
                 "circuit_path", fixture.toString(),
                 "duration", 0.002,
                 "dt", 1e-5,
-                "signals", List.of("v_dc", "cfg_out", "th_m", "M_BSH.theta_m"),
+                "signals", List.of("v_dc", "cfg_out", "th_m", "M_PMSM.theta_m"),
                 "sparkline_signals", List.of("cfg_out"),
                 "report_markdown_path", mdReport.toString(),
                 "report_html_path", htmlReport.toString(),
@@ -78,11 +78,11 @@ class TestSuiteRunnerTest {
                                 "category", "Nominal",
                                 "parameter_overrides", Map.of(
                                         "CTRL_MCU.cfg_scale", 2.0,
-                                        "M_BSH.t_stator", 120.0),
+                                        "M_PMSM.t_stator", 120.0),
                                 "metrics", List.of(
                                         Map.of("name", "cfg_abs_max", "signal", "cfg_out", "metric", "abs_max", "t_start", 0.0005),
                                         Map.of("name", "t_reach", "signal", "cfg_out", "metric", "time_to_ge", "threshold", 150.0),
-                                        Map.of("name", "th_err_deg", "signal", "th_m", "ref_signal", "M_BSH.theta_m", "metric", "angle_error_max_deg")),
+                                        Map.of("name", "th_err_deg", "signal", "th_m", "ref_signal", "M_PMSM.theta_m", "metric", "angle_error_max_deg")),
                                 "checks", List.of(
                                         Map.of("name", "cfg_mean", "signal", "cfg_out", "metric", "mean", "t_start", 0.0005,
                                                 "target", 200.0, "tolerance", 1.0),
@@ -92,7 +92,7 @@ class TestSuiteRunnerTest {
                         Map.of(
                                 "name", "monitored_locked",
                                 "category", "Locked Rotor",
-                                "parameter_overrides", Map.of("M_BSH.lock_mode", 1.0),
+                                "parameter_overrides", Map.of("M_PMSM.lock_mode", 1.0),
                                 "metrics", List.of(
                                         Map.of("name", "vdc_mean", "signal", "v_dc", "metric", "mean"))),
                         Map.of(

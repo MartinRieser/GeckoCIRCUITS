@@ -126,3 +126,4 @@ logs/
 
 # local BSH washing-machine locked-PMSM draft simulation
 examples/bsh_washer_locked_pmsm/
+examples/nativec/bsh_washer_sensorless_cpp20/

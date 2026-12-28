@@ -85,6 +85,38 @@ GECKO_EXPORT void gecko_slow_step(const double* xIN, int n_in,
  */
 GECKO_EXPORT void gecko_deinit(void);
 
+/*
+ * Optional runtime parameter interface (per-run overrides).
+ *
+ * A NativeC block can expose named scalar parameters (for example controller
+ * gains or configuration values) so a simulation can override them at run
+ * time without rebuilding the library:
+ *
+ *   ComponentName.paramName = value
+ *
+ * GeckoCIRCUITS loads the library, calls gecko_param_set() for every
+ * requested override, and then calls gecko_init(). That ordering lets
+ * gecko_init() derive or reset state from the overridden values. Overrides
+ * are applied once per simulation run on the simulation thread, never inside
+ * gecko_step(), so setters may allocate or take locks.
+ *
+ * Parameter names must be unique C identifiers ([A-Za-z_][A-Za-z0-9_]*).
+ * Values are finite doubles. Overrides are applied in ascending name order.
+ *
+ * gecko_param_count: return the number of exposed parameters (0 if none).
+ * gecko_param_name:  return the NUL-terminated name for index 0..count-1, or
+ *                    NULL for an out-of-range index; the pointer must remain
+ *                    valid for the lifetime of the library.
+ * gecko_param_set:   update parameter `name` to `value`.
+ *                    return >0 if applied, 0 if `name` is unknown, <0 on error.
+ *
+ * If gecko_param_set is not exported, GeckoCIRCUITS rejects all override
+ * requests for the block and reports them as unmatched/warnings.
+ */
+GECKO_EXPORT int gecko_param_count(void);
+GECKO_EXPORT const char* gecko_param_name(int index);
+GECKO_EXPORT int gecko_param_set(const char* name, double value);
+
 #ifdef __cplusplus
 } /* extern "C" */
 #endif

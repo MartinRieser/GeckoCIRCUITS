@@ -511,10 +511,29 @@ public final class ControlCalculatorBuilder {
                 if (calc instanceof InitializableAtSimulationStart initializable) {
                     initializable.initializeAtSimulationStart(dt);
                 }
-                if (calc instanceof CLibraryCalculator nativeC && nativeC.getLoadError() != null) {
-                    warnings.add("NATIVEC_LOAD_ERROR: " + nativeC.getLoadError());
+                if (calc instanceof CLibraryCalculator nativeC) {
+                    if (nativeC.getLoadError() != null) {
+                        warnings.add("NATIVEC_LOAD_ERROR: " + nativeC.getLoadError());
+                    }
+                    for (Map.Entry<String, String> rejected
+                            : nativeC.getRejectedParameterOverrides().entrySet()) {
+                        String path = nativeC.qualifiedParameterPath(rejected.getKey());
+                        warnings.add("NATIVEC_OVERRIDE_ERROR: '" + path
+                                + "' was not applied: " + rejected.getValue());
+                    }
                 }
             }
+        }
+
+        /** Fully qualified paths of NativeC parameter overrides rejected at run time. */
+        public List<String> rejectedOverridePaths() {
+            List<String> paths = new ArrayList<>();
+            for (AbstractControlCalculatable calc : calculators) {
+                if (calc instanceof CLibraryCalculator nativeC) {
+                    paths.addAll(nativeC.getRejectedParameterOverridePaths());
+                }
+            }
+            return paths;
         }
 
         /** Releases any native resources (e.g. NativeC libraries via gecko_deinit). */
@@ -1241,8 +1260,22 @@ public final class ControlCalculatorBuilder {
                     getIntParam(comp, "slowTaskMode", (int) Math.round(paramOrDefault(np, 7, 0.0))),
                     getDoubleParam(comp, "slowFreqHz", paramOrDefault(np, 8, 0.0)),
                     getIntParam(comp, "slowDividerM", (int) Math.round(paramOrDefault(np, 9, 1.0))));
-            return new CLibraryCalculator(layout[0], layout[1], nativeLibraryPath(comp),
+            CLibraryCalculator nativeC = new CLibraryCalculator(layout[0], layout[1], nativeLibraryPath(comp),
                     circuitFilePath, nativeLibraryDir, sched, parseBlockConfig(comp));
+            nativeC.setBlockName(comp.getName());
+            Map<String, Double> paramOverrides = new LinkedHashMap<>();
+            for (Map.Entry<String, Object> entry : comp.getParameters().entrySet()) {
+                String k = entry.getKey();
+                if (k != null && k.startsWith(CLibraryCalculator.PARAM_OVERRIDE_PREFIX)
+                        && entry.getValue() instanceof Number n && Double.isFinite(n.doubleValue())) {
+                    paramOverrides.put(k.substring(CLibraryCalculator.PARAM_OVERRIDE_PREFIX.length()),
+                            n.doubleValue());
+                }
+            }
+            if (!paramOverrides.isEmpty()) {
+                nativeC.setParameterOverrides(paramOverrides);
+            }
+            return nativeC;
         }
         if (comp.getType() == TYP_JAVA_FUNCTION || comp.getType() == TYP_SCRIPT) {
             String sourceCode = getStringParam(comp, "sourceCode", "");
