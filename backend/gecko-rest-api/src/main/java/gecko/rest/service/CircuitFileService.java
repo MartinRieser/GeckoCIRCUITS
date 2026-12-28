@@ -268,6 +268,25 @@ public class CircuitFileService {
     }
 
     /**
+     * Updates the circuit's disk {@code filePath} (e.g. after Save As in the desktop app)
+     * so relative NativeC library paths resolve against the new folder immediately.
+     */
+    public synchronized CircuitInfo updateFilePath(String circuitId, String filePath) {
+        if (filePath == null || filePath.isBlank()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "filePath must not be empty");
+        }
+        CircuitState parsed = requireCircuit(circuitId);
+        String trimmed = filePath.trim();
+        parsed.model.setFilePath(trimmed);
+        int lastSep = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+        String baseName = lastSep >= 0 ? trimmed.substring(lastSep + 1).trim() : trimmed;
+        if (!baseName.isEmpty()) {
+            parsed.filename = baseName;
+        }
+        return getCircuitInfo(circuitId);
+    }
+
+    /**
      * Stages an uploaded NativeC shared library (.dll / .so / .dylib) into the circuit's
      * per-session staging directory so browser-opened circuits without filesystem paths can run it.
      */

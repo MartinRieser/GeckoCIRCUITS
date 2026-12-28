@@ -18,6 +18,12 @@ import {
 import { ScriptCodeEditor } from './ScriptCodeEditor';
 import { ControlBlockPinsEditor } from './ControlBlockPinsEditor';
 import { FemFluxMapModal } from './FemFluxMapModal';
+import {
+  isDesktop,
+  openNativeLibraryNative,
+  resolveNativeLibraryPath,
+  type OpenFilePayload,
+} from '../desktop';
 import { NativeCHeaderModal } from './NativeCHeaderModal';
 import {
   BLOCK_CONFIG_PARAM_KEY,
@@ -130,8 +136,13 @@ export interface PropertiesPanelProps {
   onOpenScopeTab?: (scopeName: string) => void;
   /** Callback to collapse the properties panel. */
   onCollapse?: () => void;
-  /** Callback to attach/upload a NativeC shared library file (.dll/.so/.dylib) in browser mode. */
-  onAttachNativeLibrary?: (componentName: string, file: File) => void | Promise<void>;
+  /** Callback to attach/upload a NativeC shared library file (.dll/.so/.dylib). */
+  onAttachNativeLibrary?: (
+    componentName: string,
+    file: File | OpenFilePayload,
+  ) => boolean | void | Promise<boolean | void>;
+  /** Full disk path of the open `.ipes` circuit (desktop mode). */
+  circuitFilePath?: string | null;
   /** Active UI theme; picks the light-calibrated channel badge palette. */
   theme?: 'dark' | 'light';
   /** Monotonic counter requesting focus/selection of the Component Identifier field. */
@@ -165,6 +176,7 @@ export function PropertiesPanel({
   onOpenScopeTab,
   onCollapse,
   onAttachNativeLibrary,
+  circuitFilePath,
   theme = 'dark',
   focusNameSeq,
   bypassMode = null,
@@ -1683,6 +1695,7 @@ export function PropertiesPanel({
             onSetParameter={onSetParameter}
             onSetLabel={onSetLabel}
             onAttachNativeLibrary={onAttachNativeLibrary}
+            circuitFilePath={circuitFilePath}
           />
         ) : isTextboxComponent(component) ? (
           <TextboxEditor component={component} onSetParameter={onSetParameter} />
@@ -2903,11 +2916,16 @@ function NativeCBlockEditor({
   onSetParameter,
   onSetLabel,
   onAttachNativeLibrary,
+  circuitFilePath,
 }: {
   component: EditorComponent;
   onSetParameter: (componentName: string, paramKey: string, value: string | number) => void;
   onSetLabel: (component: string, side: 'x' | 'y', indexOrLabel: number | string, maybeLabel?: string) => void;
-  onAttachNativeLibrary?: (componentName: string, file: File) => void | Promise<void>;
+  onAttachNativeLibrary?: (
+    componentName: string,
+    file: File | OpenFilePayload,
+  ) => boolean | void | Promise<boolean | void>;
+  circuitFilePath?: string | null;
 }) {
   const storedPath = String(
     component.parameters['libraryPath'] ?? component.parameters['nativeCLibrary'] ?? '',
@@ -2918,6 +2936,7 @@ function NativeCBlockEditor({
   const [outCount, setOutCount] = useState(outputCount);
   const [isSaved, setIsSaved] = useState(false);
   const [attachFeedback, setAttachFeedback] = useState(false);
+  const [attachError, setAttachError] = useState<string | null>(null);
   const [headerModalOpen, setHeaderModalOpen] = useState(false);
   const libFileInputRef = useRef<HTMLInputElement>(null);
   const blockConfig = useMemo(() => parseControlBlockConfig(component), [component]);
@@ -2997,7 +3016,35 @@ function NativeCBlockEditor({
                   type="button"
                   className="secondary-btn"
                   style={{ whiteSpace: 'nowrap', fontSize: '11px', padding: '5px 8px' }}
-                  onClick={() => libFileInputRef.current?.click()}
+                  onClick={async () => {
+                    setAttachError(null);
+                    if (isDesktop() && onAttachNativeLibrary) {
+                      const picked = await openNativeLibraryNative(circuitFilePath);
+                      if (picked.status === 'cancelled') return;
+                      if (picked.status === 'error') {
+                        setAttachError(picked.message);
+                        return;
+                      }
+                      if (picked.status === 'picked') {
+                        const targetPath = resolveNativeLibraryPath(
+                          circuitFilePath,
+                          picked.payload.path,
+                          picked.payload.name,
+                        );
+                        const ok = await onAttachNativeLibrary(component.name, picked.payload);
+                        if (ok === false) {
+                          setAttachError(`Failed to attach ${picked.payload.name}`);
+                          return;
+                        }
+                        setLibraryPath(targetPath);
+                        setAttachFeedback(true);
+                        setTimeout(() => setAttachFeedback(false), 1600);
+                        return;
+                      }
+                      // Command unavailable (older desktop binary): use the file input fallback below.
+                    }
+                    libFileInputRef.current?.click();
+                  }}
                   title="Upload / attach .dll, .so, or .dylib to this browser session"
                 >
                   {attachFeedback ? '✓ Attached' : 'Attach…'}
@@ -3011,8 +3058,13 @@ function NativeCBlockEditor({
                     const file = e.target.files?.[0];
                     e.target.value = '';
                     if (!file) return;
+                    setAttachError(null);
+                    const ok = await onAttachNativeLibrary(component.name, file);
+                    if (ok === false) {
+                      setAttachError(`Failed to attach ${file.name}`);
+                      return;
+                    }
                     setLibraryPath(file.name);
-                    await onAttachNativeLibrary(component.name, file);
                     setAttachFeedback(true);
                     setTimeout(() => setAttachFeedback(false), 1600);
                   }}
@@ -3020,6 +3072,11 @@ function NativeCBlockEditor({
               </>
             )}
           </div>
+          {attachError && (
+            <span style={{ fontSize: 11, color: '#f87171' }} role="alert">
+              {attachError}
+            </span>
+          )}
           <span className="prop-desc">
             Relative paths resolve next to the <code>.ipes</code> file (desktop), or use <strong>Attach…</strong> in browser mode.
           </span>

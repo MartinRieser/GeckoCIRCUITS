@@ -57,6 +57,7 @@ fn main() {
             commands::open_logs_folder,
             commands::open_examples_folder,
             commands::open_file_dialog,
+            commands::open_native_library_dialog,
             commands::save_file_dialog,
             commands::save_file_direct,
             commands::set_window_title,

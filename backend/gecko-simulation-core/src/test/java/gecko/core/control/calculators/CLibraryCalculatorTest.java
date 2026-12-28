@@ -352,6 +352,37 @@ class CLibraryCalculatorTest {
     }
 
     @Test
+    void circuitRelativeLibraryTakesPrecedenceOverStagedCopy() throws Exception {
+        Path library = buildFixtureLibrary(false);
+        String relativeName = library.getFileName().toString();
+        Path circuitDir = Files.createTempDirectory("nativec_disk_preferred");
+        Path circuitFile = circuitDir.resolve("circuit.ipes");
+        Files.copy(library, circuitDir.resolve(relativeName));
+
+        // Put a corrupt same-named file in the staging dir: if staging won, loading would fail.
+        Path stagedDir = Files.createTempDirectory("nativec_stale_stage");
+        Files.write(stagedDir.resolve(relativeName), new byte[]{1, 2, 3});
+
+        try (CLibraryCalculator calculator = new CLibraryCalculator(
+                1, 2, relativeName, circuitFile.toString(), stagedDir.toString())) {
+            calculator.initializeAtSimulationStart(1e-6);
+            assertNull(calculator.getLoadError(), () -> "load error: " + calculator.getLoadError());
+            calculator._inputSignal[0] = new double[]{3.0};
+            calculator._outputSignal[0] = new double[]{0.0};
+            calculator._outputSignal[1] = new double[]{0.0};
+            AbstractControlCalculatable.setTime(0.0);
+            calculator.calculateYOUT(1e-6);
+            assertEquals(6.0, calculator._outputSignal[0][0], 1e-12);
+        } finally {
+            Files.deleteIfExists(circuitDir.resolve(relativeName));
+            Files.deleteIfExists(circuitFile);
+            Files.deleteIfExists(circuitDir);
+            Files.deleteIfExists(stagedDir.resolve(relativeName));
+            Files.deleteIfExists(stagedDir);
+        }
+    }
+
+    @Test
     void bareBrowserFilenameMissingLibraryIncludesAttachHint() {
         try (CLibraryCalculator calculator = new CLibraryCalculator(
                 1, 1, "does_not_exist_12345.dll", "browser_only.ipes", null)) {

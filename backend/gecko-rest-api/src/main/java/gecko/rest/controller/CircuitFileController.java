@@ -473,6 +473,22 @@ public class CircuitFileController {
     }
 
     /**
+     * Updates the disk filePath associated with a loaded circuit (used after Save As in desktop mode).
+     */
+    @PatchMapping("/{circuitId}/file-path")
+    @Operation(
+        summary = "Update circuit disk filePath",
+        description = "Updates the circuit's associated disk file path so relative NativeC libraries resolve against its folder."
+    )
+    public ResponseEntity<CircuitInfo> updateCircuitFilePath(
+            @Parameter(description = "Circuit ID", required = true)
+            @PathVariable String circuitId,
+            @RequestBody java.util.Map<String, String> body) {
+        String filePath = body != null ? body.get("filePath") : null;
+        return ResponseEntity.ok(circuitFileService.updateFilePath(circuitId, filePath));
+    }
+
+    /**
      * Reveal the examples folder in the host operating system's desktop file explorer.
      */
     @PostMapping("/open-examples-folder")

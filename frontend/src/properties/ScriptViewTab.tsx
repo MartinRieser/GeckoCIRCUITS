@@ -50,7 +50,10 @@ export interface ScriptViewTabProps {
   /** Callback to update component parameter. */
   onSetParameter: (name: string, key: string, value: number | string) => void;
   /** Optional atomic batch callback to update multiple parameters in a single PATCH. */
-  onPatchParameters?: (name: string, parameters: Record<string, number | string>) => void | Promise<void>;
+  onPatchParameters?: (
+    name: string,
+    parameters: Record<string, number | string>,
+  ) => boolean | void | Promise<boolean | void>;
   /** Callback to update terminal net label. */
   onSetLabel?: (
     component: string,

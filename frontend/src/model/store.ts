@@ -498,7 +498,7 @@ export function editorReducer(state: EditorState, action: Action): EditorState {
         ...state,
         circuitId: (snap.circuitId as string) || null,
         filename: (snap.filename as string) || state.filename || '',
-        filePath: snap.circuitId === state.circuitId ? state.filePath : null,
+        filePath: snap.filePath ?? (snap.circuitId === state.circuitId ? state.filePath : null),
         modelVersion: typeof snap.modelVersion === 'number' ? snap.modelVersion : 0,
         dpix: typeof snap.dpix === 'number' ? snap.dpix : 16,
         sheetWidth,

@@ -801,7 +801,22 @@ public class CircuitEditService {
 
             return new EditorModelResponse(circuitId, state.version.get(), state.filename,
                     model.getDisplayPixels(), model.getWorksheetSize(), components, wires,
-                    simulationDefaults(model), registers);
+                    simulationDefaults(model), registers, diskFilePathOrNull(model.getFilePath()));
+        }
+    }
+
+    private static String diskFilePathOrNull(String filePath) {
+        if (filePath == null || filePath.isBlank()) {
+            return null;
+        }
+        String trimmed = filePath.trim();
+        if (trimmed.indexOf('/') < 0 && trimmed.indexOf('\\') < 0) {
+            return null;
+        }
+        try {
+            return java.nio.file.Path.of(trimmed).getParent() != null ? trimmed : null;
+        } catch (Exception ignored) {
+            return null;
         }
     }
 

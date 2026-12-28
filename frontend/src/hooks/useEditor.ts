@@ -34,12 +34,16 @@ import { SENTINEL_UNSET } from '../model/constants';
 import { flipRoute, densePoints, routeWireWithAnchors, deconflictMovedWires } from '../canvas/WireRouter';
 import { addRecentFile, type RecentFileEntry } from '../model/recentFiles';
 import {
+  isDesktop,
   hasNativeFileSystemAccess,
   hasActiveFileTarget,
   clearActiveFileHandle,
+  isNativeLibraryDiskPath,
+  resolveNativeLibraryPath,
   readIpesFileNative,
   saveFileNative,
   saveFileDirectNative,
+  type OpenFilePayload,
 } from '../desktop';
 import {
   cleanGraphRegistersForDeletedComponents,
@@ -384,9 +388,9 @@ export function useEditor() {
         clearActiveFileHandle();
         let circuitId: string;
         if (entry.content.startsWith('GECKO') || entry.content.includes('\n')) {
-          circuitId = await api.uploadIpesString(entry.content, entry.name);
+          circuitId = await api.uploadIpesString(entry.content, entry.name, entry.filePath ?? null);
         } else {
-          circuitId = await api.uploadIpesBase64(entry.content, entry.name);
+          circuitId = await api.uploadIpesBase64(entry.content, entry.name, entry.filePath ?? null);
         }
         attachSubscription(circuitId);
         const snapshot = await refresh(circuitId);
@@ -1322,6 +1326,11 @@ export function useEditor() {
           if (chosenPath) {
             const newFilename = chosenPath.split(/[/\\]/).pop() || name;
             dispatch({ type: 'SET_FILENAME', filename: newFilename, filePath: chosenPath });
+            if (isDesktop() && (chosenPath.includes('/') || chosenPath.includes('\\'))) {
+              await api.updateCircuitFilePath(current.circuitId, chosenPath).catch(() => {
+                /* ALLOWED: best-effort sync when running against an older backend */
+              });
+            }
             setSavedVersion(versionRef.current);
             setGraphRegsDirty(false);
             addRecentFile(newFilename, base64, current.components.length, chosenPath);
@@ -1465,9 +1474,9 @@ export function useEditor() {
   );
 
   const patchParameters = useCallback(
-    async (name: string, parameters: Record<string, number | string | boolean>): Promise<void> => {
+    async (name: string, parameters: Record<string, number | string | boolean>): Promise<boolean> => {
       const circuitId = stateRef.current.circuitId;
-      if (!circuitId) return;
+      if (!circuitId) return false;
       try {
         const msg = await withLocalMutation(() =>
           api.patchComponent(circuitId, name, { parameters }),
@@ -1538,8 +1547,10 @@ export function useEditor() {
             }
           }
         }
+        return true;
       } catch (e) {
         reportError(e);
+        return false;
       }
     },
     [reportError, withLocalMutation],
@@ -1553,28 +1564,45 @@ export function useEditor() {
   );
 
   const attachNativeLibrary = useCallback(
-    async (componentName: string, file: File) => {
+    async (componentName: string, fileOrPayload: File | OpenFilePayload): Promise<boolean> => {
       const circuitId = stateRef.current.circuitId;
-      if (!circuitId) return;
+      if (!circuitId) return false;
       try {
-        dispatch({ type: 'STATUS', status: `Uploading native library ${file.name}...` });
-        const base64 = await api.fileToBase64(file);
-        await api.uploadNativeLibrary(circuitId, file.name, base64);
+        const isPayload = !(fileOrPayload instanceof File);
+        const fileName = fileOrPayload.name;
+        const diskPath = isPayload ? fileOrPayload.path : undefined;
+        const useDiskPath = isNativeLibraryDiskPath(diskPath);
+        const desiredLibPath = resolveNativeLibraryPath(stateRef.current.filePath, diskPath, fileName);
+
+        if (useDiskPath) {
+          // Desktop payload: load directly from disk. Staging would shadow the
+          // original file with a flat copy and hide rebuilds or same-named libs.
+          dispatch({ type: 'STATUS', status: `Attaching native library '${fileName}'...` });
+        } else {
+          dispatch({ type: 'STATUS', status: `Uploading native library ${fileName}...` });
+          const base64 = isPayload
+            ? fileOrPayload.base64
+            : await api.fileToBase64(fileOrPayload);
+          await api.uploadNativeLibrary(circuitId, fileName, base64);
+        }
         const existing = stateRef.current.components.find((c) => c.name === componentName);
         const currentLib = String(existing?.parameters?.['libraryPath'] ?? '');
-        if (!currentLib.trim() || currentLib.trim() !== file.name) {
-          setParameter(componentName, 'libraryPath', file.name);
+        if (!currentLib.trim() || currentLib.trim() !== desiredLibPath) {
+          const patched = await patchParameters(componentName, { libraryPath: desiredLibPath });
+          if (!patched) return false;
         }
         setSimWarnings((prev) => prev.filter((w) => !w.includes('NATIVEC_LOAD_ERROR')));
         dispatch({
           type: 'STATUS',
-          status: `Attached native library '${file.name}' — press Run (F5) to simulate`,
+          status: `Attached native library '${desiredLibPath}' — press Run (F5) to simulate`,
         });
+        return true;
       } catch (e) {
         reportError(e);
+        return false;
       }
     },
-    [reportError, setParameter, setSimWarnings],
+    [patchParameters, reportError, setSimWarnings],
   );
 
   const isBlankUntitled =

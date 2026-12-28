@@ -39,7 +39,15 @@ let activeFileHandle: FileSystemFileHandleLike | null = null;
 const recentFileHandles = new Map<string, FileSystemFileHandleLike>();
 
 function tauri(): TauriGlobal['core'] | undefined {
-  return (globalThis as { __TAURI__?: TauriGlobal }).__TAURI__?.core;
+  const g = globalThis as {
+    __TAURI__?: TauriGlobal;
+    __TAURI_INTERNALS__?: TauriGlobal['core'];
+  };
+  return typeof g.__TAURI__?.core?.invoke === 'function'
+    ? g.__TAURI__.core
+    : typeof g.__TAURI_INTERNALS__?.invoke === 'function'
+      ? g.__TAURI_INTERNALS__
+      : undefined;
 }
 
 function fsWindow(): WindowWithFS | undefined {
@@ -111,6 +119,134 @@ export function registerOpenFileHandler(handler: (payload: OpenFilePayload) => v
   scope.__geckoOpenFileQueue = [];
   for (const payload of queued) {
     handler(payload);
+  }
+}
+
+/**
+ * Returns a clean relative path (using `/`) when `targetFilePath` sits inside
+ * the directory containing `circuitFilePath`, or `targetFilePath` otherwise.
+ * Handles both POSIX and Windows separators and case-insensitive Windows drive letters.
+ */
+export function computeRelativePathIfUnderDir(
+  circuitFilePath: string,
+  targetFilePath: string,
+): string {
+  const normCircuit = circuitFilePath.trim().replace(/\\/g, '/');
+  const normTarget = targetFilePath.trim().replace(/\\/g, '/');
+  const lastSlash = normCircuit.lastIndexOf('/');
+  if (lastSlash < 0) {
+    return targetFilePath;
+  }
+  const dir = normCircuit.slice(0, lastSlash);
+  const isWindowsAbs = /^[A-Za-z]:\//.test(dir) || /^[A-Za-z]:\//.test(normTarget);
+  const dirPrefix = `${dir}/`;
+  const compareDir = isWindowsAbs ? dirPrefix.toLowerCase() : dirPrefix;
+  const compareTarget = isWindowsAbs ? normTarget.toLowerCase() : normTarget;
+  if (compareTarget.startsWith(compareDir)) {
+    const rel = normTarget.slice(dirPrefix.length);
+    if (rel && !rel.startsWith('/')) {
+      return rel;
+    }
+  }
+  return targetFilePath;
+}
+
+/**
+ * True when the path includes a directory component (POSIX or Windows).
+ * Bare filenames cannot be used as disk paths by the backend in browser mode.
+ */
+export function isNativeLibraryDiskPath(path?: string | null): path is string {
+  const trimmed = path?.trim();
+  return Boolean(trimmed && (trimmed.includes('/') || trimmed.includes('\\')));
+}
+
+/**
+ * Resolves the `libraryPath` persisted for an attached NativeC library:
+ * disk paths inside the circuit folder become relative, other disk paths stay
+ * absolute, and browser uploads fall back to the uploaded filename.
+ */
+export function resolveNativeLibraryPath(
+  circuitFilePath: string | null | undefined,
+  diskPath: string | null | undefined,
+  fallbackName: string,
+): string {
+  if (!isNativeLibraryDiskPath(diskPath)) {
+    return fallbackName;
+  }
+  const trimmed = diskPath.trim();
+  return circuitFilePath
+    ? computeRelativePathIfUnderDir(circuitFilePath, trimmed)
+    : trimmed;
+}
+
+export type NativeLibraryDialogResult =
+  | { status: 'picked'; payload: OpenFilePayload }
+  | { status: 'cancelled' }
+  | { status: 'unavailable' }
+  | { status: 'error'; message: string };
+
+function errorText(error: unknown): string {
+  if (typeof error === 'string') return error;
+  if (error instanceof Error) return error.message;
+  try {
+    return JSON.stringify(error);
+  } catch {
+    return String(error ?? '');
+  }
+}
+
+function isUnavailableNativeDialogError(message: string): boolean {
+  const normalized = message.toLowerCase();
+  const mentionsCommand =
+    normalized.includes('open_native_library_dialog') ||
+    normalized.includes('command') ||
+    normalized.includes('cmd');
+  return (
+    mentionsCommand &&
+    (normalized.includes('not found') ||
+      normalized.includes('not allowed') ||
+      normalized.includes('unknown') ||
+      normalized.includes('not registered') ||
+      normalized.includes('does not exist'))
+  );
+}
+
+/**
+ * Native open dialog for NativeC shared libraries (.dll / .so / .dylib).
+ * Distinguishes cancellation, an unavailable command (browser mode or an older
+ * desktop binary), and actual read/dialog errors.
+ */
+export async function openNativeLibraryNative(
+  currentCircuitPath?: string | null,
+): Promise<NativeLibraryDialogResult> {
+  const invoke = tauri()?.invoke;
+  if (!invoke) {
+    return { status: 'unavailable' };
+  }
+  try {
+    const picked = (await invoke('open_native_library_dialog', {
+      currentPath: currentCircuitPath ?? null,
+    })) as OpenFilePayload | null;
+    if (picked === null || picked === undefined) {
+      return { status: 'cancelled' };
+    }
+    if (
+      typeof picked.name !== 'string' ||
+      typeof picked.base64 !== 'string' ||
+      (picked.path !== undefined && typeof picked.path !== 'string')
+    ) {
+      return { status: 'error', message: 'Invalid response from native library dialog' };
+    }
+    return { status: 'picked', payload: picked };
+  } catch (error) {
+    const message = errorText(error);
+    if (isUnavailableNativeDialogError(message)) {
+      return { status: 'unavailable' };
+    }
+    return {
+      status: 'error',
+      message: message.trim() || 'Failed to open native library dialog',
+    };
   }
 }
 

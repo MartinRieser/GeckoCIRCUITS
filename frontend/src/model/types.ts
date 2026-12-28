@@ -145,6 +145,8 @@ export interface EditorSnapshot {
   modelVersion: number;
   /** Source file name (e.g., "buck_converter.ipes"). */
   filename: string;
+  /** Full disk path of the opened .ipes file when available (desktop mode). */
+  filePath?: string | null;
   /** Pixels per grid unit (DPIX scale, default 10). */
   dpix: number;
   /** Worksheet standard size string (e.g., "A4_LANDSCAPE"). */

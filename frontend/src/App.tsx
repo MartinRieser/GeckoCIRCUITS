@@ -2333,6 +2333,7 @@ export function App() {
                       onDelete={actions.deleteComponent}
                       onOpenScopeTab={(name) => openScopeTab(name)}
                       onCollapse={() => setRightSidebarOpen(false)}
+                      circuitFilePath={state.filePath}
                       onAttachNativeLibrary={actions.attachNativeLibrary}
                       focusNameSeq={focusPropNameSeq}
                       theme={chartTheme}

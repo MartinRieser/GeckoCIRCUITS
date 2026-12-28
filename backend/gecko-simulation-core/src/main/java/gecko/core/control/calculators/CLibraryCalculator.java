@@ -308,6 +308,24 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         if (raw.isAbsolute()) {
             return raw;
         }
+        Path circuitRelative = null;
+        // Prefer a real library next to the circuit file over a session-staged copy.
+        // Desktop attachments therefore pick up rebuilt binaries and keep subdirectory
+        // paths; staged files remain the fallback for browser-opened circuits.
+        if (circuitFilePath != null && !circuitFilePath.isBlank()) {
+            final Path circuitRef = Path.of(circuitFilePath);
+            // Only treat circuitFilePath as a disk location when it actually includes a directory;
+            // browser File->Open only supplies a bare filename without folder context.
+            if (circuitRef.getParent() != null) {
+                final Path parent = circuitRef.toAbsolutePath().getParent();
+                if (parent != null) {
+                    circuitRelative = parent.resolve(raw).normalize();
+                    if (Files.isRegularFile(circuitRelative)) {
+                        return circuitRelative;
+                    }
+                }
+            }
+        }
         if (nativeLibraryDir != null && !nativeLibraryDir.isBlank()) {
             final Path stagedDir = Path.of(nativeLibraryDir);
             final Path stagedRelative = stagedDir.resolve(raw).normalize();
@@ -321,18 +339,9 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
                 }
             }
         }
-        if (circuitFilePath != null && !circuitFilePath.isBlank()) {
-            final Path circuitRef = Path.of(circuitFilePath);
-            // Only treat circuitFilePath as a disk location when it actually includes a directory;
-            // browser File->Open only supplies a bare filename without folder context.
-            if (circuitRef.getParent() != null) {
-                final Path parent = circuitRef.toAbsolutePath().getParent();
-                if (parent != null) {
-                    final Path relativeToCircuit = parent.resolve(raw).normalize();
-                    if (Files.isRegularFile(relativeToCircuit) || !Files.isRegularFile(raw)) {
-                        return relativeToCircuit;
-                    }
-                }
+        if (circuitRelative != null) {
+            if (!Files.isRegularFile(raw)) {
+                return circuitRelative;
             }
         }
         if (!Files.isRegularFile(raw)

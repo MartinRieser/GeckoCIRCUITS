@@ -369,6 +369,37 @@ describe('useEditor hook', () => {
     expect(result.current.state.status).toContain("Attached native library 'ctrl.dll'");
   });
 
+  it('uses desktop disk paths for native libraries without staging a flat upload', async () => {
+    const api = await import('../src/api/client');
+    vi.mocked(api.getEditorModel).mockResolvedValueOnce({
+      circuitId: 'test-c1',
+      modelVersion: 1,
+      filename: 'circuit.ipes',
+      filePath: 'C:\\proj\\demo\\circuit.ipes',
+      dpix: 16,
+      components: [],
+      wires: [],
+    });
+    const { result } = await renderEditor();
+    vi.mocked(api.uploadNativeLibrary).mockClear();
+    vi.mocked(api.patchComponent).mockClear();
+
+    const ok = await act(async () =>
+      result.current.actions.attachNativeLibrary('C_BLOCK.1', {
+        name: 'ctrl.dll',
+        base64: 'AQID',
+        path: 'C:\\proj\\demo\\build\\ctrl.dll',
+      }),
+    );
+
+    expect(ok).toBe(true);
+    expect(api.uploadNativeLibrary).not.toHaveBeenCalled();
+    expect(api.patchComponent).toHaveBeenCalledWith('test-c1', 'C_BLOCK.1', {
+      parameters: { libraryPath: 'build/ctrl.dll' },
+    });
+    expect(result.current.state.status).toContain("Attached native library 'build/ctrl.dll'");
+  });
+
   it('suppresses matching local mutation WebSocket echoes while flushing concurrent external MCP edits', async () => {
     const api = await import('../src/api/client');
     let wsOnMessage: ((msg: { circuitId: string; modelVersion: number; operation: string; payload: unknown }) => void) | null = null;

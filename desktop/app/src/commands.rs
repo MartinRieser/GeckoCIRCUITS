@@ -222,6 +222,60 @@ pub async fn save_file_dialog(
     Ok(Some(path.to_string_lossy().into_owned()))
 }
 
+/// Native open dialog for NativeC shared libraries (.dll / .so / .dylib).
+/// Pre-focuses the dialog on the open circuit's directory when available and
+/// returns the file name, full disk path, and base64 bytes.
+#[tauri::command]
+pub async fn open_native_library_dialog(
+    app: AppHandle,
+    current_path: Option<String>,
+) -> Result<Option<circuit_files::OpenIpesFile>, String> {
+    let mut builder = if let Some(window) = app.get_webview_window("main") {
+        app.dialog().file().set_parent(&window)
+    } else {
+        app.dialog().file()
+    };
+    let mut dir_set = false;
+    if let Some(ref p) = current_path {
+        let path = Path::new(p);
+        if let Some(parent) = path.parent() {
+            if parent.is_dir() {
+                builder = builder.set_directory(parent);
+                dir_set = true;
+            }
+        }
+    }
+    if !dir_set {
+        if let Ok(doc_dir) = app.path().document_dir() {
+            if doc_dir.is_dir() {
+                builder = builder.set_directory(doc_dir);
+            }
+        }
+    }
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    builder
+        .add_filter("Shared Library (*.dll, *.so, *.dylib)", &["dll", "so", "dylib"])
+        .add_filter("All Files (*.*)", &["*"])
+        .pick_file(move |res| {
+            let _ = tx.send(res);
+        });
+    let target = rx.await.map_err(|error| error.to_string())?;
+    let Some(path) = target else {
+        return Ok(None);
+    };
+    let path = path.into_path().map_err(|error| error.to_string())?;
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "library.dll".to_string());
+    let bytes = std::fs::read(&path).map_err(|error| error.to_string())?;
+    Ok(Some(circuit_files::OpenIpesFile {
+        name,
+        path: path.to_string_lossy().into_owned(),
+        base64: circuit_files::encode(&bytes),
+    }))
+}
+
 /// Reads a circuit the OS handed to the app (double-click, "Open with",
 /// second-launch argument). Restricted to existing `.ipes` or `.txt` files.
 #[tauri::command]

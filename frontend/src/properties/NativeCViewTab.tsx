@@ -16,7 +16,12 @@ import {
   type NativeCLanguage,
   type NativeCScalarType,
 } from '../model/nativeCHeaderGen';
-import { isDesktop, saveFileDirectNative } from '../desktop';
+import {
+  isDesktop,
+  openNativeLibraryNative,
+  saveFileDirectNative,
+  type OpenFilePayload,
+} from '../desktop';
 import {
   BLOCK_CONFIG_PARAM_KEY,
   parseControlBlockConfig,
@@ -41,7 +46,10 @@ export interface NativeCViewTabProps {
     indexOrLabel: number | string,
     maybeLabel?: string,
   ) => void;
-  onAttachNativeLibrary?: (componentName: string, file: File) => Promise<void>;
+  onAttachNativeLibrary?: (
+    componentName: string,
+    file: File | OpenFilePayload,
+  ) => boolean | void | Promise<boolean | void>;
 }
 
 function toBase64Utf8(text: string): string {
@@ -70,6 +78,7 @@ export function NativeCViewTab({
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [previewTab, setPreviewTab] = useState<'header' | 'skeleton'>('header');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
+  const [statusIsError, setStatusIsError] = useState(false);
   const [libPath, setLibPath] = useState<string>(String(component?.parameters?.['libraryPath'] ?? ''));
   const [localConfig, setLocalConfig] = useState<ControlBlockConfig>(() =>
     parseControlBlockConfig(component),
@@ -132,8 +141,9 @@ export function NativeCViewTab({
     onSetParameter(component.name, BLOCK_CONFIG_PARAM_KEY, serializeControlBlockConfig(next));
   };
 
-  const flash = (msg: string) => {
+  const flash = (msg: string, isError = false) => {
     setStatusMsg(msg);
+    setStatusIsError(isError);
     setTimeout(() => setStatusMsg(null), 2500);
   };
 
@@ -192,7 +202,9 @@ export function NativeCViewTab({
                 Native C/C++ Block (SIL)
               </span>
               {statusMsg && (
-                <span style={{ fontSize: 11, color: '#4ade80' }}>{statusMsg}</span>
+                <span style={{ fontSize: 11, color: statusIsError ? '#f87171' : '#4ade80' }}>
+                  {statusMsg}
+                </span>
               )}
             </div>
             <div className="scope-tab-subtitle">
@@ -212,17 +224,41 @@ export function NativeCViewTab({
             style={{ display: 'none' }}
             onChange={async (e) => {
               const f = e.target.files?.[0];
-              if (f && onAttachNativeLibrary) {
-                await onAttachNativeLibrary(component.name, f);
-                flash(`Attached ${f.name}`);
-              }
               e.target.value = '';
+              if (f && onAttachNativeLibrary) {
+                const ok = await onAttachNativeLibrary(component.name, f);
+                if (ok === false) {
+                  flash(`Failed to attach ${f.name}`, true);
+                } else {
+                  flash(`Attached ${f.name}`);
+                }
+              }
             }}
           />
           <button
             type="button"
             className="script-ide-btn"
-            onClick={() => fileRef.current?.click()}
+            onClick={async () => {
+              if (isDesktop() && onAttachNativeLibrary) {
+                const picked = await openNativeLibraryNative(circuitFilePath);
+                if (picked.status === 'cancelled') return;
+                if (picked.status === 'error') {
+                  flash(picked.message, true);
+                  return;
+                }
+                if (picked.status === 'picked') {
+                  const ok = await onAttachNativeLibrary(component.name, picked.payload);
+                  if (ok === false) {
+                    flash(`Failed to attach ${picked.payload.name}`, true);
+                  } else {
+                    flash(`Attached ${picked.payload.name}`);
+                  }
+                  return;
+                }
+                // Command unavailable (older desktop binary): use the file input fallback below.
+              }
+              fileRef.current?.click();
+            }}
           >
             Attach Library…
           </button>

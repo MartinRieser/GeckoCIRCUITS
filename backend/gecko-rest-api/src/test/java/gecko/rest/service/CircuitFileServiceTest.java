@@ -371,4 +371,23 @@ class CircuitFileServiceTest {
         assertTrue(afterTouch.circuits().get(0).active());
         assertFalse(afterTouch.circuits().get(1).active());
     }
+
+    @Test
+    void testUpdateFilePath_updatesModelFilePathAndFilenameAndExposesInEditorSnapshot() {
+        CircuitLoadResponse load = service.loadCircuit(validIpesBase64, "bare.ipes");
+        String circuitId = load.circuitId();
+
+        CircuitEditService editService = new CircuitEditService(service);
+        assertNull(editService.getEditorModel(circuitId).filePath(),
+                "bare browser filename should not be exposed as a disk filePath");
+
+        String diskPath = "C:/projects/demo/saved_circuit.ipes";
+        CircuitInfo info = service.updateFilePath(circuitId, diskPath);
+        assertEquals("saved_circuit.ipes", info.filename());
+        assertEquals(diskPath, service.getModel(circuitId).getFilePath());
+        assertEquals(diskPath, editService.getEditorModel(circuitId).filePath());
+
+        assertThrows(org.springframework.web.server.ResponseStatusException.class,
+                () -> service.updateFilePath(circuitId, "   "));
+    }
 }

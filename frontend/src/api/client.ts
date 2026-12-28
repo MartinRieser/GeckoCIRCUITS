@@ -179,8 +179,23 @@ export async function uploadIpes(file: File): Promise<string> {
  * @param content String content of .ipes file
  * @param filename File name descriptor (defaults to 'circuit.ipes')
  */
-export async function uploadIpesString(content: string, filename = 'circuit.ipes'): Promise<string> {
-  return uploadIpesBase64(toBase64(new TextEncoder().encode(content)), filename);
+export async function uploadIpesString(
+  content: string,
+  filename = 'circuit.ipes',
+  filePath?: string | null,
+): Promise<string> {
+  return uploadIpesBase64(toBase64(new TextEncoder().encode(content)), filename, filePath);
+}
+
+/**
+ * Updates the backend's stored disk `filePath` for a loaded circuit (e.g. after
+ * Save As in desktop mode) so relative NativeC library paths resolve immediately.
+ */
+export async function updateCircuitFilePath(circuitId: string, filePath: string): Promise<void> {
+  await request(`/circuits/${encodeURIComponent(circuitId)}/file-path`, {
+    method: 'PATCH',
+    body: JSON.stringify({ filePath }),
+  });
 }
 
 /**
