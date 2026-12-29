@@ -2,11 +2,13 @@
 
 ## Pre-Handoff Mechanical Gate (Read First)
 Before declaring any multi-file, cross-layer, parser, solver, or persistence task done:
-1. Run `powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1` (backend core + MCP + REST tests, frontend `tsc --noEmit` + `vitest run` + `build:spring`, and headless `scripts/verify-examples.py` on an isolated ephemeral port). Use `-SkipExamples` only for quick intermediate iterations.
-2. Run a `git grep` whenever renaming any type ID, constant, or parameter key (catches stale comments, examples, and MCP markdown tables).
-3. For any parser/validator change, verify parity fixtures in `tests/fixtures/fem_flux_map_parity.txt` (empty, blank cell, duplicate+missing cell, preamble word collision, unit-bracket headers).
-4. For any stateful control/machine block, verify first step (`t = 0`), coarse `dt`, negative gain, and reset/init parity.
-5. For any multi-file or multi-commit change, read `.agents/skills/pre-handoff-review/SKILL.md` and run a **fresh-context read-only diff review subagent** before reporting completion.
+1. Run `powershell -ExecutionPolicy Bypass -File scripts/check-diff-hygiene.ps1` (UTF-8 BOM check, unused `private static final` Java constants, ESLint on changed `frontend/src/*.ts(x)` files, and sibling-state grep reminders for new `*Status*` enum constants).
+2. Run `powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1` (backend core + MCP + REST tests, frontend `tsc --noEmit` + `vitest run` + `build:spring`, and headless `scripts/verify-examples.py` on an isolated ephemeral port). Use `-SkipExamples` only for quick intermediate iterations.
+3. Run a `git grep` whenever renaming any type ID, constant, or parameter key (catches stale comments, examples, and MCP markdown tables).
+4. Always run a sibling-state grep across REST/WebSocket/SSE/MCP/UI when adding a new status enum value.
+5. For any parser/validator change, verify parity fixtures in `tests/fixtures/fem_flux_map_parity.txt` (empty, blank cell, duplicate+missing cell, preamble word collision, unit-bracket headers).
+6. For any stateful control/machine block, verify first step (`t = 0`), coarse `dt`, negative gain, and reset/init parity.
+7. For any multi-file or multi-commit change, read `.agents/skills/pre-handoff-review/SKILL.md` and run a **fresh-context read-only diff review subagent** before reporting completion. In `/swarm` runs, verifiers must run the full `.agents/skills/pre-handoff-review/SKILL.md` adversarial protocol.
 
 ## Compilation & Warning Standards
 - **Zero-Warning Goal**: All code modifications must compile with 0 javac warnings.
@@ -91,6 +93,8 @@ When conducting codebase reviews or refactorings across GeckoCIRCUITS (frontend 
 - **Type-Safe Workspace Navigation & Identifiers**: Never perform ad-hoc string slicing or manual prefix concatenation (`id.slice('scope:'.length)`) in UI components. Centralize navigation IDs into typed constructor and discriminator functions (e.g. `scopeTabId(name)`, `isScopeTab(id)`, `extractScopeName(id)`).
 - **Defensive Action & Concurrency Guards**: Any action that launches asynchronous execution, simulation runs, or server operations (including keyboard shortcuts like `F5` or toolbar buttons) must guard against concurrent re-entry or double-submission (e.g., verifying `!isSimRunning`).
 - **Zero Inline Layout Styling**: Avoid inline JSX `style={{ ... }}` objects for layout containers, progress bars, spinners, or indicators. Define explicit CSS classes in `styles.css` using theme design tokens.
+- **Complete Shared Settings Patches**: Never construct partial `SimRunSettings` patches that drop optional fields; always merge all optional keys and sync set + clear (`undefined -> ''`) + `circuitId` reset across toolbar, sidebar, and modal surfaces.
+- **Enum Sibling-State Exhaustiveness**: When adding a new status enum value, grep sibling states (e.g. `COMPLETED`/`FAILED`) across REST GET/POST/DELETE/export, SSE listeners, WebSocket/STOMP broadcasts, MCP `GeckoTools.java` docstrings, and frontend hooks/components.
 
 ## Component Terminal & Geometry Parity Standards (Cross-Layer)
 - **Explicit Terminal Cardinality**: When creating or modifying single-terminal or multi-terminal components (e.g., `LK_GLOBAL_TERMINAL`, measurement probes, couplers), explicitly specify terminal arrays in `geometry.ts` (`terminalPositionsWithPinMode`), `componentSchema.ts`, and `ComponentTerminals.java`. Never allow single-terminal components to fall through to standard two-port defaults (`±TWO_PORT_DIST`), which leaves phantom unconnected terminals on canvas.
