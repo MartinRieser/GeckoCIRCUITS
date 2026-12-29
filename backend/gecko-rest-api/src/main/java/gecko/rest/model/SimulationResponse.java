@@ -85,6 +85,22 @@ public class SimulationResponse {
         this.endTime = endTime;
     }
 
+    /** Returns a consistent point-in-time copy reusing the immutable results snapshot map. */
+    public synchronized SimulationResponse snapshot() {
+        SimulationResponse copy = new SimulationResponse(this.simulationId);
+        copy.status = this.status;
+        copy.startTime = this.startTime;
+        copy.endTime = this.endTime;
+        copy.results = this.results;
+        copy.errorMessage = this.errorMessage;
+        copy.progressDetails = this.progressDetails;
+        copy.warnings = this.warnings;
+        copy.canContinue = this.canContinue;
+        copy.simulatedTime = this.simulatedTime;
+        copy.targetTime = this.targetTime;
+        return copy;
+    }
+
     public Map<String, double[]> getResults() {
         Map<String, double[]> snapshot = this.results;
         return Collections.unmodifiableMap(copyResults(snapshot));

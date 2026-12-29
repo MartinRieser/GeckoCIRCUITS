@@ -1163,16 +1163,16 @@ public class SimulationService {
                 return false;
             }
 
-            // Copy result data to response before exposing COMPLETED.
+            // Publish all fields before flipping volatile status (happens-before for lock-free GET readers).
             copyResultWaveforms(response, result);
-            response.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
             response.setErrorMessage(null);
             response.setWarnings(result.getWarnings());
-            response.setCanContinue(true);
             response.setSimulatedTime(result.getSimulatedTime());
             Object targetMeta = result.getMetadata().get("targetDuration");
             response.setTargetTime(targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime());
+            response.setCanContinue(true);
             response.setEndTime(Instant.now());
+            response.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
             return true;
         }
     }
@@ -1187,8 +1187,8 @@ public class SimulationService {
                 return false;
             }
 
+            // Publish all fields before flipping volatile status (happens-before for lock-free GET readers).
             copyResultWaveforms(response, result);
-            response.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
             response.setErrorMessage(null);
             List<String> warnings = new ArrayList<>();
             if (result.getWarnings() != null) {
@@ -1198,11 +1198,12 @@ public class SimulationService {
                 warnings.add(warningMessage);
             }
             response.setWarnings(warnings);
-            response.setCanContinue(true);
             response.setSimulatedTime(result.getSimulatedTime());
             Object targetMeta = result.getMetadata().get("targetDuration");
             response.setTargetTime(targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime());
+            response.setCanContinue(true);
             response.setEndTime(Instant.now());
+            response.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
             return true;
         }
     }
@@ -1222,7 +1223,6 @@ public class SimulationService {
             if (isCancelled(response)) {
                 return false;
             }
-            response.setStatus(SimulationResponse.SimulationStatus.FAILED);
             response.setErrorMessage(errorMessage);
             response.setCanContinue(false);
             if (partialResult != null && partialResult.getWarnings() != null
@@ -1230,6 +1230,7 @@ public class SimulationService {
                 response.setWarnings(partialResult.getWarnings());
             }
             response.setEndTime(Instant.now());
+            response.setStatus(SimulationResponse.SimulationStatus.FAILED);
             return true;
         }
     }

@@ -102,7 +102,7 @@ public class SimulationController {
         if (response == null) {
             return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(response);
+        return ResponseEntity.ok(response.snapshot());
     }
 
     /**
