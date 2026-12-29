@@ -264,6 +264,7 @@ export const VALID_SIMULATION_STATUSES = [
   'RUNNING',
   'PAUSED',
   'COMPLETED',
+  'TIMED_OUT',
   'FAILED',
   'CANCELLED',
 ] as const;
@@ -286,6 +287,12 @@ export interface SimulationResponse {
   executionTimeMs?: number;
   /** Non-fatal engine warnings (component types skipped during simulation). */
   warnings?: string[];
+  /** True when the simulation retained its solver state and can be resumed or extended. */
+  canContinue?: boolean;
+  /** Last simulated time reached in seconds. */
+  simulatedTime?: number;
+  /** Requested target end time in seconds for this run/continuation. */
+  targetTime?: number;
   progressDetails?: {
     currentStep: number;
     totalSteps: number;

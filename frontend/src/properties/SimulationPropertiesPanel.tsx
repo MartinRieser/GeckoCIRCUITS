@@ -18,6 +18,7 @@ import {
   isHighStepCount,
   STEP_WARNING_THRESHOLD,
 } from '../simulation/simSteps';
+import { hasRemainingTargetTime } from '../simulation/simSettings';
 import type { ScopeController } from '../simulation/useScopeController';
 import { SIMULATION_DEFAULTS, type ScopeDisplayLayout } from '../model/constants';
 import {
@@ -92,8 +93,14 @@ export interface SimulationPropertiesPanelProps {
   onPauseSimulation?: () => void;
   /** Callback to resume simulation. */
   onResumeSimulation?: () => void;
-  /** Callback to continue a completed simulation by additionalTime seconds. */
-  onContinueSimulation?: (additionalTime: number, timeoutSeconds?: number) => void;
+  /** Callback to continue a completed or timed-out simulation. Omit additionalTime on TIMED_OUT to resume to targetTime. */
+  onContinueSimulation?: (additionalTime?: number, timeoutSeconds?: number) => void;
+  /** True when the backend retained solver state and can resume or continue. */
+  canContinue?: boolean;
+  /** Last simulated time reached in seconds. */
+  simulatedTime?: number | null;
+  /** Target simulation end time in seconds. */
+  targetTime?: number | null;
   /** Callback to cancel running simulation. */
   onCancelSimulation?: () => void;
   /** Callback to export results as CSV. */
@@ -127,6 +134,9 @@ export function SimulationPropertiesPanel({
   onPauseSimulation,
   onResumeSimulation,
   onContinueSimulation,
+  canContinue,
+  simulatedTime,
+  targetTime,
   onCancelSimulation,
   onExportCsv,
   onCollapse,
@@ -145,8 +155,19 @@ export function SimulationPropertiesPanel({
     ?? (defaults?.timeStep !== undefined ? formatEngineeringValue(defaults.timeStep, 's') : '1u');
   const effSolver = settings?.solver ?? defaults?.solverType ?? 'backward-euler';
 
-  const changeSettings = (patch: Partial<SimRunSettings>) => {
-    const next: SimRunSettings = { tEnd: effTEnd, dt: effDt, solver: effSolver, ...patch };
+  const commitSettings = (patch: Partial<SimRunSettings>) => {
+    const next: SimRunSettings = {
+      tEnd: effTEnd,
+      dt: effDt,
+      solver: effSolver,
+      ...(settings?.recordStartTime ? { recordStartTime: settings.recordStartTime } : {}),
+      ...(settings?.maxPoints ? { maxPoints: settings.maxPoints } : {}),
+      ...(settings?.timeoutSeconds ? { timeoutSeconds: settings.timeoutSeconds } : {}),
+      ...patch,
+    };
+    if (!next.recordStartTime?.trim()) delete next.recordStartTime;
+    if (!next.maxPoints?.trim()) delete next.maxPoints;
+    if (!next.timeoutSeconds?.trim()) delete next.timeoutSeconds;
     setLocalSettings(next);
     onSettingsChange?.(next);
   };
@@ -170,24 +191,56 @@ export function SimulationPropertiesPanel({
   // mistakes (dangling wires, missing source, unsupported components); a second
   // click ("Run Anyway") starts the run regardless.
   const [pendingWarnings, setPendingWarnings] = useState<string[] | null>(null);
-  const [maxPointsStr, setMaxPointsStr] = useState<string>('');
-  const [recordStartStr, setRecordStartStr] = useState<string>('');
-  const [timeoutSecStr, setTimeoutSecStr] = useState<string>('');
+  const [maxPointsStr, setMaxPointsStr] = useState<string>(settings?.maxPoints ?? '');
+  const [recordStartStr, setRecordStartStr] = useState<string>(settings?.recordStartTime ?? '');
+  const [timeoutSecStr, setTimeoutSecStr] = useState<string>(settings?.timeoutSeconds ?? '');
   const [continueTimeStr, setContinueTimeStr] = useState<string>('');
+
+  useEffect(() => {
+    setTimeoutSecStr(settings?.timeoutSeconds ?? '');
+  }, [settings?.timeoutSeconds]);
+
+  useEffect(() => {
+    setMaxPointsStr(settings?.maxPoints ?? '');
+  }, [settings?.maxPoints]);
+
+  useEffect(() => {
+    setRecordStartStr(settings?.recordStartTime ?? '');
+  }, [settings?.recordStartTime]);
 
   useEffect(() => {
     setPendingWarnings(null);
     setLocalSettings(null);
+    setContinueTimeStr('');
+    if (liftedSettings === undefined) {
+      setTimeoutSecStr('');
+      setMaxPointsStr('');
+      setRecordStartStr('');
+    }
   }, [circuitId]);
 
   const parsedMaxPoints = maxPointsStr.trim() ? Math.round(Number(maxPointsStr.trim())) : undefined;
   const parsedRecordStart = recordStartStr.trim() ? parseEngineeringValue(recordStartStr.trim()) : undefined;
   const parsedTimeoutSec = timeoutSecStr.trim() ? Math.round(Number(timeoutSecStr.trim())) : undefined;
+  const effectiveTimeoutSec =
+    parsedTimeoutSec && Number.isFinite(parsedTimeoutSec) && parsedTimeoutSec > 0
+      ? parsedTimeoutSec
+      : undefined;
   const parsedContinueTime = continueTimeStr.trim() ? parseEngineeringValue(continueTimeStr.trim()) : undefined;
   const effectiveContinueTime =
     parsedContinueTime !== undefined && parsedContinueTime !== null && Number.isFinite(parsedContinueTime) && parsedContinueTime > 0
       ? parsedContinueTime
       : (tEndNum !== null && !isNaN(tEndNum) && tEndNum > 0 ? tEndNum : 0.02);
+  const isResumable =
+    (status === 'COMPLETED' || status === 'TIMED_OUT') &&
+    canContinue === true &&
+    Boolean(onContinueSimulation);
+  const hasRemainingToTarget = hasRemainingTargetTime(
+    status,
+    simulatedTime,
+    targetTime,
+    dtNum,
+  );
 
   const handleRun = () => {
     const warnings = validateCircuitForSimulation(components, wires ?? []);
@@ -304,34 +357,61 @@ export function SimulationPropertiesPanel({
               </div>
             )}
 
-            {status === 'COMPLETED' && onContinueSimulation && (
-              <div style={{ display: 'flex', gap: 6, marginTop: 6, alignItems: 'center' }}>
-                <input
-                  id="insp-continue-time"
-                  aria-label="Additional continuation time in seconds"
-                  className="prop-input"
-                  value={continueTimeStr}
-                  onChange={(e) => setContinueTimeStr(e.target.value)}
-                  placeholder={effTEnd}
-                  style={{ width: 78 }}
-                  title="Additional duration to simulate (e.g. 50m, 0.2)"
-                />
-                <button
-                  type="button"
-                  className="sim-btn resume"
-                  onClick={() =>
-                    onContinueSimulation(
-                      effectiveContinueTime,
-                      parsedTimeoutSec && Number.isFinite(parsedTimeoutSec) && parsedTimeoutSec > 0
-                        ? parsedTimeoutSec
-                        : undefined,
-                    )
-                  }
-                  style={{ flex: 1, justifyContent: 'center' }}
-                  title={`Continue simulation from its final state by +${formatEngineeringValue(effectiveContinueTime, 's')}`}
-                >
-                  <IconPlay size={11} /> Continue (+{formatEngineeringValue(effectiveContinueTime, 's')})
-                </button>
+            {status === 'TIMED_OUT' && (
+              <div className="sim-timeout-banner" data-testid="sim-timeout-banner" role="status">
+                <div className="sim-timeout-banner-text">
+                  <IconWarning size={12} />{' '}
+                  <span>
+                    Timed out
+                    {simulatedTime != null ? ` at ${formatEngineeringValue(simulatedTime, 's')}` : ''}
+                    {targetTime != null ? ` of ${formatEngineeringValue(targetTime, 's')}` : ''}.
+                    Solver state is preserved.
+                  </span>
+                </div>
+                {isResumable && hasRemainingToTarget && onContinueSimulation && (
+                  <button
+                    type="button"
+                    data-testid="insp-resume-timeout-btn"
+                    className="sim-btn toolbar-resume-btn"
+                    onClick={() => onContinueSimulation(undefined, effectiveTimeoutSec)}
+                    style={{ width: '100%', justifyContent: 'center', marginTop: 6 }}
+                    title={`Resume remaining simulation time up to ${formatEngineeringValue(targetTime!, 's')}`}
+                  >
+                    <IconPlay size={11} /> Resume to {formatEngineeringValue(targetTime!, 's')}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {isResumable && onContinueSimulation && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                {simulatedTime != null && (
+                  <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                    Simulated up to: <strong>{formatEngineeringValue(simulatedTime, 's')}</strong>
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                  <input
+                    id="insp-continue-time"
+                    aria-label="Additional continuation time in seconds"
+                    className="prop-input"
+                    value={continueTimeStr}
+                    onChange={(e) => setContinueTimeStr(e.target.value)}
+                    placeholder={effTEnd}
+                    style={{ width: 78 }}
+                    title="Additional duration to simulate (e.g. 50m, 0.2). Unlimited repeats."
+                  />
+                  <button
+                    type="button"
+                    data-testid="insp-continue-btn"
+                    className="sim-btn resume"
+                    onClick={() => onContinueSimulation(effectiveContinueTime, effectiveTimeoutSec)}
+                    style={{ flex: 1, justifyContent: 'center' }}
+                    title={`Continue simulation from retained state by +${formatEngineeringValue(effectiveContinueTime, 's')} (no limit on repeats)`}
+                  >
+                    <IconPlay size={11} /> Continue (+{formatEngineeringValue(effectiveContinueTime, 's')})
+                  </button>
+                </div>
               </div>
             )}
 
@@ -433,7 +513,7 @@ export function SimulationPropertiesPanel({
                 type="text"
                 className="prop-input"
                 value={effTEnd}
-                onChange={(e) => changeSettings({ tEnd: e.target.value })}
+                onChange={(e) => commitSettings({ tEnd: e.target.value })}
                 placeholder="e.g. 20m, 0.05"
                 disabled={isRunning}
               />
@@ -448,7 +528,7 @@ export function SimulationPropertiesPanel({
                 type="text"
                 className="prop-input"
                 value={effDt}
-                onChange={(e) => changeSettings({ dt: e.target.value })}
+                onChange={(e) => commitSettings({ dt: e.target.value })}
                 placeholder="e.g. 1u, 1e-6"
                 disabled={isRunning}
               />
@@ -462,7 +542,7 @@ export function SimulationPropertiesPanel({
                 id="insp-solver"
                 className="prop-select"
                 value={effSolver}
-                onChange={(e) => changeSettings({ solver: e.target.value })}
+                onChange={(e) => commitSettings({ solver: e.target.value })}
                 disabled={isRunning}
               >
                 <option value="backward-euler">Backward Euler</option>
@@ -479,7 +559,19 @@ export function SimulationPropertiesPanel({
                 id="insp-record-start"
                 className="prop-input"
                 value={recordStartStr}
-                onChange={(e) => setRecordStartStr(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRecordStartStr(val);
+                  const trimmed = val.trim();
+                  if (!trimmed) {
+                    commitSettings({ recordStartTime: '' });
+                  } else {
+                    const parsed = parseEngineeringValue(trimmed);
+                    if (parsed !== null && Number.isFinite(parsed) && parsed >= 0) {
+                      commitSettings({ recordStartTime: trimmed });
+                    }
+                  }
+                }}
                 placeholder="0 (full run)"
                 disabled={isRunning}
               />
@@ -493,7 +585,19 @@ export function SimulationPropertiesPanel({
                 id="insp-max-points"
                 className="prop-input"
                 value={maxPointsStr}
-                onChange={(e) => setMaxPointsStr(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setMaxPointsStr(val);
+                  const trimmed = val.trim();
+                  if (!trimmed) {
+                    commitSettings({ maxPoints: '' });
+                  } else {
+                    const parsed = Number(trimmed);
+                    if (Number.isFinite(parsed) && parsed > 0) {
+                      commitSettings({ maxPoints: trimmed });
+                    }
+                  }
+                }}
                 placeholder="50000 (100..2000000)"
                 disabled={isRunning}
               />
@@ -507,7 +611,19 @@ export function SimulationPropertiesPanel({
                 id="insp-timeout-sec"
                 className="prop-input"
                 value={timeoutSecStr}
-                onChange={(e) => setTimeoutSecStr(e.target.value)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setTimeoutSecStr(val);
+                  const trimmed = val.trim();
+                  if (!trimmed) {
+                    commitSettings({ timeoutSeconds: '' });
+                  } else {
+                    const parsed = Number(trimmed);
+                    if (Number.isFinite(parsed) && parsed > 0) {
+                      commitSettings({ timeoutSeconds: trimmed });
+                    }
+                  }
+                }}
                 placeholder="120 (up to 3600)"
                 disabled={isRunning}
               />

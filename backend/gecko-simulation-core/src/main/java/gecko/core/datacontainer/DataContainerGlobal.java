@@ -52,6 +52,42 @@ public final class DataContainerGlobal extends AbstractDataContainer implements 
     }
 
     /**
+     * Initializes the data container with an explicit array-backed time series,
+     * allowing lossless timestamp preservation across in-place stride compaction.
+     *
+     * @param rows number of signal rows
+     * @param columns initial number of time steps
+     * @param signalNames names for each signal row
+     * @param xDataName name for the time axis
+     */
+    public void initWithArrayTimeSeries(final int rows, final int columns, final String[] signalNames, final String xDataName) {
+        DataContainerSimple data = DataContainerSimple.fabricArrayTimeSeries(rows, columns);
+        _xDataName = xDataName;
+
+        if (signalNames != null) {
+            for (int i = 0; i < Math.min(rows, signalNames.length); i++) {
+                data.setSignalName(signalNames[i], i);
+            }
+        }
+
+        _settable = data;
+        _data = data;
+        _data.addListener(this);
+    }
+
+    /**
+     * Compacts recorded waveform rows in-place by keeping every {@code stride}-th sample.
+     *
+     * @param stride sampling stride ({@code <= 1} is a no-op)
+     */
+    public void compactByStride(final int stride) {
+        if (_data instanceof DataContainerSimple simple) {
+            simple.compactByStride(stride);
+            _lastDataIndex = simple.getMaximumTimeIndex(0);
+        }
+    }
+
+    /**
      * Simplified init method compatible with legacy code.
      *
      * @param rows number of signal rows

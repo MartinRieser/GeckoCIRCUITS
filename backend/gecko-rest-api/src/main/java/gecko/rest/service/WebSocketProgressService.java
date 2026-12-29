@@ -71,6 +71,25 @@ public class WebSocketProgressService {
     }
 
     /**
+     * Broadcasts a timeout event with the partial progress reached.
+     *
+     * @param simulationId the simulation identifier
+     * @param progressPct  progress percentage 0-100
+     * @param currentTime  simulation time reached in seconds
+     * @param endTime      target end time in seconds
+     */
+    public void broadcastTimeout(String simulationId, double progressPct, double currentTime, double endTime) {
+        SimulationProgressMessage message = new SimulationProgressMessage(
+                simulationId, progressPct, currentTime, endTime, 0, 0, "TIMED_OUT");
+        String destination = TOPIC_PREFIX + simulationId;
+        try {
+            messagingTemplate.convertAndSend(destination, message);
+        } catch (Exception e) {
+            log.debug("WebSocket timeout broadcast failed for {}: {}", simulationId, e.getMessage());
+        }
+    }
+
+    /**
      * Returns the WebSocket topic destination for a simulation.
      * Clients should subscribe to this destination.
      *

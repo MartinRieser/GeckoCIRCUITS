@@ -449,23 +449,7 @@ class SimulationServiceTest {
 
     @Test
     void continueSimulation_guardsAndHappyPath() throws Exception {
-        CircuitModel model = new CircuitModel();
-        CircuitModel.ComponentData u = new CircuitModel.ComponentData(4, "U", 20, 14, 503);
-        double[] uParams = new double[21];
-        uParams[0] = 401.0;
-        uParams[1] = 10.0;
-        u.setRawParameters(uParams);
-        model.addCircuitComponent(u);
-        CircuitModel.ComponentData r = new CircuitModel.ComponentData(1, "R_1", 18, 9, 504);
-        r.setRawParameters(new double[]{1000.0});
-        model.addCircuitComponent(r);
-        CircuitModel.ComponentData c = new CircuitModel.ComponentData(3, "C_1", 27, 15, 503);
-        c.setRawParameters(new double[]{1e-6, 0.0});
-        c.setTerminalXLabels(new String[]{"uOut"});
-        model.addCircuitComponent(c);
-        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{20, 12}, {20, 9}}));
-        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{16, 9}, {16, 8}, {27, 8}, {27, 13}}));
-        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{27, 17}, {20, 17}, {20, 16}}));
+        CircuitModel model = buildRcModel();
 
         double dt = 1e-5;
         HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
@@ -483,6 +467,7 @@ class SimulationServiceTest {
         String simId = "cont-test-1";
         SimulationResponse resp = new SimulationResponse(simId);
         resp.setStatus(SimulationStatus.COMPLETED);
+        resp.setCanContinue(true);
         putSimulation(resp);
         retainEngine(simId, engine, initialRows);
 
@@ -496,14 +481,27 @@ class SimulationServiceTest {
                 () -> simulationService.continueSimulation(simId, 1e300, null));
         assertEquals(HttpStatus.BAD_REQUEST, overflowEx.getStatusCode());
 
-        // 3. Cap exhausted -> 409 CONFLICT
-        ResponseStatusException capEx = assertThrows(ResponseStatusException.class,
-                () -> simulationService.continueSimulation(simId, 0.001, null));
-        assertEquals(HttpStatus.CONFLICT, capEx.getStatusCode());
+        // 3. Cap exhausted now dynamically compacts and succeeds (no 409)
+        SimulationResponse compactedStart = simulationService.continueSimulation(simId, 0.001, 30);
+        assertEquals(SimulationStatus.RUNNING, compactedStart.getStatus());
+        long compactDeadline = System.currentTimeMillis() + 10_000L;
+        SimulationResponse compacted = compactedStart;
+        while (compacted.getStatus() == SimulationStatus.RUNNING && System.currentTimeMillis() < compactDeadline) {
+            Thread.sleep(25);
+            compacted = simulationService.getSimulation(simId);
+        }
+        assertEquals(SimulationStatus.COMPLETED, compacted.getStatus(),
+                "Expected COMPLETED after compacted continue, got error: " + compacted.getErrorMessage());
+        assertTrue(compacted.isCanContinue());
+        double[] compactedTime = compacted.getResults().get("time");
+        assertNotNull(compactedTime);
+        assertTrue(compactedTime.length <= initialRows,
+                "Compacted rows must stay <= cap=" + initialRows + ", got " + compactedTime.length);
+        assertTrue(compactedTime[compactedTime.length - 1] >= 0.0019);
 
         // 4. Raise cap and run happy-path continuation
         retainEngine(simId, engine, 5000L);
-        SimulationResponse started = simulationService.continueSimulation(simId, 0.002, 30);
+        SimulationResponse started = simulationService.continueSimulation(simId, 0.001, 30);
         assertEquals(SimulationStatus.RUNNING, started.getStatus());
 
         long deadline = System.currentTimeMillis() + 10_000L;
@@ -514,11 +512,265 @@ class SimulationServiceTest {
         }
         assertEquals(SimulationStatus.COMPLETED, current.getStatus(),
                 "Expected COMPLETED after continue, got error: " + current.getErrorMessage());
+        assertTrue(current.isCanContinue());
         assertNotNull(current.getResults());
         double[] time = current.getResults().get("time");
         assertNotNull(time);
-        assertTrue(time.length > initialRows, "Expected extended results after continue");
         assertTrue(time[time.length - 1] >= 0.0029, "Expected end time ~0.003, got " + time[time.length - 1]);
+    }
+
+    @Test
+    void timedOutLifecycle_resumeWithoutAdditionalTimeAndExtendWithAdditionalTimeAndResultsEndpoint() throws Exception {
+        CircuitModel model = buildRcModel();
+
+        double dt = 1e-5;
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        engine.setProgressListener((t, end, step) -> {
+            if (step >= 1000) {
+                engine.requestTimeoutStop();
+            }
+        });
+        SimulationResult timedOut = engine.runSimulation(
+                SimulationConfig.builder()
+                        .circuitModel(model)
+                        .stepWidth(dt)
+                        .simulationDuration(0.02)
+                        .signals(List.of("uOut"))
+                        .build());
+        assertEquals(SimulationResult.Status.TIMEOUT, timedOut.getStatus());
+        engine.setProgressListener(null);
+
+        String simId = "timeout-test-1";
+        SimulationResponse resp = new SimulationResponse(simId);
+        assertTrue(simulationService.applyTimedOutResult(resp, timedOut,
+                "Simulation paused at timeout (1 s) after reaching t = 0.01 / 0.02."));
+        assertEquals(SimulationStatus.TIMED_OUT, resp.getStatus());
+        assertNull(resp.getErrorMessage());
+        assertTrue(resp.isCanContinue());
+        assertNotNull(resp.getSimulatedTime());
+        assertEquals(0.02, resp.getTargetTime(), 1e-12);
+        assertFalse(resp.getWarnings().isEmpty());
+        putSimulation(resp);
+        retainEngine(simId, engine, 5000L);
+
+        // /results must return 200 OK on TIMED_OUT with partial waveforms
+        var controller = new gecko.rest.controller.SimulationController(simulationService);
+        var resEntity = controller.getSimulationResults(simId);
+        assertEquals(HttpStatus.OK, resEntity.getStatusCode());
+        assertNotNull(resEntity.getBody());
+        assertTrue(resEntity.getBody().containsKey("time"));
+        assertTrue(resEntity.getBody().containsKey("uOut"));
+
+        // Resume without additionalTime on TIMED_OUT reaches targetDuration (0.02)
+        SimulationResponse resumedStart = simulationService.continueSimulation(simId, (Double) null, 30, null);
+        assertEquals(SimulationStatus.RUNNING, resumedStart.getStatus());
+        long deadline = System.currentTimeMillis() + 10_000L;
+        SimulationResponse resumed = resumedStart;
+        while (resumed.getStatus() == SimulationStatus.RUNNING && System.currentTimeMillis() < deadline) {
+            Thread.sleep(25);
+            resumed = simulationService.getSimulation(simId);
+        }
+        assertEquals(SimulationStatus.COMPLETED, resumed.getStatus());
+        assertTrue(resumed.isCanContinue());
+        assertEquals(0.02, resumed.getTargetTime(), 1e-12);
+
+        // Omitting additionalTime on COMPLETED must return 400 BAD_REQUEST
+        ResponseStatusException badReq = assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation(simId, (Double) null, 30, null));
+        assertEquals(HttpStatus.BAD_REQUEST, badReq.getStatusCode());
+
+        // Trigger another timeout and extend directly with additionalTime
+        engine.setProgressListener((t, end, step) -> {
+            if (step >= 3000) {
+                engine.requestTimeoutStop();
+            }
+        });
+        SimulationResult timedOut2 = engine.continueSimulation(0.02, 5000L);
+        assertEquals(SimulationResult.Status.TIMEOUT, timedOut2.getStatus());
+        engine.setProgressListener(null);
+        double reached2 = timedOut2.getSimulatedTime();
+        assertTrue(simulationService.applyTimedOutResult(resp, timedOut2, "timeout #2"));
+        retainEngine(simId, engine, 5000L);
+
+        SimulationResponse extStart = simulationService.continueSimulation(simId, Double.valueOf(0.001), 30, null);
+        assertEquals(SimulationStatus.RUNNING, extStart.getStatus());
+        long extDeadline = System.currentTimeMillis() + 10_000L;
+        SimulationResponse ext = extStart;
+        while (ext.getStatus() == SimulationStatus.RUNNING && System.currentTimeMillis() < extDeadline) {
+            Thread.sleep(25);
+            ext = simulationService.getSimulation(simId);
+        }
+        assertEquals(SimulationStatus.COMPLETED, ext.getStatus());
+        assertEquals(reached2 + 0.001, ext.getTargetTime(), 1e-12);
+    }
+
+    @Test
+    void applyTimedOutResult_rejectsFailedResultAndPreservesExistingWaveforms() {
+        SimulationResponse resp = new SimulationResponse("timeout-guard-test");
+        resp.setStatus(SimulationStatus.RUNNING);
+        resp.addResult("time", new double[]{0.0, 1e-5});
+        resp.addResult("uOut", new double[]{0.0, 5.0});
+
+        SimulationResult failed = SimulationResult.failed("solver diverged");
+        assertFalse(simulationService.applyTimedOutResult(resp, failed, "timeout warning"));
+        assertFalse(simulationService.applyTimedOutResult(resp, null, "timeout warning"));
+        assertEquals(SimulationStatus.RUNNING, resp.getStatus());
+        assertArrayEquals(new double[]{0.0, 1e-5}, resp.getResult("time"));
+        assertArrayEquals(new double[]{0.0, 5.0}, resp.getResult("uOut"));
+    }
+
+    @Test
+    void completeProgressStreams_broadcastsTimeoutOverWebSocket() throws Exception {
+        WebSocketProgressService mockWs = org.mockito.Mockito.mock(WebSocketProgressService.class);
+        Field wsField = SimulationService.class.getDeclaredField("webSocketProgressService");
+        wsField.setAccessible(true);
+        wsField.set(simulationService, mockWs);
+
+        SimulationResponse resp = new SimulationResponse("ws-timeout-id");
+        resp.setStatus(SimulationStatus.TIMED_OUT);
+        resp.setSimulatedTime(0.005);
+        resp.setTargetTime(0.02);
+        putSimulation(resp);
+
+        simulationService.completeProgressStreams("ws-timeout-id", true);
+
+        org.mockito.Mockito.verify(mockWs).broadcastTimeout("ws-timeout-id", 25.0, 0.005, 0.02);
+        org.mockito.Mockito.verify(mockWs, org.mockito.Mockito.never())
+                .broadcastCompletion(org.mockito.ArgumentMatchers.anyString(),
+                        org.mockito.ArgumentMatchers.anyBoolean(),
+                        org.mockito.ArgumentMatchers.any());
+    }
+
+    @Test
+    void completeProgressStreams_handlesNullTimesWithoutNpe() throws Exception {
+        WebSocketProgressService mockWs = org.mockito.Mockito.mock(WebSocketProgressService.class);
+        Field wsField = SimulationService.class.getDeclaredField("webSocketProgressService");
+        wsField.setAccessible(true);
+        wsField.set(simulationService, mockWs);
+
+        SimulationResponse resp = new SimulationResponse("ws-timeout-null-id");
+        resp.setStatus(SimulationStatus.TIMED_OUT);
+        putSimulation(resp);
+
+        assertDoesNotThrow(() -> simulationService.completeProgressStreams("ws-timeout-null-id", true));
+        org.mockito.Mockito.verify(mockWs).broadcastTimeout("ws-timeout-null-id", 0.0, 0.0, 0.0);
+    }
+
+    @Test
+    void getSimulationProgress_returnsPartialProgressForTimedOut() {
+        SimulationResponse resp = new SimulationResponse("prog-timeout-id");
+        resp.setStatus(SimulationStatus.TIMED_OUT);
+        resp.setSimulatedTime(0.005);
+        resp.setTargetTime(0.02);
+        putSimulation(resp);
+
+        assertEquals(25.0, simulationService.getSimulationProgress("prog-timeout-id"), 1e-9);
+
+        resp.setSimulatedTime(0.02);
+        assertEquals(99.9, simulationService.getSimulationProgress("prog-timeout-id"), 1e-9);
+
+        resp.setSimulatedTime(null);
+        resp.setTargetTime(null);
+        assertEquals(0.0, simulationService.getSimulationProgress("prog-timeout-id"), 1e-9);
+    }
+
+    @Test
+    void updateStatus_stampsEndTimeOnTimedOut() {
+        SimulationResponse resp = new SimulationResponse("status-timeout-id");
+        resp.setStatus(SimulationStatus.RUNNING);
+        assertNull(resp.getEndTime());
+        putSimulation(resp);
+
+        simulationService.updateStatus("status-timeout-id", SimulationStatus.TIMED_OUT);
+        assertEquals(SimulationStatus.TIMED_OUT, resp.getStatus());
+        assertNotNull(resp.getEndTime());
+    }
+
+    @Test
+    void continueSimulation_rejectsAndClosesEngineWhenCanContinueCleared() throws Exception {
+        CircuitModel model = buildRcModel();
+        double dt = 1e-5;
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        SimulationResult initial = engine.runSimulation(
+                SimulationConfig.builder()
+                        .circuitModel(model)
+                        .stepWidth(dt)
+                        .simulationDuration(0.001)
+                        .signals(List.of("uOut"))
+                        .build());
+        assertTrue(initial.isSuccess());
+        assertTrue(engine.hasActiveSession());
+
+        String simId = "cont-released-race-1";
+        SimulationResponse resp = new SimulationResponse(simId);
+        resp.setStatus(SimulationStatus.TIMED_OUT);
+        resp.setCanContinue(false);
+        putSimulation(resp);
+        retainEngine(simId, engine, 5000L);
+
+        ResponseStatusException ex = assertThrows(ResponseStatusException.class,
+                () -> simulationService.continueSimulation(simId, 0.001, 30));
+        assertEquals(HttpStatus.CONFLICT, ex.getStatusCode());
+        assertFalse(engine.hasActiveSession(), "Engine session must be closed when canContinue is false");
+    }
+
+    @Test
+    void deleteTimedOutSimulation_releasesRetainedEngineAndClearsCanContinue() throws Exception {
+        String simId = "release-timeout-id";
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        engine.setProgressListener((t, end, step) -> {
+            if (step >= 1000) {
+                engine.requestTimeoutStop();
+            }
+        });
+        SimulationResult timedOut = engine.runSimulation(
+                SimulationConfig.builder()
+                        .circuitModel(buildRcModel())
+                        .stepWidth(1e-5)
+                        .simulationDuration(0.02)
+                        .signals(List.of("uOut"))
+                        .build());
+        assertEquals(SimulationResult.Status.TIMEOUT, timedOut.getStatus());
+        engine.setProgressListener(null);
+
+        SimulationResponse resp = new SimulationResponse(simId);
+        resp.setStatus(SimulationStatus.RUNNING);
+        putSimulation(resp);
+        assertTrue(simulationService.applyTimedOutResult(resp, timedOut, "paused at timeout"));
+        retainEngine(simId, engine, 5000L);
+        assertTrue(resp.isCanContinue());
+        assertTrue(engine.hasActiveSession());
+
+        SimulationResponse cancelled = simulationService.cancelSimulation(simId);
+        assertNotNull(cancelled);
+        assertEquals(SimulationStatus.TIMED_OUT, cancelled.getStatus());
+        assertFalse(cancelled.isCanContinue());
+        assertFalse(engine.hasActiveSession());
+        assertNotNull(cancelled.getResult("uOut"));
+    }
+
+    private static CircuitModel buildRcModel() {
+        CircuitModel model = new CircuitModel();
+        CircuitModel.ComponentData u = new CircuitModel.ComponentData(4, "U", 20, 14, 503);
+        double[] uParams = new double[21];
+        uParams[0] = 401.0;
+        uParams[1] = 10.0;
+        u.setRawParameters(uParams);
+        model.addCircuitComponent(u);
+        CircuitModel.ComponentData r = new CircuitModel.ComponentData(1, "R_1", 18, 9, 504);
+        r.setRawParameters(new double[]{1000.0});
+        model.addCircuitComponent(r);
+        CircuitModel.ComponentData c = new CircuitModel.ComponentData(3, "C_1", 27, 15, 503);
+        c.setRawParameters(new double[]{1e-6, 0.0});
+        c.setTerminalXLabels(new String[]{"uOut"});
+        model.addCircuitComponent(c);
+        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{20, 12}, {20, 9}}));
+        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{16, 9}, {16, 8}, {27, 8}, {27, 13}}));
+        model.addConnection(new CircuitModel.ConnectionData("LK", new int[][]{{27, 17}, {20, 17}, {20, 16}}));
+        return model;
     }
 
     private void retainEngine(String simId, HeadlessSimulationEngine engine, long maxPoints) throws Exception {

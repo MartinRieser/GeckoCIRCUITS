@@ -55,15 +55,6 @@ public class SimulationService {
 
     private static final Logger logger = LoggerFactory.getLogger(SimulationService.class);
 
-    /** Upper bound of integration steps per run - rejects only absurd
-     *  dt/duration pairs (typos like dt=1e-12); slow-but-plausible runs are
-     *  cut by the wall-clock budget instead. */
-    private static final long MAX_SIMULATION_STEPS = SimulationLimits.MAX_SIMULATION_STEPS;
-
-    /** Wall-clock budget for a headless run before the engine is cancelled
-     *  (backstop against NaN loops and slow setup paths). */
-    private static final long HEADLESS_TIME_BUDGET_MS = SimulationLimits.DEFAULT_TIMEOUT_SECONDS * 1000L;
-
     /** Upper bound of stored result rows - larger runs record every Nth step
      *  to keep the data container within heap and the JSON response payload
      *  within safe HTTP/browser parsing limits (~2-5 MB). */
@@ -119,9 +110,10 @@ public class SimulationService {
         emitter.onTimeout(() -> removeEmitter(simulationId, emitter));
         emitter.onError(e -> removeEmitter(simulationId, emitter));
 
-        // If already completed/failed, send final event immediately
+        // If already completed/timed out/failed, send final event immediately
         SimulationResponse.SimulationStatus status = response.getStatus();
         if (status == SimulationResponse.SimulationStatus.COMPLETED ||
+            status == SimulationResponse.SimulationStatus.TIMED_OUT ||
             status == SimulationResponse.SimulationStatus.FAILED) {
             try {
                 emitter.send(SseEmitter.event()
@@ -200,8 +192,15 @@ public class SimulationService {
         // WebSocket completion broadcast
         if (webSocketProgressService != null) {
             SimulationResponse resp = simulationStore.get(simulationId);
-            String error = resp != null ? resp.getErrorMessage() : null;
-            webSocketProgressService.broadcastCompletion(simulationId, success, error);
+            if (resp != null && resp.getStatus() == SimulationResponse.SimulationStatus.TIMED_OUT) {
+                double simT = resp.getSimulatedTime() != null ? resp.getSimulatedTime() : 0.0;
+                double targetT = resp.getTargetTime() != null ? resp.getTargetTime() : 0.0;
+                double pct = targetT > 0.0 ? Math.max(0.0, Math.min(100.0, (simT / targetT) * 100.0)) : 0.0;
+                webSocketProgressService.broadcastTimeout(simulationId, pct, simT, targetT);
+            } else {
+                String error = resp != null ? resp.getErrorMessage() : null;
+                webSocketProgressService.broadcastCompletion(simulationId, success, error);
+            }
         }
     }
 
@@ -211,6 +210,7 @@ public class SimulationService {
         }
         simulationStore.values().stream()
                 .filter(r -> r.getStatus() == SimulationResponse.SimulationStatus.COMPLETED
+                        || r.getStatus() == SimulationResponse.SimulationStatus.TIMED_OUT
                         || r.getStatus() == SimulationResponse.SimulationStatus.FAILED)
                 .min(Comparator.comparing(r -> r.getStartTime() != null ? r.getStartTime() : Instant.EPOCH))
                 .ifPresent(oldest -> {
@@ -265,20 +265,16 @@ public class SimulationService {
         try {
             SimulationConfig config = buildSimulationConfig(request);
 
-            // Hard bound: a circuit with an extreme step count would otherwise
-            // grind silently for minutes/hours (e.g. tEnd=2 s at dt=50 ns).
+            // Validate solver settings and guard only against arithmetic overflow.
             double stepWidth = config.getSolverSettings().getStepWidth();
             double duration = config.getSolverSettings().getSimulationDuration();
-            long steps = stepWidth > 0 ? (long) (duration / stepWidth) : 0;
-            if (stepWidth <= 0 || duration <= 0) {
-                applyFailureResult(response, "Invalid solver settings: dt and duration must be > 0");
+            if (!Double.isFinite(stepWidth) || !Double.isFinite(duration) || stepWidth <= 0 || duration <= 0) {
+                applyFailureResult(response, "Invalid solver settings: dt and duration must be finite and > 0");
                 completeProgressStreams(simulationId, false);
                 return;
             }
-            if (steps > MAX_SIMULATION_STEPS) {
-                applyFailureResult(response, "Simulation rejected: " + String.format("%,d", steps)
-                        + " steps exceed the limit of " + String.format("%,d", MAX_SIMULATION_STEPS)
-                        + " - increase the time step (dt) or reduce the duration");
+            if (duration / stepWidth > SimulationLimits.MAX_STEP_ARITHMETIC) {
+                applyFailureResult(response, "Simulation rejected: duration / dt overflows simulation step arithmetic");
                 completeProgressStreams(simulationId, false);
                 return;
             }
@@ -305,12 +301,10 @@ public class SimulationService {
             // Wall-clock backstop (configurable via timeoutSeconds, paused time excluded).
             final long budgetMs = resolveTimeoutMs(request.getTimeoutSeconds());
             final long deadline = System.currentTimeMillis() + budgetMs;
-            final boolean[] budgetExceeded = {false};
             simEngine.setProgressListener((currentTime, endTime, currentStep) -> {
                 long pausedMs = simEngine.getPausedWallTimeMs() + debugSession.getTotalPausedTimeMs();
                 if (System.currentTimeMillis() > deadline + pausedMs) {
-                    budgetExceeded[0] = true;
-                    simEngine.cancel();
+                    simEngine.requestTimeoutStop();
                 }
                 double progress = endTime > 0 ? currentTime / endTime : 0;
                 broadcastProgress(simulationId, progress, currentTime, endTime);
@@ -327,13 +321,23 @@ public class SimulationService {
             long effectiveMaxPoints = SimulationLimits.clampMaxPoints(request.getMaxPoints());
             SimulationResult result = engine.runSimulation(config);
 
-            if (budgetExceeded[0]) {
-                result = SimulationResult.failed("Simulation exceeded its "
-                        + (budgetMs / 1000) + " s time budget"
-                        + " - increase timeoutSeconds, increase dt, or reduce the duration");
-            }
-
             // Process results
+            if (result.getStatus() == SimulationResult.Status.TIMEOUT) {
+                engine.setScriptDebugHook(null);
+                double reached = result.getSimulatedTime();
+                double target = engine.getTargetDuration();
+                String timeoutWarning = formatTimeoutWarning(budgetMs, reached, target);
+                if (applyTimedOutResult(response, result, timeoutWarning)) {
+                    retainCompletedEngine(simulationId, engine, effectiveMaxPoints);
+                    completeProgressStreams(simulationId, true);
+                    logger.info("Simulation {} paused at timeout ({} s) at t={} / {}",
+                            simulationId, budgetMs / 1000, reached, target);
+                } else {
+                    engine.closeSession();
+                    completeProgressStreams(simulationId, false);
+                }
+                return;
+            }
             if (result.isSuccess() && isAllNonFinite(result)) {
                 result = SimulationResult.failed("All recorded signals are undefined (NaN/Inf)"
                         + " - the circuit produced no valid solution"
@@ -456,7 +460,7 @@ public class SimulationService {
     }
 
     private void retainCompletedEngine(String simulationId, HeadlessSimulationEngine engine, long maxPoints) {
-        List<HeadlessSimulationEngine> toClose = new ArrayList<>();
+        List<Map.Entry<String, RetainedEngine>> evicted = new ArrayList<>();
         synchronized (completedEngines) {
             completedEngines.remove(simulationId);
             completedEngines.put(simulationId, new RetainedEngine(engine, maxPoints));
@@ -465,12 +469,16 @@ public class SimulationService {
                 if (it.hasNext()) {
                     var oldest = it.next();
                     it.remove();
-                    toClose.add(oldest.getValue().engine());
+                    evicted.add(Map.entry(oldest.getKey(), oldest.getValue()));
                 }
             }
         }
-        for (HeadlessSimulationEngine old : toClose) {
-            old.closeSession();
+        for (Map.Entry<String, RetainedEngine> entry : evicted) {
+            SimulationResponse evictedResp = simulationStore.get(entry.getKey());
+            if (evictedResp != null) {
+                evictedResp.setCanContinue(false);
+            }
+            entry.getValue().engine().closeSession();
         }
     }
 
@@ -495,21 +503,22 @@ public class SimulationService {
     }
 
     /**
-     * Continues a completed simulation by {@code additionalTime} seconds using its
+     * Continues a completed or timed-out simulation by {@code additionalTime} seconds using its
      * retained live engine state (capacitors, inductors, machines, script variables).
      */
     public SimulationResponse continueSimulation(String simulationId, double additionalTime, Integer timeoutSeconds) {
-        return continueSimulation(simulationId, additionalTime, timeoutSeconds, null);
+        return continueSimulation(simulationId, Double.valueOf(additionalTime), timeoutSeconds, null);
     }
 
     /**
-     * Continues a completed simulation by {@code additionalTime} seconds using its
-     * retained live engine state, optionally attaching script breakpoints.
+     * Continues a completed or timed-out simulation using its retained live engine state.
+     * When {@code additionalTime} is {@code null}, resumes a {@code TIMED_OUT} simulation
+     * toward its existing target duration.
      */
-    public SimulationResponse continueSimulation(String simulationId, double additionalTime,
+    public SimulationResponse continueSimulation(String simulationId, Double additionalTime,
                                                  Integer timeoutSeconds,
                                                  Map<String, List<Integer>> breakpoints) {
-        if (!Double.isFinite(additionalTime) || additionalTime <= 0.0) {
+        if (additionalTime != null && (!Double.isFinite(additionalTime) || additionalTime <= 0.0)) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "additionalTime must be finite and > 0");
         }
         SimulationResponse response = simulationStore.get(simulationId);
@@ -523,37 +532,54 @@ public class SimulationService {
         }
         HeadlessSimulationEngine engine = retained.engine();
         double dt = engine.getStepWidth();
-        if (dt > 0.0 && additionalTime < dt) {
-            throw retainAndReject(simulationId, retained, HttpStatus.BAD_REQUEST,
-                    "additionalTime must be >= time step (" + dt + " s)");
-        }
-        long remainingSteps = MAX_SIMULATION_STEPS - engine.getCurrentStep();
-        if (dt > 0.0 && Math.ceil(additionalTime / dt) > remainingSteps) {
-            throw retainAndReject(simulationId, retained, HttpStatus.BAD_REQUEST,
-                    "Continuation rejected: total steps exceed the limit of "
-                            + String.format("%,d", MAX_SIMULATION_STEPS));
-        }
-        if (retained.maxPoints() > 0L && engine.getRecordedRowCount() >= retained.maxPoints()) {
-            throw retainAndReject(simulationId, retained, HttpStatus.CONFLICT,
-                    "Recorded row cap (" + retained.maxPoints() + ") already reached");
+        if (additionalTime != null) {
+            if (dt > 0.0 && additionalTime < dt) {
+                throw retainAndReject(simulationId, retained, HttpStatus.BAD_REQUEST,
+                        "additionalTime must be >= time step (" + dt + " s)");
+            }
+            double anchor = engine.isSessionCompletedToTarget()
+                    ? engine.getTargetDuration()
+                    : engine.getSimulatedTime();
+            double newTarget = anchor + additionalTime;
+            if (!Double.isFinite(newTarget) || (dt > 0.0 && newTarget / dt > SimulationLimits.MAX_STEP_ARITHMETIC)) {
+                throw retainAndReject(simulationId, retained, HttpStatus.BAD_REQUEST,
+                        "Continuation rejected: additionalTime overflows simulation step arithmetic");
+            }
         }
 
         synchronized (response) {
-            if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED) {
+            SimulationResponse.SimulationStatus status = response.getStatus();
+            if (!response.isCanContinue()) {
+                engine.setScriptDebugHook(null);
+                engine.closeSession();
+                throw new ResponseStatusException(HttpStatus.CONFLICT,
+                        "Simulation retained state was released: " + simulationId);
+            }
+            if (additionalTime == null) {
+                if (status != SimulationResponse.SimulationStatus.TIMED_OUT) {
+                    throw retainAndReject(simulationId, retained, HttpStatus.BAD_REQUEST,
+                            "additionalTime is required when continuing a COMPLETED simulation");
+                }
+            } else if (status != SimulationResponse.SimulationStatus.COMPLETED
+                    && status != SimulationResponse.SimulationStatus.TIMED_OUT) {
                 throw retainAndReject(simulationId, retained, HttpStatus.CONFLICT,
-                        "Simulation is not completed: " + simulationId);
+                        "Simulation is not completed or timed out: " + simulationId);
             }
             response.setStatus(SimulationResponse.SimulationStatus.RUNNING);
             response.setErrorMessage(null);
+            response.setCanContinue(false);
+            runningEngines.put(simulationId, engine);
         }
 
         try {
             executorService.submit(() -> runContinuation(simulationId, response, retained, additionalTime, timeoutSeconds, breakpoints));
         } catch (RuntimeException ex) {
+            runningEngines.remove(simulationId);
             engine.setScriptDebugHook(null);
             engine.closeSession();
             synchronized (response) {
                 response.setStatus(SimulationResponse.SimulationStatus.FAILED);
+                response.setCanContinue(false);
                 response.setErrorMessage("Continuation could not be scheduled: "
                         + (ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName()));
             }
@@ -569,10 +595,21 @@ public class SimulationService {
     }
 
     private void runContinuation(String simulationId, SimulationResponse response,
-                                 RetainedEngine retained, double additionalTime,
+                                 RetainedEngine retained, Double additionalTime,
                                  Integer timeoutSeconds, Map<String, List<Integer>> breakpoints) {
         final HeadlessSimulationEngine engine = retained.engine();
-        final double prevTarget = engine.getTargetDuration();
+        if (isCancelled(response)) {
+            engine.setScriptDebugHook(null);
+            engine.closeSession();
+            runningEngines.remove(simulationId);
+            debugSessions.remove(simulationId);
+            completeProgressStreams(simulationId, false);
+            return;
+        }
+        final double progressAnchor = engine.isSessionCompletedToTarget()
+                ? engine.getTargetDuration()
+                : engine.getSimulatedTime();
+        final double span = additionalTime != null ? additionalTime : engine.getRemainingTimeToTarget();
         runningEngines.put(simulationId, engine);
         // Fresh debug session so continuation supports live breakpoints without reusing a stale session
         ScriptDebugSession debugSession = new ScriptDebugSession(breakpoints,
@@ -582,23 +619,36 @@ public class SimulationService {
 
         final long budgetMs = resolveTimeoutMs(timeoutSeconds);
         final long deadline = System.currentTimeMillis() + budgetMs;
-        final boolean[] budgetExceeded = {false};
         engine.setProgressListener((currentTime, endTime, currentStep) -> {
             long pausedMs = engine.getPausedWallTimeMs() + debugSession.getTotalPausedTimeMs();
             if (System.currentTimeMillis() > deadline + pausedMs) {
-                budgetExceeded[0] = true;
-                engine.cancel();
+                engine.requestTimeoutStop();
             }
-            double progress = additionalTime > 0
-                    ? Math.max(0.0, Math.min(1.0, (currentTime - prevTarget) / additionalTime))
+            double progress = span > 0
+                    ? Math.max(0.0, Math.min(1.0, (currentTime - progressAnchor) / span))
                     : 1.0;
             broadcastProgress(simulationId, progress, currentTime, endTime);
         });
 
         try {
-            SimulationResult result = engine.continueSimulation(additionalTime, retained.maxPoints());
-            if (budgetExceeded[0]) {
-                result = SimulationResult.failed("Continuation exceeded its " + (budgetMs / 1000) + " s time budget");
+            SimulationResult result = additionalTime != null
+                    ? engine.continueSimulation(additionalTime, retained.maxPoints())
+                    : engine.resumeSimulationToTarget(retained.maxPoints());
+            if (result.getStatus() == SimulationResult.Status.TIMEOUT) {
+                engine.setScriptDebugHook(null);
+                double reached = result.getSimulatedTime();
+                double target = engine.getTargetDuration();
+                String timeoutWarning = formatTimeoutWarning(budgetMs, reached, target);
+                if (applyTimedOutResult(response, result, timeoutWarning)) {
+                    retainCompletedEngine(simulationId, engine, retained.maxPoints());
+                    completeProgressStreams(simulationId, true);
+                    logger.info("Simulation {} continuation paused at timeout ({} s) at t={} / {}",
+                            simulationId, budgetMs / 1000, reached, target);
+                } else {
+                    engine.closeSession();
+                    completeProgressStreams(simulationId, false);
+                }
+                return;
             }
             if (result.isSuccess() && isAllNonFinite(result)) {
                 result = SimulationResult.failed("All recorded signals are undefined (NaN/Inf)"
@@ -609,8 +659,8 @@ public class SimulationService {
                 if (applySuccessfulResult(response, result)) {
                     retainCompletedEngine(simulationId, engine, retained.maxPoints());
                     completeProgressStreams(simulationId, true);
-                    logger.info("Simulation {} continued (+{} s): {} total steps",
-                            simulationId, additionalTime, result.getTotalTimeSteps());
+                    logger.info("Simulation {} continued ({}): {} total steps",
+                            simulationId, additionalTime != null ? "+" + additionalTime + " s" : "resume", result.getTotalTimeSteps());
                 } else {
                     engine.closeSession();
                     completeProgressStreams(simulationId, false);
@@ -670,6 +720,26 @@ public class SimulationService {
      * @return Updated simulation response
      */
     public SimulationResponse cancelSimulation(String simulationId) {
+        SimulationResponse response = simulationStore.get(simulationId);
+        if (response != null) {
+            boolean wasTimedOut;
+            synchronized (response) {
+                wasTimedOut = response.getStatus() == SimulationResponse.SimulationStatus.TIMED_OUT;
+                if (wasTimedOut) {
+                    response.setCanContinue(false);
+                }
+            }
+            if (wasTimedOut) {
+                RetainedEngine retained = removeCompletedEngine(simulationId);
+                if (retained != null) {
+                    retained.engine().setScriptDebugHook(null);
+                    retained.engine().closeSession();
+                    logger.info("Released retained TIMED_OUT engine for simulation {}", simulationId);
+                }
+                return response;
+            }
+        }
+
         // Try to cancel the running engine
         HeadlessSimulationEngine engine = runningEngines.get(simulationId);
         if (engine != null) {
@@ -677,7 +747,6 @@ public class SimulationService {
             logger.info("Cancellation requested for simulation {}", simulationId);
         }
 
-        SimulationResponse response = simulationStore.get(simulationId);
         if (response != null) {
             markCancelled(response);
         }
@@ -810,6 +879,11 @@ public class SimulationService {
         if (response.getStatus() == SimulationResponse.SimulationStatus.COMPLETED) {
             return 100.0;
         }
+        if (response.getStatus() == SimulationResponse.SimulationStatus.TIMED_OUT) {
+            double simT = response.getSimulatedTime() != null ? response.getSimulatedTime() : 0.0;
+            double targetT = response.getTargetTime() != null ? response.getTargetTime() : 0.0;
+            return targetT > 0.0 ? Math.max(0.0, Math.min(99.9, (simT / targetT) * 100.0)) : 0.0;
+        }
         return 0.0;
     }
 
@@ -840,6 +914,7 @@ public class SimulationService {
             synchronized (response) {
                 response.setStatus(status);
                 if (status == SimulationResponse.SimulationStatus.COMPLETED ||
+                        status == SimulationResponse.SimulationStatus.TIMED_OUT ||
                         status == SimulationResponse.SimulationStatus.FAILED) {
                     response.setEndTime(Instant.now());
                 }
@@ -960,7 +1035,7 @@ public class SimulationService {
         // Bound result memory across the recorded window [recordStartTime..duration].
         double recordWindow = Math.max(0.0, duration - recordStartTime);
         long totalSteps = timeStep > 0 && recordWindow > 0
-                ? Math.round(recordWindow / timeStep) : 0;
+                ? Math.round(recordWindow / timeStep) + 1L : 0;
         if (totalSteps > effectiveMaxPoints) {
             int interval = (int) Math.ceil((double) totalSteps / effectiveMaxPoints);
             builder.dataLoggingInterval(Math.max(1, interval));
@@ -1042,6 +1117,7 @@ public class SimulationService {
             if (response.getStatus() == SimulationResponse.SimulationStatus.FAILED
                     && isBlank(response.getErrorMessage())) {
                 response.setErrorMessage(CANCELLED_BY_USER);
+                response.setCanContinue(false);
                 response.setEndTime(Instant.now());
                 return true;
             }
@@ -1051,9 +1127,34 @@ public class SimulationService {
             }
             response.setStatus(SimulationResponse.SimulationStatus.FAILED);
             response.setErrorMessage(CANCELLED_BY_USER);
+            response.setCanContinue(false);
             response.setEndTime(Instant.now());
             return true;
         }
+    }
+
+    private static String formatTimeoutWarning(long budgetMs, double reached, double target) {
+        return String.format(Locale.ROOT,
+                "Simulation paused at timeout (%d s) after reaching t = %.6g / %.6g. Resume or +Continue to keep going.",
+                budgetMs / 1000L, reached, target);
+    }
+
+    private static void copyResultWaveforms(SimulationResponse response, SimulationResult result) {
+        Map<String, double[]> nextResults = new LinkedHashMap<>();
+        String[] signalNames = result.getSignalNames();
+        for (int i = 0; i < signalNames.length; i++) {
+            float[] floatData = result.getSignalData(i);
+            if (floatData == null) {
+                continue;
+            }
+            double[] doubleData = new double[floatData.length];
+            for (int j = 0; j < floatData.length; j++) {
+                doubleData[j] = floatData[j];
+            }
+            nextResults.put(signalNames[i], doubleData);
+        }
+        nextResults.put("time", result.getTimeArray());
+        response.setResults(nextResults);
     }
 
     boolean applySuccessfulResult(SimulationResponse response, SimulationResult result) {
@@ -1063,22 +1164,44 @@ public class SimulationService {
             }
 
             // Copy result data to response before exposing COMPLETED.
-            String[] signalNames = result.getSignalNames();
-            for (int i = 0; i < signalNames.length; i++) {
-                float[] floatData = result.getSignalData(i);
-                if (floatData == null) {
-                    continue;
-                }
-                double[] doubleData = new double[floatData.length];
-                for (int j = 0; j < floatData.length; j++) {
-                    doubleData[j] = floatData[j];
-                }
-                response.addResult(signalNames[i], doubleData);
-            }
-            response.addResult("time", result.getTimeArray());
+            copyResultWaveforms(response, result);
             response.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
             response.setErrorMessage(null);
             response.setWarnings(result.getWarnings());
+            response.setCanContinue(true);
+            response.setSimulatedTime(result.getSimulatedTime());
+            Object targetMeta = result.getMetadata().get("targetDuration");
+            response.setTargetTime(targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime());
+            response.setEndTime(Instant.now());
+            return true;
+        }
+    }
+
+    boolean applyTimedOutResult(SimulationResponse response, SimulationResult result, String warningMessage) {
+        if (result == null || result.getStatus() != SimulationResult.Status.TIMEOUT
+                || result.getDataContainer() == null) {
+            return false;
+        }
+        synchronized (response) {
+            if (isCancelled(response)) {
+                return false;
+            }
+
+            copyResultWaveforms(response, result);
+            response.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
+            response.setErrorMessage(null);
+            List<String> warnings = new ArrayList<>();
+            if (result.getWarnings() != null) {
+                warnings.addAll(result.getWarnings());
+            }
+            if (warningMessage != null && !warningMessage.isBlank()) {
+                warnings.add(warningMessage);
+            }
+            response.setWarnings(warnings);
+            response.setCanContinue(true);
+            response.setSimulatedTime(result.getSimulatedTime());
+            Object targetMeta = result.getMetadata().get("targetDuration");
+            response.setTargetTime(targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime());
             response.setEndTime(Instant.now());
             return true;
         }
@@ -1101,6 +1224,7 @@ public class SimulationService {
             }
             response.setStatus(SimulationResponse.SimulationStatus.FAILED);
             response.setErrorMessage(errorMessage);
+            response.setCanContinue(false);
             if (partialResult != null && partialResult.getWarnings() != null
                     && !partialResult.getWarnings().isEmpty()) {
                 response.setWarnings(partialResult.getWarnings());
@@ -1188,7 +1312,7 @@ public class SimulationService {
 
                 switch (simStatus) {
                     case COMPLETED -> completed++;
-                    case FAILED -> {
+                    case FAILED, TIMED_OUT -> {
                         failed++;
                         failedIds.add(simId);
                     }

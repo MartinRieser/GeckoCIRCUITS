@@ -565,11 +565,12 @@ export function resumeSimulation(simulationId: string): Promise<SimulationRespon
 }
 
 /**
- * Continues a completed simulation by additionalTime seconds from its retained final state.
+ * Continues a completed or timed-out simulation from its retained state.
+ * Omit additionalTime on TIMED_OUT runs to resume the remaining time to targetTime.
  */
 export function continueSimulation(
   simulationId: string,
-  additionalTime: number,
+  additionalTime?: number,
   timeoutSeconds?: number,
   breakpoints?: Record<string, number[]>,
 ): Promise<SimulationResponse> {
@@ -577,7 +578,7 @@ export function continueSimulation(
   return request(`/simulations/${simulationId}/continue`, {
     method: 'POST',
     body: JSON.stringify({
-      additionalTime,
+      ...(additionalTime !== undefined ? { additionalTime } : {}),
       ...(timeoutSeconds !== undefined ? { timeoutSeconds } : {}),
       ...(hasBreakpoints ? { breakpoints } : {}),
     }),
@@ -719,6 +720,24 @@ export function streamSimulationProgress(
   source.addEventListener('complete', () => {
     finish();
     handlers.onComplete?.();
+  });
+
+  source.addEventListener('status', (event) => {
+    try {
+      const data = JSON.parse((event as MessageEvent).data) as {
+        status?: string;
+        errorMessage?: string;
+      };
+      if (data.status === 'COMPLETED' || data.status === 'TIMED_OUT') {
+        finish();
+        handlers.onComplete?.();
+      } else if (data.status === 'FAILED') {
+        finish();
+        handlers.onSimError?.(data.errorMessage || 'Simulation failed');
+      }
+    } catch {
+      // ignore malformed payloads
+    }
   });
 
   source.addEventListener('error', (event) => {

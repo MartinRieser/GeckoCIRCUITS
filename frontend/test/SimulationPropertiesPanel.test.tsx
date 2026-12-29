@@ -372,6 +372,7 @@ describe('SimulationPropertiesPanel Component', () => {
         circuitId="test-circuit"
         status="COMPLETED"
         progress={1}
+        canContinue={true}
         defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
         components={dummyComponents}
         results={null}
@@ -402,6 +403,264 @@ describe('SimulationPropertiesPanel Component', () => {
     fireEvent.change(continueInput, { target: { value: '5m' } });
     fireEvent.click(screen.getByRole('button', { name: /Continue/i }));
     expect(onContinueSimulation).toHaveBeenCalledWith(0.005, 300);
+  });
+
+  it('shows timeout banner, Resume to target, and repeatable Continue on TIMED_OUT', () => {
+    const onContinueSimulation = vi.fn();
+
+    render(
+      <SimulationPropertiesPanel
+        circuitId="test-circuit"
+        status="TIMED_OUT"
+        progress={0.5}
+        canContinue={true}
+        simulatedTime={0.01}
+        targetTime={0.02}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler', timeoutSeconds: '240' }}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+        onContinueSimulation={onContinueSimulation}
+      />,
+    );
+
+    expect(screen.getByTestId('sim-timeout-banner')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('insp-resume-timeout-btn'));
+    expect(onContinueSimulation).toHaveBeenCalledWith(undefined, 240);
+
+    fireEvent.click(screen.getByTestId('insp-continue-btn'));
+    expect(onContinueSimulation).toHaveBeenCalledWith(0.02, 240);
+  });
+
+  it('hides Resume and Continue controls when canContinue is false or omitted', () => {
+    const { rerender } = render(
+      <SimulationPropertiesPanel
+        circuitId="test-circuit"
+        status="TIMED_OUT"
+        progress={0.5}
+        canContinue={false}
+        simulatedTime={0.01}
+        targetTime={0.02}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+        onContinueSimulation={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('sim-timeout-banner')).toBeTruthy();
+    expect(screen.queryByTestId('insp-resume-timeout-btn')).toBeNull();
+    expect(screen.queryByTestId('insp-continue-btn')).toBeNull();
+
+    rerender(
+      <SimulationPropertiesPanel
+        circuitId="test-circuit"
+        status="TIMED_OUT"
+        progress={0.5}
+        simulatedTime={0.01}
+        targetTime={0.02}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+        onContinueSimulation={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByTestId('sim-timeout-banner')).toBeTruthy();
+    expect(screen.queryByTestId('insp-resume-timeout-btn')).toBeNull();
+    expect(screen.queryByTestId('insp-continue-btn')).toBeNull();
+  });
+
+  it('preserves optional settings when editing tEnd, dt, or solver', () => {
+    const onSettingsChange = vi.fn();
+    const initial: SimRunSettings = {
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'backward-euler',
+      recordStartTime: '2m',
+      maxPoints: '10000',
+      timeoutSeconds: '240',
+    };
+
+    render(
+      <SimulationPropertiesPanel
+        circuitId="test-circuit"
+        status={null}
+        progress={0}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        settings={initial}
+        onSettingsChange={onSettingsChange}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+      />,
+    );
+
+    fireEvent.change(screen.getByLabelText(/Duration \(tEnd\)/i), { target: { value: '50m' } });
+    expect(onSettingsChange).toHaveBeenLastCalledWith({
+      tEnd: '50m',
+      dt: '1u',
+      solver: 'backward-euler',
+      recordStartTime: '2m',
+      maxPoints: '10000',
+      timeoutSeconds: '240',
+    });
+
+    fireEvent.change(screen.getByLabelText(/Time Step \(dt\)/i), { target: { value: '500n' } });
+    expect(onSettingsChange).toHaveBeenLastCalledWith({
+      tEnd: '20m',
+      dt: '500n',
+      solver: 'backward-euler',
+      recordStartTime: '2m',
+      maxPoints: '10000',
+      timeoutSeconds: '240',
+    });
+
+    fireEvent.change(screen.getByLabelText(/Integration Method/i), { target: { value: 'trapezoidal' } });
+    expect(onSettingsChange).toHaveBeenLastCalledWith({
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'trapezoidal',
+      recordStartTime: '2m',
+      maxPoints: '10000',
+      timeoutSeconds: '240',
+    });
+  });
+
+  it('commits timeout, maxPoints, and recordStartTime edits and clears when deleted', () => {
+    const onSettingsChange = vi.fn();
+    const { rerender } = render(
+      <SimulationPropertiesPanel
+        circuitId="test-circuit"
+        status={null}
+        progress={0}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler', timeoutSeconds: '180' }}
+        onSettingsChange={onSettingsChange}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+      />,
+    );
+
+    const timeoutInput = screen.getByLabelText(/Timeout \(s\)/i) as HTMLInputElement;
+    expect(timeoutInput.value).toBe('180');
+
+    fireEvent.change(timeoutInput, { target: { value: '300' } });
+    expect(onSettingsChange).toHaveBeenLastCalledWith({
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'backward-euler',
+      timeoutSeconds: '300',
+    });
+
+    // Clearing via prop clears the input
+    rerender(
+      <SimulationPropertiesPanel
+        circuitId="test-circuit"
+        status={null}
+        progress={0}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        settings={{ tEnd: '20m', dt: '1u', solver: 'backward-euler' }}
+        onSettingsChange={onSettingsChange}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+      />,
+    );
+    expect(timeoutInput.value).toBe('');
+
+    // Clearing in input deletes the key from committed settings
+    fireEvent.change(screen.getByLabelText(/Max Points/i), { target: { value: '5000' } });
+    expect(onSettingsChange).toHaveBeenLastCalledWith({
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'backward-euler',
+      maxPoints: '5000',
+    });
+    fireEvent.change(screen.getByLabelText(/Max Points/i), { target: { value: '' } });
+    expect(onSettingsChange).toHaveBeenLastCalledWith({
+      tEnd: '20m',
+      dt: '1u',
+      solver: 'backward-euler',
+    });
+  });
+
+  it('clears local drafts when switching circuitId with unlifted settings', () => {
+    const { rerender } = render(
+      <SimulationPropertiesPanel
+        circuitId="circuit-a"
+        status={null}
+        progress={0}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+      />,
+    );
+
+    const recordStartInput = screen.getByLabelText(/Record From \(s\)/i) as HTMLInputElement;
+    const maxPointsInput = screen.getByLabelText(/Max Points/i) as HTMLInputElement;
+    const timeoutInput = screen.getByLabelText(/Timeout \(s\)/i) as HTMLInputElement;
+
+    fireEvent.change(recordStartInput, { target: { value: '1m' } });
+    fireEvent.change(maxPointsInput, { target: { value: '12345' } });
+    fireEvent.change(timeoutInput, { target: { value: '99' } });
+
+    expect(recordStartInput.value).toBe('1m');
+    expect(maxPointsInput.value).toBe('12345');
+    expect(timeoutInput.value).toBe('99');
+
+    rerender(
+      <SimulationPropertiesPanel
+        circuitId="circuit-b"
+        status={null}
+        progress={0}
+        defaults={{ duration: 0.02, timeStep: 1e-6, solverType: 'backward-euler', signals: [] }}
+        components={dummyComponents}
+        results={null}
+        selectedScope="SCOPE.1"
+        onSelectScope={vi.fn()}
+        displayLayout="overlay"
+        onDisplayLayoutChange={vi.fn()}
+        onRunSimulation={vi.fn()}
+      />,
+    );
+
+    expect(recordStartInput.value).toBe('');
+    expect(maxPointsInput.value).toBe('');
+    expect(timeoutInput.value).toBe('');
   });
 });
 

@@ -832,6 +832,7 @@ export function App() {
               effectiveSim.tEnd,
             ).dtStr;
           actions.updateSimSettings({
+            ...simState.simSettings,
             dt: nextDt,
             tEnd: effectiveSim.tEndStr,
             solver: effectiveSim.solver,
@@ -1513,6 +1514,9 @@ export function App() {
             onPause={actions.pauseSimulation}
             onResume={actions.resumeSimulation}
             onContinue={actions.continueSimulation}
+            canContinue={simState.canContinue}
+            simulatedTime={simState.simulatedTime}
+            targetTime={simState.targetTime}
             onCancel={actions.cancelSimulation}
             onOpenConfigModal={() => setSimConfigOpen(true)}
             onStatusMessage={(status) => dispatch({ type: 'STATUS', status })}
@@ -2204,6 +2208,14 @@ export function App() {
                     }
                   }}
                   onRunSimulation={handleQuickRun}
+                  canContinue={simState.canContinue}
+                  simulatedTime={simState.simulatedTime}
+                  targetTime={simState.targetTime}
+                  onContinueSimulation={actions.continueSimulation}
+                  continueDurationSec={effectiveSim.tEnd}
+                  continueDurationStr={effectiveSim.tEndStr}
+                  timeoutSeconds={effectiveSim.timeoutSeconds}
+                  timeStepSec={effectiveSim.dt}
                   onHighlightComponent={setHoveredHighlightComp}
                   onHighlightNet={setHoveredHighlightNet}
                 />
@@ -2402,6 +2414,9 @@ export function App() {
                           onPauseSimulation={actions.pauseSimulation}
                           onResumeSimulation={actions.resumeSimulation}
                           onContinueSimulation={actions.continueSimulation}
+                          canContinue={simState.canContinue}
+                          simulatedTime={simState.simulatedTime}
+                          targetTime={simState.targetTime}
                           onCancelSimulation={actions.cancelSimulation}
                           onCollapse={() => setRightSidebarOpen(false)}
                         />

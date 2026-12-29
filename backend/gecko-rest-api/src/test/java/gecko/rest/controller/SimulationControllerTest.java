@@ -393,6 +393,42 @@ class SimulationControllerTest {
     }
 
     @Test
+    void exportResults_allowsTimedOutPartialWaveforms() throws Exception {
+        testResponse.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
+        testResponse.addResult("time", new double[]{0.0, 0.001});
+        testResponse.addResult("V_out", new double[]{0.0, 6.32});
+
+        when(simulationService.getSimulation(testSimulationId))
+                .thenReturn(testResponse);
+
+        mockMvc.perform(post("/api/v1/simulations/{id}/export", testSimulationId)
+                        .param("format", "csv"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/csv"))
+                .andExpect(content().string("time,V_out\n0.0,0.0\n0.001,6.32\n"));
+    }
+
+    @Test
+    void deleteTimedOutSimulation_releasesRetainedEngineAndClearsCanContinue() throws Exception {
+        testResponse.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
+        testResponse.setCanContinue(true);
+
+        SimulationResponse released = new SimulationResponse(testSimulationId);
+        released.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
+        released.setCanContinue(false);
+
+        when(simulationService.getSimulation(testSimulationId))
+                .thenReturn(testResponse);
+        when(simulationService.cancelSimulation(testSimulationId))
+                .thenReturn(released);
+
+        mockMvc.perform(delete("/api/v1/simulations/{id}", testSimulationId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("TIMED_OUT"))
+                .andExpect(jsonPath("$.canContinue").value(false));
+    }
+
+    @Test
     void exportResults_invalidFormat_returnsBadRequest() throws Exception {
         mockMvc.perform(post("/api/v1/simulations/{id}/export", testSimulationId)
                         .param("format", "json"))

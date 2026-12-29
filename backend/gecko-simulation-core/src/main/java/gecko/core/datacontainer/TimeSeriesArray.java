@@ -105,6 +105,22 @@ public final class TimeSeriesArray extends AbstractTimeSeries {
     }
 
     /**
+     * Compacts stored time entries in-place by keeping every {@code stride}-th sample.
+     *
+     * @param stride sampling stride ({@code <= 1} is a no-op)
+     */
+    public void compactByStride(final int stride) {
+        if (stride <= 1 || _maximumIndex < 0) {
+            return;
+        }
+        int writeIdx = 0;
+        for (int readIdx = 0; readIdx <= _maximumIndex; readIdx += stride) {
+            _timeSeries[writeIdx++] = _timeSeries[readIdx];
+        }
+        _maximumIndex = writeIdx - 1;
+    }
+
+    /**
      * Gets the capacity of this time series array.
      *
      * @return the array size

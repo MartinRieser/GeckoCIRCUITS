@@ -172,7 +172,7 @@ class HeadlessSimulationContinueAndWindowTest {
     }
 
     @Test
-    void continueSimulationRejectsSubStepDurationAndExhaustedCap() {
+    void continueSimulationRejectsSubStepAndCompactsWhenCapReached() {
         HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
         engine.setRetainSessionAfterRun(true);
         try {
@@ -194,9 +194,248 @@ class HeadlessSimulationContinueAndWindowTest {
                     "Expected sub-step error, got: " + subStep.getErrorMessage());
 
             SimulationResult capReached = engine.continueSimulation(0.001, rows);
-            assertFalse(capReached.isSuccess());
-            assertTrue(capReached.getErrorMessage().contains("row cap"),
-                    "Expected row-cap error, got: " + capReached.getErrorMessage());
+            assertTrue(capReached.isSuccess(),
+                    "Continuation at row cap should dynamically compact instead of failing: "
+                            + capReached.getErrorMessage());
+            double[] t = capReached.getTimeArray();
+            assertTrue(t.length <= rows, "Compacted rows must stay <= cap=" + rows + ", got " + t.length);
+            assertTrue(t[t.length - 1] >= 0.0019, "Expected end time ~0.002, got " + t[t.length - 1]);
+            for (int i = 1; i < t.length; i++) {
+                assertTrue(t[i] > t[i - 1], "Timestamps must remain strictly increasing at index " + i);
+            }
+        } finally {
+            engine.closeSession();
+        }
+    }
+
+    @Test
+    void repeatedContinuationsBeyondCapHaveNoLimitAndExactTimestamps() {
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        try {
+            double dt = 1e-5;
+            SimulationResult r = engine.runSimulation(
+                    SimulationConfig.builder()
+                            .circuitModel(buildRcModel())
+                            .stepWidth(dt)
+                            .simulationDuration(0.001)
+                            .signals(List.of("uOut"))
+                            .build());
+            assertTrue(r.isSuccess());
+
+            int cap = 60;
+            for (int i = 0; i < 5; i++) {
+                r = engine.continueSimulation(0.001, cap);
+                assertTrue(r.isSuccess(), "Continuation #" + (i + 1) + " failed: " + r.getErrorMessage());
+                double[] t = r.getTimeArray();
+                assertTrue(t.length <= cap, "Expected rows <= " + cap + ", got " + t.length);
+                assertTrue(t.length > 0);
+                for (int j = 1; j < t.length; j++) {
+                    assertTrue(t[j] > t[j - 1],
+                            "Timestamps must be strictly increasing after continue #" + (i + 1));
+                }
+            }
+            assertEquals(0.006, engine.getTargetDuration(), 1e-12);
+            double[] finalTime = r.getTimeArray();
+            assertTrue(finalTime[finalTime.length - 1] >= 0.0055,
+                    "Expected compacted waveform to span near 0.006, got " + finalTime[finalTime.length - 1]);
+        } finally {
+            engine.closeSession();
+        }
+    }
+
+    @Test
+    void timeoutPreservesStateAndAllowsResumeToTargetAndFurtherContinue() {
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        try {
+            double dt = 1e-5;
+            engine.setProgressListener((t, end, step) -> {
+                if (step >= 1000) {
+                    engine.requestTimeoutStop();
+                }
+            });
+            SimulationResult timedOut = engine.runSimulation(
+                    SimulationConfig.builder()
+                            .circuitModel(buildRcModel())
+                            .stepWidth(dt)
+                            .simulationDuration(0.02)
+                            .signals(List.of("uOut"))
+                            .build());
+            assertEquals(SimulationResult.Status.TIMEOUT, timedOut.getStatus());
+            assertTrue(engine.hasActiveSession());
+            assertFalse(engine.isSessionCompletedToTarget());
+            assertTrue(timedOut.getTimeArray().length > 500);
+            assertTrue(engine.getSimulatedTime() < 0.015);
+            assertTrue(engine.getRemainingTimeToTarget() > 0.005);
+
+            engine.setProgressListener(null);
+            SimulationResult resumed = engine.resumeSimulationToTarget();
+            assertTrue(resumed.isSuccess(), "Resume failed: " + resumed.getErrorMessage());
+            assertTrue(engine.isSessionCompletedToTarget());
+            assertEquals(0.02, engine.getTargetDuration(), 1e-12);
+            float[] vResumed = resumed.getSignalData(0);
+            assertEquals(10.0, vResumed[vResumed.length - 1], 0.1);
+
+            SimulationResult extended = engine.continueSimulation(0.002);
+            assertTrue(extended.isSuccess(), "Continue after resume failed: " + extended.getErrorMessage());
+            assertEquals(0.022, engine.getTargetDuration(), 1e-12);
+            double[] tExt = extended.getTimeArray();
+            assertTrue(tExt[tExt.length - 1] >= 0.0219);
+        } finally {
+            engine.closeSession();
+        }
+    }
+
+    @Test
+    void timeoutFollowedByDirectContinueExtendsFromReachedTime() {
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        try {
+            double dt = 1e-5;
+            engine.setProgressListener((t, end, step) -> {
+                if (step >= 1000) {
+                    engine.requestTimeoutStop();
+                }
+            });
+            SimulationResult timedOut = engine.runSimulation(
+                    SimulationConfig.builder()
+                            .circuitModel(buildRcModel())
+                            .stepWidth(dt)
+                            .simulationDuration(0.02)
+                            .signals(List.of("uOut"))
+                            .build());
+            assertEquals(SimulationResult.Status.TIMEOUT, timedOut.getStatus());
+            double reached = timedOut.getSimulatedTime();
+            assertTrue(reached > 0.005 && reached < 0.015);
+
+            engine.setProgressListener(null);
+            SimulationResult continued = engine.continueSimulation(0.001);
+            assertTrue(continued.isSuccess(), "Direct continue after timeout failed: " + continued.getErrorMessage());
+            assertEquals(reached + 0.001, engine.getTargetDuration(), 1e-12);
+            double[] tCont = continued.getTimeArray();
+            assertTrue(tCont[tCont.length - 1] >= reached + 0.0009);
+            assertTrue(tCont[tCont.length - 1] <= reached + 0.001 + dt);
+        } finally {
+            engine.closeSession();
+        }
+    }
+
+    @Test
+    void adaptiveSteppingTimeoutAndResumeDoesNotDuplicateRows() {
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        try {
+            double dt = 1e-5;
+            engine.setProgressListener((t, end, step) -> {
+                if (step >= 1000) {
+                    engine.requestTimeoutStop();
+                }
+            });
+            SimulationResult timedOut = engine.runSimulation(
+                    SimulationConfig.builder()
+                            .circuitModel(buildRcModel())
+                            .stepWidth(dt)
+                            .simulationDuration(0.02)
+                            .adaptiveStepSize(true)
+                            .signals(List.of("uOut"))
+                            .build());
+            assertEquals(SimulationResult.Status.TIMEOUT, timedOut.getStatus());
+
+            engine.setProgressListener(null);
+            SimulationResult resumed = engine.resumeSimulationToTarget();
+            assertTrue(resumed.isSuccess(), "Adaptive resume failed: " + resumed.getErrorMessage());
+            double[] t = resumed.getTimeArray();
+            assertTrue(t.length > 1900, "Expected full adaptive grid, got " + t.length);
+            assertTrue(t[t.length - 1] >= 0.01999);
+            for (int i = 1; i < t.length; i++) {
+                assertTrue(t[i] > t[i - 1],
+                        "Duplicate or non-monotonic timestamp at index " + i + ": " + t[i - 1] + " -> " + t[i]);
+            }
+        } finally {
+            engine.closeSession();
+        }
+    }
+
+    @Test
+    void continueSimulationRejectsMaxRowsOfOne() {
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        try {
+            SimulationResult first = engine.runSimulation(
+                    SimulationConfig.builder()
+                            .circuitModel(buildRcModel())
+                            .stepWidth(1e-5)
+                            .simulationDuration(0.001)
+                            .signals(List.of("uOut"))
+                            .build());
+            assertTrue(first.isSuccess(), "Initial run failed: " + first.getErrorMessage());
+
+            SimulationResult badContinue = engine.continueSimulation(0.001, 1L);
+            assertFalse(badContinue.isSuccess());
+            assertEquals("maxTotalRecordedRows must be <= 0 (unbounded) or >= 2", badContinue.getErrorMessage());
+
+            // Also verify resumeSimulationToTarget rejects maxTotalRecordedRows == 1
+            engine.setProgressListener((t, end, step) -> {
+                if (step >= 1000) {
+                    engine.requestTimeoutStop();
+                }
+            });
+            SimulationResult timedOut = engine.continueSimulation(0.02, 0L);
+            assertEquals(SimulationResult.Status.TIMEOUT, timedOut.getStatus());
+            engine.setProgressListener(null);
+
+            SimulationResult badResume = engine.resumeSimulationToTarget(1L);
+            assertFalse(badResume.isSuccess());
+            assertEquals("maxTotalRecordedRows must be <= 0 (unbounded) or >= 2", badResume.getErrorMessage());
+        } finally {
+            engine.closeSession();
+        }
+    }
+
+    @Test
+    void completedSimulatedTimeMatchesTargetWithoutDtOvershoot() {
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        double dt = 1e-5;
+        double duration = 0.001;
+        SimulationResult res = engine.runSimulation(
+                SimulationConfig.builder()
+                        .circuitModel(buildRcModel())
+                        .stepWidth(dt)
+                        .simulationDuration(duration)
+                        .signals(List.of("uOut"))
+                        .build());
+        assertTrue(res.isSuccess(), "Run failed: " + res.getErrorMessage());
+        double[] time = res.getTimeArray();
+        assertEquals(time[time.length - 1], res.getSimulatedTime(), 1e-12,
+                "Completed simulatedTime must match last completed step time without +dt overshoot");
+        assertTrue(res.getSimulatedTime() <= duration + 1e-12,
+                "Completed simulatedTime must not exceed targetDuration: " + res.getSimulatedTime());
+    }
+
+    @Test
+    void largeExpectedStepCountBeyondIntMaxDoesNotThrow() {
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        engine.setRetainSessionAfterRun(true);
+        try {
+            double dt = 1e-12;
+            double duration = 3e-3; // 3e9 steps > Integer.MAX_VALUE
+            engine.setProgressListener((t, end, step) -> {
+                if (step >= 10) {
+                    engine.requestTimeoutStop();
+                }
+            });
+            SimulationResult res = engine.runSimulation(
+                    SimulationConfig.builder()
+                            .circuitModel(buildRcModel())
+                            .stepWidth(dt)
+                            .simulationDuration(duration)
+                            .dataLoggingInterval(1_000_000)
+                            .signals(List.of("uOut"))
+                            .build());
+            assertEquals(SimulationResult.Status.TIMEOUT, res.getStatus(),
+                    "Expected TIMEOUT (not exception/failure) for > Integer.MAX_VALUE steps, got: "
+                            + res.getStatus() + " (" + res.getErrorMessage() + ")");
         } finally {
             engine.closeSession();
         }

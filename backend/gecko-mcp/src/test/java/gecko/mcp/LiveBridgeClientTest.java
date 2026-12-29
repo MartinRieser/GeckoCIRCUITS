@@ -515,4 +515,109 @@ class LiveBridgeClientTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void stopsPollingOnTimedOutAndAllowsResumeWithoutAdditionalTime() throws Exception {
+        AtomicReference<String> lastContinueBody = new AtomicReference<>("");
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        String baseUrl = "http://127.0.0.1:" + port + "/api/v1";
+
+        server.createContext("/api/v1/simulations", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String method = exchange.getRequestMethod();
+            String reqBody = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            String body;
+            int status = 200;
+            if ("POST".equals(method) && path.equals("/api/v1/simulations")) {
+                status = 201;
+                body = "{\"simulationId\":\"to-1\",\"status\":\"TIMED_OUT\","
+                        + "\"canContinue\":true,\"simulatedTime\":0.001,\"targetTime\":0.004,"
+                        + "\"warnings\":[\"Paused at timeout\"]}";
+            } else if ("POST".equals(method) && path.equals("/api/v1/simulations/to-1/continue")) {
+                lastContinueBody.set(reqBody);
+                body = "{\"simulationId\":\"to-1\",\"status\":\"COMPLETED\","
+                        + "\"canContinue\":true,\"simulatedTime\":0.004,\"targetTime\":0.004}";
+            } else if ("GET".equals(method) && path.equals("/api/v1/simulations/to-1/results")) {
+                body = "{\"time\":[0.0,0.001],\"uOut\":[0.0,6.32]}";
+            } else {
+                status = 404;
+                body = "{}";
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        server.start();
+        try {
+            LiveBridgeClient client = new LiveBridgeClient(HttpClient.newHttpClient(), baseUrl);
+            Map<String, Object> sim = client.executeLiveEdit(Map.of(
+                    "circuit_id", "c1",
+                    "operation", "simulate",
+                    "payload", Map.of("duration", 0.004, "dt", 1e-5)));
+            assertEquals("TIMED_OUT", sim.get("status"));
+            assertEquals(Boolean.TRUE, sim.get("can_continue"));
+            assertEquals(0.001, ((Number) sim.get("simulated_time")).doubleValue(), 1e-12);
+            assertEquals(0.004, ((Number) sim.get("target_time")).doubleValue(), 1e-12);
+
+            Map<String, Object> resumed = client.executeLiveEdit(Map.of(
+                    "circuit_id", "c1",
+                    "operation", "continue_simulation",
+                    "payload", Map.of("simulation_id", "to-1")));
+            assertEquals("SUCCESS", resumed.get("status"));
+            assertFalse(lastContinueBody.get().contains("additionalTime"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void executeDebugStepSettlesOnTimedOut() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        String baseUrl = "http://127.0.0.1:" + port + "/api/v1";
+
+        server.createContext("/api/v1/simulations", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            String method = exchange.getRequestMethod();
+            String body;
+            int status = 200;
+            if ("POST".equals(method) && path.equals("/api/v1/simulations/dbg-to/debug/step")) {
+                body = "{\"ok\":true}";
+            } else if ("GET".equals(method) && path.equals("/api/v1/simulations/dbg-to/debug/state")) {
+                body = "{\"paused\":false}";
+            } else if ("GET".equals(method) && path.equals("/api/v1/simulations/dbg-to")) {
+                body = "{\"simulationId\":\"dbg-to\",\"status\":\"TIMED_OUT\"}";
+            } else {
+                status = 404;
+                body = "{}";
+            }
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(status, bytes.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(bytes);
+            }
+        });
+
+        server.start();
+        try {
+            LiveBridgeClient client = new LiveBridgeClient(HttpClient.newHttpClient(), baseUrl);
+            long start = System.currentTimeMillis();
+            Map<String, Object> res = client.executeLiveEdit(Map.of(
+                    "circuit_id", "c1",
+                    "operation", "debug_step",
+                    "payload", Map.of("simulation_id", "dbg-to")));
+            long elapsed = System.currentTimeMillis() - start;
+            assertEquals("SUCCESS", res.get("status"));
+            assertTrue(elapsed < 5_000L, "Expected debug_step to settle immediately on TIMED_OUT, took " + elapsed + "ms");
+        } finally {
+            server.stop(0);
+        }
+    }
 }

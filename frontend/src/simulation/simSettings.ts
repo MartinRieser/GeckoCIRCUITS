@@ -7,13 +7,33 @@
  */
 import { formatEngineeringValue, parseEngineeringValue } from '../model/componentSchema';
 import { ControlComponentType, LkComponentType, SIMULATION_DEFAULTS } from '../model/constants';
-import type { SimulationDefaults, SimRunSettings } from '../model/types';
+import type { SimulationDefaults, SimulationStatus, SimRunSettings } from '../model/types';
 
 /** Built-in duration fallback used when neither settings nor defaults exist. */
 export const DEFAULT_T_END_STR = '20m';
 
 /** Built-in time-step fallback used when neither settings nor defaults exist. */
 export const DEFAULT_DT_STR = '1u';
+
+/** Numeric fallback time step (seconds) used for remaining-time epsilon checks. */
+export const DEFAULT_DT_FALLBACK = 1e-6;
+
+/**
+ * Returns `true` when a `TIMED_OUT` simulation still has more than half a
+ * time step remaining before reaching its target end time.
+ */
+export function hasRemainingTargetTime(
+  status: SimulationStatus | null | undefined,
+  simulatedTime: number | null | undefined,
+  targetTime: number | null | undefined,
+  dt?: number | null,
+): boolean {
+  if (status !== 'TIMED_OUT' || targetTime == null || simulatedTime == null) {
+    return false;
+  }
+  const effDt = typeof dt === 'number' && Number.isFinite(dt) && dt > 0 ? dt : DEFAULT_DT_FALLBACK;
+  return targetTime - simulatedTime > effDt * 0.5;
+}
 
 /** Built-in solver fallback used when neither settings nor defaults exist. */
 export const DEFAULT_SOLVER = 'backward-euler';

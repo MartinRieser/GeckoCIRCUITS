@@ -127,7 +127,8 @@ public class SimulationController {
             return ResponseEntity.notFound().build();
         }
 
-        if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED) {
+        if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
+                && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
             return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
         }
 
@@ -157,7 +158,8 @@ public class SimulationController {
             return ResponseEntity.notFound().build();
         }
 
-        if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED) {
+        if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
+                && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
             return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
         }
 
@@ -270,11 +272,12 @@ public class SimulationController {
      * @return Cancelled simulation response
      */
     @DeleteMapping("/{simulationId}")
-    @Operation(summary = "Cancel simulation", description = "Cancel a pending or running simulation")
+    @Operation(summary = "Cancel or release simulation",
+            description = "Cancel a pending or running simulation, or release the retained engine state of a TIMED_OUT simulation")
     @ApiResponses(value = {
-            @ApiResponse(responseCode = "200", description = "Simulation cancelled"),
+            @ApiResponse(responseCode = "200", description = "Simulation cancelled or timed-out engine released"),
             @ApiResponse(responseCode = "404", description = "Simulation not found"),
-            @ApiResponse(responseCode = "409", description = "Simulation already completed")
+            @ApiResponse(responseCode = "409", description = "Simulation already completed or failed")
     })
     public ResponseEntity<SimulationResponse> cancelSimulation(
             @Parameter(description = "Simulation ID")
@@ -285,7 +288,7 @@ public class SimulationController {
             return ResponseEntity.notFound().build();
         }
 
-        // Only allow cancellation of pending/running simulations
+        // Only allow cancellation of pending/running simulations or explicit release of timed-out sessions
         if (response.getStatus() == SimulationResponse.SimulationStatus.COMPLETED ||
                 response.getStatus() == SimulationResponse.SimulationStatus.FAILED) {
             return ResponseEntity.status(HttpStatus.CONFLICT).body(response);
@@ -362,36 +365,43 @@ public class SimulationController {
     public ResponseEntity<SimulationResponse> continueSimulation(
             @Parameter(description = "Simulation ID")
             @PathVariable String simulationId,
-            @RequestBody Map<String, Object> body) {
+            @RequestBody(required = false) Map<String, Object> body) {
 
-        Object addObj = body.get("additionalTime") != null ? body.get("additionalTime") : body.get("additional_time");
-        if (!(addObj instanceof Number n)) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "additionalTime (number > 0) is required");
-        }
-        Integer timeoutSec = body.get("timeoutSeconds") instanceof Number tn
-                ? tn.intValue()
-                : (body.get("timeout_seconds") instanceof Number tn2 ? tn2.intValue() : null);
-
+        Double additionalTime = null;
+        Integer timeoutSec = null;
         Map<String, List<Integer>> breakpoints = null;
-        if (body.get("breakpoints") instanceof Map<?, ?> rawBp) {
-            breakpoints = new HashMap<>();
-            for (Map.Entry<?, ?> entry : rawBp.entrySet()) {
-                if (entry.getKey() instanceof String key && entry.getValue() instanceof List<?> rawLines) {
-                    List<Integer> lines = new ArrayList<>();
-                    for (Object lineObj : rawLines) {
-                        if (lineObj instanceof Number ln) {
-                            lines.add(ln.intValue());
+        if (body != null) {
+            Object addObj = body.get("additionalTime") != null ? body.get("additionalTime") : body.get("additional_time");
+            if (addObj != null) {
+                if (!(addObj instanceof Number n)) {
+                    throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "additionalTime must be a positive number");
+                }
+                additionalTime = n.doubleValue();
+            }
+            timeoutSec = body.get("timeoutSeconds") instanceof Number tn
+                    ? tn.intValue()
+                    : (body.get("timeout_seconds") instanceof Number tn2 ? tn2.intValue() : null);
+
+            if (body.get("breakpoints") instanceof Map<?, ?> rawBp) {
+                breakpoints = new HashMap<>();
+                for (Map.Entry<?, ?> entry : rawBp.entrySet()) {
+                    if (entry.getKey() instanceof String key && entry.getValue() instanceof List<?> rawLines) {
+                        List<Integer> lines = new ArrayList<>();
+                        for (Object lineObj : rawLines) {
+                            if (lineObj instanceof Number ln) {
+                                lines.add(ln.intValue());
+                            }
                         }
-                    }
-                    if (!lines.isEmpty()) {
-                        breakpoints.put(key, lines);
+                        if (!lines.isEmpty()) {
+                            breakpoints.put(key, lines);
+                        }
                     }
                 }
             }
         }
 
         SimulationResponse response = simulationService.continueSimulation(
-                simulationId, n.doubleValue(), timeoutSec, breakpoints);
+                simulationId, additionalTime, timeoutSec, breakpoints);
         if (response == null) {
             return ResponseEntity.notFound().build();
         }
@@ -507,7 +517,8 @@ public class SimulationController {
             return ResponseEntity.notFound().build();
         }
 
-        if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED) {
+        if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
+                && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
             return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
         }
 

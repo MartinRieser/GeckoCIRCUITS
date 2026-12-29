@@ -3,9 +3,8 @@ package gecko.rest.model;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Response DTO for circuit simulation results.
@@ -14,7 +13,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class SimulationResponse {
 
     public enum SimulationStatus {
-        PENDING, RUNNING, PAUSED, COMPLETED, FAILED
+        PENDING, RUNNING, PAUSED, COMPLETED, TIMED_OUT, FAILED
     }
 
     /**
@@ -34,14 +33,17 @@ public class SimulationResponse {
     private volatile SimulationStatus status;
     private volatile Instant startTime;
     private volatile Instant endTime;
-    private final Map<String, double[]> results;
+    private volatile Map<String, double[]> results;
     private volatile String errorMessage;
     private volatile ProgressDetails progressDetails;
     private volatile java.util.List<String> warnings = java.util.List.of();
+    private volatile boolean canContinue;
+    private volatile Double simulatedTime;
+    private volatile Double targetTime;
 
     // Constructors
     public SimulationResponse() {
-        this.results = new ConcurrentHashMap<>();
+        this.results = Map.of();
         this.status = SimulationStatus.PENDING;
     }
 
@@ -84,15 +86,24 @@ public class SimulationResponse {
     }
 
     public Map<String, double[]> getResults() {
-        return Collections.unmodifiableMap(copyResults(results));
+        Map<String, double[]> snapshot = this.results;
+        return Collections.unmodifiableMap(copyResults(snapshot));
     }
 
-    public void setResults(Map<String, double[]> results) {
-        this.results.clear();
-        if (results == null) {
-            return;
+    public void setResults(Map<String, double[]> nextResults) {
+        synchronized (this) {
+            if (nextResults == null || nextResults.isEmpty()) {
+                this.results = Map.of();
+                return;
+            }
+            Map<String, double[]> copy = new LinkedHashMap<>();
+            nextResults.forEach((key, value) -> {
+                if (key != null) {
+                    copy.put(key, value == null ? new double[0] : Arrays.copyOf(value, value.length));
+                }
+            });
+            this.results = Collections.unmodifiableMap(copy);
         }
-        results.forEach(this::addResult);
     }
 
     public String getErrorMessage() {
@@ -120,15 +131,47 @@ public class SimulationResponse {
         this.warnings = warnings == null ? java.util.List.of() : java.util.List.copyOf(warnings);
     }
 
+    /** Whether a live engine session is retained and can be resumed or continued. */
+    public boolean isCanContinue() {
+        return canContinue;
+    }
+
+    public void setCanContinue(boolean canContinue) {
+        this.canContinue = canContinue;
+    }
+
+    /** Actual simulation time reached so far in seconds. */
+    public Double getSimulatedTime() {
+        return simulatedTime;
+    }
+
+    public void setSimulatedTime(Double simulatedTime) {
+        this.simulatedTime = simulatedTime;
+    }
+
+    /** Target simulation end time in seconds. */
+    public Double getTargetTime() {
+        return targetTime;
+    }
+
+    public void setTargetTime(Double targetTime) {
+        this.targetTime = targetTime;
+    }
+
     public void addResult(String signalName, double[] signalData) {
         if (signalName == null) {
             return;
         }
-        this.results.put(signalName, signalData == null ? new double[0] : Arrays.copyOf(signalData, signalData.length));
+        synchronized (this) {
+            Map<String, double[]> updated = new LinkedHashMap<>(this.results);
+            updated.put(signalName, signalData == null ? new double[0] : Arrays.copyOf(signalData, signalData.length));
+            this.results = Collections.unmodifiableMap(updated);
+        }
     }
 
     public double[] getResult(String signalName) {
-        double[] data = this.results.get(signalName);
+        Map<String, double[]> snapshot = this.results;
+        double[] data = snapshot.get(signalName);
         if (data == null) {
             return null;
         }
@@ -156,7 +199,7 @@ public class SimulationResponse {
     }
 
     private static Map<String, double[]> copyResults(Map<String, double[]> source) {
-        Map<String, double[]> copy = new HashMap<>();
+        Map<String, double[]> copy = new LinkedHashMap<>();
         source.forEach((key, value) -> copy.put(key,
                 value == null ? new double[0] : Arrays.copyOf(value, value.length)));
         return copy;

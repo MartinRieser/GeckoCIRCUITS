@@ -66,6 +66,7 @@ import { FullScreenOverlayChart } from './charts/OverlayChart';
 import { FullScreenMultiGraphChart } from './charts/MultiGraphChart';
 import { FullScreenStackedChart } from './charts/StackedChart';
 import { ScopeContextMenu } from './charts/ScopeContextMenu';
+import { hasRemainingTargetTime } from './simSettings';
 
 export { sampleIndexAt, inferSignalUnit };
 
@@ -111,6 +112,22 @@ export interface ScopeViewTabProps {
   onUpdateGraphRegister?: (patch: Partial<GraphRegister>) => void;
   /** Optional callback to trigger a simulation run. */
   onRunSimulation?: () => void;
+  /** True when the simulation retained solver state and can resume or continue. */
+  canContinue?: boolean;
+  /** Last simulated time reached in seconds. */
+  simulatedTime?: number | null;
+  /** Target simulation end time in seconds. */
+  targetTime?: number | null;
+  /** Optional callback to resume or continue a timed-out/completed simulation. */
+  onContinueSimulation?: (additionalTime?: number, timeoutSeconds?: number) => void;
+  /** Display string for default +Continue duration (e.g. "20m"). */
+  continueDurationStr?: string;
+  /** Numeric default +Continue duration in seconds. */
+  continueDurationSec?: number;
+  /** Active wall-clock timeout in seconds, if configured. */
+  timeoutSeconds?: number;
+  /** Active simulation time step in seconds, used for remaining-time threshold checks. */
+  timeStepSec?: number;
   /** Schematic wires for net discovery and active net highlighting. */
   wires?: EditorWire[];
   /** Optional hover callback to highlight a schematic component. */
@@ -186,6 +203,14 @@ export function ScopeViewTab({
   graphRegister,
   onUpdateGraphRegister,
   onRunSimulation,
+  canContinue,
+  simulatedTime,
+  targetTime,
+  onContinueSimulation,
+  continueDurationStr,
+  continueDurationSec,
+  timeoutSeconds,
+  timeStepSec,
   wires,
   onHighlightComponent,
   onHighlightNet,
@@ -789,9 +814,29 @@ export function ScopeViewTab({
           </div>
 
           {/* Acquisition Status Pill */}
-          <div className={`dso-status-pill ${isRunning ? 'running' : status === 'FAILED' || errorMessage ? 'stop' : results ? 'auto' : 'stop'}`}>
+          <div
+            className={`dso-status-pill ${
+              isRunning
+                ? 'running'
+                : status === 'TIMED_OUT'
+                  ? 'timed-out'
+                  : status === 'FAILED' || errorMessage
+                    ? 'stop'
+                    : results
+                      ? 'auto'
+                      : 'stop'
+            }`}
+          >
             <span className="dso-status-dot" />
-            {isRunning ? 'RUNNING' : status === 'FAILED' || errorMessage ? 'FAILED' : results ? 'AUTO' : 'STOP'}
+            {isRunning
+              ? 'RUNNING'
+              : status === 'TIMED_OUT'
+                ? 'TIMED OUT'
+                : status === 'FAILED' || errorMessage
+                  ? 'FAILED'
+                  : results
+                    ? 'AUTO'
+                    : 'STOP'}
           </div>
         </div>
       </div>
@@ -1436,6 +1481,40 @@ export function ScopeViewTab({
           </div>
         ) : drawerTab === null ? (
           <>
+            {status === 'TIMED_OUT' && (
+              <div className="sim-timeout-banner scope-timeout-banner" data-testid="scope-timeout-banner" role="status">
+                <div className="sim-timeout-banner-text">
+                  <IconWarning size={12} />{' '}
+                  <span>
+                    Simulation timed out
+                    {simulatedTime != null ? ` at ${formatEngineeringValue(simulatedTime, 's')}` : ''}
+                    {targetTime != null ? ` of ${formatEngineeringValue(targetTime, 's')}` : ''} — partial waveforms shown.
+                  </span>
+                </div>
+                {canContinue === true && onContinueSimulation && (
+                  <div className="scope-timeout-actions">
+                    {hasRemainingTargetTime(status, simulatedTime, targetTime, timeStepSec) && (
+                      <button
+                        type="button"
+                        data-testid="scope-resume-timeout-btn"
+                        className="sim-btn toolbar-resume-btn"
+                        onClick={() => onContinueSimulation(undefined, timeoutSeconds)}
+                      >
+                        <IconPlay size={11} /> Resume
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      data-testid="scope-continue-btn"
+                      className="sim-btn resume"
+                      onClick={() => onContinueSimulation(continueDurationSec, timeoutSeconds)}
+                    >
+                      <IconPlay size={11} /> +Continue{continueDurationStr ? ` +${continueDurationStr}` : ''}
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
             {/* The Oscilloscope Screen Bezel */}
             <div className="dso-screen-bezel">
               <div className="dso-bezel-main-row">

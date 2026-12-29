@@ -192,6 +192,44 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
     public AbstractTimeSeries getTimeSeries(final int row) {
         return _timeSerieArray;
     }
+    /**
+     * Compacts recorded waveform rows in-place by keeping every {@code stride}-th sample,
+     * preserving exact timestamps for each kept row and recomputing min/max bounds.
+     *
+     * @param stride sampling stride ({@code <= 1} is a no-op)
+     */
+    public void compactByStride(final int stride) {
+        if (stride <= 1 || _maximumIndex < 0) {
+            return;
+        }
+        if (!(_timeSerieArray instanceof TimeSeriesArray)) {
+            TimeSeriesArray arrayTs = new TimeSeriesArray(_maximumIndex + 1);
+            for (int i = 0; i <= _maximumIndex; i++) {
+                arrayTs.setValue(i, _timeSerieArray.getValue(i));
+            }
+            _timeSerieArray = arrayTs;
+        }
+        ((TimeSeriesArray) _timeSerieArray).compactByStride(stride);
+
+        int newLength = 0;
+        for (int row = 0; row < _data.length; row++) {
+            float[] rowData = _data[row];
+            HiLoData minMax = null;
+            int writeIdx = 0;
+            for (int readIdx = 0; readIdx <= _maximumIndex; readIdx += stride) {
+                float value = rowData[readIdx];
+                rowData[writeIdx++] = value;
+                minMax = HiLoData.mergeFromValue(minMax, value);
+            }
+            _abMinMaxValues[row] = minMax;
+            newLength = writeIdx;
+        }
+        if (_data.length == 0) {
+            newLength = _timeSerieArray.getMaximumIndex() + 1;
+        }
+        _maximumIndex = newLength - 1;
+    }
+
     @Override
     public float[] getDataArray() {
         // ALLOWED: DataContainerSimple stores 2D time-series data; flat-array access is intentionally unsupported

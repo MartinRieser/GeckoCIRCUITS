@@ -435,6 +435,7 @@ describe('SimToolbarStrip', () => {
         isRunning={false}
         status="COMPLETED"
         progress={1}
+        canContinue={true}
         settings={{
           tEnd: '20m',
           dt: '1u',
@@ -467,5 +468,75 @@ describe('SimToolbarStrip', () => {
       maxPoints: '200000',
       timeoutSeconds: '600',
     });
+  });
+
+  it('shows Resume and +Continue buttons when TIMED_OUT with remaining time', () => {
+    const onContinue = vi.fn();
+
+    render(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status="TIMED_OUT"
+        progress={0.4}
+        canContinue={true}
+        simulatedTime={0.008}
+        targetTime={0.02}
+        settings={{
+          tEnd: '20m',
+          dt: '1u',
+          solver: 'backward-euler',
+          timeoutSeconds: '180',
+        }}
+        components={[]}
+        onSettingsChange={vi.fn()}
+        onQuickRun={vi.fn()}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onContinue={onContinue}
+        onCancel={vi.fn()}
+        onOpenConfigModal={vi.fn()}
+      />,
+    );
+
+    const resumeBtn = screen.getByTestId('toolbar-resume-timeout-btn');
+    const continueBtn = screen.getByTestId('toolbar-continue-btn');
+    expect(continueBtn.textContent).toContain('+20m');
+
+    fireEvent.click(resumeBtn);
+    expect(onContinue).toHaveBeenCalledWith(undefined, 180);
+
+    fireEvent.click(continueBtn);
+    expect(onContinue).toHaveBeenCalledWith(0.02, 180);
+  });
+
+  it('hides Resume and +Continue buttons when canContinue is false', () => {
+    render(
+      <SimToolbarStrip
+        circuitId="ckt-1"
+        isRunning={false}
+        status="TIMED_OUT"
+        progress={0.4}
+        canContinue={false}
+        simulatedTime={0.008}
+        targetTime={0.02}
+        settings={{
+          tEnd: '20m',
+          dt: '1u',
+          solver: 'backward-euler',
+        }}
+        components={[]}
+        onSettingsChange={vi.fn()}
+        onQuickRun={vi.fn()}
+        onPause={vi.fn()}
+        onResume={vi.fn()}
+        onContinue={vi.fn()}
+        onCancel={vi.fn()}
+        onOpenConfigModal={vi.fn()}
+      />,
+    );
+
+    expect(screen.queryByTestId('toolbar-resume-timeout-btn')).toBeNull();
+    expect(screen.queryByTestId('toolbar-continue-btn')).toBeNull();
   });
 });

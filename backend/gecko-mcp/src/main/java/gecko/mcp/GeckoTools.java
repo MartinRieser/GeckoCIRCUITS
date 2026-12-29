@@ -694,7 +694,7 @@ final class GeckoTools {
                                 + "patch_script: {source_code?, static_variables?, static_code?, tasks?, upsert_task?, remove_task?}. "
                                 + "patch_sim_settings: {timeStep|dt?, duration|t_end?, solverType?}. "
                                 + "simulate: {simulation_time|duration?, time_step|dt?, max_points?, record_start_time?, timeout_seconds?, breakpoints?}. "
-                                + "continue_simulation: {simulation_id, additional_time, timeout_seconds?, breakpoints?}. "
+                                + "continue_simulation: {simulation_id, additional_time?, timeout_seconds?, breakpoints?} (omit additional_time when TIMED_OUT to resume remaining target time). "
                                 + "get_waveforms: {simulation_id, signals?, t_start?, t_end?, max_points?}. "
                                 + "debug_breakpoints: {simulation_id, breakpoints: {block: [line,...]}}. "
                                 + "debug_step|debug_resume|debug_state: {simulation_id}. "

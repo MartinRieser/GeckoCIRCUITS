@@ -12,8 +12,8 @@ package gecko.core.simulation;
  */
 public final class SimulationLimits {
 
-    /** Upper bound of integration steps per simulation run (or accumulated continuations). */
-    public static final long MAX_SIMULATION_STEPS = 100_000_000L;
+    /** Maximum safe step count for arithmetic checks before overflowing 64-bit {@code long}. */
+    public static final long MAX_STEP_ARITHMETIC = Long.MAX_VALUE / 4L;
 
     /** Default cap on recorded waveform rows when the caller omits {@code maxPoints}. */
     public static final long DEFAULT_MAX_RECORDED_ROWS = 50_000L;

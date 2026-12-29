@@ -15,6 +15,7 @@ import {
   DT_PRESETS,
   T_END_PRESETS,
   detectMaxCircuitFrequency,
+  hasRemainingTargetTime,
   resolveActiveSimSettings,
   suggestAutoTimeStep,
 } from './simSettings';
@@ -53,8 +54,14 @@ export interface SimToolbarStripProps {
   onPause: () => void;
   /** Resumes a paused simulation run. */
   onResume: () => void;
-  /** Continues a completed simulation from its final state by additionalTime seconds. */
-  onContinue?: (additionalTime: number, timeoutSeconds?: number) => void;
+  /** Continues a completed or timed-out simulation from its retained state. Omit additionalTime to resume remaining time on TIMED_OUT. */
+  onContinue?: (additionalTime?: number, timeoutSeconds?: number) => void;
+  /** True when the backend retained solver state and can resume or continue. */
+  canContinue?: boolean;
+  /** Last simulated time reached in seconds. */
+  simulatedTime?: number | null;
+  /** Target simulation end time in seconds. */
+  targetTime?: number | null;
   /** Cancels the currently active simulation run. */
   onCancel: () => void;
   /** Opens the full Simulation Configuration modal. */
@@ -105,6 +112,9 @@ export function SimToolbarStrip({
   onPause,
   onResume,
   onContinue,
+  canContinue,
+  simulatedTime,
+  targetTime,
   onCancel,
   onOpenConfigModal,
   onStatusMessage,
@@ -297,6 +307,16 @@ export function SimToolbarStrip({
         : 'BE';
 
   const showActiveControls = isRunning || status === 'PAUSED';
+  const isResumable =
+    (status === 'COMPLETED' || status === 'TIMED_OUT') &&
+    canContinue === true &&
+    Boolean(onContinue);
+  const hasRemainingToTarget = hasRemainingTargetTime(
+    status,
+    simulatedTime,
+    targetTime,
+    resolved.dt,
+  );
 
   return (
     <div className="nav-sim-group" data-testid="sim-toolbar-strip">
@@ -337,17 +357,31 @@ export function SimToolbarStrip({
             <span className="kbd-shortcut run-kbd">F5</span>
           </button>
 
-          {status === 'COMPLETED' && onContinue && (
+          {isResumable && hasRemainingToTarget && onContinue && (
+            <button
+              type="button"
+              data-testid="toolbar-resume-timeout-btn"
+              className="nav-btn toolbar-resume-btn"
+              onClick={() => onContinue(undefined, resolved.timeoutSeconds)}
+              disabled={!circuitId}
+              title={`Resume timed-out simulation from ${simulatedTime ?? 0}s to ${targetTime}s`}
+            >
+              <IconPlay size={11} />
+              <span>Resume</span>
+            </button>
+          )}
+
+          {isResumable && onContinue && (
             <button
               type="button"
               data-testid="toolbar-continue-btn"
               className="nav-btn"
               onClick={() => onContinue(resolved.tEnd, resolved.timeoutSeconds)}
               disabled={!circuitId}
-              title={`Continue simulation from final state by +${resolved.tEndStr}s`}
+              title={`Continue simulation from retained state by +${resolved.tEndStr}s (no limit on repeats)`}
             >
               <IconPlay size={11} />
-              <span>+Continue</span>
+              <span>+Continue +{resolved.tEndStr}</span>
             </button>
           )}
 

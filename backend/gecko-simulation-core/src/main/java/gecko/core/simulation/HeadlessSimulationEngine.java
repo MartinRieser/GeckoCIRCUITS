@@ -102,13 +102,14 @@ public class HeadlessSimulationEngine {
 
     private final AtomicReference<EngineState> state = new AtomicReference<>(EngineState.IDLE);
     private final AtomicBoolean cancelRequested = new AtomicBoolean(false);
+    private final AtomicBoolean timeoutRequested = new AtomicBoolean(false);
     private final java.util.concurrent.atomic.AtomicLong pausedWallTimeMs =
             new java.util.concurrent.atomic.AtomicLong();
 
     // Progress tracking
     private volatile double currentTime = 0;
     private volatile double endTime = 0;
-    private volatile int currentStep = 0;
+    private volatile long currentStep = 0L;
     private volatile long simulationStartTime = 0;
 
     // Event listener
@@ -141,6 +142,9 @@ public class HeadlessSimulationEngine {
     private static final double LTE_ABSOLUTE_FLOOR = 1e-3;
 
     private static final int MAX_SEMICONDUCTOR_ITERATIONS = 10_000;
+
+    /** Initial allocation cap for DataContainerGlobal (auto-grows on demand during long runs/continuations). */
+    private static final long MAX_INITIAL_DATA_CONTAINER_CAPACITY = 1_000_000L;
 
     // Solver components
     private MnaSolver matrixSolver;
@@ -192,7 +196,7 @@ public class HeadlessSimulationEngine {
         final SimulationConfig config;
         final SolverSettingsCore settings;
         final double dt;
-        final int expectedSteps;
+        final long expectedSteps;
         final DataContainerGlobal dataContainer;
         final float[] values;
         final String[] signalNames;
@@ -214,12 +218,14 @@ public class HeadlessSimulationEngine {
         final NonlinearConvergenceController nrController;
         final List<EarlyStopWatcher> earlyStopWatchers;
         final boolean[] earlyStopDisarmed;
-        int loggedGridRows;
+        long loggedGridRows;
         double targetDuration;
-        int effectiveLoggingInterval;
+        long effectiveLoggingInterval;
         long maxTotalRecordedRows;
+        boolean completedToTarget;
+        double lastCompletedTime;
 
-        SessionState(SimulationConfig config, SolverSettingsCore settings, double dt, int expectedSteps,
+        SessionState(SimulationConfig config, SolverSettingsCore settings, double dt, long expectedSteps,
                      DataContainerGlobal dataContainer, float[] values, String[] signalNames,
                      int[] signalNodes, VirtualSignal[] signalVirtual,
                      ControlCalculatorBuilder.Probe[] signalProbes,
@@ -257,8 +263,10 @@ public class HeadlessSimulationEngine {
             this.earlyStopWatchers = earlyStopWatchers != null ? earlyStopWatchers : List.of();
             this.earlyStopDisarmed = new boolean[this.earlyStopWatchers.size()];
             this.targetDuration = targetDuration;
-            this.effectiveLoggingInterval = Math.max(1, config.getDataLoggingInterval());
+            this.effectiveLoggingInterval = Math.max(1L, config.getDataLoggingInterval());
             this.maxTotalRecordedRows = 0L;
+            this.completedToTarget = false;
+            this.lastCompletedTime = 0.0;
         }
     }
 
@@ -302,11 +310,15 @@ public class HeadlessSimulationEngine {
         if (!Double.isFinite(additionalDuration) || additionalDuration <= 0.0) {
             return SimulationResult.failed("additionalDuration must be finite and > 0");
         }
+        if (maxTotalRecordedRows == 1L) {
+            return SimulationResult.failed("maxTotalRecordedRows must be <= 0 (unbounded) or >= 2");
+        }
         if (!state.compareAndSet(EngineState.IDLE, EngineState.RUNNING)) {
             return SimulationResult.failed("Engine is already running a simulation");
         }
 
         cancelRequested.set(false);
+        timeoutRequested.set(false);
         pausedWallTimeMs.set(0L);
         long startTime = System.currentTimeMillis();
         simulationStartTime = startTime;
@@ -317,20 +329,16 @@ public class HeadlessSimulationEngine {
                 return SimulationResult.failed(
                         "additionalDuration must be >= time step (" + s.dt + " s)");
             }
-            if (maxTotalRecordedRows > 0L) {
-                int existingRows = Math.max(0, s.dataContainer.getMaximumTimeIndex(0) + 1);
-                if (existingRows >= maxTotalRecordedRows) {
-                    return SimulationResult.failed(
-                            "Recorded row cap (" + maxTotalRecordedRows + ") already reached");
-                }
-                long remainingBudget = maxTotalRecordedRows - existingRows;
-                long addSteps = Math.max(1L, Math.round(additionalDuration / s.dt));
-                int requiredInterval = (int) Math.ceil((double) addSteps / remainingBudget);
-                s.effectiveLoggingInterval = Math.max(s.effectiveLoggingInterval, Math.max(1, requiredInterval));
+            double anchor = s.completedToTarget
+                    ? s.targetDuration
+                    : (currentStep > 0L ? s.lastCompletedTime : 0.0);
+            double newTarget = anchor + additionalDuration;
+            if (!Double.isFinite(newTarget) || (s.dt > 0.0 && newTarget / s.dt > SimulationLimits.MAX_STEP_ARITHMETIC)) {
+                return SimulationResult.failed("additionalDuration overflows simulation step arithmetic");
             }
-            // Anchor on targetDuration (not currentTime, which already stepped one dt past targetDuration)
-            s.targetDuration = s.targetDuration + additionalDuration;
+            s.targetDuration = newTarget;
             s.maxTotalRecordedRows = maxTotalRecordedRows;
+            s.completedToTarget = false;
             endTime = s.targetDuration;
             s.dataContainer.setContainerStatus(ContainerStatus.RUNNING);
             return runLoop(s, startTime);
@@ -341,6 +349,84 @@ public class HeadlessSimulationEngine {
         } finally {
             state.set(EngineState.IDLE);
         }
+    }
+
+    /**
+     * Resumes a paused/timed-out session toward its existing {@code targetDuration},
+     * preserving all circuit, machine, thermal, magnetic, and control-block state.
+     *
+     * @return updated simulation result covering the full accumulated time span
+     */
+    public SimulationResult resumeSimulationToTarget() {
+        return resumeSimulationToTarget(activeSession != null ? activeSession.maxTotalRecordedRows : 0L);
+    }
+
+    /**
+     * Resumes a paused/timed-out session toward its existing {@code targetDuration},
+     * dynamically compacting recorded rows in-place when {@code maxTotalRecordedRows >= 2}.
+     *
+     * @param maxTotalRecordedRows maximum total rows to store ({@code <= 0} for unbounded)
+     * @return updated simulation result covering the full accumulated time span
+     */
+    public SimulationResult resumeSimulationToTarget(long maxTotalRecordedRows) {
+        if (activeSession == null) {
+            return SimulationResult.failed("No paused simulation session available to resume");
+        }
+        if (activeSession.completedToTarget) {
+            return SimulationResult.failed("Simulation has already reached its target duration");
+        }
+        if (maxTotalRecordedRows == 1L) {
+            return SimulationResult.failed("maxTotalRecordedRows must be <= 0 (unbounded) or >= 2");
+        }
+        if (!state.compareAndSet(EngineState.IDLE, EngineState.RUNNING)) {
+            return SimulationResult.failed("Engine is already running a simulation");
+        }
+
+        cancelRequested.set(false);
+        timeoutRequested.set(false);
+        pausedWallTimeMs.set(0L);
+        long startTime = System.currentTimeMillis();
+        simulationStartTime = startTime;
+
+        try {
+            SessionState s = activeSession;
+            s.maxTotalRecordedRows = maxTotalRecordedRows;
+            endTime = s.targetDuration;
+            s.dataContainer.setContainerStatus(ContainerStatus.RUNNING);
+            return runLoop(s, startTime);
+        } catch (Exception e) {
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            LOGGER.error("Simulation resume failed: {}", msg, e);
+            return SimulationResult.failed("Simulation error: " + msg, collectEngineWarnings());
+        } finally {
+            state.set(EngineState.IDLE);
+        }
+    }
+
+    /** Returns true if a live session is currently retained for resume or continuation. */
+    public boolean hasActiveSession() {
+        return activeSession != null;
+    }
+
+    /** Returns true if the retained session finished all the way to its target duration. */
+    public boolean isSessionCompletedToTarget() {
+        return activeSession != null && activeSession.completedToTarget;
+    }
+
+    /** Returns the actual simulation time reached so far in seconds. */
+    public double getSimulatedTime() {
+        if (activeSession != null) {
+            return currentStep > 0L ? activeSession.lastCompletedTime : 0.0;
+        }
+        return currentTime;
+    }
+
+    /** Returns the remaining simulation time to reach the current target duration in seconds. */
+    public double getRemainingTimeToTarget() {
+        if (activeSession == null) {
+            return 0.0;
+        }
+        return Math.max(0.0, activeSession.targetDuration - getSimulatedTime());
     }
 
     /** Returns the number of currently recorded waveform rows in the retained session, or 0 if none. */
@@ -390,6 +476,8 @@ public class HeadlessSimulationEngine {
         }
 
         cancelRequested.set(false);
+        timeoutRequested.set(false);
+        pausedWallTimeMs.set(0L);
         lastOverrideResult = null;
         activeSession = null;
         if (controlCoupling != null) {
@@ -429,7 +517,7 @@ public class HeadlessSimulationEngine {
         currentStep = 0;
 
         // Calculate expected number of steps
-        int expectedSteps = calculateExpectedSteps(dt, duration);
+        long expectedSteps = calculateExpectedSteps(dt, duration);
 
         // Build netlists from circuit model
         // Apply parameter overrides before building the netlist
@@ -704,9 +792,10 @@ public class HeadlessSimulationEngine {
         int logInterval = Math.max(1, config.getDataLoggingInterval());
         double recordWindow = Math.max(0.0, duration - config.getRecordStartTime());
         long estimatedRecordedRows = (long) Math.ceil(recordWindow / (dt * logInterval)) + 2L;
-        int initialCapacity = (int) Math.max(16L, Math.min((long) expectedSteps + 1L, estimatedRecordedRows));
+        int initialCapacity = (int) Math.max(16L,
+                Math.min(expectedSteps + 1L, Math.min(estimatedRecordedRows, MAX_INITIAL_DATA_CONTAINER_CAPACITY)));
         DataContainerGlobal dataContainer = new DataContainerGlobal();
-        dataContainer.init(signalNames.length, initialCapacity, signalNames, "time [s]");
+        dataContainer.initWithArrayTimeSeries(signalNames.length, initialCapacity, signalNames, "time [s]");
         dataContainer.setContainerStatus(ContainerStatus.RUNNING);
 
         // Main simulation loop
@@ -816,13 +905,30 @@ public class HeadlessSimulationEngine {
         }
     }
 
+    private static int clampStep(long step) {
+        return (int) Math.min(step, Integer.MAX_VALUE);
+    }
+
+    private static long compactIfNeeded(SessionState s, DataContainerGlobal dataContainer, long maxRows) {
+        if (maxRows >= 2L) {
+            int existingRows = Math.max(0, dataContainer.getMaximumTimeIndex(0) + 1);
+            while (existingRows >= maxRows) {
+                dataContainer.compactByStride(2);
+                s.effectiveLoggingInterval = s.effectiveLoggingInterval <= Long.MAX_VALUE / 2L
+                        ? s.effectiveLoggingInterval * 2L : Long.MAX_VALUE;
+                existingRows = Math.max(0, dataContainer.getMaximumTimeIndex(0) + 1);
+            }
+        }
+        return Math.max(1L, s.effectiveLoggingInterval);
+    }
+
     /** Executes the time-stepping loop from {@code currentTime} until {@code s.targetDuration}. */
     private SimulationResult runLoop(SessionState s, long startTime) {
         final SimulationConfig config = s.config;
         final SolverSettingsCore settings = s.settings;
         final double dt = s.dt;
         final double duration = s.targetDuration;
-        final int expectedSteps = s.expectedSteps;
+        final long expectedSteps = s.expectedSteps;
         final DataContainerGlobal dataContainer = s.dataContainer;
         final float[] values = s.values;
         final String[] signalNames = s.signalNames;
@@ -843,8 +949,8 @@ public class HeadlessSimulationEngine {
         final MnaSolver shadowSolver = s.shadowSolver;
         final NonlinearConvergenceController nrController = s.nrController;
         final double recordStartTime = config.getRecordStartTime();
-        final int lastGridRow = (int) Math.floor(duration / dt + GRID_ALIGNMENT_EPSILON);
-        int loggedGridRows = s.loggedGridRows;
+        final long lastGridRow = (long) Math.floor(duration / dt + GRID_ALIGNMENT_EPSILON);
+        long loggedGridRows = s.loggedGridRows;
         final boolean matrixACacheEnabled = config.isMatrixACacheEnabled();
         final double matrixADeadband = matrixACacheEnabled ? config.getMatrixAParameterDeadband() : 0.0;
         final List<EarlyStopWatcher> earlyStopWatchers = s.earlyStopWatchers;
@@ -878,13 +984,33 @@ public class HeadlessSimulationEngine {
             awaitResumeOrCancel();
 
             if (cancelRequested.get()) {
+                s.loggedGridRows = loggedGridRows;
                 dataContainer.setContainerStatus(ContainerStatus.PAUSED);
                 return SimulationResult.builder()
                         .status(SimulationResult.Status.CANCELLED)
                         .dataContainer(dataContainer)
+                        .warnings(collectEngineWarnings())
                         .executionTimeMs(System.currentTimeMillis() - startTime)
-                        .totalTimeSteps(currentStep)
-                        .simulatedTime(currentTime)
+                        .totalTimeSteps(clampStep(currentStep))
+                        .simulatedTime(currentStep > 0L ? s.lastCompletedTime : 0.0)
+                        .metadata("targetDuration", s.targetDuration)
+                        .metadata("dt", dt)
+                        .build();
+            }
+
+            if (timeoutRequested.get()) {
+                s.loggedGridRows = loggedGridRows;
+                s.completedToTarget = false;
+                dataContainer.setContainerStatus(ContainerStatus.PAUSED);
+                return SimulationResult.builder()
+                        .status(SimulationResult.Status.TIMEOUT)
+                        .dataContainer(dataContainer)
+                        .warnings(collectEngineWarnings())
+                        .executionTimeMs(System.currentTimeMillis() - startTime)
+                        .totalTimeSteps(clampStep(currentStep))
+                        .simulatedTime(currentStep > 0L ? s.lastCompletedTime : 0.0)
+                        .metadata("targetDuration", s.targetDuration)
+                        .metadata("dt", dt)
                         .build();
             }
 
@@ -1180,14 +1306,16 @@ public class HeadlessSimulationEngine {
 
             boolean rowLoggedThisStep = false;
             if (config.isDataLoggingEnabled()) {
-                int logInt = Math.max(1, s.effectiveLoggingInterval);
+                long logInt = Math.max(1L, s.effectiveLoggingInterval);
                 long maxRows = s.maxTotalRecordedRows;
-                boolean roomForRow = maxRows <= 0L || (dataContainer.getMaximumTimeIndex(0) + 1) < maxRows;
                 if (stepController == null) {
-                    if (roomForRow && currentStep % logInt == 0
+                    if (currentStep % logInt == 0L
                             && currentTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
-                        dataContainer.insertValuesAtEnd(values, currentTime);
-                        rowLoggedThisStep = true;
+                        logInt = compactIfNeeded(s, dataContainer, maxRows);
+                        if (currentStep % logInt == 0L) {
+                            dataContainer.insertValuesAtEnd(values, currentTime);
+                            rowLoggedThisStep = true;
+                        }
                     }
                 } else {
                     // Log on the uniform base grid: each accepted step (dt <=
@@ -1202,11 +1330,13 @@ public class HeadlessSimulationEngine {
                     while (loggedGridRows <= lastGridRow
                             && currentTime >= loggedGridRows * dt - GRID_ALIGNMENT_EPSILON * dt) {
                         double gridTime = loggedGridRows * dt;
-                        boolean gridRoom = maxRows <= 0L || (dataContainer.getMaximumTimeIndex(0) + 1) < maxRows;
-                        if (gridRoom && loggedGridRows % logInt == 0
+                        if (loggedGridRows % logInt == 0L
                                 && gridTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
-                            dataContainer.insertValuesAtEnd(values, gridTime);
-                            rowLoggedThisStep = true;
+                            logInt = compactIfNeeded(s, dataContainer, maxRows);
+                            if (loggedGridRows % logInt == 0L) {
+                                dataContainer.insertValuesAtEnd(values, gridTime);
+                                rowLoggedThisStep = true;
+                            }
                         }
                         loggedGridRows++;
                     }
@@ -1249,12 +1379,14 @@ public class HeadlessSimulationEngine {
                     }
                 }
                 if (earlyStopped) {
+                    s.lastCompletedTime = currentTime;
                     currentTime += attemptDt;
                     currentStep++;
                     break;
                 }
             }
 
+            s.lastCompletedTime = currentTime;
             currentTime += attemptDt;
             currentStep++;
 
@@ -1268,7 +1400,7 @@ public class HeadlessSimulationEngine {
                         || currentTime >= duration
                         || now - lastProgressTime >= PROGRESS_MIN_INTERVAL_MS) {
                     lastProgressTime = now;
-                    progressListener.onProgress(currentTime, duration, currentStep);
+                    progressListener.onProgress(currentTime, duration, clampStep(currentStep));
                 }
             }
         }
@@ -1277,20 +1409,23 @@ public class HeadlessSimulationEngine {
         // grid rows are logged with the final state so the container always
         // carries the full expectedSteps + 1 uniform rows (skipped on early stop).
         if (stepController != null && !earlyStopped) {
-            int logInt = Math.max(1, s.effectiveLoggingInterval);
+            long logInt = Math.max(1L, s.effectiveLoggingInterval);
             long maxRows = s.maxTotalRecordedRows;
             while (loggedGridRows <= lastGridRow) {
                 double gridTime = loggedGridRows * dt;
-                boolean gridRoom = maxRows <= 0L || (dataContainer.getMaximumTimeIndex(0) + 1) < maxRows;
-                if (gridRoom && config.isDataLoggingEnabled()
-                        && loggedGridRows % logInt == 0
+                if (config.isDataLoggingEnabled()
+                        && loggedGridRows % logInt == 0L
                         && gridTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
-                    dataContainer.insertValuesAtEnd(values, gridTime);
+                    logInt = compactIfNeeded(s, dataContainer, maxRows);
+                    if (loggedGridRows % logInt == 0L) {
+                        dataContainer.insertValuesAtEnd(values, gridTime);
+                    }
                 }
                 loggedGridRows++;
             }
         }
         s.loggedGridRows = loggedGridRows;
+        s.completedToTarget = true;
 
         dataContainer.setContainerStatus(ContainerStatus.FINISHED);
         long executionTimeMs = System.currentTimeMillis() - startTime;
@@ -1299,8 +1434,8 @@ public class HeadlessSimulationEngine {
                 .status(SimulationResult.Status.SUCCESS)
                 .dataContainer(dataContainer)
                 .executionTimeMs(executionTimeMs)
-                .totalTimeSteps(currentStep)
-                .simulatedTime(currentTime)
+                .totalTimeSteps(clampStep(currentStep))
+                .simulatedTime(earlyStopped ? earlyStopTime : (currentStep > 0L ? s.lastCompletedTime : 0.0))
                 .warnings(collectEngineWarnings())
                 .metadata("solver", settings.getSolverType().toString())
                 .metadata("matrixSolver", matrixSolver.getClass().getSimpleName())
@@ -1308,6 +1443,7 @@ public class HeadlessSimulationEngine {
                 .metadata("rejectedSteps", stepController != null
                         ? stepController.getRejectedSteps() : 0)
                 .metadata("dt", dt)
+                .metadata("targetDuration", s.targetDuration)
                 .metadata("circuitFile", config.getCircuitFilePath() != null
                         ? config.getCircuitFilePath() : "in-memory model")
                 .metadata("parameterOverrides", config.getParameterOverrides().size())
@@ -2891,7 +3027,7 @@ public class HeadlessSimulationEngine {
      */
     private void awaitResumeOrCancel() {
         long enteredPauseAt = 0;
-        while (state.get() == EngineState.PAUSED && !cancelRequested.get()) {
+        while (state.get() == EngineState.PAUSED && !cancelRequested.get() && !timeoutRequested.get()) {
             if (enteredPauseAt == 0) {
                 enteredPauseAt = System.currentTimeMillis();
             }
@@ -2930,6 +3066,18 @@ public class HeadlessSimulationEngine {
     }
 
     /**
+     * Requests a soft pause due to wall-clock timeout. Unlike {@link #cancel()},
+     * the live session state is preserved so the run can be resumed or continued.
+     */
+    public void requestTimeoutStop() {
+        EngineState current = state.get();
+        if (current == EngineState.RUNNING || current == EngineState.PAUSED) {
+            timeoutRequested.set(true);
+            state.compareAndSet(EngineState.PAUSED, EngineState.RUNNING);
+        }
+    }
+
+    /**
      * True when cancellation has been requested but not yet observed by the
      * simulation loop. Debug hooks blocking the simulation thread poll this
      * so a cancelled run is released from a breakpoint instead of parking.
@@ -2937,7 +3085,7 @@ public class HeadlessSimulationEngine {
      * @return true when {@link #cancel()} was requested
      */
     public boolean isCancelRequested() {
-        return cancelRequested.get();
+        return cancelRequested.get() || timeoutRequested.get();
     }
 
     /**
@@ -3032,6 +3180,15 @@ public class HeadlessSimulationEngine {
      * @return current step
      */
     public int getCurrentStep() {
+        return clampStep(currentStep);
+    }
+
+    /**
+     * Gets the current time step number without 32-bit clamping.
+     *
+     * @return current step count
+     */
+    public long getCurrentStepLong() {
         return currentStep;
     }
 
@@ -3100,16 +3257,17 @@ public class HeadlessSimulationEngine {
         }
 
         // Calculate expected total steps
-        int totalSteps = (int) Math.ceil(endTime / (currentTime / Math.max(1, currentStep)));
-        if (totalSteps <= 0) {
-            totalSteps = currentStep + 1000; // Fallback estimate
-        }
+        int clampedStep = clampStep(currentStep);
+        double rawTotalSteps = endTime / (currentTime / Math.max(1L, currentStep));
+        int totalSteps = Double.isFinite(rawTotalSteps) && rawTotalSteps > 0.0
+                ? clampStep((long) Math.ceil(rawTotalSteps))
+                : clampStep((long) clampedStep + 1000L);
 
         return new SimulationProgress(
             overallProgress,
             preCalcProgress,
             mainSimProgress,
-            currentStep,
+            clampedStep,
             totalSteps,
             currentTime,
             endTime,
@@ -3205,12 +3363,12 @@ public class HeadlessSimulationEngine {
         return maxError;
     }
 
-    private static int calculateExpectedSteps(double dt, double duration) {
+    private static long calculateExpectedSteps(double dt, double duration) {
         double rawSteps = Math.ceil(duration / dt);
-        if (!Double.isFinite(rawSteps) || rawSteps > Integer.MAX_VALUE - 1) {
+        if (!Double.isFinite(rawSteps) || rawSteps > SimulationLimits.MAX_STEP_ARITHMETIC) {
             throw new IllegalArgumentException("Simulation step count is too large");
         }
-        return Math.max(1, (int) rawSteps);
+        return Math.max(1L, (long) rawSteps);
     }
 
     private static void validateSimulationSettings(double dt, double duration) {

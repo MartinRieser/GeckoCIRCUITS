@@ -456,13 +456,15 @@ final class LiveBridgeClient {
     private Map<String, Object> executeContinueSimulation(String baseUrl, String circuitId, Map<String, Object> bodyMap) {
         String simId = requireSimId(bodyMap, "continue_simulation");
         Double addTime = firstDouble(bodyMap, "additionalTime", "additional_time", "dt_extend", "duration");
-        if (addTime == null || addTime <= 0.0) {
-            throw new IllegalArgumentException("payload.additional_time (number > 0) is required for continue_simulation");
+        if (addTime != null && (!Double.isFinite(addTime) || addTime <= 0.0)) {
+            throw new IllegalArgumentException("payload.additional_time must be finite and > 0 when provided");
         }
         Double timeoutD = firstDouble(bodyMap, "timeoutSeconds", "timeout_seconds");
         int timeoutSec = SimulationLimits.clampTimeoutSeconds(timeoutD != null ? timeoutD.intValue() : null);
         Map<String, Object> req = new LinkedHashMap<>();
-        req.put("additionalTime", addTime);
+        if (addTime != null) {
+            req.put("additionalTime", addTime);
+        }
         if (timeoutD != null) req.put("timeoutSeconds", timeoutSec);
         boolean hasBreakpoints = bodyMap.get("breakpoints") instanceof Map<?, ?> bpMap && !bpMap.isEmpty();
         if (hasBreakpoints) {
@@ -485,6 +487,7 @@ final class LiveBridgeClient {
         String status = String.valueOf(submitMap.get("status"));
         Map<?, ?> latest = submitMap;
         while (!"COMPLETED".equalsIgnoreCase(status)
+                && !"TIMED_OUT".equalsIgnoreCase(status)
                 && !"FAILED".equalsIgnoreCase(status)
                 && !"PAUSED".equalsIgnoreCase(status)) {
             long remainingMs = deadline - System.currentTimeMillis();
@@ -520,7 +523,9 @@ final class LiveBridgeClient {
                 latest = pm;
                 status = String.valueOf(pm.get("status"));
             }
-            if (hasBreakpoints && !"COMPLETED".equalsIgnoreCase(status) && !"FAILED".equalsIgnoreCase(status)) {
+            if (hasBreakpoints && !"COMPLETED".equalsIgnoreCase(status)
+                    && !"TIMED_OUT".equalsIgnoreCase(status)
+                    && !"FAILED".equalsIgnoreCase(status)) {
                 HttpResult dbgRes = send("GET", baseUrl + "/simulations/" + enc(simId) + "/debug/state", null,
                         Duration.ofMillis(Math.min(REQUEST_TIMEOUT.toMillis(), Math.max(1L, deadline - System.currentTimeMillis()))));
                 if (dbgRes.ok() && parseJson(dbgRes.body()) instanceof Map<?, ?> dbgMap
@@ -545,7 +550,7 @@ final class LiveBridgeClient {
             return pausedOut;
         }
 
-        if (!"COMPLETED".equalsIgnoreCase(status)) {
+        if (!"COMPLETED".equalsIgnoreCase(status) && !"TIMED_OUT".equalsIgnoreCase(status)) {
             Map<String, Object> failed = new LinkedHashMap<>();
             failed.put("status", status);
             failed.put("circuit_id", circuitId);
@@ -570,9 +575,21 @@ final class LiveBridgeClient {
             }
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("status", "SUCCESS");
+        out.put("status", "TIMED_OUT".equalsIgnoreCase(status) ? "TIMED_OUT" : "SUCCESS");
         out.put("circuit_id", circuitId);
         out.put("simulation_id", simId);
+        if (latest.containsKey("canContinue")) {
+            out.put("can_continue", Boolean.TRUE.equals(latest.get("canContinue")));
+        }
+        if (latest.get("simulatedTime") != null) {
+            out.put("simulated_time", latest.get("simulatedTime"));
+        }
+        if (latest.get("targetTime") != null) {
+            out.put("target_time", latest.get("targetTime"));
+        }
+        if ("TIMED_OUT".equalsIgnoreCase(status) && latest.get("warnings") != null) {
+            out.put("warnings", latest.get("warnings"));
+        }
         out.put("signal_count", signalNames.size());
         out.put("signals", signalNames);
         out.put("metrics", metrics);
@@ -717,7 +734,9 @@ final class LiveBridgeClient {
                     Duration.ofMillis(Math.min(REQUEST_TIMEOUT.toMillis(), Math.max(1L, remForSt))));
             if (stRes.ok() && parseJson(stRes.body()) instanceof Map<?, ?> sm) {
                 String st = String.valueOf(sm.get("status"));
-                if ("COMPLETED".equalsIgnoreCase(st) || "FAILED".equalsIgnoreCase(st)) {
+                if ("COMPLETED".equalsIgnoreCase(st)
+                        || "TIMED_OUT".equalsIgnoreCase(st)
+                        || "FAILED".equalsIgnoreCase(st)) {
                     settled = true;
                     break;
                 }

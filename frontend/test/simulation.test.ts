@@ -63,7 +63,7 @@ describe('built-in example circuits', () => {
 
 describe('SimulationStatus state machine invariants', () => {
   it('validates canonical SimulationStatus values', () => {
-    const expectedStatuses = ['PENDING', 'RUNNING', 'PAUSED', 'COMPLETED', 'FAILED', 'CANCELLED'];
+    const expectedStatuses = ['PENDING', 'RUNNING', 'PAUSED', 'COMPLETED', 'TIMED_OUT', 'FAILED', 'CANCELLED'];
     expect([...VALID_SIMULATION_STATUSES]).toEqual(expectedStatuses);
 
     for (const status of expectedStatuses) {

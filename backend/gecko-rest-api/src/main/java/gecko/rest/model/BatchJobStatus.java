@@ -32,7 +32,7 @@ public class BatchJobStatus {
     @Schema(description = "Overall progress 0-100")
     private double overallProgress;
 
-    @Schema(description = "True when all simulations have finished (COMPLETED or FAILED)")
+    @Schema(description = "True when all simulations have finished (COMPLETED, TIMED_OUT, or FAILED)")
     private boolean done;
 
     @Schema(description = "Batch submission time")

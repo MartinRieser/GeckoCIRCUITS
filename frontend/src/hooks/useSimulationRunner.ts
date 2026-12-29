@@ -9,9 +9,10 @@ import type { Action as EditorAction, EditorState } from '../model/store';
 import type {
   SimRunSettings,
   SimulationDefaults,
+  SimulationResponse,
   SimulationStatus,
 } from '../model/types';
-import { extractAvailableSignals } from '../model/componentSchema';
+import { extractAvailableSignals, formatEngineeringValue } from '../model/componentSchema';
 import { SIMULATION_DEFAULTS } from '../model/constants';
 import { isGroundSignal } from '../simulation/chartData';
 
@@ -42,6 +43,9 @@ export function useSimulationRunner(params: {
   const [simResults, setSimResults] = useState<Record<string, number[]> | null>(null);
   const [simError, setSimError] = useState<string | null>(null);
   const [simWarnings, setSimWarnings] = useState<string[]>([]);
+  const [simCanContinue, setSimCanContinue] = useState(false);
+  const [simSimulatedTime, setSimSimulatedTime] = useState<number | null>(null);
+  const [simTargetTime, setSimTargetTime] = useState<number | null>(null);
   const [simDefaults, setSimDefaults] = useState<SimulationDefaults | null>(null);
   const [scriptBreakpoints, setScriptBreakpointsState] = useState<Record<string, number[]>>({});
   const [debugPause, setDebugPause] = useState<api.ScriptDebugSnapshot | null>(null);
@@ -57,6 +61,8 @@ export function useSimulationRunner(params: {
   scriptBreakpointsRef.current = scriptBreakpoints;
   const simStatusRef = useRef(simStatus);
   simStatusRef.current = simStatus;
+  const simProgressRef = useRef(simProgress);
+  simProgressRef.current = simProgress;
 
   const stopPolling = useCallback(() => {
     if (simPollTimerRef.current !== null) {
@@ -86,6 +92,9 @@ export function useSimulationRunner(params: {
     setSimResults(null);
     setSimError(null);
     setSimWarnings([]);
+    setSimCanContinue(false);
+    setSimSimulatedTime(null);
+    setSimTargetTime(null);
     setDebugPause(null);
     setDebugState(null);
     setScriptBreakpointsState({});
@@ -102,6 +111,46 @@ export function useSimulationRunner(params: {
       simStreamStopRef.current?.();
     };
   }, []);
+
+  /** Shared handler for COMPLETED and TIMED_OUT simulation responses. */
+  const applyFinishedResponse = useCallback(
+    async (simId: string, current: SimulationResponse) => {
+      const results = current.results || (await api.getSimulationResults(simId));
+      setSimResults(results);
+      setSimWarnings(current.warnings || []);
+      setSimCanContinue(current.canContinue === true);
+      const reachedTime =
+        typeof current.simulatedTime === 'number' && Number.isFinite(current.simulatedTime)
+          ? current.simulatedTime
+          : current.progressDetails?.currentTime ?? null;
+      const targetTimeVal =
+        typeof current.targetTime === 'number' && Number.isFinite(current.targetTime)
+          ? current.targetTime
+          : current.progressDetails?.endTime ?? null;
+      setSimSimulatedTime(reachedTime);
+      setSimTargetTime(targetTimeVal);
+      setSimError(null);
+
+      if (current.status === 'COMPLETED') {
+        setSimProgress(1.0);
+        announceCompletionWarnings(current.warnings, dispatch);
+      } else {
+        const frac =
+          reachedTime !== null && targetTimeVal !== null && targetTimeVal > 0
+            ? Math.min(0.99, Math.max(0, reachedTime / targetTimeVal))
+            : current.progress !== undefined
+              ? Math.min(0.99, Math.max(0, current.progress))
+              : 0.5;
+        setSimProgress(frac);
+        const reachedLabel = reachedTime !== null ? formatEngineeringValue(reachedTime, 's') : 'partial time';
+        dispatch({
+          type: 'STATUS',
+          status: `Simulation timed out at ${reachedLabel} — click Resume or +Continue to go on`,
+        });
+      }
+    },
+    [dispatch],
+  );
 
   /** REST polling fallback for when the SSE stream cannot be established. */
   const startPolling = useCallback(
@@ -121,16 +170,14 @@ export function useSimulationRunner(params: {
               setSimProgress(currentStep / totalSteps);
             }
           }
-          if (current.status === 'COMPLETED') {
+          if (current.status === 'COMPLETED' || current.status === 'TIMED_OUT') {
             clearInterval(pollInterval);
             simPollTimerRef.current = null;
-            setSimProgress(1.0);
-            setSimResults(current.results || (await api.getSimulationResults(simId)));
-            setSimWarnings(current.warnings || []);
-            announceCompletionWarnings(current.warnings, dispatch);
+            await applyFinishedResponse(simId, current);
           } else if (current.status === 'FAILED' || current.status === 'CANCELLED') {
             clearInterval(pollInterval);
             simPollTimerRef.current = null;
+            setSimCanContinue(false);
             const errMsg = current.errorMessage || 'Simulation failed or was cancelled';
             setSimError(errMsg);
             setSimWarnings(current.warnings || []);
@@ -140,6 +187,7 @@ export function useSimulationRunner(params: {
           clearInterval(pollInterval);
           simPollTimerRef.current = null;
           setSimStatus('FAILED');
+          setSimCanContinue(false);
           const errMsg = (err as Error).message;
           setSimError(errMsg);
           dispatch({ type: 'STATUS', status: `Simulation failed: ${errMsg}` });
@@ -147,7 +195,7 @@ export function useSimulationRunner(params: {
       }, SIMULATION_DEFAULTS.POLL_INTERVAL_MS);
       simPollTimerRef.current = pollInterval;
     },
-    [stopPolling, dispatch],
+    [applyFinishedResponse, stopPolling, dispatch],
   );
 
   const finalizeSimulation = useCallback(
@@ -158,12 +206,10 @@ export function useSimulationRunner(params: {
       try {
         const current = await api.getSimulation(simId);
         setSimStatus(current.status);
-        if (current.status === 'COMPLETED') {
-          setSimProgress(1.0);
-          setSimResults(current.results || (await api.getSimulationResults(simId)));
-          setSimWarnings(current.warnings || []);
-          announceCompletionWarnings(current.warnings, dispatch);
+        if (current.status === 'COMPLETED' || current.status === 'TIMED_OUT') {
+          await applyFinishedResponse(simId, current);
         } else if (current.status === 'FAILED' || current.status === 'CANCELLED') {
+          setSimCanContinue(false);
           const errMsg = current.errorMessage || 'Simulation failed or was cancelled';
           setSimError(errMsg);
           setSimWarnings(current.warnings || []);
@@ -173,12 +219,13 @@ export function useSimulationRunner(params: {
         }
       } catch (err) {
         setSimStatus('FAILED');
+        setSimCanContinue(false);
         const errMsg = (err as Error).message;
         setSimError(errMsg);
         dispatch({ type: 'STATUS', status: `Simulation failed: ${errMsg}` });
       }
     },
-    [startPolling, stopStream, dispatch],
+    [applyFinishedResponse, startPolling, stopStream, dispatch],
   );
 
   const runSimulation = useCallback(
@@ -236,6 +283,9 @@ export function useSimulationRunner(params: {
       setSimProgress(0.05);
       setSimError(null);
       setSimWarnings([]);
+      setSimCanContinue(false);
+      setSimSimulatedTime(null);
+      setSimTargetTime(null);
       setDebugPause(null);
       setDebugState(null);
 
@@ -310,13 +360,23 @@ export function useSimulationRunner(params: {
     }
   }, []);
 
-  /** Continues a completed simulation by additionalTime seconds using its retained state. */
+  /**
+   * Continues a completed or timed-out simulation using its retained state.
+   * Omit additionalTime when TIMED_OUT to resume the remaining time to targetTime.
+   */
   const continueSimulation = useCallback(
-    async (additionalTime: number, timeoutSeconds?: number) => {
+    async (additionalTime?: number, timeoutSeconds?: number) => {
       const simId = currentSimIdRef.current;
-      if (!simId || !Number.isFinite(additionalTime) || additionalTime <= 0) return;
-
+      if (!simId) return;
       const prevStatus = simStatusRef.current;
+      if (prevStatus !== 'COMPLETED' && prevStatus !== 'TIMED_OUT') return;
+      if (additionalTime === undefined) {
+        if (prevStatus !== 'TIMED_OUT') return;
+      } else if (!Number.isFinite(additionalTime) || additionalTime <= 0) {
+        return;
+      }
+
+      const prevProgress = simProgressRef.current;
       stopPolling();
       stopStream();
       setSimStatus('RUNNING');
@@ -339,18 +399,66 @@ export function useSimulationRunner(params: {
       } catch (err) {
         const msg = (err as Error).message;
         let restored: SimulationStatus = prevStatus ?? 'COMPLETED';
+        let restoredReached: number | null = null;
+        let restoredTarget: number | null = null;
         try {
           const current = await api.getSimulation(simId);
           restored = current.status;
+          if (current.canContinue !== undefined) {
+            setSimCanContinue(current.canContinue);
+          }
+          if (current.simulatedTime !== undefined) {
+            setSimSimulatedTime(current.simulatedTime);
+            restoredReached =
+              typeof current.simulatedTime === 'number' && Number.isFinite(current.simulatedTime)
+                ? current.simulatedTime
+                : null;
+          }
+          if (current.targetTime !== undefined) {
+            setSimTargetTime(current.targetTime);
+            restoredTarget =
+              typeof current.targetTime === 'number' && Number.isFinite(current.targetTime)
+                ? current.targetTime
+                : null;
+          }
         } catch {
           // keep fallback status when server lookup fails
         }
         setSimStatus(restored);
-        if (restored === 'COMPLETED') {
-          setSimProgress(1);
+        if (restored === 'RUNNING' || restored === 'PENDING') {
+          simStreamStopRef.current = api.streamSimulationProgress(simId, {
+            onProgress: (progress) => setSimProgress(Math.max(0.05, progress)),
+            onComplete: () => void finalizeSimulation(simId),
+            onSimError: () => void finalizeSimulation(simId),
+            onConnectionError: () => startPolling(simId),
+            onDebugPaused: (snapshot) => setDebugPause(snapshot),
+          });
+          dispatch({
+            type: 'STATUS',
+            status: 'Continuation is running on server — tracking resumed',
+          });
+        } else if (restored === 'PAUSED') {
+          startPolling(simId);
+          dispatch({
+            type: 'STATUS',
+            status: 'Continuation is paused on server — monitoring resumed',
+          });
+        } else if (restored === 'COMPLETED') {
+          setSimProgress(1.0);
+          setSimError(msg);
+          dispatch({ type: 'STATUS', status: `Continue failed: ${msg}` });
+        } else if (restored === 'TIMED_OUT') {
+          const frac =
+            restoredReached !== null && restoredTarget !== null && restoredTarget > 0
+              ? Math.min(0.99, Math.max(0, restoredReached / restoredTarget))
+              : prevProgress;
+          setSimProgress(frac);
+          setSimError(msg);
+          dispatch({ type: 'STATUS', status: `Continue failed: ${msg}` });
+        } else {
+          setSimError(msg);
+          dispatch({ type: 'STATUS', status: `Continue failed: ${msg}` });
         }
-        setSimError(msg);
-        dispatch({ type: 'STATUS', status: `Continue failed: ${msg}` });
       }
     },
     [dispatch, finalizeSimulation, startPolling, stopPolling, stopStream],
@@ -443,6 +551,9 @@ export function useSimulationRunner(params: {
       results: simResults,
       errorMessage: simError,
       warnings: simWarnings,
+      canContinue: simCanContinue,
+      simulatedTime: simSimulatedTime,
+      targetTime: simTargetTime,
       defaults: simDefaults,
       simSettings,
       scriptBreakpoints,
