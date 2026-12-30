@@ -438,7 +438,7 @@ class NativeCParameterOverrideTest {
                     try {
                         Files.deleteIfExists(path);
                     } catch (Exception ignored) {
-                        // Windows may still hold the loaded temp copy; original lib is unlocked
+                        // ALLOWED: Windows may still hold the loaded temp copy; original lib is unlocked
                     }
                 });
             }

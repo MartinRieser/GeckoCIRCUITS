@@ -816,7 +816,7 @@ export function subscribeCircuitChanges(
           try {
             onMessage(JSON.parse(frame.body));
           } catch {
-            // ignore malformed frames
+            // ALLOWED: malformed STOMP frames are ignored without breaking the subscription
           }
         }
       }

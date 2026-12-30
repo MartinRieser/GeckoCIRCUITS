@@ -239,12 +239,13 @@ public class SimulationService {
         response.setStartTime(Instant.now());
 
         simulationStore.put(simulationId, response);
+        SimulationResponse submittedSnapshot = response.snapshot();
 
         // Start simulation asynchronously
         executorService.submit(() -> runSimulation(simulationId, request));
 
         logger.info("Submitted simulation {} for circuit: {}", simulationId, request.getCircuitFile());
-        return response;
+        return submittedSnapshot;
     }
 
     /**
@@ -547,6 +548,7 @@ public class SimulationService {
             }
         }
 
+        final SimulationResponse acceptedSnapshot;
         synchronized (response) {
             SimulationResponse.SimulationStatus status = response.getStatus();
             if (!response.isCanContinue()) {
@@ -569,6 +571,7 @@ public class SimulationService {
             response.setErrorMessage(null);
             response.setCanContinue(false);
             runningEngines.put(simulationId, engine);
+            acceptedSnapshot = response.snapshot();
         }
 
         try {
@@ -585,7 +588,7 @@ public class SimulationService {
             }
             throw ex;
         }
-        return response;
+        return acceptedSnapshot;
     }
 
     private ResponseStatusException retainAndReject(String simulationId, RetainedEngine retained,
