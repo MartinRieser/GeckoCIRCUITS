@@ -8,7 +8,7 @@ Before declaring any multi-file, cross-layer, parser, solver, or persistence tas
 4. Always run a sibling-state grep across REST/WebSocket/SSE/MCP/UI when adding a new status enum value.
 5. For any parser/validator change, verify parity fixtures in `tests/fixtures/fem_flux_map_parity.txt` (empty, blank cell, duplicate+missing cell, preamble word collision, unit-bracket headers).
 6. For any stateful control/machine block, verify first step (`t = 0`), coarse `dt`, negative gain, and reset/init parity.
-7. For any multi-file or multi-commit change, read `.agents/skills/pre-handoff-review/SKILL.md` and run a **fresh-context read-only diff review subagent** before reporting completion. In `/swarm` runs, verifiers must run the full `.agents/skills/pre-handoff-review/SKILL.md` adversarial protocol.
+7. For any multi-file or multi-commit change, read `.agents/skills/pre-handoff-review/SKILL.md` and run a **fresh-context read-only diff review subagent** using the **14-point adversarial protocol** before reporting completion. Check `git status -s` for unstaged/untracked files before handoff so changes are not left half-staged. In `/swarm` runs, verifiers must run the full 14-point `.agents/skills/pre-handoff-review/SKILL.md` adversarial protocol and report `git status -s` staging consistency.
 
 ## Compilation & Warning Standards
 - **Zero-Warning Goal**: All code modifications must compile with 0 javac warnings.
@@ -72,6 +72,12 @@ Known-good reference values live in the `ASSERTIONS` table; if physics-verificat
 
 ## CI & GitHub Actions Standards
 - Keep GitHub Actions on current major versions (`actions/checkout@v7`, `actions/setup-java@v6`, `actions/setup-python@v7`, `actions/setup-node@v7`, `actions/upload-artifact@v7`, `actions/download-artifact@v8`, `actions/cache@v6`, `softprops/action-gh-release@v3`).
+
+## OS Subprocess, Local Bridge & Cross-Platform Safety
+- **Subprocess, Pipe & Timeout Safety**: Call `waitFor(timeout)` before blocking stdout reads; drain stdout and stderr on dedicated or virtual threads (never `ForkJoinPool.commonPool()`, which starves on 1-core JVMs); kill `process.descendants()` before `destroyForcibly()`; check `exitValue()` explicitly instead of swallowing crashes as cancel; strip only `\r`/`\n` from returned paths (never `.trim()`).
+- **Filesystem, Symlink & Local-Bridge HTTP Security**: Walk paths with `LinkOption.NOFOLLOW_LINKS` so dangling symlinks cannot bypass directory allowlists; refuse writing through symlink targets; approve both canonical real parent and lexical parent for symlinked files; reject proxy headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Forwarded-Host`); parse loopback IPs numerically (no DNS); validate `Host` and `Origin`; never overload a single HTTP status code (`403`/`404`) for both "bridge unavailable" and "permission denied / file not found"; gate every endpoint when a feature-disable flag is off.
+- **Cross-Platform OS Portability (Windows / macOS / Linux)**: Check headless display variables (`DISPLAY`/`WAYLAND_DISPLAY`); activate foreground dialogs; keep trailing `/` on POSIX directory pickers; use exact tool filter syntax (`zenity` vs `kdialog`); normalize `\` <-> `/` across persisted relative paths; avoid host-dependent `Path.of("/posix")` assertions in cross-platform tests.
+- **Frontend Async UX, Reactivity & Module Boundaries**: Wrap every `async` UI handler in `try/catch` with user-visible error feedback; preserve transient browser user activation (`input.click()` synchronously when native dialogs are unavailable); keep `react` imports out of framework-agnostic bridge/API modules; never clear active listeners in test reset helpers; retry transient probe errors; keep `useCallback` deps complete; pair every new branch (hooks, errors, symlinks, 404 fallbacks) with unit tests.
 
 ## Desktop Packaging
 - Local native packaging is executed via `scripts/desktop/build-all.bat` (Windows), `scripts/desktop/build-all.sh` (Linux/macOS), or `python scripts/desktop/build-engine.py` followed by `cargo tauri build`.

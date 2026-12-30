@@ -17,11 +17,14 @@ import {
   type NativeCScalarType,
 } from '../model/nativeCHeaderGen';
 import {
-  isDesktop,
+  canUseNativeLibraryDialog,
+  hasDiskFileAccess,
   openNativeLibraryNative,
+  resolveSiblingPath,
   saveFileDirectNative,
   type OpenFilePayload,
 } from '../desktop';
+import { useLocalFsAvailable } from '../hooks/useLocalFsAvailable';
 import {
   BLOCK_CONFIG_PARAM_KEY,
   parseControlBlockConfig,
@@ -59,13 +62,6 @@ function toBase64Utf8(text: string): string {
   return btoa(bin);
 }
 
-function resolveSiblingPath(circuitPath: string, relativeOrFilename: string): string {
-  const sep = circuitPath.includes('\\') ? '\\' : '/';
-  const lastSep = Math.max(circuitPath.lastIndexOf('/'), circuitPath.lastIndexOf('\\'));
-  const dir = lastSep >= 0 ? circuitPath.slice(0, lastSep) : '';
-  return dir ? `${dir}${sep}${relativeOrFilename}` : relativeOrFilename;
-}
-
 export function NativeCViewTab({
   component,
   allComponents = [],
@@ -76,6 +72,8 @@ export function NativeCViewTab({
   onAttachNativeLibrary,
 }: NativeCViewTabProps) {
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const localFsReady = useLocalFsAvailable();
+  const canSaveHeaderToDisk = localFsReady && hasDiskFileAccess(circuitFilePath) && Boolean(circuitFilePath);
   const [previewTab, setPreviewTab] = useState<'header' | 'skeleton'>('header');
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [statusIsError, setStatusIsError] = useState(false);
@@ -159,10 +157,20 @@ export function NativeCViewTab({
 
   const handleSaveHeader = async () => {
     const rel = localConfig.headerPath.trim() || generated.headerFilename;
-    if (isDesktop() && circuitFilePath) {
+    if (canSaveHeaderToDisk && circuitFilePath) {
       const target = resolveSiblingPath(circuitFilePath, rel);
-      const ok = await saveFileDirectNative(target, toBase64Utf8(generated.headerCode));
-      flash(ok ? `Saved ${rel}` : 'Save failed');
+      try {
+        const ok = await saveFileDirectNative(target, toBase64Utf8(generated.headerCode));
+        flash(
+          ok ? `Saved ${rel}` : 'Save failed: local file bridge unavailable',
+          !ok,
+        );
+      } catch (err) {
+        flash(
+          `Save failed: ${err instanceof Error ? err.message : String(err)}`,
+          true,
+        );
+      }
     } else {
       downloadFile(generated.headerFilename, generated.headerCode);
       flash(`Downloaded ${generated.headerFilename}`);
@@ -239,7 +247,11 @@ export function NativeCViewTab({
             type="button"
             className="script-ide-btn"
             onClick={async () => {
-              if (isDesktop() && onAttachNativeLibrary) {
+              if (!canUseNativeLibraryDialog()) {
+                fileRef.current?.click();
+                return;
+              }
+              if (onAttachNativeLibrary) {
                 const picked = await openNativeLibraryNative(circuitFilePath);
                 if (picked.status === 'cancelled') return;
                 if (picked.status === 'error') {
@@ -255,7 +267,7 @@ export function NativeCViewTab({
                   }
                   return;
                 }
-                // Command unavailable (older desktop binary): use the file input fallback below.
+                // Command unavailable (remote browser or older desktop binary): use the file input fallback below.
               }
               fileRef.current?.click();
             }}
@@ -267,7 +279,7 @@ export function NativeCViewTab({
             className="script-ide-btn primary"
             onClick={handleSaveHeader}
           >
-            {isDesktop() && circuitFilePath ? 'Save Header' : 'Download Header'}
+            {canSaveHeaderToDisk ? 'Save Header' : 'Download Header'}
           </button>
         </div>
       </div>

@@ -5,7 +5,7 @@
  * (Chrome / Edge `--app` mode on localhost).
  */
 
-import { apiBase } from './api/client';
+import { apiBase, backendOrigin } from './api/client';
 
 export interface OpenFilePayload {
   name: string;
@@ -35,8 +35,39 @@ interface WindowWithFS {
   showSaveFilePicker?: (options?: Record<string, unknown>) => Promise<FileSystemFileHandleLike>;
 }
 
+type LocalFsStatus = 'unknown' | 'available' | 'unavailable';
+
 let activeFileHandle: FileSystemFileHandleLike | null = null;
 const recentFileHandles = new Map<string, FileSystemFileHandleLike>();
+let localFsStatus: LocalFsStatus = 'unknown';
+let localFsProbePromise: Promise<boolean> | null = null;
+const localFsListeners = new Set<() => void>();
+
+function setLocalFsStatus(next: LocalFsStatus): void {
+  if (localFsStatus === next) return;
+  localFsStatus = next;
+  for (const listener of localFsListeners) {
+    listener();
+  }
+}
+
+/**
+ * Subscribes to changes in the loopback local-fs bridge availability state.
+ * Returns an unsubscribe callback.
+ */
+export function subscribeLocalFsAvailability(listener: () => void): () => void {
+  localFsListeners.add(listener);
+  return () => {
+    localFsListeners.delete(listener);
+  };
+}
+
+/**
+ * Current local-fs bridge availability snapshot for `useSyncExternalStore`.
+ */
+export function getLocalFsAvailableSnapshot(): boolean {
+  return isDesktop() || localFsStatus === 'available';
+}
 
 function tauri(): TauriGlobal['core'] | undefined {
   const g = globalThis as {
@@ -76,13 +107,204 @@ export function isDesktop(): boolean {
   return typeof tauri()?.invoke === 'function';
 }
 
+function isLoopbackHostname(hostname: string): boolean {
+  const h = hostname.trim().toLowerCase();
+  return h === 'localhost' || h === '127.0.0.1' || h === '::1' || h === '[::1]';
+}
+
+function isLoopbackOrigin(): boolean {
+  const origin = backendOrigin();
+  if (origin) {
+    try {
+      return isLoopbackHostname(new URL(origin).hostname);
+    } catch {
+      return false;
+    }
+  }
+  if (typeof window === 'undefined' || !window.location?.hostname) {
+    return false;
+  }
+  return isLoopbackHostname(window.location.hostname);
+}
+
+type LocalFsResponse<T> =
+  | { kind: 'ok'; data: T }
+  | { kind: 'unavailable' }
+  | { kind: 'not_found' }
+  | { kind: 'error'; message: string };
+
+interface RawOpenFileResponse {
+  status?: string;
+  name?: string;
+  path?: string;
+  base64?: string;
+}
+
+function parseOpenFileResponse(
+  data: RawOpenFileResponse,
+  fallbackPath?: string,
+):
+  | { status: 'cancelled' }
+  | { status: 'picked'; payload: OpenFilePayload }
+  | { status: 'invalid' } {
+  if (data.status === 'cancelled') {
+    return { status: 'cancelled' };
+  }
+  if (
+    data.status === 'picked' &&
+    typeof data.name === 'string' &&
+    typeof data.base64 === 'string'
+  ) {
+    return {
+      status: 'picked',
+      payload: {
+        name: data.name,
+        base64: data.base64,
+        path: typeof data.path === 'string' ? data.path : fallbackPath,
+      },
+    };
+  }
+  return { status: 'invalid' };
+}
+
+function parseLocalFsErrorText(text: string): string {
+  try {
+    const json = JSON.parse(text) as { message?: string; error?: string };
+    if (typeof json.message === 'string' && json.message.trim()) return json.message.trim();
+    if (typeof json.error === 'string' && json.error.trim()) return json.error.trim();
+  } catch {
+    return text.trim();
+  }
+  return text.trim();
+}
+
+async function readLocalFsErrorMessage(res: Response): Promise<string> {
+  try {
+    const text = (await res.text()).trim();
+    if (text) {
+      return parseLocalFsErrorText(text);
+    }
+  } catch {
+    // ignore unreadable body
+  }
+  return `HTTP ${res.status}`;
+}
+
+async function postLocalFs<T>(
+  endpoint: string,
+  body: Record<string, unknown>,
+): Promise<LocalFsResponse<T>> {
+  if (!isLoopbackOrigin() || typeof fetch !== 'function') {
+    setLocalFsStatus('unavailable');
+    return { kind: 'unavailable' };
+  }
+  try {
+    const res = await fetch(`${apiBase()}/local-fs/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (res.status === 501) {
+      setLocalFsStatus('unavailable');
+      return { kind: 'unavailable' };
+    }
+    if (res.status === 404) {
+      if (endpoint === 'read-ipes') {
+        return { kind: 'not_found' };
+      }
+      setLocalFsStatus('unavailable');
+      return { kind: 'unavailable' };
+    }
+    if (res.status === 403) {
+      if (res.headers.get('X-Gecko-Local-Fs-Guard') === 'rejected') {
+        setLocalFsStatus('unavailable');
+        return { kind: 'unavailable' };
+      }
+      try {
+        const text = (await res.text()).trim();
+        if (!text) {
+          setLocalFsStatus('unavailable');
+          return { kind: 'unavailable' };
+        }
+        return { kind: 'error', message: parseLocalFsErrorText(text) };
+      } catch {
+        setLocalFsStatus('unavailable');
+        return { kind: 'unavailable' };
+      }
+    }
+    if (!res.ok) {
+      return { kind: 'error', message: await readLocalFsErrorMessage(res) };
+    }
+    const data = (await res.json()) as T;
+    setLocalFsStatus('available');
+    return { kind: 'ok', data };
+  } catch {
+    setLocalFsStatus('unavailable');
+    return { kind: 'unavailable' };
+  }
+}
+
 /**
- * True when either the Tauri desktop shell OR the Chromium File System Access API
- * (`showOpenFilePicker` / `showSaveFilePicker`, used in Edge/Chrome `--app` mode)
- * is available for native OS file dialogs.
+ * Probes the loopback REST bridge once to detect whether native OS file dialogs
+ * are available in localhost browser / `--app` mode.
+ */
+export async function probeLocalFsBridge(): Promise<boolean> {
+  if (isDesktop()) return true;
+  if (!isLoopbackOrigin() || typeof fetch !== 'function') {
+    setLocalFsStatus('unavailable');
+    return false;
+  }
+  if (localFsProbePromise) {
+    return localFsProbePromise;
+  }
+  localFsProbePromise = (async () => {
+    try {
+      const res = await fetch(`${apiBase()}/local-fs/capabilities`, { method: 'GET' });
+      if (res.status === 403 || res.status === 501) {
+        setLocalFsStatus('unavailable');
+        return false;
+      }
+      if (!res.ok) {
+        setLocalFsStatus('unavailable');
+        localFsProbePromise = null;
+        return false;
+      }
+      const data = (await res.json()) as { available?: boolean };
+      const available = data.available === true;
+      setLocalFsStatus(available ? 'available' : 'unavailable');
+      return available;
+    } catch {
+      setLocalFsStatus('unavailable');
+      localFsProbePromise = null;
+      return false;
+    }
+  })();
+  return localFsProbePromise;
+}
+
+/** @internal Resets cached local-fs probe state (used by unit tests). */
+export function resetLocalFsCacheForTests(): void {
+  localFsProbePromise = null;
+  setLocalFsStatus('unknown');
+}
+
+/**
+ * True when calling {@link openNativeLibraryNative} can attempt a native OS dialog
+ * without losing transient browser user activation before falling back to `<input type="file">`.
+ */
+export function canUseNativeLibraryDialog(): boolean {
+  if (isDesktop()) return true;
+  if (!isLoopbackOrigin() || localFsStatus === 'unavailable') return false;
+  return true;
+}
+
+/**
+ * True when either the Tauri desktop shell, the loopback local-fs bridge, OR
+ * the Chromium File System Access API (`showOpenFilePicker` / `showSaveFilePicker`,
+ * used in Edge/Chrome `--app` mode) is available for native OS file dialogs.
  */
 export function hasNativeFileSystemAccess(): boolean {
-  if (isDesktop()) return true;
+  if (isDesktop() || localFsStatus === 'available') return true;
   const win = fsWindow();
   return (
     typeof win?.showOpenFilePicker === 'function' &&
@@ -91,11 +313,21 @@ export function hasNativeFileSystemAccess(): boolean {
 }
 
 /**
+ * True when direct disk writes next to the open circuit are supported
+ * (Tauri desktop shell, or a circuit loaded with a real disk path via an available localhost bridge).
+ */
+export function hasDiskFileAccess(circuitFilePath?: string | null): boolean {
+  return isDesktop() || (localFsStatus === 'available' && hasDiskDirectoryPath(circuitFilePath));
+}
+
+/**
  * True when `Save` (Ctrl+S) can overwrite an existing file on disk directly
  * without opening a Save As dialog.
  */
 export function hasActiveFileTarget(filePath?: string | null): boolean {
-  if (isDesktop() && filePath) return true;
+  if (filePath && (isDesktop() || (localFsStatus === 'available' && hasDiskDirectoryPath(filePath)))) {
+    return true;
+  }
   return activeFileHandle !== null;
 }
 
@@ -152,13 +384,36 @@ export function computeRelativePathIfUnderDir(
 }
 
 /**
+ * Resolves `relativeOrFilename` against the directory containing `circuitFilePath`.
+ * Normalizes path separators to match `circuitFilePath` (POSIX `/` vs Windows `\`)
+ * and strips leading `./` or `.\` prefixes.
+ */
+export function resolveSiblingPath(circuitPath: string, relativeOrFilename: string): string {
+  const isWindowsCircuit = circuitPath.includes('\\');
+  const sep = isWindowsCircuit ? '\\' : '/';
+  const cleanRel = relativeOrFilename
+    .trim()
+    .replace(/[\\/]/g, sep)
+    .replace(/^(?:\.[\\/])+/, '');
+  const lastSep = Math.max(circuitPath.lastIndexOf('/'), circuitPath.lastIndexOf('\\'));
+  if (lastSep < 0) {
+    return cleanRel;
+  }
+  const dir = lastSep === 0 && !isWindowsCircuit ? '' : circuitPath.slice(0, lastSep);
+  return `${dir}${sep}${cleanRel}`;
+}
+
+/**
  * True when the path includes a directory component (POSIX or Windows).
  * Bare filenames cannot be used as disk paths by the backend in browser mode.
  */
-export function isNativeLibraryDiskPath(path?: string | null): path is string {
+export function hasDiskDirectoryPath(path?: string | null): path is string {
   const trimmed = path?.trim();
   return Boolean(trimmed && (trimmed.includes('/') || trimmed.includes('\\')));
 }
+
+/** Alias for {@link hasDiskDirectoryPath} kept for backward compatibility. */
+export const isNativeLibraryDiskPath = hasDiskDirectoryPath;
 
 /**
  * Resolves the `libraryPath` persisted for an attached NativeC library:
@@ -220,44 +475,79 @@ export async function openNativeLibraryNative(
   currentCircuitPath?: string | null,
 ): Promise<NativeLibraryDialogResult> {
   const invoke = tauri()?.invoke;
-  if (!invoke) {
+  if (invoke) {
+    try {
+      const picked = (await invoke('open_native_library_dialog', {
+        currentPath: currentCircuitPath ?? null,
+      })) as OpenFilePayload | null;
+      if (picked === null || picked === undefined) {
+        return { status: 'cancelled' };
+      }
+      if (
+        typeof picked.name !== 'string' ||
+        typeof picked.base64 !== 'string' ||
+        (picked.path !== undefined && typeof picked.path !== 'string')
+      ) {
+        return { status: 'error', message: 'Invalid response from native library dialog' };
+      }
+      return { status: 'picked', payload: picked };
+    } catch (error) {
+      const message = errorText(error);
+      if (isUnavailableNativeDialogError(message)) {
+        return { status: 'unavailable' };
+      }
+      return {
+        status: 'error',
+        message: message.trim() || 'Failed to open native library dialog',
+      };
+    }
+  }
+
+  const localRes = await postLocalFs<RawOpenFileResponse>('open-native-library', {
+    currentPath: currentCircuitPath ?? null,
+  });
+  if (localRes.kind === 'unavailable' || localRes.kind === 'not_found') {
     return { status: 'unavailable' };
   }
-  try {
-    const picked = (await invoke('open_native_library_dialog', {
-      currentPath: currentCircuitPath ?? null,
-    })) as OpenFilePayload | null;
-    if (picked === null || picked === undefined) {
-      return { status: 'cancelled' };
-    }
-    if (
-      typeof picked.name !== 'string' ||
-      typeof picked.base64 !== 'string' ||
-      (picked.path !== undefined && typeof picked.path !== 'string')
-    ) {
-      return { status: 'error', message: 'Invalid response from native library dialog' };
-    }
-    return { status: 'picked', payload: picked };
-  } catch (error) {
-    const message = errorText(error);
-    if (isUnavailableNativeDialogError(message)) {
-      return { status: 'unavailable' };
-    }
-    return {
-      status: 'error',
-      message: message.trim() || 'Failed to open native library dialog',
-    };
+  if (localRes.kind === 'error') {
+    return { status: 'error', message: localRes.message };
   }
+  const parsed = parseOpenFileResponse(localRes.data);
+  if (parsed.status === 'cancelled') {
+    return { status: 'cancelled' };
+  }
+  if (parsed.status === 'picked') {
+    return { status: 'picked', payload: parsed.payload };
+  }
+  return { status: 'error', message: 'Invalid response from native library dialog' };
 }
 
 /**
- * Native open file dialog (Tauri or File System Access API).
+ * Native open file dialog (Tauri, localhost REST bridge, or File System Access API).
  * Returns the opened file payload or null on cancel / unsupported environment.
  */
 export async function openFileNative(currentPath?: string | null): Promise<OpenFilePayload | null> {
   const invoke = tauri()?.invoke;
   if (invoke) {
     return (await invoke('open_file_dialog', { currentPath: currentPath ?? null })) as OpenFilePayload | null;
+  }
+
+  const localRes = await postLocalFs<RawOpenFileResponse>('open-circuit', {
+    currentPath: currentPath ?? null,
+  });
+  if (localRes.kind === 'error') {
+    throw new Error(localRes.message);
+  }
+  if (localRes.kind === 'ok') {
+    const parsed = parseOpenFileResponse(localRes.data);
+    if (parsed.status === 'cancelled') {
+      return null;
+    }
+    if (parsed.status === 'picked') {
+      clearActiveFileHandle();
+      return parsed.payload;
+    }
+    throw new Error('Invalid response from open-circuit dialog');
   }
 
   const win = fsWindow();
@@ -319,6 +609,25 @@ export async function saveFileNative(
     return (result as string | null) ?? null;
   }
 
+  const localRes = await postLocalFs<{ status?: string; path?: string }>('save-circuit', {
+    base64,
+    suggestedName,
+    currentPath: currentPath ?? null,
+  });
+  if (localRes.kind === 'error') {
+    throw new Error(localRes.message);
+  }
+  if (localRes.kind === 'ok') {
+    if (localRes.data.status === 'cancelled') {
+      return null;
+    }
+    if (localRes.data.status === 'saved' && typeof localRes.data.path === 'string') {
+      clearActiveFileHandle();
+      return localRes.data.path;
+    }
+    throw new Error('Invalid response from save-circuit dialog');
+  }
+
   const win = fsWindow();
   if (typeof win?.showSaveFilePicker === 'function') {
     try {
@@ -365,6 +674,17 @@ export async function saveFileDirectNative(path: string, base64: string): Promis
     return true;
   }
 
+  if (isNativeLibraryDiskPath(path)) {
+    const localRes = await postLocalFs<{ saved?: boolean }>('save-file', { path, base64 });
+    if (localRes.kind === 'error') {
+      throw new Error(localRes.message);
+    }
+    if (localRes.kind === 'ok') {
+      return true;
+    }
+    return false;
+  }
+
   if (activeFileHandle) {
     const bytes = base64ToBytes(base64);
     const writable = await activeFileHandle.createWritable();
@@ -390,6 +710,23 @@ export async function readIpesFileNative(
       return (await invoke('read_ipes_file', { path })) as OpenFilePayload | null;
     } catch {
       return null;
+    }
+  }
+
+  if (hasDiskDirectoryPath(path)) {
+    const localRes = await postLocalFs<RawOpenFileResponse>('read-ipes', { path });
+    if (localRes.kind === 'error') {
+      throw new Error(localRes.message);
+    }
+    if (localRes.kind === 'not_found') {
+      return null;
+    }
+    if (localRes.kind === 'ok') {
+      const parsed = parseOpenFileResponse(localRes.data, path);
+      if (parsed.status === 'picked') {
+        clearActiveFileHandle();
+        return parsed.payload;
+      }
     }
   }
 

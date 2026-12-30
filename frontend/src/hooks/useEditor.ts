@@ -34,7 +34,6 @@ import { SENTINEL_UNSET } from '../model/constants';
 import { flipRoute, densePoints, routeWireWithAnchors, deconflictMovedWires } from '../canvas/WireRouter';
 import { addRecentFile, type RecentFileEntry } from '../model/recentFiles';
 import {
-  isDesktop,
   hasNativeFileSystemAccess,
   hasActiveFileTarget,
   clearActiveFileHandle,
@@ -1326,7 +1325,7 @@ export function useEditor() {
           if (chosenPath) {
             const newFilename = chosenPath.split(/[/\\]/).pop() || name;
             dispatch({ type: 'SET_FILENAME', filename: newFilename, filePath: chosenPath });
-            if (isDesktop() && (chosenPath.includes('/') || chosenPath.includes('\\'))) {
+            if (isNativeLibraryDiskPath(chosenPath)) {
               await api.updateCircuitFilePath(current.circuitId, chosenPath).catch(() => {
                 /* ALLOWED: best-effort sync when running against an older backend */
               });

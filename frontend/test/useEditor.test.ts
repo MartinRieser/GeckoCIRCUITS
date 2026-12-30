@@ -5,6 +5,9 @@ import { useEditor } from '../src/hooks/useEditor';
 import { LkComponentType } from '../src/model/constants';
 
 vi.mock('../src/api/client', () => ({
+  apiBase: vi.fn().mockReturnValue('/api/v1'),
+  backendOrigin: vi.fn().mockReturnValue(''),
+  deleteCircuit: vi.fn().mockResolvedValue(undefined),
   getCatalog: vi.fn().mockResolvedValue({ types: [{ type: 1, name: 'Resistor', family: 'LK' }] }),
   getEditorModel: vi.fn().mockResolvedValue({
     circuitId: 'test-c1',
@@ -589,5 +592,36 @@ describe('useEditor hook', () => {
       await result.current.actions.undo();
     });
     expect(result.current.scriptCompileErrors).toEqual({});
+  });
+
+  it('falls back to cached recent content when /local-fs/read-ipes returns 404', async () => {
+    const api = await import('../src/api/client');
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.endsWith('/local-fs/read-ipes')) {
+        return new Response(JSON.stringify({ message: 'File not found' }), { status: 404 });
+      }
+      throw new Error(`Unexpected fetch URL: ${url}`);
+    });
+
+    const { result } = await renderEditor();
+    vi.mocked(api.uploadIpesBase64).mockClear();
+
+    await act(async () => {
+      await result.current.actions.openRecent({
+        id: 'recent-missing',
+        name: 'missing.ipes',
+        filePath: 'C:\\proj\\missing.ipes',
+        timestamp: Date.now(),
+        content: 'QUJD',
+      });
+    });
+
+    expect(api.uploadIpesBase64).toHaveBeenCalledWith(
+      'QUJD',
+      'missing.ipes',
+      'C:\\proj\\missing.ipes',
+    );
+    vi.restoreAllMocks();
   });
 });

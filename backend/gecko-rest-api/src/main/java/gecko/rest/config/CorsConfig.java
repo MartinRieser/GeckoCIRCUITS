@@ -41,7 +41,7 @@ public class CorsConfig {
                 .toList());
         config.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         config.setAllowedHeaders(List.of("*"));
-        config.setExposedHeaders(List.of(HttpHeaders.CONTENT_DISPOSITION));
+        config.setExposedHeaders(List.of(HttpHeaders.CONTENT_DISPOSITION, "X-Gecko-Local-Fs-Guard"));
         config.setMaxAge(3600L);
 
         UrlBasedCorsConfigurationSource source = new UrlBasedCorsConfigurationSource();

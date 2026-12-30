@@ -23,7 +23,7 @@ powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 (`check-diff-hygiene.ps1` checks UTF-8 BOMs, unused `private static final` Java constants, ESLint on changed `frontend/src/*.ts(x)` files, and reminds you to run sibling-state greps when `*Status*` enums gain new constants. `verify-all.ps1` includes backend tests, frontend `tsc --noEmit` + Vitest + `build:spring`, and headless `scripts/verify-examples.py` on an isolated ephemeral port. Use `-SkipExamples` only for quick intermediate iterations.)
 
 ### 2. Spawn a fresh-context read-only review subagent
-Call `invoke_subagent` with `TypeName: "research"` and `Role: "Adversarial Diff Reviewer"`, passing the base ref (e.g. `HEAD~1` or branch merge base) and this exact **10-point Adversarial Review Protocol** prompt template:
+Call `invoke_subagent` with `TypeName: "research"` and `Role: "Adversarial Diff Reviewer"`, passing the base ref (e.g. `HEAD~1` or branch merge base) and this exact **14-point Adversarial Review Protocol** prompt template:
 
 ```text
 Review `git diff <base>..HEAD` (or uncommitted `git diff`). Assume there are at least 3 subtle bugs. Do NOT edit files. Report findings ordered by severity (High / Medium / Low) with exact file paths and line numbers.
@@ -39,6 +39,10 @@ Check specifically for:
 8. Undo/redo ordering: snapshots of all mutated components/wires, redo applying wire/position moves before terminal-based lookups.
 9. Edge-case inputs: first step (t = 0 / committedSteps = 0), coarse dt (>= period), negative gains/signs, empty/whitespace/blank CSV cells, duplicate + missing grid cells, NaN/Inf/invalid strings coerced silently to 0.
 10. Type/slot collisions & stale references: grep renamed type IDs, constants, and parameter keys across Java, TypeScript, .ipes examples, and MCP reference docs.
+11. Subprocess, pipe & timeout safety: `waitFor(timeout)` before blocking stdout reads; drain stdout & stderr on dedicated/virtual threads (never `ForkJoinPool.commonPool()` which starves on 1-core JVMs); kill process descendants (`process.descendants()`) before `destroyForcibly()`; check `exitValue()` explicitly (don't swallow crashes as cancel); strip only `\r`/`\n` from paths (not `.trim()`).
+12. Filesystem, symlink & local-bridge HTTP security: walk paths with `LinkOption.NOFOLLOW_LINKS` so dangling symlinks cannot bypass directory allowlists; refuse writing through symlink targets; approve both canonical real parent and lexical parent for symlinked files; reject all proxy headers (`X-Forwarded-For`, `Forwarded`, `X-Real-IP`, `X-Forwarded-Host`); parse loopback IPs numerically (no DNS); validate `Host` & `Origin`; never overload one HTTP status code (`403`/`404`) for both "bridge unavailable" and "permission denied / file not found"; gate every endpoint when a feature-disable flag is off.
+13. Cross-platform OS portability (Windows / macOS / Linux): headless display checks (`DISPLAY`/`WAYLAND_DISPLAY`); foreground dialog activation; trailing `/` on POSIX directory pickers; exact tool filter syntax (`zenity` vs `kdialog`); normalize `\` <-> `/` across persisted relative paths; avoid host-dependent `Path.of("/posix")` assertions in cross-platform tests.
+14. Frontend async UX, reactivity, module boundaries & git hygiene: wrap every `async` UI handler in `try/catch` with user-visible error feedback; preserve transient browser user activation (`input.click()` synchronously when native dialogs are unavailable); keep `react` imports out of framework-agnostic bridge/API modules; never clear active listeners in test reset helpers; retry transient probe errors; keep `useCallback` deps complete; pair every new branch (including hooks, errors, symlinks, 404 fallbacks) with unit tests; check `git status -s` so modified/new files aren't left half-staged.
 ```
 
 ### 3. Fix, re-run, and report
@@ -46,6 +50,7 @@ Fix every High/Medium finding (and cheap Low findings), re-run affected tests (p
 
 ## Swarm Verifier Rule
 In `/swarm` runs, the verifier MUST:
-1. Execute this exact 10-point Adversarial Review Protocol prompt (never a happy-path confirmation checklist).
+1. Execute this exact 14-point Adversarial Review Protocol prompt (never a happy-path confirmation checklist).
 2. Run `powershell -ExecutionPolicy Bypass -File scripts/check-diff-hygiene.ps1` and include its findings in the report.
-3. Route every High, Medium, and Low finding back to the owning author before declaring the task done.
+3. Run `git status -s` and report staging consistency (flag any modified, untracked, or half-staged files).
+4. Route every High, Medium, and Low finding back to the owning author before declaring the task done.

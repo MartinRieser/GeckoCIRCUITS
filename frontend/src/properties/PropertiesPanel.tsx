@@ -19,7 +19,7 @@ import { ScriptCodeEditor } from './ScriptCodeEditor';
 import { ControlBlockPinsEditor } from './ControlBlockPinsEditor';
 import { FemFluxMapModal } from './FemFluxMapModal';
 import {
-  isDesktop,
+  canUseNativeLibraryDialog,
   openNativeLibraryNative,
   resolveNativeLibraryPath,
   type OpenFilePayload,
@@ -3046,7 +3046,11 @@ function NativeCBlockEditor({
                   style={{ whiteSpace: 'nowrap', fontSize: '11px', padding: '5px 8px' }}
                   onClick={async () => {
                     setAttachError(null);
-                    if (isDesktop() && onAttachNativeLibrary) {
+                    if (!canUseNativeLibraryDialog()) {
+                      libFileInputRef.current?.click();
+                      return;
+                    }
+                    if (onAttachNativeLibrary) {
                       const picked = await openNativeLibraryNative(circuitFilePath);
                       if (picked.status === 'cancelled') return;
                       if (picked.status === 'error') {
@@ -3069,7 +3073,7 @@ function NativeCBlockEditor({
                         setTimeout(() => setAttachFeedback(false), 1600);
                         return;
                       }
-                      // Command unavailable (older desktop binary): use the file input fallback below.
+                      // Command unavailable (remote browser or older desktop binary): use the file input fallback below.
                     }
                     libFileInputRef.current?.click();
                   }}

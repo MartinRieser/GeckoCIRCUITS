@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   generateNativeCHeader,
   type NativeCLanguage,
@@ -9,7 +9,12 @@ import {
   syncHeaderPathExtension,
   type ControlBlockConfig,
 } from '../model/controlBlockConfig';
-import { isDesktop, saveFileDirectNative } from '../desktop';
+import {
+  hasDiskFileAccess,
+  resolveSiblingPath,
+  saveFileDirectNative,
+} from '../desktop';
+import { useLocalFsAvailable } from '../hooks/useLocalFsAvailable';
 
 /** Props for {@link NativeCHeaderModal}. */
 interface NativeCHeaderModalProps {
@@ -40,13 +45,6 @@ function toBase64Utf8(text: string): string {
   return btoa(bin);
 }
 
-function resolveSiblingPath(circuitPath: string, relativeOrFilename: string): string {
-  const sep = circuitPath.includes('\\') ? '\\' : '/';
-  const lastSep = Math.max(circuitPath.lastIndexOf('/'), circuitPath.lastIndexOf('\\'));
-  const dir = lastSep >= 0 ? circuitPath.slice(0, lastSep) : '';
-  return dir ? `${dir}${sep}${relativeOrFilename}` : relativeOrFilename;
-}
-
 /** Modal displaying the generated `*_gecko.h` single-header bridge and C99 starter source. */
 export const NativeCHeaderModal: React.FC<NativeCHeaderModalProps> = ({
   blockName,
@@ -63,7 +61,19 @@ export const NativeCHeaderModal: React.FC<NativeCHeaderModalProps> = ({
   const [language, setLanguage] = useState<NativeCLanguage>(blockConfig?.headerLanguage ?? 'c');
   const [scalarType, setScalarType] = useState<NativeCScalarType>(blockConfig?.headerScalarType ?? 'float');
   const [copied, setCopied] = useState<'header' | 'skeleton' | null>(null);
+  const localFsReady = useLocalFsAvailable();
+  const canSaveHeaderToDisk = localFsReady && hasDiskFileAccess(circuitFilePath) && Boolean(circuitFilePath);
   const [saveMsg, setSaveMsg] = useState<string | null>(null);
+  const [saveIsError, setSaveIsError] = useState(false);
+  const saveMsgTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (saveMsgTimerRef.current !== null) {
+        clearTimeout(saveMsgTimerRef.current);
+      }
+    };
+  }, []);
 
   useEffect(() => {
     if (blockConfig) {
@@ -133,11 +143,23 @@ export const NativeCHeaderModal: React.FC<NativeCHeaderModalProps> = ({
   const handleSaveToDisk = async () => {
     const rawRel = blockConfig?.headerPath?.trim() || '';
     const rel = rawRel ? syncHeaderPathExtension(rawRel, language) : result.headerFilename;
-    if (isDesktop() && circuitFilePath) {
+    if (canSaveHeaderToDisk && circuitFilePath) {
       const target = resolveSiblingPath(circuitFilePath, rel);
-      const ok = await saveFileDirectNative(target, toBase64Utf8(result.headerCode));
-      setSaveMsg(ok ? `Saved to ${target}` : 'Save failed');
-      setTimeout(() => setSaveMsg(null), 3000);
+      try {
+        const ok = await saveFileDirectNative(target, toBase64Utf8(result.headerCode));
+        setSaveIsError(!ok);
+        setSaveMsg(ok ? `Saved to ${target}` : 'Save failed: local file bridge unavailable');
+      } catch (err) {
+        setSaveIsError(true);
+        setSaveMsg(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+      if (saveMsgTimerRef.current !== null) {
+        clearTimeout(saveMsgTimerRef.current);
+      }
+      saveMsgTimerRef.current = setTimeout(() => {
+        setSaveMsg(null);
+        saveMsgTimerRef.current = null;
+      }, 3000);
     } else {
       downloadFile(result.headerFilename, result.headerCode);
     }
@@ -261,7 +283,7 @@ export const NativeCHeaderModal: React.FC<NativeCHeaderModalProps> = ({
             {copied === 'header' ? `Copied ${headerExt}!` : `Copy ${headerExt}`}
           </button>
           <button type="button" className="btn-secondary" onClick={handleSaveToDisk}>
-            {isDesktop() && circuitFilePath ? `Save ${headerExt} next to circuit` : `Download ${result.headerFilename}`}
+            {canSaveHeaderToDisk ? `Save ${headerExt} next to circuit` : `Download ${result.headerFilename}`}
           </button>
           <button type="button" className="btn-secondary" onClick={() => copyText(result.cSkeletonCode, 'skeleton')}>
             {copied === 'skeleton' ? `Copied ${skeletonLabel}!` : `Copy ${skeletonLabel}`}
@@ -269,7 +291,7 @@ export const NativeCHeaderModal: React.FC<NativeCHeaderModalProps> = ({
           <button type="button" className="btn-secondary" onClick={() => downloadFile(skeletonName, result.cSkeletonCode)}>
             Download {skeletonName}
           </button>
-          {saveMsg && <span style={{ fontSize: 11, color: '#4ade80' }}>{saveMsg}</span>}
+          {saveMsg && <span style={{ fontSize: 11, color: saveIsError ? '#f87171' : '#4ade80' }}>{saveMsg}</span>}
         </div>
       </div>
     </div>

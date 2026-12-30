@@ -26,7 +26,10 @@ import {
   registerOpenFileHandler,
   isDesktop,
   hasNativeFileSystemAccess,
+  canUseNativeLibraryDialog,
   openFileNative,
+  openNativeLibraryNative,
+  probeLocalFsBridge,
   confirmDialogNative,
   setWindowTitleNative,
 } from './desktop';
@@ -478,7 +481,9 @@ export function App() {
   const chartTheme: 'dark' | 'light' = isLightTheme(theme) ? 'light' : 'dark';
 
   // Desktop shell: circuits opened via double-click / "Open with" / second launch
+  // Also probe loopback local-fs bridge once for run-gecko.bat (--app mode)
   useEffect(() => {
+    void probeLocalFsBridge();
     registerOpenFileHandler((payload) => {
       setActiveTabId('schematic');
       setActiveExample(null);
@@ -853,15 +858,35 @@ export function App() {
           break;
         case 'attach-native-library':
           if (fix.componentName) {
-            pendingNativeLibCompRef.current = fix.componentName;
+            const targetComp = fix.componentName;
             handleLocateDiagnostic(item);
-            nativeLibInputRef.current?.click();
+            if (!canUseNativeLibraryDialog()) {
+              pendingNativeLibCompRef.current = targetComp;
+              nativeLibInputRef.current?.click();
+              return;
+            }
+            void (async () => {
+              const picked = await openNativeLibraryNative(state.filePath);
+              if (picked.status === 'cancelled') return;
+              if (picked.status === 'error') {
+                dispatch({ type: 'STATUS', status: `Error: ${picked.message}` });
+                return;
+              }
+              if (picked.status === 'picked') {
+                await actions.attachNativeLibrary(targetComp, picked.payload);
+                return;
+              }
+              pendingNativeLibCompRef.current = targetComp;
+              nativeLibInputRef.current?.click();
+            })();
           }
           break;
       }
     },
     [
       state.components,
+      state.filePath,
+      dispatch,
       effectiveSim.tEnd,
       actions,
       simState.simSettings,
@@ -955,17 +980,24 @@ export function App() {
 
   const handleOpenCircuit = useCallback(async () => {
     if (hasNativeFileSystemAccess()) {
-      const payload = await openFileNative(state.filePath);
-      if (!payload) return;
-      if (!(await confirmDiscardCircuit())) return;
-      setActiveTabId('schematic');
-      setActiveExample(null);
-      void actions.openBase64(payload.base64, payload.name, payload.path);
+      try {
+        const payload = await openFileNative(state.filePath);
+        if (!payload) return;
+        if (!(await confirmDiscardCircuit())) return;
+        setActiveTabId('schematic');
+        setActiveExample(null);
+        void actions.openBase64(payload.base64, payload.name, payload.path);
+      } catch (err) {
+        dispatch({
+          type: 'STATUS',
+          status: `Error: ${(err as Error).message || 'Failed to open circuit'}`,
+        });
+      }
     } else {
       setActiveExample(null);
       fileInputRef.current?.click();
     }
-  }, [confirmDiscardCircuit, state.filePath, actions]);
+  }, [confirmDiscardCircuit, state.filePath, actions, dispatch]);
 
   const handleSaveAs = useCallback(() => {
     if (hasNativeFileSystemAccess()) {

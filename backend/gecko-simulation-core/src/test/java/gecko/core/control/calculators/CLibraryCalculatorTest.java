@@ -392,4 +392,13 @@ class CLibraryCalculatorTest {
                     "Expected browser guidance hint in load error, got: " + calculator.getLoadError());
         }
     }
+
+    @Test
+    void normalizeLibraryPathConvertsOnlyRelativeBackslashes() {
+        assertEquals("libs/ctrl.so", CLibraryCalculator.normalizeLibraryPath("libs\\ctrl.so"));
+        assertEquals("/opt/libs/ctrl.so", CLibraryCalculator.normalizeLibraryPath("/opt/libs/ctrl.so"));
+        assertEquals("C:\\libs\\ctrl.dll", CLibraryCalculator.normalizeLibraryPath("C:\\libs\\ctrl.dll"));
+        assertEquals("C:/libs/ctrl.dll", CLibraryCalculator.normalizeLibraryPath("C:/libs/ctrl.dll"));
+        assertEquals("\\\\server\\share\\ctrl.dll", CLibraryCalculator.normalizeLibraryPath("\\\\server\\share\\ctrl.dll"));
+    }
 }

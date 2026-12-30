@@ -303,8 +303,23 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         }
     }
 
+    static String normalizeLibraryPath(final String libraryPath) {
+        if (libraryPath == null || libraryPath.isEmpty()) {
+            return libraryPath;
+        }
+        if (!libraryPath.startsWith("/")
+                && !libraryPath.startsWith("\\")
+                && !(libraryPath.length() >= 3
+                        && Character.isLetter(libraryPath.charAt(0))
+                        && libraryPath.charAt(1) == ':'
+                        && (libraryPath.charAt(2) == '\\' || libraryPath.charAt(2) == '/'))) {
+            return libraryPath.replace('\\', '/');
+        }
+        return libraryPath;
+    }
+
     private Path resolveLibraryPath() {
-        final Path raw = Path.of(libraryPath);
+        final Path raw = Path.of(normalizeLibraryPath(libraryPath));
         if (raw.isAbsolute()) {
             return raw;
         }
