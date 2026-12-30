@@ -24,6 +24,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -35,12 +36,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PmsmSilIntegrationTest {
 
     private static Path compileReferenceFoc(final Path tmpDir) throws Exception {
-        Path repoRoot = Path.of("..", "..").toAbsolutePath().normalize();
-        if (!Files.exists(repoRoot.resolve("examples/nativec/pmsm_foc_c/pmsm_foc.c"))) {
-            repoRoot = Path.of(".").toAbsolutePath().normalize();
-        }
-        final Path src = repoRoot.resolve("examples/nativec/pmsm_foc_c/pmsm_foc.c");
-        final Path inc = repoRoot.resolve("backend/gecko-simulation-core/src/main/resources/gecko/nativec");
+        final var srcUrl = PmsmSilIntegrationTest.class.getResource("/gecko/nativec/pmsm_foc.c");
+        final var hdrUrl = PmsmSilIntegrationTest.class.getResource("/gecko/nativec/gecko_c_block.h");
+        assertNotNull(srcUrl, "Missing test resource /gecko/nativec/pmsm_foc.c");
+        assertNotNull(hdrUrl, "Missing main resource /gecko/nativec/gecko_c_block.h");
+        final Path src = Path.of(srcUrl.toURI());
+        final Path inc = Path.of(hdrUrl.toURI()).getParent();
         final Path dll = tmpDir.resolve("pmsm_foc.dll");
 
         final Process p = new ProcessBuilder("gcc", "-O2", "-shared", "-std=c99",

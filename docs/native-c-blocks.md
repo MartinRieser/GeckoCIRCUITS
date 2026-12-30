@@ -284,10 +284,10 @@ The NativeC block supports realistic microcontroller scheduling without extra gl
   - `2` **Divider `M`**: executes every `M` invocations of the fast ISR.
 - **Shared-tick ordering**: whenever both `gecko_slow_step` and `gecko_step` fire on the same tick, `gecko_slow_step` executes **immediately before** `gecko_step` so updated speed/torque references take effect in the same fast control cycle.
 
-## C Header Generator & Reference Project
+## C Header Generator & Reference Test Fixture
 
 - Use the **Generate .h...** button in the NativeC properties panel to export a deterministic `*_pins.h` header and C99 starter skeleton matching the block's exact input/output pin counts and trigger index. See the [header generator contract](api/nativec-header-contract.md).
-- For a complete C99 PMSM field-oriented control (FOC) DLL example with dual-rate speed/current loops and CMake/MinGW build scripts, see [`examples/nativec/pmsm_foc_c/README.md`](https://github.com/MartinRieser/GeckoCIRCUITS/blob/main/examples/nativec/pmsm_foc_c/README.md).
+- For a C99 PMSM field-oriented control (FOC) reference test fixture with dual-rate speed/current loops, see [`backend/gecko-simulation-core/src/test/resources/gecko/nativec/pmsm_foc.c`](https://github.com/MartinRieser/GeckoCIRCUITS/blob/main/backend/gecko-simulation-core/src/test/resources/gecko/nativec/pmsm_foc.c) (exercised by [`PmsmSilIntegrationTest.java`](https://github.com/MartinRieser/GeckoCIRCUITS/blob/main/backend/gecko-simulation-core/src/test/java/gecko/core/machine/PmsmSilIntegrationTest.java)).
 
 ## Security & MCP notes
 

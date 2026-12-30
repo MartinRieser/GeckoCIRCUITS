@@ -55,7 +55,7 @@ connected terminal labels, it follows these deterministic rules:
 4. Optional trigger marker:
    - When `execMode == 2` (`External Trigger`), emit `#define GECKO_TRIGGER_IN_INDEX (GECKO_NUM_INPUTS - 1)`.
 
-### Example Generated Header (`examples/nativec/pmsm_foc_c/`)
+### Example Generated Header (`pmsm_foc.c` FOC test fixture)
 
 ```c
 #ifndef FOC_PINS_H
