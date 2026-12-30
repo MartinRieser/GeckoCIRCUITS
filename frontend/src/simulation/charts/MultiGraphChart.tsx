@@ -56,6 +56,42 @@ export interface MultiGraphChartProps {
   onDropSignalToGraph?: (signal: string, targetGraph: number) => void;
 }
 
+const G_LABEL_X = 8;
+const G_LABEL_RESERVED_RIGHT = 26;
+const G_LABEL_TO_TICK_GAP = 10;
+const TICK_TO_PLOT_GAP = 8;
+const MONO_CHAR_WIDTH = 6.5;
+const MIN_MULTI_PAD_LEFT = 96;
+const MAX_MULTI_PAD_LEFT = 160;
+const MIN_PLOT_WIDTH = 100;
+
+/**
+ * Computes the left margin for Multi-Graph subplots deterministically from
+ * readout precision and unit width so the `G{n}` badge column and Y-axis ticks
+ * never overlap, `padLeft` stays stable across zoom/pan, and narrow viewports
+ * (`< 220px`) never overflow the SVG viewBox.
+ */
+export function computeMultiGraphPadLeft(
+  digits: ReadoutDigits = 'auto',
+  maxUnitLength = 1,
+  chartWidth?: number,
+  padRight = 24,
+): number {
+  const safeUnitLen = Math.max(0, Math.min(4, Math.floor(maxUnitLength)));
+  const effectiveChars = (digits === 'auto' ? 10 : Math.max(10, digits + 4)) + safeUnitLen;
+  const required =
+    G_LABEL_RESERVED_RIGHT +
+    G_LABEL_TO_TICK_GAP +
+    Math.ceil(effectiveChars * MONO_CHAR_WIDTH) +
+    TICK_TO_PLOT_GAP;
+  const desired = Math.min(MAX_MULTI_PAD_LEFT, Math.max(MIN_MULTI_PAD_LEFT, required));
+  if (chartWidth === undefined) {
+    return desired;
+  }
+  const maxAllowed = Math.max(0, Math.min(MAX_MULTI_PAD_LEFT, chartWidth - padRight - MIN_PLOT_WIDTH));
+  return Math.min(maxAllowed, desired);
+}
+
 /** Splits traces across 2 or 3 independent Y-axis subplots sharing a synchronized X-axis. */
 export function FullScreenMultiGraphChart({
   numGraphs,
@@ -93,7 +129,6 @@ export function FullScreenMultiGraphChart({
   const svgRef = useRef<SVGSVGElement | null>(null);
   const [dragBox, setDragBox] = useState<{ startX: number; currentX: number } | null>(null);
 
-  const padLeft = 72;
   const padRight = 24;
   const padTop = 22;
   const padBottom = 34;
@@ -102,7 +137,6 @@ export function FullScreenMultiGraphChart({
   const availableH = height - padTop - padBottom;
   const laneH = Math.max(42, Math.floor((availableH - (count - 1) * laneGap) / count));
   const totalH = Math.max(height, padTop + padBottom + count * (laneH + laneGap) - laneGap);
-  const plotW = Math.max(100, width - padLeft - padRight);
 
   const textColor = theme === 'light' ? '#64748b' : '#94a3b8';
   const gridColor = theme === 'light' ? 'rgba(0, 0, 0, 0.06)' : 'rgba(255, 255, 255, 0.07)';
@@ -111,7 +145,108 @@ export function FullScreenMultiGraphChart({
 
   const t0 = viewStart;
   const t1 = viewEnd;
+  const layoutMode = numGraphs === 2 ? '2-graphs' : '3-graphs';
+
+  const maxUnitLen = useMemo(
+    () => activeSignals.reduce((max, s) => Math.max(max, inferSignalUnit(s).length), 0),
+    [activeSignals],
+  );
+  const padLeft = computeMultiGraphPadLeft(digits, maxUnitLen, width, padRight);
+  const plotW = Math.max(1, width - padLeft - padRight);
   const mapX = (t: number) => padLeft + ((t - t0) / (t1 - t0 || 1)) * plotW;
+
+  const subplotRanges = useMemo(() => {
+    const iWin0 = sampleIndexAt(time, t0);
+    const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
+    const refT = referenceTime && referenceTime.length > 0 ? referenceTime : time;
+    const refWin = referenceSignals ? computeReferenceWindow(refT, t0, t1) : null;
+
+    const meta: {
+      graphIdx: number;
+      signals: string[];
+      minY: number;
+      maxY: number;
+      primaryUnit: string;
+      laneY: number;
+    }[] = [];
+
+    for (let g = 1; g <= numGraphs; g++) {
+      const gSignals = activeSignals.filter((s) => resolveSignalGraph(s, layoutMode, signalGraphs) === g);
+      let y0 = Infinity;
+      let y1 = -Infinity;
+      const unitsCount: Record<string, number> = {};
+
+      for (const name of gSignals) {
+        const u = inferSignalUnit(name);
+        if (u) unitsCount[u] = (unitsCount[u] || 0) + 1;
+        const arr = signals[name] || [];
+        for (let i = iWin0; i <= iWin1; i++) {
+          const v = arr[i];
+          if (v !== undefined && Number.isFinite(v)) {
+            if (v < y0) y0 = v;
+            if (v > y1) y1 = v;
+          }
+        }
+        const refArr = referenceSignals?.[name];
+        if (refArr && refWin) {
+          for (let i = refWin.i0; i <= refWin.i1 && i < refArr.length; i++) {
+            const v = refArr[i];
+            if (v !== undefined && Number.isFinite(v)) {
+              if (v < y0) y0 = v;
+              if (v > y1) y1 = v;
+            }
+          }
+        }
+      }
+
+      if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
+        y0 = -1;
+        y1 = 1;
+      }
+      if (y0 === y1) {
+        y0 -= 1;
+        y1 += 1;
+      }
+      const yPad = (y1 - y0) * 0.12;
+      const minY = y0 - yPad;
+      const maxY = y1 + yPad;
+      const laneY = padTop + (g - 1) * (laneH + laneGap);
+
+      let primaryUnit = '';
+      let maxUnitCount = 0;
+      for (const [u, cnt] of Object.entries(unitsCount)) {
+        if (cnt > maxUnitCount) {
+          maxUnitCount = cnt;
+          primaryUnit = u;
+        }
+      }
+
+      meta.push({
+        graphIdx: g,
+        signals: gSignals,
+        minY,
+        maxY,
+        primaryUnit,
+        laneY,
+      });
+    }
+
+    return meta;
+  }, [time, signals, referenceSignals, referenceTime, activeSignals, signalGraphs, layoutMode, numGraphs, t0, t1, padTop, laneH, laneGap]);
+
+  const subplotTicks = useMemo(
+    () =>
+      subplotRanges.map((gd) => {
+        const yAxis = computeAxisTicks(gd.minY, gd.maxY, 2, gd.primaryUnit, digits);
+        return {
+          baseLabel: yAxis.baseLabel,
+          minTickLabel: yAxis.ticks[0]?.label ?? formatSignificant(gd.minY, gd.primaryUnit, digits),
+          midTickLabel: yAxis.ticks[1]?.label ?? formatSignificant((gd.minY + gd.maxY) / 2, gd.primaryUnit, digits),
+          maxTickLabel: yAxis.ticks[yAxis.ticks.length - 1]?.label ?? formatSignificant(gd.maxY, gd.primaryUnit, digits),
+        };
+      }),
+    [subplotRanges, digits],
+  );
 
   useChartWheelZoom({
     svgRef,
@@ -196,7 +331,6 @@ export function FullScreenMultiGraphChart({
     }
   };
 
-  const layoutMode = numGraphs === 2 ? '2-graphs' : '3-graphs';
   const { graphData, timeTicks } = useMemo(() => {
     const iWin0 = sampleIndexAt(time, t0);
     const iWin1 = Math.min(sampleIndexAt(time, t1), time.length - 1);
@@ -204,66 +338,12 @@ export function FullScreenMultiGraphChart({
     const refWin = referenceSignals ? computeReferenceWindow(refT, t0, t1) : null;
     const maxBuckets = Math.max(400, Math.round(plotW));
 
-    const data: {
-      graphIdx: number;
-      signals: string[];
-      minY: number;
-      maxY: number;
-      paths: Record<string, string>;
-      refPaths: Record<string, string>;
-      primaryUnit: string;
-      laneY: number;
-      mapLaneY: (v: number) => number;
-    }[] = [];
-
-    for (let g = 1; g <= numGraphs; g++) {
-      const gSignals = activeSignals.filter((s) => resolveSignalGraph(s, layoutMode, signalGraphs) === g);
-      let y0 = Infinity;
-      let y1 = -Infinity;
-      const unitsCount: Record<string, number> = {};
-
-      for (const name of gSignals) {
-        const u = inferSignalUnit(name);
-        if (u) unitsCount[u] = (unitsCount[u] || 0) + 1;
-        const arr = signals[name] || [];
-        for (let i = iWin0; i <= iWin1; i++) {
-          const v = arr[i];
-          if (v !== undefined && Number.isFinite(v)) {
-            if (v < y0) y0 = v;
-            if (v > y1) y1 = v;
-          }
-        }
-        const refArr = referenceSignals?.[name];
-        if (refArr && refWin) {
-          for (let i = refWin.i0; i <= refWin.i1 && i < refArr.length; i++) {
-            const v = refArr[i];
-            if (v !== undefined && Number.isFinite(v)) {
-              if (v < y0) y0 = v;
-              if (v > y1) y1 = v;
-            }
-          }
-        }
-      }
-
-      if (!Number.isFinite(y0) || !Number.isFinite(y1)) {
-        y0 = -1;
-        y1 = 1;
-      }
-      if (y0 === y1) {
-        y0 -= 1;
-        y1 += 1;
-      }
-      const yPad = (y1 - y0) * 0.12;
-      const minY = y0 - yPad;
-      const maxY = y1 + yPad;
-
-      const laneY = padTop + (g - 1) * (laneH + laneGap);
-      const mapLaneY = (v: number) => laneY + laneH - ((v - minY) / (maxY - minY || 1)) * laneH;
-
+    const data = subplotRanges.map((gd) => {
+      const mapLaneY = (v: number) => gd.laneY + laneH - ((v - gd.minY) / (gd.maxY - gd.minY || 1)) * laneH;
       const paths: Record<string, string> = {};
       const refPaths: Record<string, string> = {};
       if (!canvasActive) {
-        for (const name of gSignals) {
+        for (const name of gd.signals) {
           const arr = signals[name] || [];
           paths[name] = buildEnvelopeSvgPath(time, arr, iWin0, iWin1, mapX, mapLaneY, maxBuckets);
           const refArr = referenceSignals?.[name];
@@ -272,28 +352,13 @@ export function FullScreenMultiGraphChart({
           }
         }
       }
-
-      let primaryUnit = '';
-      let maxUnitCount = 0;
-      for (const [u, cnt] of Object.entries(unitsCount)) {
-        if (cnt > maxUnitCount) {
-          maxUnitCount = cnt;
-          primaryUnit = u;
-        }
-      }
-
-      data.push({
-        graphIdx: g,
-        signals: gSignals,
-        minY,
-        maxY,
+      return {
+        ...gd,
         paths,
         refPaths,
-        primaryUnit,
-        laneY,
         mapLaneY,
-      });
-    }
+      };
+    });
 
     const numTimeTicks = Math.max(4, Math.floor(plotW / 120));
     const ticks: number[] = [];
@@ -302,7 +367,7 @@ export function FullScreenMultiGraphChart({
     }
 
     return { graphData: data, timeTicks: ticks };
-  }, [canvasActive, time, signals, referenceSignals, referenceTime, activeSignals, signalGraphs, layoutMode, numGraphs, t0, t1, plotW, padLeft, padTop, laneH, laneGap]);
+  }, [subplotRanges, canvasActive, time, signals, referenceSignals, referenceTime, t0, t1, plotW, padLeft, laneH]);
 
   const staticMultiLayer = useMemo(
     () => (
@@ -317,12 +382,9 @@ export function FullScreenMultiGraphChart({
           ))}
         </defs>
 
-        {graphData.map((gd) => {
+        {graphData.map((gd, idx) => {
           const zeroY = gd.minY <= 0 && gd.maxY >= 0 ? gd.mapLaneY(0) : null;
-          const yAxis = computeAxisTicks(gd.minY, gd.maxY, 2, gd.primaryUnit, digits);
-          const minTickLabel = yAxis.ticks[0]?.label ?? formatSignificant(gd.minY, gd.primaryUnit, digits);
-          const midTickLabel = yAxis.ticks[1]?.label ?? formatSignificant((gd.minY + gd.maxY) / 2, gd.primaryUnit, digits);
-          const maxTickLabel = yAxis.ticks[yAxis.ticks.length - 1]?.label ?? formatSignificant(gd.maxY, gd.primaryUnit, digits);
+          const ticks = subplotTicks[idx];
 
           return (
             <g key={`graph-${gd.graphIdx}`} className="multi-graph-subplot">
@@ -340,7 +402,7 @@ export function FullScreenMultiGraphChart({
                   key={pct}
                   x1={padLeft}
                   y1={gd.laneY + pct * laneH}
-                  x2={width - padRight}
+                  x2={padLeft + plotW}
                   y2={gd.laneY + pct * laneH}
                   stroke={gridColor}
                   strokeWidth={1}
@@ -348,9 +410,9 @@ export function FullScreenMultiGraphChart({
                 />
               ))}
 
-              {timeTicks.map((t, idx) => (
+              {timeTicks.map((t, tIdx) => (
                 <line
-                  key={idx}
+                  key={tIdx}
                   x1={mapX(t)}
                   y1={gd.laneY}
                   x2={mapX(t)}
@@ -365,7 +427,7 @@ export function FullScreenMultiGraphChart({
                 <line
                   x1={padLeft}
                   y1={zeroY}
-                  x2={width - padRight}
+                  x2={padLeft + plotW}
                   y2={zeroY}
                   stroke={zeroColor}
                   strokeWidth={1}
@@ -373,49 +435,57 @@ export function FullScreenMultiGraphChart({
                 />
               )}
 
-              {yAxis.baseLabel && (
-                <text
-                  x={padLeft - 8}
-                  y={gd.laneY - 3}
-                  textAnchor="end"
-                  fill="var(--accent)"
-                  fontSize={8.5}
-                  fontWeight={700}
-                  fontFamily="monospace"
-                >
-                  {yAxis.baseLabel}
-                </text>
+              {padLeft > TICK_TO_PLOT_GAP && ticks && (
+                <>
+                  {ticks.baseLabel && (
+                    <text
+                      x={padLeft - TICK_TO_PLOT_GAP}
+                      y={gd.laneY - 3}
+                      textAnchor="end"
+                      fill="var(--accent)"
+                      fontSize={8.5}
+                      fontWeight={700}
+                      fontFamily="monospace"
+                      className="multi-graph-tick"
+                    >
+                      {ticks.baseLabel}
+                    </text>
+                  )}
+                  <text
+                    x={padLeft - TICK_TO_PLOT_GAP}
+                    y={gd.laneY + 12}
+                    textAnchor="end"
+                    fill={textColor}
+                    fontSize={10}
+                    fontFamily="monospace"
+                    className="multi-graph-tick"
+                  >
+                    {ticks.maxTickLabel}
+                  </text>
+                  <text
+                    x={padLeft - TICK_TO_PLOT_GAP}
+                    y={gd.laneY + laneH / 2 + 4}
+                    textAnchor="end"
+                    fill={textColor}
+                    fontSize={9.5}
+                    fontFamily="monospace"
+                    className="multi-graph-tick"
+                  >
+                    {ticks.midTickLabel}
+                  </text>
+                  <text
+                    x={padLeft - TICK_TO_PLOT_GAP}
+                    y={gd.laneY + laneH - 4}
+                    textAnchor="end"
+                    fill={textColor}
+                    fontSize={10}
+                    fontFamily="monospace"
+                    className="multi-graph-tick"
+                  >
+                    {ticks.minTickLabel}
+                  </text>
+                </>
               )}
-              <text
-                x={padLeft - 8}
-                y={gd.laneY + 12}
-                textAnchor="end"
-                fill={textColor}
-                fontSize={10}
-                fontFamily="monospace"
-              >
-                {maxTickLabel}
-              </text>
-              <text
-                x={padLeft - 8}
-                y={gd.laneY + laneH / 2 + 4}
-                textAnchor="end"
-                fill={textColor}
-                fontSize={9.5}
-                fontFamily="monospace"
-              >
-                {midTickLabel}
-              </text>
-              <text
-                x={padLeft - 8}
-                y={gd.laneY + laneH - 4}
-                textAnchor="end"
-                fill={textColor}
-                fontSize={10}
-                fontFamily="monospace"
-              >
-                {minTickLabel}
-              </text>
 
               {!canvasActive &&
                 gd.signals.map((name) => {
@@ -451,16 +521,19 @@ export function FullScreenMultiGraphChart({
                   );
                 })}
 
-              <text
-                x={14}
-                y={gd.laneY + 12}
-                fill={textColor}
-                fontSize={9}
-                fontWeight={700}
-                opacity={0.6}
-              >
-                G{gd.graphIdx}
-              </text>
+              {padLeft >= G_LABEL_RESERVED_RIGHT && (
+                <text
+                  x={G_LABEL_X}
+                  y={gd.laneY + 12}
+                  fill={textColor}
+                  fontSize={9}
+                  fontWeight={700}
+                  opacity={0.6}
+                  className="multi-graph-label"
+                >
+                  G{gd.graphIdx}
+                </text>
+              )}
 
               {gd.signals.length === 0 && (
                 <text
@@ -482,7 +555,7 @@ export function FullScreenMultiGraphChart({
           <line
             x1={padLeft}
             y1={totalH - padBottom}
-            x2={width - padRight}
+            x2={padLeft + plotW}
             y2={totalH - padBottom}
             stroke={gridColor}
             strokeWidth={1.5}
@@ -514,6 +587,7 @@ export function FullScreenMultiGraphChart({
       plotW,
       laneH,
       graphData,
+      subplotTicks,
       timeTicks,
       gridColor,
       zeroColor,

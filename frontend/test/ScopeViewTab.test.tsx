@@ -2,6 +2,11 @@
 import { describe, expect, it, afterEach, vi } from 'vitest';
 import { render, screen, fireEvent, cleanup, renderHook, within } from '@testing-library/react';
 import { ScopeViewTab, sampleIndexAt, inferSignalUnit } from '../src/simulation/ScopeViewTab';
+import * as chartData from '../src/simulation/chartData';
+import {
+  FullScreenMultiGraphChart,
+  computeMultiGraphPadLeft,
+} from '../src/simulation/charts/MultiGraphChart';
 import { SimulationPropertiesPanel } from '../src/properties/SimulationPropertiesPanel';
 import { useScopeController } from '../src/simulation/useScopeController';
 import type { EditorComponent } from '../src/model/types';
@@ -820,16 +825,19 @@ describe('Oscilloscope GUI & Controls', () => {
       );
 
       const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement;
-      // MultiGraph uses padLeft = 72, padRight = 24 -> plotW = 904
+      const plotRect = container.querySelector('.waveform-plot-area') as SVGRectElement;
+      const padLeft = Number(plotRect.getAttribute('x'));
+      const plotW = Number(plotRect.getAttribute('width'));
+      expect(padLeft).toBeGreaterThanOrEqual(96);
       mockSvgGeometry(svg, { scale: 2, offsetX: 40 });
 
       // Hover crosshair + tooltip
-      fireEvent.mouseMove(svg, { clientX: 2 * (72 + 0.5 * 904) + 40, clientY: 120 });
+      fireEvent.mouseMove(svg, { clientX: 2 * (padLeft + 0.5 * plotW) + 40, clientY: 120 });
       expect(container.querySelector('.hover-crosshair')).not.toBeNull();
       fireEvent.mouseLeave(svg);
 
       // CTM click places cursor A at exact sample 6
-      fireEvent.click(svg, { clientX: 2 * (72 + 0.58 * 904) + 40, clientY: 120 });
+      fireEvent.click(svg, { clientX: 2 * (padLeft + 0.58 * plotW) + 40, clientY: 120 });
       expect(result.current.cursorA).toBe(6);
       syncMulti();
 
@@ -837,7 +845,7 @@ describe('Oscilloscope GUI & Controls', () => {
       const handleA = container.querySelector('.cursor-handle-a') as Element;
       expect(handleA).not.toBeNull();
       fireEvent.pointerDown(handleA, { clientX: 1000, clientY: 10 });
-      fireEvent.pointerMove(window, { clientX: 2 * (72 + 0.28 * 904) + 40, clientY: 10 });
+      fireEvent.pointerMove(window, { clientX: 2 * (padLeft + 0.28 * plotW) + 40, clientY: 10 });
       fireEvent.pointerUp(window);
       expect(result.current.cursorA).toBe(3);
       syncMulti();
@@ -865,6 +873,166 @@ describe('Oscilloscope GUI & Controls', () => {
 
       // Wheel zoom
       fireEvent.wheel(svg, { clientX: 800, clientY: 120, deltaY: -200 });
+    });
+
+    it('computes dynamic padLeft and prevents G1/G2/G3 label overlap with tick values', () => {
+      // Deterministic sizing from readout precision & unit length
+      const autoPad = computeMultiGraphPadLeft('auto', 1);
+      expect(autoPad).toBe(26 + 10 + Math.ceil(11 * 6.5) + 8); // 116px
+      expect(computeMultiGraphPadLeft('auto', 0)).toBe(26 + 10 + Math.ceil(10 * 6.5) + 8); // 109px
+      expect(computeMultiGraphPadLeft(4, 1)).toBe(autoPad);
+      expect(computeMultiGraphPadLeft(6, 1)).toBe(autoPad);
+      // High precision expands beyond autoPad
+      expect(computeMultiGraphPadLeft(9, 2)).toBeGreaterThan(autoPad);
+      expect(computeMultiGraphPadLeft(9, 4)).toBeLessThanOrEqual(160);
+
+      // Narrow widths (< 220px) shrink padLeft to avoid overflowing the viewBox
+      for (const narrowW of [200, 180, 124, 100]) {
+        const p = computeMultiGraphPadLeft('auto', 1, narrowW, 24);
+        const plotW = Math.max(1, narrowW - p - 24);
+        expect(p + plotW + 24).toBeLessThanOrEqual(narrowW);
+      }
+      expect(computeMultiGraphPadLeft('auto', 1, 100, 24)).toBe(0);
+
+      const wideResults = {
+        time: [0, 1e-4, 2e-4],
+        rpm: [-150, 400, 1000],
+        duty: [-0.5, 3, 7],
+        I_load: [-3.8, 2.5, 8.5],
+      };
+      const wideReg = {
+        id: 'osci_overlap',
+        name: 'Osci Overlap',
+        numGraphs: 3 as const,
+        signals: ['rpm', 'duty', 'I_load'],
+        signalGraphs: { rpm: 1 as const, duty: 2 as const, I_load: 3 as const },
+        hiddenSignals: [],
+        yScaleMode: 'auto' as const,
+        cursorsEnabled: false,
+      };
+      for (const digits of ['auto', 9] as const) {
+        const { container, unmount } = render(
+          <FullScreenMultiGraphChart
+            numGraphs={3}
+            width={1000}
+            height={480}
+            time={wideResults.time}
+            signals={wideResults}
+            activeSignals={wideReg.signals}
+            signalGraphs={wideReg.signalGraphs}
+            colorOf={() => '#38bdf8'}
+            theme="dark"
+            hoverIndex={null}
+            onHoverIndex={() => {}}
+            cursorA={null}
+            cursorB={null}
+            onSetCursor={() => {}}
+            viewStart={0}
+            viewEnd={2e-4}
+            onZoomAt={() => {}}
+            onZoomRange={() => {}}
+            onResetZoom={() => {}}
+            onPanSeconds={() => {}}
+            digits={digits}
+          />,
+        );
+
+        const subplots = container.querySelectorAll('.multi-graph-subplot');
+        expect(subplots.length).toBe(3);
+
+        subplots.forEach((subplot) => {
+          const gLabel = subplot.querySelector('.multi-graph-label');
+          expect(gLabel).not.toBeNull();
+          expect(Number(gLabel!.getAttribute('x'))).toBe(8);
+
+          const ticks = subplot.querySelectorAll('.multi-graph-tick');
+          expect(ticks.length).toBeGreaterThanOrEqual(3);
+          ticks.forEach((tick) => {
+            const tickX = Number(tick.getAttribute('x'));
+            const text = tick.textContent ?? '';
+            const estimatedLeftEdge = tickX - text.length * 6.5;
+            expect(estimatedLeftEdge).toBeGreaterThan(26);
+          });
+        });
+        unmount();
+      }
+    });
+
+    it('keeps narrow Multi-Graph within viewBox, keeps padLeft stable on zoom/pan, and skips path rebuilds when digits changes', () => {
+      const time = [0, 1e-4, 2e-4, 3e-4, 4e-4];
+      const signals = {
+        V_out: [0, 1000, 500, -0.001, 0.001],
+        I_L: [-4, 8, 2, -0.002, 0.002],
+      };
+      const baseProps = {
+        numGraphs: 2 as const,
+        height: 360,
+        time,
+        signals,
+        activeSignals: ['V_out', 'I_L'],
+        signalGraphs: { V_out: 1, I_L: 2 },
+        colorOf: () => '#38bdf8',
+        theme: 'dark' as const,
+        hoverIndex: null,
+        onHoverIndex: () => {},
+        cursorA: null,
+        cursorB: null,
+        onSetCursor: () => {},
+        onZoomAt: () => {},
+        onZoomRange: () => {},
+        onResetZoom: () => {},
+        onPanSeconds: () => {},
+        rendererMode: 'svg' as const,
+      };
+
+      // 1. Narrow viewport (< 220px) never overflows viewBox
+      const narrow = render(
+        <FullScreenMultiGraphChart {...baseProps} width={180} viewStart={0} viewEnd={4e-4} />,
+      );
+      const narrowPlot = narrow.container.querySelector('.waveform-plot-area') as SVGRectElement;
+      const narrowX = Number(narrowPlot.getAttribute('x'));
+      const narrowW = Number(narrowPlot.getAttribute('width'));
+      expect(narrowX + narrowW + 24).toBeLessThanOrEqual(180);
+      narrow.unmount();
+
+      // 2. padLeft stays strictly identical across zoom/pan windows with vastly different Y ranges
+      const stable = render(
+        <FullScreenMultiGraphChart {...baseProps} width={1000} viewStart={0} viewEnd={2e-4} digits="auto" />,
+      );
+      const padBefore = Number(
+        (stable.container.querySelector('.waveform-plot-area') as SVGRectElement).getAttribute('x'),
+      );
+      stable.rerender(
+        <FullScreenMultiGraphChart {...baseProps} width={1000} viewStart={3e-4} viewEnd={4e-4} digits="auto" />,
+      );
+      const padAfter = Number(
+        (stable.container.querySelector('.waveform-plot-area') as SVGRectElement).getAttribute('x'),
+      );
+      expect(padAfter).toBe(padBefore);
+      stable.unmount();
+
+      // 3. Changing digits within the same padLeft bucket does not rebuild SVG trace paths
+      const spy = vi.spyOn(chartData, 'buildEnvelopeSvgPath');
+      try {
+        const rendered = render(
+          <FullScreenMultiGraphChart {...baseProps} width={1000} viewStart={0} viewEnd={4e-4} digits="auto" />,
+        );
+        const callsAfterMount = spy.mock.calls.length;
+        expect(callsAfterMount).toBeGreaterThan(0);
+
+        rendered.rerender(
+          <FullScreenMultiGraphChart {...baseProps} width={1000} viewStart={0} viewEnd={4e-4} digits={4} />,
+        );
+        expect(spy.mock.calls.length).toBe(callsAfterMount);
+
+        rendered.rerender(
+          <FullScreenMultiGraphChart {...baseProps} width={1000} viewStart={0} viewEnd={4e-4} digits={6} />,
+        );
+        expect(spy.mock.calls.length).toBe(callsAfterMount);
+        rendered.unmount();
+      } finally {
+        spy.mockRestore();
+      }
     });
 
     it('renders Stacked lanes with CTM interactions, cursor drag, pan, and time zoom', () => {
