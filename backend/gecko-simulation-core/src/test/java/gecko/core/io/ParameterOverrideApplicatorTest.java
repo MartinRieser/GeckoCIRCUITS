@@ -353,4 +353,45 @@ class ParameterOverrideApplicatorTest {
         assertTrue(r.getRawParameters().length >= 4);
         assertEquals(42.0, r.getRawParameters()[3], 1e-12);
     }
+
+    @Test
+    void applyOverrides_constantValueAndEnumOptionsGuard() {
+        String enumJson = "[{\"value\":0,\"label\":\"A\"},{\"value\":1,\"label\":\"B\"}]";
+
+        for (int constType : new int[]{3, 1005}) {
+            CircuitModel.ComponentData k = new CircuitModel.ComponentData(constType, "K_" + constType);
+            k.setFamily("CONTROL");
+            k.setRawParameters(new double[]{0.0});
+            k.setParameter("enumOptions", enumJson);
+            model.addControlComponent(k);
+
+            // Reject numeric override of enumOptions JSON on Constant blocks
+            ParameterOverrideApplicator.OverrideResult rReject =
+                    ParameterOverrideApplicator.applyOverrides(model, Map.of(k.getName() + ".enumOptions", 1.0));
+            assertEquals(0, rReject.appliedCount());
+            assertEquals(1, rReject.failedCount());
+            assertEquals(enumJson, k.getParameters().get("enumOptions"));
+
+            ParameterOverrideApplicator.OverrideResult rForceReject =
+                    ParameterOverrideApplicator.applyOverridesForce(model, Map.of(k.getName() + ".enumOptions", 1.0));
+            assertEquals(0, rForceReject.appliedCount());
+            assertEquals(1, rForceReject.failedCount());
+            assertEquals(enumJson, k.getParameters().get("enumOptions"));
+
+            // Semantic .value override updates rawParameters[0] for both 3 and 1005
+            ParameterOverrideApplicator.OverrideResult rValue =
+                    ParameterOverrideApplicator.applyOverrides(model, Map.of(k.getName() + ".value", 2.0));
+            assertTrue(rValue.allApplied());
+            assertEquals(2.0, k.getRawParameters()[0], 1e-12);
+        }
+
+        // Script / NativeC blocks may still override a user-declared variable named enumOptions
+        CircuitModel.ComponentData script = new CircuitModel.ComponentData(1016, "SCR_ENUM");
+        script.setFamily("CONTROL");
+        script.setParameter("staticVariables", "double enumOptions = 0.0;");
+        model.addControlComponent(script);
+        ParameterOverrideApplicator.OverrideResult rScript =
+                ParameterOverrideApplicator.applyOverrides(model, Map.of("SCR_ENUM.enumOptions", 3.0));
+        assertTrue(rScript.allApplied());
+    }
 }

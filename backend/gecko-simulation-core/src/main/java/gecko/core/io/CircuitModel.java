@@ -597,7 +597,7 @@ public class CircuitModel {
             int typ = comp.getType();
             String fam = comp.getFamily();
 
-            if ("CONTROL".equals(fam)) {
+            if ("CONTROL".equalsIgnoreCase(fam)) {
                 return switch (typ) {
                     case 4, 1003 -> switch (norm) { // CTRL_SIGNAL_SOURCE
                         case "amplitude", "amplitudeac" -> 1;
@@ -607,7 +607,11 @@ public class CircuitModel {
                         case "duty", "tastverhaeltnis", "dutycycle" -> 5;
                         default -> -1;
                     };
-                    case 2, 1001 -> switch (norm) { // CTRL_CONST
+                    case 2, 1001 -> switch (norm) { // CTRL_CONST (legacy alias)
+                        case "value", "constant" -> 0;
+                        default -> -1;
+                    };
+                    case 3, 1005 -> switch (norm) { // CTRL_CONSTANT (legacy 3, modern 1005)
                         case "value", "constant" -> 0;
                         default -> -1;
                     };
@@ -615,7 +619,7 @@ public class CircuitModel {
                         case "gain", "k" -> 0;
                         default -> -1;
                     };
-                    case 8, 1005 -> switch (norm) { // CTRL_PI
+                    case 8, 10, 1007 -> switch (norm) { // CTRL_PI
                         case "gain", "kp", "r0" -> 0;
                         case "timeconstant", "ti", "a1" -> 1;
                         default -> -1;
@@ -942,6 +946,25 @@ public class CircuitModel {
         @Override
         public String toString() {
             return "ComponentData{type=" + type + ", name='" + name + "', family='" + family + "'}";
+        }
+
+        /**
+         * Returns the semantic parameter key for the primary value of a component,
+         * accounting for family so legacy CONTROL type 3 resolves to {@code "value"}
+         * rather than {@code "capacitance"}.
+         */
+        public static String resolveParameterKey(ComponentData comp) {
+            if (comp == null) {
+                return "value";
+            }
+            if ("CONTROL".equalsIgnoreCase(comp.getFamily())) {
+                return switch (comp.getType()) {
+                    case 4, 1004 -> "amplitude";
+                    case 7, 1006 -> "gain";
+                    default -> "value";
+                };
+            }
+            return resolveParameterKey(comp.getType());
         }
 
         /**

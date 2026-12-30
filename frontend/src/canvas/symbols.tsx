@@ -18,6 +18,11 @@ import {
   resolvePortNames,
 } from '../model/controlBlockConfig';
 import { Orientation, CANVAS_METRICS, LkComponentType, SENTINEL_UNSET } from '../model/constants';
+import {
+  DEFAULT_CONSTANT_VALUE,
+  isConstantBlock,
+  parseConstantEnumOptions,
+} from '../model/constantEnum';
 import { TWO_PORT_DIST, SCRIPT_PIN_STEP } from '../model/geometry';
 
 /** Rotation angle (deg) that maps WEST_EAST base orientation to the given code. */
@@ -156,6 +161,11 @@ export function ComponentSymbol({
         ? component.outputLabels
         : undefined;
 
+  const enumValueText =
+    isConstantBlock(component) && parseConstantEnumOptions(component).length > 0
+      ? String(Number(component.parameters?.param0 ?? DEFAULT_CONSTANT_VALUE))
+      : undefined;
+
   return (
     <g transform={`rotate(${angle})`}>
       {scheduleTooltip && <title>{scheduleTooltip}</title>}
@@ -171,6 +181,7 @@ export function ComponentSymbol({
         triggerPins={triggerPins}
         timingBadge={timingBadge}
         showPinIndices={showPinIndices}
+        enumValueText={enumValueText}
         hasNeutral={
           (component.type === LkComponentType.MOTOR_PMSM ||
             component.type === LkComponentType.MOTOR_SM_SALIENT ||
@@ -305,6 +316,7 @@ export function SymbolByType({
   triggerPins,
   timingBadge,
   showPinIndices = false,
+  enumValueText,
 }: {
   type: number;
   u: number;
@@ -318,6 +330,7 @@ export function SymbolByType({
   triggerPins?: Set<number>;
   timingBadge?: string | null;
   showPinIndices?: boolean;
+  enumValueText?: string;
 }) {
   if (type === 2001 || family === 'SPECIAL' || family === 'ANNOTATION') {
     return <TextboxPreviewSymbol u={u} />;
@@ -336,7 +349,7 @@ export function SymbolByType({
         return <AmmeterSymbol u={u} />;
       case CTRL_TYPE.LEGACY_CONSTANT:
       case CTRL_TYPE.CONSTANT:
-        return <ConstantBlockSymbol u={u} />;
+        return <ConstantBlockSymbol u={u} valueText={enumValueText} />;
       case CTRL_TYPE.LEGACY_SIGNAL_SOURCE:
       case CTRL_TYPE.SIGNAL_SOURCE:
         return <SignalSourceSymbol u={u} />;
@@ -1440,7 +1453,7 @@ function SignalSourceSymbol({ u }: { u: number }) {
   );
 }
 
-function ConstantBlockSymbol({ u }: { u: number }) {
+function ConstantBlockSymbol({ u, valueText }: { u: number; valueText?: string }) {
   return (
     <g>
       <line x1={0.65 * u} y1={0} x2={LEAD * u} y2={0} stroke={CTRL_COLOR} strokeWidth={1.5} />
@@ -1464,7 +1477,7 @@ function ConstantBlockSymbol({ u }: { u: number }) {
         dominantBaseline="middle"
         fontWeight="bold"
       >
-        k
+        {valueText ?? 'k'}
       </text>
     </g>
   );

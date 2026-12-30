@@ -621,7 +621,7 @@ public class CircuitFileParser {
                     comp.setParameter("param" + i, params[i]);
                 }
                 if (params.length > 0) {
-                    String primaryKey = CircuitModel.ComponentData.resolveParameterKey(type);
+                    String primaryKey = CircuitModel.ComponentData.resolveParameterKey(comp);
                     int primarySlot = CircuitModel.ComponentData.resolveSemanticSlot(comp, primaryKey);
                     if (primarySlot >= 0) {
                         if (primarySlot < params.length) {

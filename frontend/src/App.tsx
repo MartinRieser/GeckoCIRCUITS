@@ -2084,7 +2084,7 @@ export function App() {
                   setRightSidebarOpen(true);
                 },
                 renameComponent: handleRenameComponent,
-                setParameter: actions.setParameter,
+                setParameter: handleParameterChange,
                 openScopeTab: (name: string) => openScopeTab(name),
                 openScriptTab: (name: string) => openScriptTab(name),
                 setLabel: actions.setLabel,
@@ -2410,6 +2410,7 @@ export function App() {
                           displayLayout={displayLayout}
                           onDisplayLayoutChange={handleDisplayLayoutChange}
                           scope={scope}
+                          onSetParameter={handleParameterChange}
                           onRunSimulation={actions.runSimulation}
                           onPauseSimulation={actions.pauseSimulation}
                           onResumeSimulation={actions.resumeSimulation}
@@ -2480,6 +2481,7 @@ export function App() {
             settings={simState.simSettings}
             onSettingsChange={actions.updateSimSettings}
             onRunSimulation={actions.runSimulation}
+            onSetParameter={handleParameterChange}
             components={state.components}
             wires={state.wires}
             engineWarnings={simState.warnings}

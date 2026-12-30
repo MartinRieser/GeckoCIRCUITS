@@ -4,6 +4,8 @@ import circuitTypCoreJava from '../../backend/gecko-simulation-core/src/main/jav
 import componentNamedParamsJava from '../../backend/gecko-simulation-core/src/main/java/gecko/core/io/ComponentNamedParams.java?raw';
 import circuitEditServiceJava from '../../backend/gecko-rest-api/src/main/java/gecko/rest/service/CircuitEditService.java?raw';
 import propsTsx from '../src/properties/PropertiesPanel.tsx?raw';
+import constantBlockEditorTsx from '../src/properties/ConstantBlockEditor.tsx?raw';
+import constantEnumTs from '../src/model/constantEnum.ts?raw';
 import schemaTs from '../src/model/componentSchema.ts?raw';
 import { COMPONENT_METAS } from '../src/model/componentSchema';
 import { ControlComponentType, LkComponentType } from '../src/model/constants';
@@ -109,15 +111,20 @@ describe('Cross-layer backend/frontend contract tests', () => {
     expect(backendKeys.size).toBeGreaterThanOrEqual(15);
     for (const key of backendKeys) {
       expect(
-        propsTsx.includes(key) || schemaTs.includes(key),
-        `Backend named param '${key}' is not referenced by PropertiesPanel.tsx or componentSchema.ts`,
+        propsTsx.includes(key) ||
+          schemaTs.includes(key) ||
+          constantEnumTs.includes(key) ||
+          constantBlockEditorTsx.includes(key),
+        `Backend named param '${key}' is not referenced by PropertiesPanel.tsx, ConstantBlockEditor.tsx, constantEnum.ts, or componentSchema.ts`,
       ).toBe(true);
     }
 
-    // Every literal parameter key passed to onSetParameter(...) in PropertiesPanel.tsx must be accepted by backend.
+    // Every literal parameter key passed to onSetParameter(...) in PropertiesPanel.tsx or ConstantBlockEditor.tsx must be accepted by backend.
     const patchedKeys = new Set<string>();
-    for (const m of propsTsx.matchAll(/onSetParameter\([^,]+,\s*'([^']+)'/g)) {
-      patchedKeys.add(m[1]);
+    for (const src of [propsTsx, constantBlockEditorTsx]) {
+      for (const m of src.matchAll(/onSetParameter\([^,]+,\s*'([^']+)'/g)) {
+        patchedKeys.add(m[1]);
+      }
     }
     for (const key of patchedKeys) {
       if (/^param\d+$/.test(key)) continue;

@@ -25,6 +25,8 @@ import {
   type OpenFilePayload,
 } from '../desktop';
 import { NativeCHeaderModal } from './NativeCHeaderModal';
+import { ConstantBlockEditor } from './ConstantBlockEditor';
+import { isConstantBlock } from '../model/constantEnum';
 import {
   BLOCK_CONFIG_PARAM_KEY,
   isCodeBlockComponent,
@@ -1699,7 +1701,33 @@ export function PropertiesPanel({
           />
         ) : isTextboxComponent(component) ? (
           <TextboxEditor component={component} onSetParameter={onSetParameter} />
-        ) : (
+        ) : isConstantBlock(component) ? (() => {
+          const valueDef: ParameterDef = meta.parameters[0] ?? {
+            index: 0,
+            key: 'param0',
+            label: 'Value (k)',
+            description: 'Constant output value',
+            defaultValue: 1,
+            unit: '',
+          };
+          const currentVal = (component.parameters[valueDef.key] as number) ?? valueDef.defaultValue;
+          return (
+            <ConstantBlockEditor
+              component={component}
+              valueDef={valueDef}
+              onSetParameter={onSetParameter}
+              renderNumericField={() => (
+                <SemanticParameterField
+                  key={`${component.name}:${valueDef.key}`}
+                  componentName={component.name}
+                  def={valueDef}
+                  value={currentVal}
+                  onCommit={(val) => onSetParameter(component.name, valueDef.key, val)}
+                />
+              )}
+            />
+          );
+        })() : (
           meta.parameters.length > 0 && (() => {
             const visibleDefs = meta.parameters
               .filter((def) => isParameterVisible(def, component.parameters))

@@ -1276,6 +1276,16 @@ public class CircuitEditService {
         return params;
     }
 
+    private static double[] defaultParametersFor(CircuitModel.ComponentData comp) {
+        if ("CONTROL".equalsIgnoreCase(comp.getFamily()) && comp.getType() < 1000) {
+            return switch (comp.getType()) {
+                case 3 -> new double[]{1.0}; // Legacy CONTROL constant
+                default -> null;
+            };
+        }
+        return DEFAULT_PARAMETERS.get(comp.getType());
+    }
+
     private static void applyDefaultParameters(CircuitModel.ComponentData comp) {
         if (comp.getType() == CircuitTypCore.CTRL_SCRIPT.getTypeNumber()
                 || comp.getType() == CircuitTypCore.C_JAVA_FUNCTION.getTypeNumber()) {
@@ -1291,7 +1301,7 @@ public class CircuitEditService {
             comp.setParameter("width", 26);
             comp.setParameter("height", 14);
         }
-        double[] defaults = DEFAULT_PARAMETERS.get(comp.getType());
+        double[] defaults = defaultParametersFor(comp);
         if (defaults == null) {
             return;
         }
@@ -1299,7 +1309,7 @@ public class CircuitEditService {
         for (int i = 0; i < defaults.length; i++) {
             comp.setParameter("param" + i, defaults[i]);
         }
-        String primaryKey = CircuitModel.ComponentData.resolveParameterKey(comp.getType());
+        String primaryKey = CircuitModel.ComponentData.resolveParameterKey(comp);
         int primarySlot = CircuitModel.ComponentData.resolveSemanticSlot(comp, primaryKey);
         double primaryValue = (primarySlot >= 0 && primarySlot < defaults.length)
                 ? defaults[primarySlot] : defaults[0];
@@ -1317,7 +1327,7 @@ public class CircuitEditService {
                 maxIndex = Math.max(maxIndex, idx);
             } else if (!isNamedControlParameter(comp, key) && !isNamedAnnotationParameter(comp, key)
                     && !"coupledComponent".equals(key)
-                    && !gecko.core.io.ComponentNamedParams.isAllowed(comp.getType(), key)) {
+                    && !gecko.core.io.ComponentNamedParams.isAllowed(comp, key)) {
                 throw badRequest("Parameter keys must be 'param<index>', got: " + key);
             }
         }
@@ -1332,9 +1342,10 @@ public class CircuitEditService {
                 }
             }
             int typ = comp.getType();
+            boolean isControlFamily = "CONTROL".equalsIgnoreCase(comp.getFamily());
             // When initial condition (param1) is modified, synchronize/clear legacy operating-point cache slots
             // so stale state from previously loaded or paused runs never overrides the user's setting.
-            if (parameters.containsKey("param1") && parameters.get("param1") instanceof Number n) {
+            if (!isControlFamily && parameters.containsKey("param1") && parameters.get("param1") instanceof Number n) {
                 double val = n.doubleValue();
                 if (typ == 3) { // Capacitor: raw[1]=uC0, raw[2]=i0, raw[3]=uC, raw[4]=pX, raw[5]=pY
                     if (raw.length > 2) raw[2] = 0.0;
@@ -1348,8 +1359,12 @@ public class CircuitEditService {
             comp.setRawParameters(raw);
             // Keep the semantic primary alias (resistance/inductance/capacitance)
             // in sync with param0 so consumers of the named key never see a stale value.
-            if (raw.length > 0 && (typ == 1 || typ == 2 || typ == 3)) {
+            if (!isControlFamily && raw.length > 0 && (typ == 1 || typ == 2 || typ == 3)) {
                 comp.setParameter(CircuitModel.ComponentData.resolveParameterKey(typ), raw[0]);
+            }
+            if (gecko.core.io.ComponentNamedParams.isConstant(comp)
+                    && raw.length > 0 && parameters.containsKey("param0")) {
+                comp.setParameter("value", raw[0]);
             }
         }
         String oldSignalTag = null;

@@ -11,6 +11,7 @@ import {
   parseEngineeringValue,
   formatEngineeringValue,
 } from '../model/componentSchema';
+import { CircuitEnumInputsSection } from '../simulation/CircuitEnumInputsSection';
 import { mapSimulationResults } from '../simulation/chartData';
 import { findScopeBlocks } from '../simulation/scopes';
 import {
@@ -107,6 +108,8 @@ export interface SimulationPropertiesPanelProps {
   onExportCsv?: () => void;
   /** Callback to collapse the simulation panel. */
   onCollapse?: () => void;
+  /** Optional callback to update component parameters (e.g. enum Constant modes). */
+  onSetParameter?: (name: string, key: string, value: number | string) => void;
 }
 
 /**
@@ -140,6 +143,7 @@ export function SimulationPropertiesPanel({
   onCancelSimulation,
   onExportCsv,
   onCollapse,
+  onSetParameter,
 }: SimulationPropertiesPanelProps) {
   // User-edited run settings. When the settings are lifted to the editor
   // state (onSettingsChange provided), they survive tab switches and panel
@@ -499,6 +503,18 @@ export function SimulationPropertiesPanel({
             )}
           </div>
         </div>
+
+        {/* Circuit Mode Inputs (enum-configured Constant blocks) */}
+        <CircuitEnumInputsSection
+          components={components}
+          onSetParameter={onSetParameter}
+          idPrefix="insp-enum"
+          testId="sim-panel-enum-inputs"
+          title="Circuit Mode Inputs"
+          sectionClassName="prop-section"
+          titleClassName="prop-section-title"
+          disabled={isRunning}
+        />
 
         {/* Solver Parameters Section */}
         <div className="prop-section">

@@ -138,6 +138,12 @@ public final class ParameterOverrideApplicator {
                 unmatchedPaths.add(path);
                 continue;
             }
+            if (ComponentNamedParams.ENUM_OPTIONS.equals(key)
+                    && (ComponentNamedParams.isConstant(comp)
+                            || comp.getParameters().get(key) instanceof String)) {
+                unmatchedPaths.add(path);
+                continue;
+            }
 
             // Override if the parameter key already exists or is a recognized semantic alias
             // (checked before scriptVar.* so existing keys like BLOCK.value are never shadowed)
@@ -227,6 +233,12 @@ public final class ParameterOverrideApplicator {
                 continue;
             }
             if (isNativeCBlock(comp) && STRING_NATIVE_C_KEYS.contains(key)) {
+                unmatchedPaths.add(path);
+                continue;
+            }
+            if (ComponentNamedParams.ENUM_OPTIONS.equals(key)
+                    && (ComponentNamedParams.isConstant(comp)
+                            || comp.getParameters().get(key) instanceof String)) {
                 unmatchedPaths.add(path);
                 continue;
             }

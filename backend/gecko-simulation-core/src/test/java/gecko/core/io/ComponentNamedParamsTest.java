@@ -630,4 +630,67 @@ class ComponentNamedParamsTest {
         assertFalse(motorDto.containsKey(key));
         assertTrue(ComponentNamedParams.persistedEntries(motor).isEmpty());
     }
+
+    @Test
+    void enumOptionsSupportedOnModernAndLegacyConstantsButNotCapacitor() throws Exception {
+        String key = ComponentNamedParams.ENUM_OPTIONS;
+        String enumJson = "[{\"value\":0,\"label\":\"Align\"},{\"value\":1,\"label\":\"HFI\"}]";
+
+        // 2-arg overload accepts modern CTRL_CONSTANT (1005) only, never type 3 (collides with LK_C)
+        assertTrue(ComponentNamedParams.isAllowed(type(CircuitTypCore.CTRL_CONSTANT), key));
+        assertFalse(ComponentNamedParams.isAllowed(3, key));
+
+        // Capacitor (LK type 3) must be rejected/ignored by family-aware overload
+        CircuitModel.ComponentData cap = new CircuitModel.ComponentData(3, "C1");
+        cap.setFamily("LK");
+        assertFalse(ComponentNamedParams.isConstant(cap));
+        assertFalse(ComponentNamedParams.isAllowed(cap, key));
+        assertFalse(ComponentNamedParams.applyPatch(cap, Map.of(key, enumJson)));
+        cap.setParameter(key, enumJson);
+        Map<String, Object> capDto = new LinkedHashMap<>();
+        ComponentNamedParams.appendToDtoParams(cap, capDto);
+        assertFalse(capDto.containsKey(key));
+        assertTrue(ComponentNamedParams.persistedEntries(cap).isEmpty());
+
+        // Both modern CTRL_CONSTANT (1005) and legacy CONTROL constant (3) support enumOptions
+        for (int constType : List.of(type(CircuitTypCore.CTRL_CONSTANT), 3)) {
+            CircuitModel.ComponentData k = new CircuitModel.ComponentData(constType, "MODE_" + constType);
+            k.setFamily("CONTROL");
+            k.setRawParameters(new double[]{1.0});
+            assertTrue(ComponentNamedParams.isConstant(k));
+            assertTrue(ComponentNamedParams.isAllowed(k, key));
+            assertTrue(ComponentNamedParams.applyPatch(k, Map.of(key, enumJson)));
+            assertEquals(enumJson, k.getParameters().get(key));
+
+            Map<String, Object> dto = new LinkedHashMap<>();
+            ComponentNamedParams.appendToDtoParams(k, dto);
+            assertEquals(enumJson, dto.get(key));
+
+            List<String[]> persisted = ComponentNamedParams.persistedEntries(k);
+            assertEquals(1, persisted.size());
+            assertArrayEquals(new String[]{key, enumJson}, persisted.get(0));
+
+            // Round-trip through CircuitFileWriter -> CircuitFileParser
+            CircuitModel model = new CircuitModel();
+            model.addControlComponent(k);
+            java.nio.file.Path tmp = java.nio.file.Files.createTempFile("const-enum-" + constType + "-", ".ipes");
+            try {
+                CircuitFileWriter.write(model, tmp, false, CircuitFileWriter.TokenLanguage.ENGLISH);
+                CircuitModel parsed = new CircuitFileParser().parse(tmp.toString());
+                assertEquals(1, parsed.getControlComponents().size());
+                CircuitModel.ComponentData loaded = parsed.getControlComponents().get(0);
+                assertEquals(enumJson, loaded.getParameters().get(key));
+                assertEquals(1.0, loaded.getRawParameters()[0], 1e-12);
+            } finally {
+                java.nio.file.Files.deleteIfExists(tmp);
+            }
+
+            // Blank clears DTO/persisted output
+            k.setParameter(key, "   ");
+            Map<String, Object> blankDto = new LinkedHashMap<>();
+            ComponentNamedParams.appendToDtoParams(k, blankDto);
+            assertFalse(blankDto.containsKey(key));
+            assertTrue(ComponentNamedParams.persistedEntries(k).isEmpty());
+        }
+    }
 }

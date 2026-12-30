@@ -1165,6 +1165,91 @@ class CircuitEditServiceTest {
         assertNull(okMsg.compileError(), "valid script should have null compileError");
     }
 
+    @Test
+    void patchComponentAllowsEnumOptionsOnLegacyConstantAndRejectsCapacitor() {
+        String enumJson = "[{\"value\":0,\"label\":\"Mode A\"},{\"value\":1,\"label\":\"Mode B\"}]";
+
+        // Legacy CONTROL Constant (type 3) must start with constant defaults [1.0], NOT LK_C [100e-9, 0.0]
+        service.createComponent(circuitId,
+                new ComponentCreateRequest("CONTROL", 3, "K_LEGACY", 10, 10, 503, null));
+        CircuitModel.ComponentData initial = findByName("K_LEGACY");
+        assertEquals(1, initial.getRawParameters().length);
+        assertEquals(1.0, initial.getRawParameters()[0], 1e-12);
+        assertEquals(1.0, initial.getParameters().get("param0"));
+        assertEquals(1.0, initial.getParameters().get("value"));
+        assertFalse(initial.getParameters().containsKey("capacitance"),
+                "legacy CONTROL type 3 constant must not receive capacitance alias");
+
+        service.patchComponent(circuitId, "K_LEGACY",
+                new ComponentPatchRequest(null, null, null, null,
+                        Map.of("enumOptions", enumJson, "param0", 2.0)));
+
+        CircuitModel.ComponentData legacyConst = findByName("K_LEGACY");
+        assertEquals(enumJson, legacyConst.getParameters().get("enumOptions"));
+        assertEquals(2.0, legacyConst.getRawParameters()[0], 1e-12);
+        assertEquals(2.0, legacyConst.getParameters().get("value"));
+        assertFalse(legacyConst.getParameters().containsKey("capacitance"),
+                "legacy CONTROL type 3 constant must not receive capacitance alias");
+
+        EditorModelResponse.Component dto = service.getEditorModel(circuitId).components().stream()
+                .filter(c -> "K_LEGACY".equals(c.name()))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(2.0, dto.parameters().get("param0"));
+        assertEquals(2.0, dto.parameters().get("value"));
+        assertEquals(enumJson, dto.parameters().get("enumOptions"));
+        assertFalse(dto.parameters().containsKey("capacitance"));
+
+        // Capacitor (LK type 3) must reject enumOptions
+        service.createComponent(circuitId,
+                new ComponentCreateRequest("LK", 3, "C_CAP", 12, 12, 503, null));
+        assertThrows(ResponseStatusException.class, () ->
+                service.patchComponent(circuitId, "C_CAP",
+                        new ComponentPatchRequest(null, null, null, null,
+                                Map.of("enumOptions", enumJson))));
+    }
+
+    @Test
+    void loadedLegacyControlConstantUsesValueAliasAndSyncsOnPatch() throws Exception {
+        String enumJson = "[{\"value\":0,\"label\":\"Align\"},{\"value\":1,\"label\":\"HFI\"}]";
+        CircuitModel raw = new CircuitModel();
+        CircuitModel.ComponentData k = new CircuitModel.ComponentData(3, "START_MODE");
+        k.setFamily("CONTROL");
+        k.setRawParameters(new double[]{0.0});
+        k.setParameter("enumOptions", enumJson);
+        raw.addControlComponent(k);
+
+        java.nio.file.Path tmp = java.nio.file.Files.createTempFile("legacy-const-", ".ipes");
+        try {
+            CircuitFileWriter.write(raw, tmp, false, CircuitFileWriter.TokenLanguage.ENGLISH);
+            byte[] bytes = java.nio.file.Files.readAllBytes(tmp);
+            String id = circuitFileService
+                    .loadCircuit(java.util.Base64.getEncoder().encodeToString(bytes), "legacy-const.ipes")
+                    .circuitId();
+
+            CircuitModel.ComponentData loaded = circuitFileService.getModel(id).getControlComponents().get(0);
+            assertEquals(0.0, loaded.getParameters().get("value"));
+            assertFalse(loaded.getParameters().containsKey("capacitance"));
+            assertEquals(enumJson, loaded.getParameters().get("enumOptions"));
+
+            service.patchComponent(id, "START_MODE",
+                    new ComponentPatchRequest(null, null, null, null, Map.of("param0", 1.0)));
+
+            assertEquals(1.0, loaded.getRawParameters()[0], 1e-12);
+            assertEquals(1.0, loaded.getParameters().get("value"));
+            EditorModelResponse.Component dto = service.getEditorModel(id).components().stream()
+                    .filter(c -> "START_MODE".equals(c.name()))
+                    .findFirst()
+                    .orElseThrow();
+            assertEquals(1.0, dto.parameters().get("param0"));
+            assertEquals(1.0, dto.parameters().get("value"));
+            assertEquals(enumJson, dto.parameters().get("enumOptions"));
+            assertFalse(dto.parameters().containsKey("capacitance"));
+        } finally {
+            java.nio.file.Files.deleteIfExists(tmp);
+        }
+    }
+
     // ========== Helpers ==========
 
     private CircuitModel.ConnectionData wireByLabel(String label) {

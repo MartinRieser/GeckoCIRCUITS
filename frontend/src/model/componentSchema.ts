@@ -15,6 +15,8 @@ import {
 } from './constants';
 
 export { CTRL_TYPE, SPECIAL_TYPE, SpecialComponentType };
+/** Named parameter key `'enumOptions'` persisted for Constant enum selectors. */
+export { ENUM_OPTIONS_PARAM_KEY, DEFAULT_CONSTANT_VALUE, isConstantBlock } from './constantEnum';
 
 export interface ParameterOption {
   label: string;

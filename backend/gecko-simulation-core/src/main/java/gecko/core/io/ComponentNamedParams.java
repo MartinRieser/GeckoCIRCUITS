@@ -37,6 +37,9 @@ public final class ComponentNamedParams {
     public static final String ENABLE_SIGNAL = "enableSignal";
     public static final String MACHINE_NAME = "machineName";
     public static final String SIGNAL_TAG = "signalTag";
+    public static final String ENUM_OPTIONS = "enumOptions";
+
+    private static final int LEGACY_CTRL_CONSTANT_TYPE = 3;
 
     /** NativeC multi-rate schedule parameters and their raw parameter array slots. */
     public static final Map<String, Integer> NATIVE_C_SLOTS = Map.of(
@@ -96,6 +99,18 @@ public final class ComponentNamedParams {
                 || type == CircuitTypCore.C_JAVA_FUNCTION.getTypeNumber();
     }
 
+    /** True for modern {@code CTRL_CONSTANT} (1005) and legacy CONTROL-family constant (3). */
+    public static boolean isConstant(CircuitModel.ComponentData comp) {
+        if (comp == null) {
+            return false;
+        }
+        int type = comp.getType();
+        if (type == CircuitTypCore.CTRL_CONSTANT.getTypeNumber()) {
+            return true;
+        }
+        return type == LEGACY_CTRL_CONSTANT_TYPE && "CONTROL".equalsIgnoreCase(comp.getFamily());
+    }
+
     /** Returns the parameterString[] slot for a named string parameter, or -1. */
     public static int stringSlot(int type, String key) {
         if (key == null) {
@@ -148,10 +163,24 @@ public final class ComponentNamedParams {
         if (ControlBlockConfig.NAMED_PARAM_KEY.equals(key) && isCodeBlock(type)) {
             return true;
         }
+        if (ENUM_OPTIONS.equals(key) && type == CircuitTypCore.CTRL_CONSTANT.getTypeNumber()) {
+            return true;
+        }
         if (LUT_CSV.equals(key) && isMotor(type)) {
             return true;
         }
         return stringSlot(type, key) >= 0;
+    }
+
+    /** Family-aware overload handling legacy CONTROL type 3 without colliding with {@code LK_C}. */
+    public static boolean isAllowed(CircuitModel.ComponentData comp, String key) {
+        if (comp == null) {
+            return false;
+        }
+        if (ENUM_OPTIONS.equals(key)) {
+            return isConstant(comp);
+        }
+        return isAllowed(comp.getType(), key);
     }
 
     private static boolean isLabelLike(String key) {
@@ -340,6 +369,12 @@ public final class ComponentNamedParams {
                     ? "" : String.valueOf(patch.get(ControlBlockConfig.NAMED_PARAM_KEY));
             comp.setParameter(ControlBlockConfig.NAMED_PARAM_KEY, json);
         }
+        if (patch.containsKey(ENUM_OPTIONS) && isConstant(comp)) {
+            handled = true;
+            String json = patch.get(ENUM_OPTIONS) == null
+                    ? "" : String.valueOf(patch.get(ENUM_OPTIONS));
+            comp.setParameter(ENUM_OPTIONS, json);
+        }
         return handled;
     }
 
@@ -410,6 +445,13 @@ public final class ComponentNamedParams {
                 params.put(ControlBlockConfig.NAMED_PARAM_KEY, s);
             }
         }
+        if (isConstant(comp)) {
+            Object enumOpts = comp.getParameters() != null
+                    ? comp.getParameters().get(ENUM_OPTIONS) : null;
+            if (enumOpts instanceof String s && !s.isBlank()) {
+                params.put(ENUM_OPTIONS, s);
+            }
+        }
         if (isNativeC(type)) {
             double[] raw = comp.getRawParameters();
             for (Map.Entry<String, Integer> entry : NATIVE_C_SLOTS.entrySet()) {
@@ -445,6 +487,12 @@ public final class ComponentNamedParams {
             Object value = params.get(ControlBlockConfig.NAMED_PARAM_KEY);
             if (value instanceof String s && !s.isBlank()) {
                 entries.add(new String[]{ControlBlockConfig.NAMED_PARAM_KEY, s});
+            }
+        }
+        if (isAllowed(comp, ENUM_OPTIONS)) {
+            Object value = params.get(ENUM_OPTIONS);
+            if (value instanceof String s && !s.isBlank()) {
+                entries.add(new String[]{ENUM_OPTIONS, s});
             }
         }
         return entries;

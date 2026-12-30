@@ -13,6 +13,7 @@ import type {
 } from '../model/types';
 import { validateCircuitForSimulation } from '../model/validation';
 import { parseEngineeringValue } from '../model/componentSchema';
+import { CircuitEnumInputsSection } from './CircuitEnumInputsSection';
 import { findScopeBlocks } from './scopes';
 import { estimateStepCount, isHighStepCount, STEP_WARNING_THRESHOLD } from './simSteps';
 import {
@@ -52,6 +53,8 @@ export interface SimConfigModalProps {
   wires?: EditorWire[];
   /** Pre-existing engine warnings. */
   engineWarnings?: string[];
+  /** Optional callback to update component parameters (e.g. enum Constant modes). */
+  onSetParameter?: (name: string, key: string, value: number | string) => void;
 }
 
 export function SimConfigModal({
@@ -65,6 +68,7 @@ export function SimConfigModal({
   components,
   wires = [],
   engineWarnings = [],
+  onSetParameter,
 }: SimConfigModalProps) {
   // Effective defaults resolved through the shared resolver so the modal and
   // the top-bar quick run always agree on the current parameters
@@ -308,6 +312,17 @@ export function SimConfigModal({
               </div>
             )}
           </div>
+
+          {/* Section 1b: Circuit Mode Inputs (enum-configured Constant blocks) */}
+          <CircuitEnumInputsSection
+            components={components}
+            onSetParameter={onSetParameter}
+            idPrefix="sim-cfg-enum"
+            testId="sim-config-enum-inputs"
+            title="🎛 Circuit Mode Inputs"
+            sectionClassName="sim-config-section"
+            titleClassName="sim-config-section-title"
+          />
 
           {/* Section 2: Solver Algorithm Selection */}
           <div className="sim-config-section">

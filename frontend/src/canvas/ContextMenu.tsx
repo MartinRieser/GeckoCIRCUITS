@@ -20,6 +20,12 @@ import {
   isVoltmeterComponent,
   supportsComponentBypass,
 } from '../model/componentSchema';
+import {
+  DEFAULT_CONSTANT_VALUE,
+  isConstantBlock,
+  parseConstantEnumOptions,
+  resolveActiveConstantEnumOption,
+} from '../model/constantEnum';
 import type { EditorComponent } from '../model/types';
 
 /** Hit-test target descriptor supplied when right-clicking on the schematic sheet. */
@@ -122,6 +128,8 @@ export interface ContextMenuProps {
   onProbeSignal?: (signalName: string) => void;
   /** Binds a GATE driver or meter to a target switch/component. */
   onAssignCoupling?: (sourceComponent: string, targetComponent: string) => void;
+  /** Updates a component parameter (e.g. quick-switching enum Constant value). */
+  onSetParameter?: (name: string, key: string, value: number | string) => void;
   /** Switches the canvas tool back to idle/select mode. */
   onSetSelectMode?: () => void;
   /** Toggles interactive wire drawing mode. */
@@ -179,6 +187,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onOpenScriptTab,
   onProbeSignal,
   onAssignCoupling,
+  onSetParameter,
   onSetSelectMode,
   onToggleWireMode,
   onToggleProbeMode,
@@ -195,7 +204,7 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
   onSetBypass,
 }) => {
   const menuRef = useRef<HTMLDivElement>(null);
-  const [openSubmenu, setOpenSubmenu] = useState<'coupling' | 'quickPlace' | null>(null);
+  const [openSubmenu, setOpenSubmenu] = useState<'coupling' | 'quickPlace' | 'enumMode' | null>(null);
 
   useEffect(() => {
     const handleOutside = (e: MouseEvent) => {
@@ -225,6 +234,17 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
     () => new Set(activeScopeSignals ?? []),
     [activeScopeSignals],
   );
+
+  const enumModeInfo = useMemo(() => {
+    if (target.type !== 'component' || !component || !onSetParameter || !isConstantBlock(component)) {
+      return null;
+    }
+    const options = parseConstantEnumOptions(component);
+    if (options.length === 0) return null;
+    const active = resolveActiveConstantEnumOption(component, options);
+    const currentValue = Number(component.parameters?.param0 ?? DEFAULT_CONSTANT_VALUE);
+    return { options, active, currentValue };
+  }, [target.type, component, onSetParameter]);
 
   // Coupling metadata for Switch <-> Gate Driver / Meters
   const couplingInfo = useMemo(() => {
@@ -409,6 +429,52 @@ export const ContextMenu: React.FC<ContextMenuProps> = ({
                   </span>
                 </button>
               )}
+            </>
+          )}
+
+          {enumModeInfo && (
+            <>
+              <div className="context-menu-sep" />
+              <div
+                className="context-menu-submenu-wrap"
+                onMouseEnter={() => setOpenSubmenu('enumMode')}
+              >
+                <button
+                  type="button"
+                  className="context-menu-item"
+                  onClick={() =>
+                    setOpenSubmenu((prev) => (prev === 'enumMode' ? null : 'enumMode'))
+                  }
+                >
+                  <span>
+                    Mode: {enumModeInfo.active ? enumModeInfo.active.label : enumModeInfo.currentValue}
+                  </span>
+                  <span className="context-menu-shortcut">▸</span>
+                </button>
+                {openSubmenu === 'enumMode' && (
+                  <div className="context-menu-submenu">
+                    {enumModeInfo.options.map((opt) => {
+                      const isActive =
+                        enumModeInfo.active !== null &&
+                        Math.abs(enumModeInfo.active.value - opt.value) < 1e-9;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          className="context-menu-item"
+                          title={opt.hint}
+                          onClick={() => act(() => onSetParameter!(target.name!, 'param0', opt.value))}
+                        >
+                          <span>
+                            {isActive ? '✓ ' : ''}
+                            {opt.label} ({opt.value})
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </>
           )}
 

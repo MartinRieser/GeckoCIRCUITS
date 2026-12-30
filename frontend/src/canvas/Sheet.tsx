@@ -29,6 +29,12 @@ import {
   getCoupledComponentName,
   getComponentMeta,
 } from '../model/componentSchema';
+import {
+  DEFAULT_CONSTANT_VALUE,
+  isConstantBlock,
+  parseConstantEnumOptions,
+  resolveActiveConstantEnumOption,
+} from '../model/constantEnum';
 import { SchematicNoteCard } from './SchematicNoteCard';
 import {
   buildCouplingPairs,
@@ -3371,6 +3377,56 @@ export function Sheet({
                             );
                           })()}
 
+                        {/* Constant Enum Mode Badge Pill */}
+                        {isConstantBlock(component) &&
+                          (() => {
+                            const enumOpts = parseConstantEnumOptions(component);
+                            if (enumOpts.length === 0) return null;
+                            const active = resolveActiveConstantEnumOption(component, enumOpts);
+                            const currentVal = Number(component.parameters?.param0 ?? DEFAULT_CONSTANT_VALUE);
+                            const rawLabel = active ? active.label : `#${currentVal}`;
+                            const displayLabel =
+                              rawLabel.length > 24 ? `${rawLabel.slice(0, 23)}…` : rawLabel;
+                            const pillText = `${displayLabel} ▾`;
+                            const pillW = Math.max(pillText.length * 6 + 14, 48);
+                            const tooltip = active
+                              ? `${component.name}: ${active.label} (${active.value})${active.hint ? ` — ${active.hint}` : ''}`
+                              : `${component.name}: Custom (${currentVal})`;
+                            return (
+                              <g
+                                className="coupling-symbol-badge constant-enum-badge"
+                                data-testid={`constant-enum-badge-${component.name}`}
+                                transform={`translate(0, ${bottom + 12})`}
+                                style={{ cursor: 'pointer' }}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  dispatch({ type: 'SELECT', name: component.name, additive: false });
+                                  dispatch({ type: 'PANEL_FOR', name: component.name });
+                                }}
+                              >
+                                <title>{tooltip}</title>
+                                <rect
+                                  x={-pillW / 2}
+                                  y={-8}
+                                  width={pillW}
+                                  height={16}
+                                  rx={3}
+                                  style={{ fill: 'var(--pill-bg)' }}
+                                  stroke="rgba(74, 222, 128, 0.5)"
+                                  strokeWidth={1}
+                                />
+                                <text
+                                  x={0}
+                                  y={3.5}
+                                  textAnchor="middle"
+                                  className="coupling-pill-text"
+                                >
+                                  {pillText}
+                                </text>
+                              </g>
+                            );
+                          })()}
+
                         {/* Coupling Badge Tag on Control Blocks (Gate Driver, Ammeter, Voltmeter) */}
                         {(() => {
                           const coupled = getCoupledComponentName(component);
@@ -4442,6 +4498,7 @@ export function Sheet({
           onAssignCoupling={(sourceComp, targetComp) =>
             actions.setParameter?.(sourceComp, 'coupledComponent', targetComp)
           }
+          onSetParameter={actions.setParameter}
           onSetSelectMode={actions.setSelectMode}
           onToggleWireMode={actions.toggleWireMode}
           onToggleProbeMode={actions.toggleProbeMode}
