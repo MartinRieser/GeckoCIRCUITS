@@ -2,8 +2,8 @@
 
 ## Pre-Handoff Mechanical Gate (Read First)
 Before declaring any multi-file, cross-layer, parser, solver, or persistence task done:
-1. Run `powershell -ExecutionPolicy Bypass -File scripts/check-diff-hygiene.ps1` (UTF-8 BOM check, unused `private static final` Java constants, ESLint on changed `frontend/src/*.ts(x)` files, and sibling-state grep reminders for new `*Status*` enum constants).
-2. Run `powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1` (backend core + MCP + REST tests, frontend `tsc --noEmit` + `vitest run` + `build:spring`, and headless `scripts/verify-examples.py` on an isolated ephemeral port). Use `-SkipExamples` only for quick intermediate iterations.
+1. Run `powershell -ExecutionPolicy Bypass -File scripts/check-diff-hygiene.ps1` (UTF-8 BOM check, unused `private static final` Java constants, ESLint on changed `frontend/{src,test}/*.ts(x)` files, sibling-state grep reminders for new `*Status*` enum constants, `scripts/quality-audit.py --fail-on medium`, and conditional `scripts/check-docs.py` / `cargo fmt --check`).
+2. Run `python scripts/check-ci.py --changed` (scoped CI parity for changed files; installed automatically as `.githooks/pre-push`) or `powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1` (full gate: `quality-audit.py`, `check-docs.py`, frontend `lint` + `test:coverage` + `npm audit --audit-level=high` + `build:spring`, backend `mvn verify` with JaCoCo + Failsafe ITs, headless `scripts/verify-examples.py` on an isolated ephemeral port, and desktop Rust `fmt`/`clippy`/`test`/`check`). Use `-SkipExamples` only for quick intermediate iterations.
 3. Run a `git grep` whenever renaming any type ID, constant, or parameter key (catches stale comments, examples, and MCP markdown tables).
 4. Always run a sibling-state grep across REST/WebSocket/SSE/MCP/UI when adding a new status enum value.
 5. For any parser/validator change, verify parity fixtures in `tests/fixtures/fem_flux_map_parity.txt` (empty, blank cell, duplicate+missing cell, preamble word collision, unit-bracket headers).

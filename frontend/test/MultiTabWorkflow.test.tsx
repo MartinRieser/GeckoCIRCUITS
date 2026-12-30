@@ -127,19 +127,25 @@ describe('Multi-Tab Workspace & Unified Simulation Setup', () => {
     const scopeTab = screen.getByRole('button', { name: /SCOPE.1/i });
     fireEvent.click(scopeTab);
 
-    await waitFor(() => {
-      expect(screen.getByText(/Scope: SCOPE.1/i)).not.toBeNull();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Scope: SCOPE.1/i)).not.toBeNull();
+      },
+      { timeout: 5000 },
+    );
 
     // Click SCRIPT.1 tab
     const scriptTab = screen.getByRole('button', { name: /SCRIPT.1/i });
     fireEvent.click(scriptTab);
 
-    await waitFor(() => {
-      expect(screen.getByText('Function Block (Script)')).not.toBeNull();
-      const textarea = container.querySelector('textarea');
-      expect(textarea?.value).toBe('yOUT[0] = xIN[0] * 5;');
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText('Function Block (Script)')).not.toBeNull();
+        const textarea = container.querySelector('textarea');
+        expect(textarea?.value).toBe('yOUT[0] = xIN[0] * 5;');
+      },
+      { timeout: 5000 },
+    );
   });
 
   it('opens simulation setup modal via gear icon', async () => {

@@ -535,7 +535,7 @@ public class LocalFileDialogService {
                     return parent.toAbsolutePath().normalize().toString();
                 }
             } catch (InvalidPathException ignored) {
-                // Fall back to Documents / user.home below
+                // ALLOWED: malformed initial path falls back to Documents / user.home below
             }
         }
         String userHome = System.getProperty("user.home", "");
@@ -796,7 +796,7 @@ public class LocalFileDialogService {
         try {
             closeable.close();
         } catch (IOException ignored) {
-            // Best-effort close to unblock pipe readers
+            // ALLOWED: best-effort close to unblock pipe readers on process shutdown
         }
     }
 
@@ -804,7 +804,7 @@ public class LocalFileDialogService {
         try {
             process.descendants().forEach(ProcessHandle::destroyForcibly);
         } catch (Exception ignored) {
-            // Best-effort cleanup of descendant processes
+            // ALLOWED: best-effort cleanup of descendant processes during forced kill
         }
         process.destroyForcibly();
     }
@@ -848,7 +848,7 @@ public class LocalFileDialogService {
                         return candidate.toString();
                     }
                 } catch (InvalidPathException ignored) {
-                    // Skip malformed PATH entries
+                    // ALLOWED: skip malformed PATH entries while scanning executable locations
                 }
             }
         }

@@ -254,7 +254,10 @@ pub async fn open_native_library_dialog(
     }
     let (tx, rx) = tokio::sync::oneshot::channel();
     builder
-        .add_filter("Shared Library (*.dll, *.so, *.dylib)", &["dll", "so", "dylib"])
+        .add_filter(
+            "Shared Library (*.dll, *.so, *.dylib)",
+            &["dll", "so", "dylib"],
+        )
         .add_filter("All Files (*.*)", &["*"])
         .pick_file(move |res| {
             let _ = tx.send(res);

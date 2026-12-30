@@ -8,6 +8,8 @@ import {
   computeMultiGraphPadLeft,
 } from '../src/simulation/charts/MultiGraphChart';
 import { SimulationPropertiesPanel } from '../src/properties/SimulationPropertiesPanel';
+import { ScopePropertiesPanel } from '../src/properties/ScopePropertiesPanel';
+import { WaveformTooltip } from '../src/simulation/charts/WaveformTooltip';
 import { useScopeController } from '../src/simulation/useScopeController';
 import type { EditorComponent } from '../src/model/types';
 
@@ -1191,6 +1193,270 @@ describe('Oscilloscope GUI & Controls', () => {
         />,
       );
       expect(screen.getByTestId('scope-tab-layout-switcher')).not.toBeNull();
+    });
+
+    it('keeps waveform tooltip above Canvas2D and SVG layers and renders values on MultiGraphChart hover', async () => {
+      // @ts-expect-error node fs dynamic import in Vitest environment
+      const fs = await import(/* @vite-ignore */ 'node:fs');
+      // @ts-expect-error node path dynamic import in Vitest environment
+      const path = await import(/* @vite-ignore */ 'node:path');
+
+      const cwd = (globalThis as unknown as { process?: { cwd: () => string } }).process?.cwd() ?? '.';
+      const propertiesCss: string = fs.readFileSync(path.resolve(cwd, 'src/styles/properties.css'), 'utf8');
+      const scopeCss: string = fs.readFileSync(path.resolve(cwd, 'src/styles/scope.css'), 'utf8');
+
+      const tooltipBlock = propertiesCss.match(/^\.waveform-tooltip\s*\{([^}]*)\}/m)?.[1] ?? '';
+      const svgBlock = scopeCss.match(/^\.full-waveform-svg\s*\{([^}]*)\}/m)?.[1] ?? '';
+      const wrapBlock = scopeCss.match(/^\.full-waveform-wrap\s*\{([^}]*)\}/m)?.[1] ?? '';
+
+      const tooltipZ = Number(tooltipBlock.match(/z-index:\s*(\d+)/)?.[1]);
+      const svgZ = Number(svgBlock.match(/z-index:\s*(\d+)/)?.[1]);
+      expect(Number.isFinite(tooltipZ)).toBe(true);
+      expect(Number.isFinite(svgZ)).toBe(true);
+      expect(tooltipZ).toBeGreaterThan(svgZ);
+      expect(tooltipZ).toBeGreaterThan(1);
+      expect(wrapBlock).toMatch(/isolation:\s*isolate/);
+
+      let hoverIndex: number | null = null;
+      const onHoverIndex = vi.fn((idx: number | null) => {
+        hoverIndex = idx;
+      });
+      const colorOf = (name: string) => (name === 'V_out' ? '#38bdf8' : '#22c55e');
+
+      const { container, rerender } = render(
+        <FullScreenMultiGraphChart
+          numGraphs={2}
+          width={1000}
+          height={480}
+          time={dummyResults.time}
+          signals={dummyResults}
+          activeSignals={['V_out', 'I_L']}
+          signalGraphs={{ V_out: 1, I_L: 2 }}
+          colorOf={colorOf}
+          theme="dark"
+          hoverIndex={hoverIndex}
+          onHoverIndex={onHoverIndex}
+          cursorA={null}
+          cursorB={null}
+          onSetCursor={vi.fn()}
+          viewStart={0}
+          viewEnd={1e-3}
+          onZoomAt={vi.fn()}
+          onZoomRange={vi.fn()}
+          onResetZoom={vi.fn()}
+          onPanSeconds={vi.fn()}
+        />,
+      );
+
+      const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement;
+      expect(svg).not.toBeNull();
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 1000,
+        height: 480,
+        right: 1000,
+        bottom: 480,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      });
+
+      fireEvent.mouseMove(svg, { clientX: 500, clientY: 200 });
+      expect(onHoverIndex).toHaveBeenCalled();
+      expect(hoverIndex).not.toBeNull();
+
+      rerender(
+        <FullScreenMultiGraphChart
+          numGraphs={2}
+          width={1000}
+          height={480}
+          time={dummyResults.time}
+          signals={dummyResults}
+          activeSignals={['V_out', 'I_L']}
+          signalGraphs={{ V_out: 1, I_L: 2 }}
+          colorOf={colorOf}
+          theme="dark"
+          hoverIndex={hoverIndex}
+          onHoverIndex={onHoverIndex}
+          cursorA={null}
+          cursorB={null}
+          onSetCursor={vi.fn()}
+          viewStart={0}
+          viewEnd={1e-3}
+          onZoomAt={vi.fn()}
+          onZoomRange={vi.fn()}
+          onResetZoom={vi.fn()}
+          onPanSeconds={vi.fn()}
+        />,
+      );
+
+      const tooltip = container.querySelector('.waveform-tooltip');
+      expect(tooltip).not.toBeNull();
+      expect(tooltip?.textContent).toContain('t =');
+      expect(tooltip?.textContent).toContain('V_out:');
+      expect(tooltip?.textContent).toContain('I_L:');
+    });
+
+    it('keeps hover tooltip synced when dragging Cursor A handle', () => {
+      const { result } = renderHook(() =>
+        useScopeController({
+          results: dummyResults,
+          components: dummyComponents,
+          selectedScope: 'SCOPE.1',
+        }),
+      );
+
+      const { container, rerender } = render(
+        <ScopeViewTab
+          selectedScope="SCOPE.1"
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="overlay"
+          scope={result.current}
+        />,
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: /Cursors/i }));
+      rerender(
+        <ScopeViewTab
+          selectedScope="SCOPE.1"
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="overlay"
+          scope={result.current}
+        />,
+      );
+
+      const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement;
+      expect(svg).not.toBeNull();
+      vi.spyOn(svg, 'getBoundingClientRect').mockReturnValue({
+        left: 0,
+        top: 0,
+        width: 1000,
+        height: 480,
+        right: 1000,
+        bottom: 480,
+        x: 0,
+        y: 0,
+        toJSON: () => {},
+      });
+
+      const handleA = container.querySelector('.cursor-handle-a') as Element;
+      expect(handleA).not.toBeNull();
+      // Pointer down on handle syncs tooltip immediately even without prior mouseMove on SVG
+      fireEvent.pointerDown(handleA, { clientX: 250, clientY: 5 });
+      expect(container.querySelector('.waveform-tooltip')).not.toBeNull();
+
+      // Drag cursor above top edge of SVG (clientY = -20) and confirm tooltip stays live
+      fireEvent.pointerMove(window, { clientX: 522, clientY: -20 });
+      const tooltip = container.querySelector('.waveform-tooltip');
+      expect(tooltip).not.toBeNull();
+      expect(tooltip?.textContent).toContain('V_out:');
+      expect(tooltip?.textContent).toContain('500');
+      fireEvent.pointerUp(window);
+    });
+
+    it('switches WaveformTooltip to multi-col layout when more than 10 signals are active', () => {
+      const names = Array.from({ length: 12 }, (_, i) => `sig_${i}`);
+      const sigs: Record<string, number[]> = {};
+      for (const n of names) sigs[n] = [1, 2, 3];
+
+      const { container } = render(
+        <WaveformTooltip
+          time={[0, 1e-3, 2e-3]}
+          hoverIndex={1}
+          activeSignals={names}
+          signals={sigs}
+          colorOf={() => '#38bdf8'}
+        />,
+      );
+
+      expect(container.querySelector('.tooltip-signal-list.multi-col')).not.toBeNull();
+    });
+
+    it('shows cursor A/B tile in quick-measure bar only when cursors are enabled', () => {
+      const { result } = renderHook(() =>
+        useScopeController({
+          results: dummyResults,
+          components: dummyComponents,
+          selectedScope: 'SCOPE.1',
+        }),
+      );
+
+      const { rerender } = render(
+        <ScopeViewTab
+          selectedScope="SCOPE.1"
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="overlay"
+          scope={result.current}
+        />,
+      );
+
+      expect(screen.queryByTestId('dso-quick-cursor-tile')).toBeNull();
+
+      fireEvent.click(screen.getByRole('button', { name: /Cursors/i }));
+      rerender(
+        <ScopeViewTab
+          selectedScope="SCOPE.1"
+          components={dummyComponents}
+          results={dummyResults}
+          displayLayout="overlay"
+          scope={result.current}
+        />,
+      );
+
+      const tile = screen.getByTestId('dso-quick-cursor-tile');
+      expect(tile.textContent).toContain('A:');
+      expect(tile.textContent).toContain('B:');
+      expect(tile.textContent).toContain('Δt:');
+      expect(tile.textContent).toContain('1/Δt:');
+    });
+
+    it('uses inferSignalUnit in ScopePropertiesPanel cursor table so non-electrical signals omit bogus V units', () => {
+      const customResults = {
+        time: [0, 1e-4, 2e-4, 3e-4],
+        ctrl_state: [0, 1, 2, 3],
+        V_out: [0, 10, 20, 30],
+      };
+      const customReg = {
+        id: 'osci_units',
+        name: 'Osci Units',
+        numGraphs: 1 as const,
+        signals: ['ctrl_state', 'V_out'],
+        signalGraphs: { ctrl_state: 1 as const, V_out: 1 as const },
+        hiddenSignals: [],
+        yScaleMode: 'auto' as const,
+        cursorsEnabled: true,
+      };
+      const { result } = renderHook(() =>
+        useScopeController({
+          results: customResults,
+          components: dummyComponents,
+          selectedScope: 'Osci Units',
+          graphRegister: customReg,
+        }),
+      );
+
+      const { container } = render(
+        <ScopePropertiesPanel
+          graphRegister={customReg}
+          allComponents={dummyComponents}
+          results={customResults}
+          displayLayout="overlay"
+          onDisplayLayoutChange={vi.fn()}
+          scope={result.current}
+        />,
+      );
+
+      const rows = Array.from(container.querySelectorAll('.sim-cursor-table tbody tr'));
+      const ctrlRow = rows.find((r) => r.textContent?.includes('ctrl_state'));
+      const vRow = rows.find((r) => r.textContent?.includes('V_out'));
+      expect(ctrlRow).toBeDefined();
+      expect(vRow).toBeDefined();
+      expect(ctrlRow?.textContent).not.toMatch(/\d\s*V/);
+      expect(vRow?.textContent).toMatch(/V/);
     });
   });
 });

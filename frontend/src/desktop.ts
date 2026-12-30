@@ -822,7 +822,7 @@ export async function openExamplesFolder(): Promise<boolean> {
       return true;
     }
   } catch {
-    // Backend may not be running or remote
+    // ALLOWED: backend may not be running or may be remote when opening examples folder
   }
 
   return false;

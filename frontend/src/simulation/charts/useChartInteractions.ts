@@ -145,6 +145,10 @@ export function useChartInteractions(params: {
     e.stopPropagation();
     e.preventDefault();
     onSetActiveCursor?.(type);
+    const currentIdx = type === 'A' ? cursorA : cursorB;
+    if (currentIdx !== null && currentIdx >= 0 && currentIdx < time.length) {
+      onHoverIndex(currentIdx);
+    }
     const svg = svgRef.current;
     if (!svg) return;
 
@@ -152,7 +156,9 @@ export function useChartInteractions(params: {
       const svgX = clientToSvgCoords(svg, ev.clientX, ev.clientY, width, viewHeight).x;
       const clampedX = Math.max(padLeft, Math.min(width - padRight, svgX));
       const t = t0 + ((clampedX - padLeft) / plotW) * (t1 - t0);
-      onSetCursor(type, sampleIndexAt(time, t));
+      const idx = sampleIndexAt(time, t);
+      onSetCursor(type, idx);
+      onHoverIndex(idx);
     };
 
     const onUp = () => {

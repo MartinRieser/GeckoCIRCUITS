@@ -656,6 +656,11 @@
   position: absolute;
   top: 10px;
   right: 10px;
+  z-index: 10;
+  color: var(--text);
+  max-height: calc(100% - 20px);
+  max-width: calc(100% - 20px);
+  overflow: hidden;
   background: rgba(15, 23, 42, 0.9);
   backdrop-filter: blur(6px);
   border: 1px solid var(--border-light);
@@ -675,10 +680,24 @@
   padding-bottom: 2px;
 }
 
+.tooltip-signal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.tooltip-signal-list.multi-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  column-gap: 14px;
+  row-gap: 1px;
+}
+
 .tooltip-signal-row {
   display: flex;
   align-items: center;
   gap: 6px;
+  white-space: nowrap;
   font-family: var(--font-mono);
   font-size: 10px;
 }
@@ -687,10 +706,12 @@
   width: 6px;
   height: 6px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .tooltip-val {
   font-weight: 600;
+  margin-left: auto;
 }
 
 /* ==========================================================================

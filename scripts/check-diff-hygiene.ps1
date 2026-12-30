@@ -1,5 +1,7 @@
 param(
-    [switch]$SkipEslint
+    [switch]$SkipEslint,
+    [switch]$SkipQualityAudit,
+    [switch]$SkipDocsCheck
 )
 
 $ErrorActionPreference = "Stop"
@@ -30,7 +32,7 @@ try {
     Write-Host "==> Checking $($ChangedFiles.Count) changed/untracked file(s)..." -ForegroundColor Cyan
 
     # 1. UTF-8 BOM check on source files
-    Write-Host "==> [1/4] UTF-8 BOM check (.java, .ts, .tsx, .c, .cpp, .h, .hpp)" -ForegroundColor Cyan
+    Write-Host "==> [1/6] UTF-8 BOM check (.java, .ts, .tsx, .c, .cpp, .h, .hpp)" -ForegroundColor Cyan
     $BomExtensions = @(".java", ".ts", ".tsx", ".c", ".cpp", ".h", ".hpp")
     $BomCount = 0
     foreach ($RelPath in $ChangedFiles) {
@@ -61,7 +63,7 @@ try {
     }
 
     # 2. Unused private static final constants in modified .java files
-    Write-Host "==> [2/4] Unused private static final constant check (.java)" -ForegroundColor Cyan
+    Write-Host "==> [2/6] Unused private static final constant check (.java)" -ForegroundColor Cyan
     $DeadConstCount = 0
     $ConstDeclRegex = [regex]'private\s+static\s+final\s+[^;=]+?\s+([A-Za-z_][A-Za-z0-9_]*)\s*='
     foreach ($RelPath in $ChangedFiles) {
@@ -87,13 +89,13 @@ try {
         Write-Host "  [OK] No unused private static final constants found." -ForegroundColor Green
     }
 
-    # 3. ESLint on modified frontend/src/*.ts(x) files
-    Write-Host "==> [3/4] ESLint check on changed frontend/src/*.ts(x) files" -ForegroundColor Cyan
+    # 3. ESLint on modified frontend/{src,test}/*.ts(x) files
+    Write-Host "==> [3/6] ESLint check on changed frontend/{src,test}/*.ts(x) files" -ForegroundColor Cyan
     $FrontendFiles = @(
         $ChangedFiles |
             Where-Object {
                 $Norm = $_ -replace "\\", "/"
-                $Norm -match '^frontend/src/.*\.tsx?$'
+                $Norm -match '^frontend/(src|test)/.*\.tsx?$'
             } |
             Where-Object {
                 Test-Path -LiteralPath (Join-Path $RepoRoot $_) -PathType Leaf
@@ -107,7 +109,7 @@ try {
         Write-Host "  [SKIP] ESLint skipped via -SkipEslint." -ForegroundColor Yellow
     }
     elseif ($FrontendFiles.Count -eq 0) {
-        Write-Host "  [OK] No changed frontend/src/*.ts(x) files." -ForegroundColor Green
+        Write-Host "  [OK] No changed frontend/{src,test}/*.ts(x) files." -ForegroundColor Green
     }
     else {
         Write-Host "  Running (in frontend/): npx eslint $($FrontendFiles -join ' ')" -ForegroundColor Gray
@@ -120,7 +122,7 @@ try {
             Pop-Location
         }
         if ($EslintExit -ne 0) {
-            $Msg = "ESLint reported issues on changed frontend/src/*.ts(x) files (exit $EslintExit)."
+            $Msg = "ESLint reported issues on changed frontend/{src,test}/*.ts(x) files (exit $EslintExit)."
             $Failures.Add($Msg)
             Write-Host "  [FAIL] $Msg" -ForegroundColor Red
         }
@@ -130,7 +132,7 @@ try {
     }
 
     # 4. Detect added enum constants in *Status* enums in git diff
-    Write-Host "==> [4/4] *Status* enum addition check (git diff)" -ForegroundColor Cyan
+    Write-Host "==> [4/6] *Status* enum addition check (git diff)" -ForegroundColor Cyan
     $StatusAdditions = New-Object System.Collections.Generic.List[string]
     foreach ($DiffCmd in @(@("diff", "-U3"), @("diff", "--cached", "-U3"))) {
         $Lines = @(& git @DiffCmd -- "*.java")
@@ -215,6 +217,84 @@ try {
     }
     else {
         Write-Host "  [OK] No new *Status* enum constants added in diff." -ForegroundColor Green
+    }
+
+    # 5. Deterministic quality audit (ratchet against baseline)
+    Write-Host "==> [5/6] Deterministic quality audit (quality-audit.py --fail-on medium)" -ForegroundColor Cyan
+    if ($SkipQualityAudit) {
+        Write-Host "  [SKIP] Quality audit skipped via -SkipQualityAudit." -ForegroundColor Yellow
+    }
+    else {
+        & python scripts/quality-audit.py --baseline quality/baseline.json --fail-on medium --output quality/audit-report.json
+        if ($LASTEXITCODE -ne 0) {
+            $Msg = "quality-audit.py reported new medium+ findings (exit $LASTEXITCODE)."
+            $Failures.Add($Msg)
+            Write-Host "  [FAIL] $Msg" -ForegroundColor Red
+        }
+        else {
+            Write-Host "  [OK] Quality audit passed with 0 new medium+ findings." -ForegroundColor Green
+        }
+    }
+
+    # 6. Conditional docs link check and desktop rustfmt check
+    Write-Host "==> [6/6] Conditional docs & Rust format checks" -ForegroundColor Cyan
+    $DocFiles = @(
+        $ChangedFiles | Where-Object {
+            $Norm = $_ -replace "\\", "/"
+            $Norm -match '^docs/' -or $Norm -eq 'mkdocs.yml'
+        }
+    )
+    if ($SkipDocsCheck) {
+        Write-Host "  [SKIP] Docs check skipped via -SkipDocsCheck." -ForegroundColor Yellow
+    }
+    elseif ($DocFiles.Count -gt 0) {
+        & python scripts/check-docs.py --fail-on all
+        if ($LASTEXITCODE -ne 0) {
+            $Msg = "check-docs.py reported issues (exit $LASTEXITCODE)."
+            $Failures.Add($Msg)
+            Write-Host "  [FAIL] $Msg" -ForegroundColor Red
+        }
+        else {
+            Write-Host "  [OK] Docs check passed." -ForegroundColor Green
+        }
+    }
+    else {
+        Write-Host "  [OK] No changed docs/ or mkdocs.yml files." -ForegroundColor Green
+    }
+
+    $RustFiles = @(
+        $ChangedFiles | Where-Object {
+            $Norm = $_ -replace "\\", "/"
+            $Norm -match '^desktop/.*\.rs$'
+        }
+    )
+    if ($RustFiles.Count -gt 0) {
+        $CargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
+        if ($null -eq $CargoCmd) {
+            $Warnings.Add("cargo not found on PATH; skipped rustfmt check for changed desktop/*.rs files.")
+            Write-Host "  [WARN] cargo not found on PATH; skipped rustfmt check." -ForegroundColor Yellow
+        }
+        else {
+            Push-Location (Join-Path $RepoRoot "desktop")
+            try {
+                & cargo fmt --check
+                $FmtExit = $LASTEXITCODE
+            }
+            finally {
+                Pop-Location
+            }
+            if ($FmtExit -ne 0) {
+                $Msg = "cargo fmt --check failed in desktop/ (exit $FmtExit). Run 'cargo fmt' in desktop/."
+                $Failures.Add($Msg)
+                Write-Host "  [FAIL] $Msg" -ForegroundColor Red
+            }
+            else {
+                Write-Host "  [OK] Rust formatting check passed." -ForegroundColor Green
+            }
+        }
+    }
+    else {
+        Write-Host "  [OK] No changed desktop/*.rs files." -ForegroundColor Green
     }
 
     Write-Host ""

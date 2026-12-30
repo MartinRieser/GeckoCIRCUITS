@@ -14,13 +14,14 @@ An agent that just wrote a change carries confirmation bias toward the happy pat
 
 ### 1. Run the mechanical gate first
 ```powershell
+python scripts/check-ci.py --changed
 pwsh -File scripts/check-diff-hygiene.ps1
 pwsh -File scripts/verify-all.ps1
 # or in Windows PowerShell 5.1:
 powershell -ExecutionPolicy Bypass -File scripts/check-diff-hygiene.ps1
 powershell -ExecutionPolicy Bypass -File scripts/verify-all.ps1
 ```
-(`check-diff-hygiene.ps1` checks UTF-8 BOMs, unused `private static final` Java constants, ESLint on changed `frontend/src/*.ts(x)` files, and reminds you to run sibling-state greps when `*Status*` enums gain new constants. `verify-all.ps1` includes backend tests, frontend `tsc --noEmit` + Vitest + `build:spring`, and headless `scripts/verify-examples.py` on an isolated ephemeral port. Use `-SkipExamples` only for quick intermediate iterations.)
+(`check-diff-hygiene.ps1` checks UTF-8 BOMs, unused `private static final` Java constants, ESLint on changed `frontend/{src,test}/*.ts(x)` files, sibling-state grep reminders when `*Status*` enums gain new constants, `quality-audit.py --fail-on medium`, and conditional `check-docs.py` / `cargo fmt --check`. `check-ci.py --changed` runs the scoped GitHub Actions checks for your changes and is also invoked automatically by `.githooks/pre-push`. `verify-all.ps1` runs the full gate: `quality-audit.py`, `check-docs.py`, frontend `lint` + `test:coverage` + `npm audit --audit-level=high` + `build:spring`, backend `mvn verify` with JaCoCo + Failsafe ITs, headless `scripts/verify-examples.py`, and desktop Rust `fmt`/`clippy`/`test`/`check`. Use `-SkipExamples` only for quick intermediate iterations.)
 
 ### 2. Spawn a fresh-context read-only review subagent
 Call `invoke_subagent` with `TypeName: "research"` and `Role: "Adversarial Diff Reviewer"`, passing the base ref (e.g. `HEAD~1` or branch merge base) and this exact **14-point Adversarial Review Protocol** prompt template:

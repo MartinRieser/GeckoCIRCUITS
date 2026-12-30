@@ -24,6 +24,7 @@ import { SCOPE_SETTING_KEYS, SENTINEL_UNSET } from '../model/constants';
 import type { ScopeDisplayLayout } from '../model/constants';
 import type { ScopeController } from '../simulation/useScopeController';
 import { isVoltmeterComponent, isAmmeterComponent } from '../model/componentSchema';
+import { inferSignalUnit } from '../simulation/charts/useChartInteractions';
 import {
   IconAutoGroup,
   IconClock,
@@ -544,12 +545,16 @@ export function ScopePropertiesPanel({
     URL.revokeObjectURL(url);
   };
 
-  // Cursor measurements restricted strictly to active channels
+  // Cursor measurements restricted strictly to active channels (plus enabled math channels)
   const filteredCursorChannels = useMemo(() => {
     if (!scope.cursorMeasurements) return [];
     const activeSigList = graphRegister ? graphRegister.signals : channels;
-    return scope.cursorMeasurements.channels.filter((ch) => activeSigList.includes(ch.name));
-  }, [scope.cursorMeasurements, graphRegister?.signals, channels]);
+    const activeSet = new Set(activeSigList);
+    for (const ch of scope.mathChannels ?? []) {
+      if (ch.enabled && ch.name.trim()) activeSet.add(ch.name.trim());
+    }
+    return scope.cursorMeasurements.channels.filter((ch) => activeSet.has(ch.name));
+  }, [scope.cursorMeasurements, graphRegister?.signals, channels, scope.mathChannels]);
 
   const effectiveNumGraphs: 1 | 2 | 3 = graphRegister
     ? graphRegister.numGraphs
@@ -1344,8 +1349,7 @@ export function ScopePropertiesPanel({
                         </thead>
                         <tbody>
                           {filteredCursorChannels.map((ch) => {
-                            const isCurrent = ch.name.toLowerCase().startsWith('i');
-                            const unit = isCurrent ? 'A' : 'V';
+                            const unit = inferSignalUnit(ch.name);
                             return (
                               <tr key={ch.name}>
                                 <td style={{ color: ch.color, fontWeight: 600 }}>

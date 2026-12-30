@@ -21,21 +21,23 @@ export function WaveformTooltip({
   colorOf,
   digits = 'auto',
 }: WaveformTooltipProps) {
+  const visibleRows = activeSignals.filter((name) => signals[name]?.[hoverIndex] !== undefined);
   return (
     <div className="waveform-tooltip">
       <div className="tooltip-time">t = {formatSignificant(time[hoverIndex], 's', digits)}</div>
-      {activeSignals.map((name) => {
-        const val = signals[name]?.[hoverIndex];
-        if (val === undefined) return null;
-        const color = colorOf(name);
-        return (
-          <div key={name} className="tooltip-signal-row">
-            <span className="tooltip-dot" style={{ backgroundColor: color }} />
-            <span className="tooltip-name">{name}:</span>
-            <span className="tooltip-val">{formatSignificant(val, '', digits)}</span>
-          </div>
-        );
-      })}
+      <div className={visibleRows.length > 10 ? 'tooltip-signal-list multi-col' : 'tooltip-signal-list'}>
+        {visibleRows.map((name) => {
+          const val = signals[name][hoverIndex];
+          const color = colorOf(name);
+          return (
+            <div key={name} className="tooltip-signal-row">
+              <span className="tooltip-dot" style={{ backgroundColor: color }} />
+              <span className="tooltip-name">{name}:</span>
+              <span className="tooltip-val">{formatSignificant(val, '', digits)}</span>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

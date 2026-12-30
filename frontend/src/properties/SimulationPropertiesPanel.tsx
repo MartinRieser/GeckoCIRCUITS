@@ -21,6 +21,7 @@ import {
 } from '../simulation/simSteps';
 import { hasRemainingTargetTime } from '../simulation/simSettings';
 import type { ScopeController } from '../simulation/useScopeController';
+import { inferSignalUnit } from '../simulation/charts/useChartInteractions';
 import { SIMULATION_DEFAULTS, type ScopeDisplayLayout } from '../model/constants';
 import {
   IconChannels,
@@ -966,8 +967,7 @@ export function SimulationPropertiesPanel({
                           </thead>
                           <tbody>
                             {scope.cursorMeasurements.channels.map((ch) => {
-                              const isCurrent = ch.name.toLowerCase().startsWith('i');
-                              const unit = isCurrent ? 'A' : 'V';
+                              const unit = inferSignalUnit(ch.name);
                               return (
                                 <tr key={ch.name}>
                                   <td style={{ color: ch.color, fontWeight: 600 }}>

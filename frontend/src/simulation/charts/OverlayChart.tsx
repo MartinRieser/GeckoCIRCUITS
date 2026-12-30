@@ -326,7 +326,21 @@ export function FullScreenOverlayChart({
 
     const list = activeSignals.map((name) => {
       const arr = signals[name] || [];
-      const val = arr.length > 0 ? (iEnd >= 0 && iEnd < arr.length ? arr[iEnd] : arr[arr.length - 1]) : 0;
+      let val = 0;
+      if (arr.length > 0) {
+        const startIdx = iEnd >= 0 && iEnd < arr.length ? iEnd : arr.length - 1;
+        const candidate = arr[startIdx];
+        if (Number.isFinite(candidate)) {
+          val = candidate;
+        } else {
+          for (let j = startIdx - 1; j >= 0; j--) {
+            if (Number.isFinite(arr[j])) {
+              val = arr[j];
+              break;
+            }
+          }
+        }
+      }
       const rawY = mapY(val);
       const clampedY = Math.max(padTop + 10, Math.min(height - padBottom - 10, rawY));
       return {
@@ -626,7 +640,8 @@ export function FullScreenOverlayChart({
         {traceBadges.map(({ name, color, y, targetY, val }) => {
           const isHovered = currentHoveredSignal === name;
           const isDimmed = currentHoveredSignal !== null && !isHovered;
-          const badgeWidth = Math.max(46, Math.min(110, name.length * 7.5 + 16));
+          const displayName = name.length > 20 ? `${name.slice(0, 19)}…` : name;
+          const badgeWidth = Math.max(46, Math.min(165, displayName.length * 7.2 + 20));
           const badgeHeight = 18;
           const badgeX = width - padRight - badgeWidth - 4;
           const badgeY = y - badgeHeight / 2;
@@ -680,7 +695,7 @@ export function FullScreenOverlayChart({
                 fontWeight={700}
                 fontFamily="sans-serif"
               >
-                {name}
+                {displayName}
               </text>
             </g>
           );

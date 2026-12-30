@@ -1687,6 +1687,35 @@ export function ScopeViewTab({
               {/* Screen Bottom Quick-Measurement Strip */}
               <div className="dso-quick-measure-bar">
                 <div className="dso-quick-tiles">
+                  {cursorsEnabled && ctrl.cursorMeasurements && (
+                    <div
+                      className="dso-measure-tile dso-cursor-tile"
+                      data-testid="dso-quick-cursor-tile"
+                    >
+                      {ctrl.cursorMeasurements.timeA !== null && (
+                        <span>
+                          A: <strong className="dso-measure-tile-val">{formatSignificant(ctrl.cursorMeasurements.timeA, 's', digits)}</strong>
+                        </span>
+                      )}
+                      {ctrl.cursorMeasurements.timeB !== null && (
+                        <span>
+                          B: <strong className="dso-measure-tile-val">{formatSignificant(ctrl.cursorMeasurements.timeB, 's', digits)}</strong>
+                        </span>
+                      )}
+                      {ctrl.cursorMeasurements.dt !== null && (
+                        <>
+                          <span>
+                            Δt: <strong className="dso-measure-tile-val">{formatSignificant(ctrl.cursorMeasurements.dt, 's', digits)}</strong>
+                          </span>
+                          {ctrl.cursorMeasurements.freq !== null && (
+                            <span>
+                              1/Δt: <strong className="dso-measure-tile-val">{formatSignificant(ctrl.cursorMeasurements.freq, 'Hz', digits)}</strong>
+                            </span>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  )}
                   {visibleSignals.map((name) => {
                     const st = signalStats[name];
                     if (!st) return null;
