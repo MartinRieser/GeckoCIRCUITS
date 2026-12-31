@@ -275,4 +275,121 @@ class TestSuiteRunnerTest {
         req.put("screening", Map.of("dt", 5e-5, "promote_on_fail", "maybe"));
         assertThrows(IllegalArgumentException.class, () -> TestSuiteRunner.runSuite(req));
     }
+
+    private static Path createAcSineFixture(Path out) throws Exception {
+        Map<String, Object> spec = Map.of(
+                "output_path", out.toString(),
+                "simulation", Map.of("duration", 0.06, "dt", 5e-5, "solver", 0),
+                "components", List.of(
+                        Map.of("name", "V_AC", "type", "AC_VOLTAGE", "nodes", List.of("ac_p", "0"),
+                                "parameters", Map.of("amplitude", 100.0, "frequency", 50.0)),
+                        Map.of("name", "R_LOAD", "type", "RESISTOR", "nodes", List.of("ac_p", "0"),
+                                "parameters", Map.of("resistance", 10.0))),
+                "control", Map.of(
+                        "probes", List.of(
+                                Map.of("name", "VM_AC", "type", "VOLTMETER", "node_a", "ac_p", "node_b", "0",
+                                        "signal_name", "v_ac"),
+                                Map.of("name", "AM_AC", "type", "AMMETER", "target_component", "R_LOAD",
+                                        "signal_name", "i_ac"))));
+        Map<String, Object> created = CircuitBuilder.create(spec);
+        assertEquals("CREATED", created.get("status"));
+        return out;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void multiCircuitDomainAgnosticMetricsCsvAndStrictOverrides(@TempDir Path tempDir) throws Exception {
+        Path acFixture = createAcSineFixture(tempDir.resolve("ac_fixture.ipes"));
+        Path motorFixture = createTestFixture(tempDir.resolve("motor_fixture.ipes"));
+        Path csvDir = tempDir.resolve("exports");
+        Path mdReport = tempDir.resolve("multi_report.md");
+        Path htmlReport = tempDir.resolve("multi_report.html");
+
+        Map<String, Object> result = TestSuiteRunner.runSuite(Map.of(
+                "title", "Multi-Topology Suite (AC + Motor)",
+                "export_csv_dir", csvDir.toString(),
+                "progress", true,
+                "report_markdown_path", mdReport.toString(),
+                "report_html_path", htmlReport.toString(),
+                "scenarios", List.of(
+                        Map.of(
+                                "name", "ac_metrics",
+                                "category", "AC / PFC Metrics",
+                                "circuit_path", acFixture.toString(),
+                                "duration", 0.06,
+                                "dt", 5e-5,
+                                "record_start_time", 0.02,
+                                "metrics", List.of(
+                                        Map.of("name", "v_rms", "signal", "v_ac", "metric", "rms"),
+                                        Map.of("name", "v_cf", "signal", "v_ac", "metric", "crest_factor"),
+                                        Map.of("name", "v_thd", "signal", "v_ac", "metric", "thd_pct", "fft_size", 512),
+                                        Map.of("name", "v_f1_rms", "signal", "v_ac", "metric", "fundamental_rms", "fft_size", 512),
+                                        Map.of("name", "v_f1_hz", "signal", "v_ac", "metric", "fundamental_freq_hz", "fft_size", 512),
+                                        Map.of("name", "iec_viol", "signal", "i_ac", "metric", "iec_61000_3_2_violations", "fft_size", 512),
+                                        Map.of("name", "p_act", "signal", "v_ac", "ref_signal", "i_ac", "metric", "active_power"),
+                                        Map.of("name", "p_app", "signal", "v_ac", "ref_signal", "i_ac", "metric", "apparent_power"),
+                                        Map.of("name", "pf", "signal", "v_ac", "ref_signal", "i_ac", "metric", "power_factor"),
+                                        Map.of("name", "v_in_range", "signal", "v_ac", "metric", "in_range_pct", "low", -105.0, "high", 105.0),
+                                        Map.of("name", "pos_cross", "signal", "v_ac", "metric", "count_crossings_ge", "threshold", 50.0),
+                                        Map.of("name", "neg_cross", "signal", "v_ac", "metric", "count_crossings_le", "threshold", -50.0),
+                                        Map.of("name", "v_int", "signal", "v_ac", "metric", "integral")),
+                                "checks", List.of(
+                                        Map.of("name", "pf", "min", 0.99),
+                                        Map.of("name", "v_cf", "target", Math.sqrt(2.0), "tolerance", 0.08),
+                                        Map.of("name", "v_f1_hz", "target", 50.0, "tolerance", 2.0),
+                                        Map.of("name", "v_thd", "max", 2.0),
+                                        Map.of("name", "v_in_range", "min", 99.0),
+                                        Map.of("name", "pos_cross", "min", 1.0),
+                                        Map.of("name", "neg_cross", "min", 1.0))),
+                        Map.of(
+                                "name", "motor_ratio_ripple",
+                                "category", "Motor Drive",
+                                "circuit_path", motorFixture.toString(),
+                                "duration", 0.002,
+                                "dt", 1e-5,
+                                "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 2.0),
+                                "metrics", List.of(
+                                        Map.of("name", "vdc_ripple_pct", "signal", "v_dc", "metric", "ripple_pct", "t_start", 0.0005),
+                                        Map.of("name", "gain_pct", "signal", "cfg_out", "ref_signal", "v_dc", "metric", "ratio", "scale", 100.0, "t_start", 0.0005)),
+                                "checks", List.of(
+                                        Map.of("name", "vdc_ripple_pct", "max", 1.0),
+                                        Map.of("name", "gain_pct", "target", 200.0, "tolerance", 1.0))))));
+
+        assertEquals("PASS", result.get("status"), "Result: " + result);
+        assertEquals(2, ((List<?>) result.get("circuit_paths")).size());
+        assertEquals(2, ((List<?>) result.get("exported_csvs")).size());
+
+        Path acCsv = csvDir.resolve("ac_metrics.csv");
+        assertTrue(Files.exists(acCsv));
+        List<String> lines = Files.readAllLines(acCsv);
+        assertTrue(lines.get(0).startsWith("time,"));
+        double firstT = Double.parseDouble(lines.get(1).split(",")[0]);
+        assertTrue(firstT >= 0.02 - 1e-9, "Expected record_start_time >= 0.02, got " + firstT);
+
+        assertTrue(Files.readString(mdReport).contains("Multiple circuits (2)"));
+        assertTrue(Files.readString(htmlReport).contains("Multiple circuits (2)"));
+
+        // strict_overrides fails on unmatched override; non-strict passes
+        Map<String, Object> strictRes = TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", motorFixture.toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "strict_overrides", true,
+                "scenarios", List.of(Map.of(
+                        "name", "bad_override",
+                        "parameter_overrides", Map.of("NO_SUCH_BLOCK.param0", 1.0)))));
+        assertEquals("FAIL", strictRes.get("status"));
+        List<Map<String, Object>> strictScenarios = (List<Map<String, Object>>) strictRes.get("scenarios");
+        assertTrue(String.valueOf(strictScenarios.get(0).get("error")).contains("Unmatched parameter overrides"));
+
+        Map<String, Object> lenientRes = TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", motorFixture.toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "strict_overrides", false,
+                "scenarios", List.of(Map.of(
+                        "name", "bad_override_lenient",
+                        "parameter_overrides", Map.of("NO_SUCH_BLOCK.param0", 1.0)))));
+        assertEquals("MONITORED", lenientRes.get("status"));
+    }
 }

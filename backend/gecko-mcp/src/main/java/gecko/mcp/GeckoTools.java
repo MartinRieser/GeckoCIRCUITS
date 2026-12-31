@@ -133,7 +133,10 @@ final class GeckoTools {
                     }
                     status.put("platform", System.getProperty("os.name"));
                     status.put("java_version", System.getProperty("java.version"));
+                    status.put("java_feature_version", Runtime.version().feature());
                     status.put("java_home", System.getProperty("java.home"));
+                    status.put("standalone_cli_commands", List.of(
+                            "suite", "call", "inspect", "validate", "signals", "tools", "version", "mcp"));
                     status.put("workspace_root", IpesSupport.workspaceRoot().toString());
                     status.put("engine", "in-process headless engine (gecko-simulation-core)");
                     status.put("catalog_component_count", ComponentCatalog.all().size());
@@ -448,6 +451,7 @@ final class GeckoTools {
                         Map.of("dt", num("Time step (s); default: circuit dt (fallback 1e-6)")),
                         Map.of("solver", str("Solver: be | trz | gs (default be)")),
                         Map.of("signals", arrayOf("Signal names to record; default auto-resolved", "string")),
+                Map.of("record_start_time", num("Optional start time (s) for waveform recording; skips logging earlier transients")),
                         Map.of("parameter_overrides", objectOf("Parameter overrides applied before the run, "
                                 + "keyed '<component>.<param>': {\"R.load.resistance\": 4.0}", null)),
                         Map.of("matrix_solver", str("Linear solver: auto (default) | dense | sparse")),
@@ -491,6 +495,7 @@ final class GeckoTools {
     private static Map<String, Object> runOptionsSchemaProperties() {
         return properties(
                 Map.of("signals", arrayOf("Signal names to record; default auto-resolved", "string")),
+                Map.of("record_start_time", num("Optional start time (s) for waveform recording; skips logging earlier transients")),
                 Map.of("parameter_overrides", objectOf("Parameter overrides applied before the run, "
                         + "keyed '<component>.<param>': {\"R.load.resistance\": 4.0}", null)),
                 Map.of("matrix_solver", str("Linear solver: auto (default) | dense | sparse")),
@@ -824,30 +829,36 @@ final class GeckoTools {
 
     private static ToolSpec runTestSuite() {
         return new ToolSpec("gecko_run_test_suite",
-                "Run a heterogeneous list of named test scenarios in parallel across virtual threads, "
-                        + "computing windowed/event metrics, evaluating pass/fail checks, and optionally "
-                        + "writing printable Markdown and HTML5 campaign reports with inline SVG sparklines.",
+                "Run a heterogeneous list of named test scenarios in parallel across virtual threads "
+                        + "against one or more circuits/topologies (PMSM, CIM, PFC, LLC, inverters, NativeC, Script), "
+                        + "computing windowed/event/harmonic/power metrics, evaluating pass/fail checks, "
+                        + "exporting CSV waveforms, and optionally writing printable Markdown and HTML5 campaign reports.",
                 objectSchema(properties(
-                        Map.of("circuit_path", str("Path to .ipes circuit file")),
+                        Map.of("circuit_path", str("Optional default .ipes circuit file path (may be omitted when every scenario specifies its own circuit_path)")),
                         Map.of("title", str("Optional report/suite title")),
-                        Map.of("scenarios", arrayOf("List of scenario objects: {name, category, parameter_overrides, duration, dt, solver, matrix_solver, data_logging_interval, signals, adaptive, semiconductor_model, switching_losses, thermal, magnetic, metrics, checks}", "object")),
-                        Map.of("metrics", arrayOf("Optional default metrics applied to every scenario: {name, signal, metric, t_start, t_end, threshold, ref_signal, scale, target, tolerance}", "object")),
+                        Map.of("scenarios", arrayOf("List of scenario objects: {name, category, circuit_path?, parameter_overrides, duration, dt, record_start_time, solver, matrix_solver, data_logging_interval, signals, export_csv?, fail_on_blowup?, strict_overrides?, adaptive, semiconductor_model, switching_losses, thermal, magnetic, metrics, checks}", "object")),
+                        Map.of("metrics", arrayOf("Optional default metrics applied to every scenario: {name, signal, metric (mean|dc_avg|rms|min|max|abs_max|ripple_pp|ripple_pct|crest_factor|std|first|last|integral|in_range_pct|count_crossings_ge|count_crossings_le|time_to_ge|time_to_le|time_above|time_below|settling_time|angle_error_*|diff_*|active_power|apparent_power|power_factor|ratio|thd_pct|fundamental_rms|fundamental_freq_hz|iec_61000_3_2_violations|metadata), t_start, t_end, threshold, ref_signal, scale, target, tolerance, low, high, fft_size, window, standard}", "object")),
                         Map.of("checks", arrayOf("Optional default checks applied to every scenario: {name, signal, metric, min, max, target, tolerance, tolerance_pct, must_reach}", "object")),
                         Map.of("signals", arrayOf("Signals to record", "string")),
                         Map.of("sparkline_signals", arrayOf("Up to 3 signals to plot as inline SVG sparklines in the HTML report", "string")),
                         Map.of("parameter_overrides", objectOf("Optional base parameter overrides inherited by every scenario", null)),
                         Map.of("duration", num("Default simulation duration in seconds")),
                         Map.of("dt", num("Default simulation timestep in seconds")),
+                        Map.of("record_start_time", num("Optional default start time (s) for waveform recording; reduces memory for long runs")),
                         Map.of("solver", str("Default solver: be, trz, or gs")),
                         Map.of("matrix_solver", str("Default matrix solver: auto, dense, or sparse")),
                         Map.of("matrix_a_deadband", num("Optional relative parameter deadband in [0, 1) for slow thermal/magnetic/machine drift")),
                         Map.of("early_stop", anyOfSchema("Optional default early-stop condition (or array of conditions) inherited by every scenario",
                                 Map.of("type", "object"), Map.of("type", "array", "items", Map.of("type", "object")))),
-                        Map.of("screening", objectOf("Optional dual-fidelity screening config: {circuit_path?, dt?, duration?, data_logging_interval?, promote_on_fail?, promote_top_k?, rank_metric?, rank_order?: max|min, margin_threshold?}", null)),
+                        Map.of("screening", objectOf("Optional dual-fidelity screening config: {circuit_path?, dt?, duration?, record_start_time?, data_logging_interval?, promote_on_fail?, promote_top_k?, rank_metric?, rank_order?: max|min, margin_threshold?}", null)),
                         Map.of("figure_panels", arrayOf("Optional multi-panel oscilloscope spec rendered as PNGs for matching scenarios (see gecko_plot_waveforms_png panels)", "object")),
                         Map.of("figure_scenarios", anyOfSchema("Scenarios to render scope PNGs for: 'first_and_failed' (default), 'failed', 'all', or array of scenario names",
                                 Map.of("type", "string"), Map.of("type", "array", "items", Map.of("type", "string")))),
                         Map.of("figures_dir", str("Optional directory to save generated PNG figures")),
+                        Map.of("export_csv_dir", str("Optional directory to export per-scenario waveform CSV files (written immediately after each run)")),
+                        Map.of("fail_on_blowup", bool("Mark scenarios FAIL on NUMERICAL_BLOWUP warnings (default true)")),
+                        Map.of("strict_overrides", bool("Mark scenarios FAIL on unmatched or rejected parameter overrides (default false)")),
+                        Map.of("progress", bool("Stream per-scenario completion lines to stderr (default false)")),
                         Map.of("include_dashboard", bool("Include 4-panel campaign summary dashboard PNG in HTML/Markdown report")),
                         Map.of("theme", str("Figure color theme: 'light' (default for printable reports) or 'dark'")),
                         Map.of("data_logging_interval", num("Optional explicit logging decimation interval (positive integer)")),
@@ -856,7 +867,7 @@ final class GeckoTools {
                         Map.of("max_scenarios", num("Safety cap on scenario count (default 64, max 256)")),
                         Map.of("report_markdown_path", str("Optional output path for Markdown campaign report")),
                         Map.of("report_html_path", str("Optional output path for self-contained HTML5 campaign report"))
-                ), List.of("circuit_path", "scenarios")),
+                ), List.of("scenarios")),
                 args -> TestSuiteRunner.runSuite(args));
     }
 

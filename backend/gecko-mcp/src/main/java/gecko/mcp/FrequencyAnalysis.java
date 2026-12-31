@@ -602,7 +602,7 @@ final class FrequencyAnalysis {
         return order % 2 == 1 ? 0.15 * (15.0 / order) : 0.23 * (8.0 / order);
     }
 
-    private static int nearestPow2(int n) {
+    static int nearestPow2(int n) {
         int p = 1;
         while (p < n) p <<= 1;
         return p;

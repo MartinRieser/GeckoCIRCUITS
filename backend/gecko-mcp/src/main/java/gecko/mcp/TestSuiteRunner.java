@@ -10,12 +10,14 @@ import gecko.core.io.CircuitFileParser;
 import gecko.core.io.CircuitModel;
 import gecko.core.simulation.SimulationResult;
 
+import java.io.BufferedWriter;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -27,6 +29,7 @@ import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * General-purpose heterogeneous scenario test-suite runner with windowed/event
@@ -42,14 +45,17 @@ final class TestSuiteRunner {
     }
 
     /**
-     * Executes a list of named scenarios against a single circuit file and optionally
-     * writes Markdown and/or HTML5 campaign reports.
+     * Executes a list of named scenarios against one or more circuit files and optionally
+     * writes CSV waveforms, Markdown, and/or HTML5 campaign reports.
      */
-    static Map<String, Object> runSuite(Map<String, Object> args) throws Exception {
+    public static Map<String, Object> runSuite(Map<String, Object> args) throws Exception {
         long wallStart = System.currentTimeMillis();
-        Path path = IpesSupport.resolve(String.valueOf(args.get("circuit_path")));
-        if (!Files.exists(path)) {
-            throw new IllegalArgumentException("Circuit file not found: " + path);
+        Path defaultPath = null;
+        if (args.get("circuit_path") instanceof String cp && !cp.isBlank()) {
+            defaultPath = IpesSupport.resolve(cp.trim());
+            if (!Files.exists(defaultPath)) {
+                throw new IllegalArgumentException("Circuit file not found: " + defaultPath);
+            }
         }
         if (!(args.get("scenarios") instanceof List<?> rawScenarios) || rawScenarios.isEmpty()) {
             throw new IllegalArgumentException("'scenarios' must be a non-empty list of scenario objects");
@@ -67,10 +73,21 @@ final class TestSuiteRunner {
         int maxPoints = args.get("max_points") instanceof Number n
                 ? Math.max(100, Math.min(2_000_000, n.intValue())) : 50_000;
 
-        String title = args.get("title") instanceof String s && !s.isBlank()
-                ? s.trim() : path.getFileName().toString() + " Test Suite";
+        boolean progress = parseBooleanFlag(args.get("progress"), false, "progress");
+        boolean baseFailOnBlowup = parseBooleanFlag(args.get("fail_on_blowup"), true, "fail_on_blowup");
+        boolean baseStrictOverrides = parseBooleanFlag(args.get("strict_overrides"), false, "strict_overrides");
 
-        CircuitModel parsedModel = new CircuitFileParser().parse(path.toString());
+        Path exportCsvDir = null;
+        if (args.get("export_csv_dir") instanceof String cd && !cd.isBlank()) {
+            exportCsvDir = IpesSupport.resolve(cd.trim());
+            Files.createDirectories(exportCsvDir);
+        }
+
+        CircuitFileParser parser = new CircuitFileParser();
+        Map<Path, CircuitModel> modelCache = new LinkedHashMap<>();
+        if (defaultPath != null) {
+            modelCache.put(defaultPath, parser.parse(defaultPath.toString()));
+        }
 
         Map<String, Object> baseOverrides = normalizeOverrideMap(args.get("parameter_overrides"));
         List<Map<String, Object>> baseMetrics = normalizeMapList(args.get("metrics"), "metrics");
@@ -82,17 +99,49 @@ final class TestSuiteRunner {
 
         List<ScenarioSpec> specs = new ArrayList<>(rawScenarios.size());
         Set<String> seenNames = new LinkedHashSet<>();
+        Set<String> usedCsvNames = new LinkedHashSet<>();
+        Set<Path> uniqueCircuitPaths = new LinkedHashSet<>();
         for (int i = 0; i < rawScenarios.size(); i++) {
             Object raw = rawScenarios.get(i);
             if (!(raw instanceof Map<?, ?> sm)) {
                 throw new IllegalArgumentException("scenarios[" + i + "] must be an object");
             }
-            specs.add(buildScenarioSpec(i, sm, args, parsedModel, baseOverrides, baseMetrics, baseChecks, maxPoints, seenNames));
+            Path scenarioPath = defaultPath;
+            if (sm.get("circuit_path") instanceof String sp && !sp.isBlank()) {
+                scenarioPath = IpesSupport.resolve(sp.trim());
+                if (!Files.exists(scenarioPath)) {
+                    throw new IllegalArgumentException("Circuit file not found for scenarios[" + i + "]: " + scenarioPath);
+                }
+            }
+            if (scenarioPath == null) {
+                throw new IllegalArgumentException(
+                        "scenarios[" + i + "] must specify 'circuit_path' when top-level 'circuit_path' is omitted");
+            }
+            CircuitModel parsedModel = modelCache.get(scenarioPath);
+            if (parsedModel == null) {
+                parsedModel = parser.parse(scenarioPath.toString());
+                modelCache.put(scenarioPath, parsedModel);
+            }
+            uniqueCircuitPaths.add(scenarioPath);
+            specs.add(buildScenarioSpec(i, sm, args, scenarioPath, parsedModel, baseOverrides, baseMetrics,
+                    baseChecks, maxPoints, seenNames, exportCsvDir, usedCsvNames,
+                    baseFailOnBlowup, baseStrictOverrides));
         }
+
+        boolean multiCircuit = uniqueCircuitPaths.size() > 1;
+        Path reportPath = defaultPath != null ? defaultPath
+                : (uniqueCircuitPaths.size() == 1 ? uniqueCircuitPaths.iterator().next() : null);
+        String defaultTitle = reportPath != null
+                ? reportPath.getFileName().toString() + " Test Suite"
+                : "Multi-Circuit Test Suite (" + uniqueCircuitPaths.size() + " circuits)";
+        String title = args.get("title") instanceof String s && !s.isBlank()
+                ? s.trim() : defaultTitle;
 
         Semaphore sem = new Semaphore(maxParallel);
         List<ScenarioOutcome> outcomes = new ArrayList<>(specs.size());
         List<String> finalSparklines = sparklineSignals;
+        AtomicInteger completedCounter = new AtomicInteger(0);
+        int totalSpecs = specs.size();
 
         // C9 figure configuration
         List<?> figurePanels = args.get("figure_panels") instanceof List<?> fp && !fp.isEmpty() ? fp : null;
@@ -110,10 +159,12 @@ final class TestSuiteRunner {
         Map<String, Object> screeningSummary = null;
 
         if (screeningCfg != null) {
-            Path screenPath = screeningCfg.get("circuit_path") instanceof String sp && !sp.isBlank()
-                    ? IpesSupport.resolve(sp.trim()) : path;
-            if (!Files.exists(screenPath)) {
-                throw new IllegalArgumentException("Screening circuit file not found: " + screenPath);
+            Path screenOverridePath = null;
+            if (screeningCfg.get("circuit_path") instanceof String sp && !sp.isBlank()) {
+                screenOverridePath = IpesSupport.resolve(sp.trim());
+                if (!Files.exists(screenOverridePath)) {
+                    throw new IllegalArgumentException("Screening circuit file not found: " + screenOverridePath);
+                }
             }
             boolean promoteOnFail = parseBooleanFlag(screeningCfg.get("promote_on_fail"), true, "screening.promote_on_fail");
             int promoteTopK = screeningCfg.get("promote_top_k") instanceof Number n
@@ -130,9 +181,11 @@ final class TestSuiteRunner {
                 List<Future<ScenarioOutcome>> futures = new ArrayList<>(specs.size());
                 for (int i = 0; i < specs.size(); i++) {
                     ScenarioSpec spec = specs.get(i);
+                    Path screenPath = screenOverridePath != null ? screenOverridePath : spec.circuitPath;
                     Map<String, Object> screenRunArgs = new LinkedHashMap<>(spec.runArgs);
                     screenRunArgs.remove("early_stop");
-                    for (String k : List.of("dt", "duration", "data_logging_interval", "matrix_a_deadband", "early_stop")) {
+                    for (String k : List.of("dt", "duration", "record_start_time", "data_logging_interval",
+                            "matrix_a_deadband", "early_stop")) {
                         if (screeningCfg.containsKey(k) && screeningCfg.get(k) != null) {
                             screenRunArgs.put(k, screeningCfg.get(k));
                         }
@@ -140,12 +193,17 @@ final class TestSuiteRunner {
                     if (screenRunArgs.containsKey("data_logging_interval")) {
                         screenRunArgs.put("data_logging_interval", parseLoggingInterval(screenRunArgs.get("data_logging_interval")));
                     }
-                    ScenarioSpec screenSpec = new ScenarioSpec(spec.name, spec.category, spec.overrides,
-                            screenRunArgs, spec.metrics, spec.checks, spec.autoWarnings);
+                    ScenarioSpec screenSpec = new ScenarioSpec(spec.name, spec.category, screenPath, spec.overrides,
+                            screenRunArgs, spec.metrics, spec.checks, spec.autoWarnings,
+                            null, spec.failOnBlowup, spec.strictOverrides);
                     futures.add(exec.submit(() -> {
                         sem.acquire();
                         try {
-                            return executeScenario(screenPath, screenSpec, finalSparklines, figurePanels, figDark, "SCREEN_ONLY", null);
+                            ScenarioOutcome o = executeScenario(screenPath, screenSpec, finalSparklines, figurePanels, figDark, "SCREEN_ONLY", null);
+                            if (progress) {
+                                logProgress(completedCounter.incrementAndGet(), totalSpecs, o, "SCREEN");
+                            }
+                            return o;
                         } finally {
                             sem.release();
                         }
@@ -197,6 +255,7 @@ final class TestSuiteRunner {
                 try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
                     List<Integer> pIdxList = new ArrayList<>(promoted);
                     List<Future<ScenarioOutcome>> futures = new ArrayList<>(pIdxList.size());
+                    AtomicInteger verifyDone = new AtomicInteger(0);
                     for (int idx : pIdxList) {
                         ScenarioSpec spec = specs.get(idx);
                         ScenarioOutcome so = screenOutcomes.get(idx);
@@ -208,7 +267,11 @@ final class TestSuiteRunner {
                         futures.add(exec.submit(() -> {
                             sem.acquire();
                             try {
-                                return executeScenario(path, spec, finalSparklines, figurePanels, figDark, "FULL_VERIFIED", screenSnap);
+                                ScenarioOutcome o = executeScenario(spec.circuitPath, spec, finalSparklines, figurePanels, figDark, "FULL_VERIFIED", screenSnap);
+                                if (progress) {
+                                    logProgress(verifyDone.incrementAndGet(), pIdxList.size(), o, "VERIFY");
+                                }
+                                return o;
                             } finally {
                                 sem.release();
                             }
@@ -232,7 +295,8 @@ final class TestSuiteRunner {
                 }
             }
             screeningSummary = new LinkedHashMap<>();
-            screeningSummary.put("screen_circuit_path", screenPath.toString());
+            screeningSummary.put("screen_circuit_path", screenOverridePath != null
+                    ? screenOverridePath.toString() : (reportPath != null ? reportPath.toString() : "per-scenario"));
             screeningSummary.put("total_screened", screenOutcomes.size());
             screeningSummary.put("promoted_count", promoted.size());
             screeningSummary.put("promoted_scenarios", promotedNames);
@@ -242,12 +306,15 @@ final class TestSuiteRunner {
             try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
                 List<Future<ScenarioOutcome>> futures = new ArrayList<>(specs.size());
                 for (int i = 0; i < specs.size(); i++) {
-                    final int idx = i;
                     ScenarioSpec spec = specs.get(i);
                     futures.add(exec.submit(() -> {
                         sem.acquire();
                         try {
-                            return executeScenario(path, spec, finalSparklines, figurePanels, figDark, null, null);
+                            ScenarioOutcome o = executeScenario(spec.circuitPath, spec, finalSparklines, figurePanels, figDark, null, null);
+                            if (progress) {
+                                logProgress(completedCounter.incrementAndGet(), totalSpecs, o, null);
+                            }
+                            return o;
                         } finally {
                             sem.release();
                         }
@@ -272,13 +339,17 @@ final class TestSuiteRunner {
         int failed = 0;
         int monitored = 0;
         List<Map<String, Object>> scenarioMaps = new ArrayList<>(outcomes.size());
+        List<String> exportedCsvs = new ArrayList<>();
         for (ScenarioOutcome o : outcomes) {
             switch (o.status) {
                 case "PASS" -> passed++;
                 case "FAIL" -> failed++;
                 default -> monitored++;
             }
-            scenarioMaps.add(o.toJsonMap());
+            scenarioMaps.add(o.toJsonMap(multiCircuit));
+            if (o.csvPath != null) {
+                exportedCsvs.add(o.csvPath);
+            }
         }
 
         String overallStatus = failed > 0 ? "FAIL" : (passed > 0 ? "PASS" : "MONITORED");
@@ -287,7 +358,10 @@ final class TestSuiteRunner {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("status", overallStatus);
         out.put("title", title);
-        out.put("circuit_path", path.toString());
+        out.put("circuit_path", reportPath != null ? reportPath.toString() : "multiple");
+        if (multiCircuit) {
+            out.put("circuit_paths", uniqueCircuitPaths.stream().map(Path::toString).toList());
+        }
         out.put("total_scenarios", outcomes.size());
         out.put("passed", passed);
         out.put("failed", failed);
@@ -295,6 +369,9 @@ final class TestSuiteRunner {
         out.put("wall_time_ms", wallMs);
         if (screeningSummary != null) {
             out.put("screening", screeningSummary);
+        }
+        if (!exportedCsvs.isEmpty()) {
+            out.put("exported_csvs", exportedCsvs);
         }
         out.put("scenarios", scenarioMaps);
 
@@ -364,18 +441,21 @@ final class TestSuiteRunner {
             out.put("generated_figures", generatedFigures);
         }
 
+        CircuitModel defaultModel = reportPath != null ? modelCache.get(reportPath) : null;
         double effDt = args.get("dt") instanceof Number dn && dn.doubleValue() > 0.0
-                ? dn.doubleValue() : parsedModel.getTimeStep();
+                ? dn.doubleValue() : (defaultModel != null ? defaultModel.getTimeStep() : Double.NaN);
         double effDuration = args.get("duration") instanceof Number dn && dn.doubleValue() > 0.0
-                ? dn.doubleValue() : parsedModel.getSimulationDuration();
+                ? dn.doubleValue() : (defaultModel != null ? defaultModel.getSimulationDuration() : Double.NaN);
 
         if (mdPathStr != null) {
             Path mdPath = IpesSupport.resolve(mdPathStr);
             if (mdPath.getParent() != null) {
                 Files.createDirectories(mdPath.getParent());
             }
-            Files.writeString(mdPath, renderMarkdownReport(title, path, effDt, effDuration, overallStatus,
-                    passed, failed, monitored, wallMs, outcomes, dashboardMdLink, mdFigureLinks), StandardCharsets.UTF_8);
+            Files.writeString(mdPath, renderMarkdownReport(title, reportPath, uniqueCircuitPaths.size(),
+                    multiCircuit, effDt, effDuration, overallStatus,
+                    passed, failed, monitored, wallMs, outcomes, dashboardMdLink, mdFigureLinks),
+                    StandardCharsets.UTF_8);
             out.put("report_markdown_path", mdPath.toString());
         }
 
@@ -384,21 +464,33 @@ final class TestSuiteRunner {
             if (htmlPath.getParent() != null) {
                 Files.createDirectories(htmlPath.getParent());
             }
-            Files.writeString(htmlPath, renderHtmlReport(title, path, effDt, effDuration, overallStatus,
+            Files.writeString(htmlPath, renderHtmlReport(title, reportPath, uniqueCircuitPaths.size(),
+                    multiCircuit, effDt, effDuration, overallStatus,
                     passed, failed, monitored, wallMs, outcomes, dashboardPng), StandardCharsets.UTF_8);
             out.put("report_html_path", htmlPath.toString());
         }
         return out;
     }
 
+    private static void logProgress(int done, int total, ScenarioOutcome o, String stage) {
+        String prefix = stage != null ? "[gecko-suite:" + stage + "]" : "[gecko-suite]";
+        String suffix = o.error != null ? " — " + o.error : "";
+        System.err.printf(Locale.ROOT, "%s [%d/%d] %s %s (%.1f s)%s%n",
+                prefix, done, total, o.status, o.name, o.executionTimeMs / 1000.0, suffix);
+    }
+
     private record ScenarioSpec(
             String name,
             String category,
+            Path circuitPath,
             Map<String, Object> overrides,
             Map<String, Object> runArgs,
             List<Map<String, Object>> metrics,
             List<Map<String, Object>> checks,
-            List<String> autoWarnings
+            List<String> autoWarnings,
+            Path csvOutPath,
+            boolean failOnBlowup,
+            boolean strictOverrides
     ) {
     }
 
@@ -408,6 +500,7 @@ final class TestSuiteRunner {
     private record ScenarioOutcome(
             String name,
             String category,
+            String circuitPath,
             String status,
             Map<String, Object> overrides,
             long executionTimeMs,
@@ -420,24 +513,31 @@ final class TestSuiteRunner {
             List<SparklineTrace> sparklines,
             String fidelity,
             Map<String, Object> screenSummary,
-            byte[] scopePng
+            byte[] scopePng,
+            String csvPath
     ) {
         ScenarioOutcome withoutScopePng() {
-            return scopePng == null ? this : new ScenarioOutcome(name, category, status, overrides,
+            return scopePng == null ? this : new ScenarioOutcome(name, category, circuitPath, status, overrides,
                     executionTimeMs, totalSteps, metrics, checks, warnings, metadata, error,
-                    sparklines, fidelity, screenSummary, null);
+                    sparklines, fidelity, screenSummary, null, csvPath);
         }
 
-        Map<String, Object> toJsonMap() {
+        Map<String, Object> toJsonMap(boolean includeCircuitPath) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("name", name);
             m.put("category", category);
+            if (includeCircuitPath && circuitPath != null) {
+                m.put("circuit_path", circuitPath);
+            }
             m.put("status", status);
             if (fidelity != null) {
                 m.put("fidelity", fidelity);
             }
             if (screenSummary != null) {
                 m.put("screen_summary", screenSummary);
+            }
+            if (csvPath != null) {
+                m.put("csv_path", csvPath);
             }
             m.put("parameter_overrides", overrides);
             m.put("execution_time_ms", executionTimeMs);
@@ -463,12 +563,17 @@ final class TestSuiteRunner {
             int index,
             Map<?, ?> sm,
             Map<String, Object> topArgs,
+            Path circuitPath,
             CircuitModel model,
             Map<String, Object> baseOverrides,
             List<Map<String, Object>> baseMetrics,
             List<Map<String, Object>> baseChecks,
             int maxPoints,
-            Set<String> seenNames) {
+            Set<String> seenNames,
+            Path exportCsvDir,
+            Set<String> usedCsvNames,
+            boolean baseFailOnBlowup,
+            boolean baseStrictOverrides) {
         String name = sm.get("name") instanceof String s && !s.isBlank()
                 ? s.trim() : "scenario_" + (index + 1);
         if (!seenNames.add(name)) {
@@ -481,7 +586,7 @@ final class TestSuiteRunner {
         overrides.putAll(normalizeOverrideMap(sm.get("parameter_overrides")));
 
         Map<String, Object> runArgs = new LinkedHashMap<>();
-        for (String key : List.of("duration", "dt", "solver", "matrix_solver", "matrix_a_deadband",
+        for (String key : List.of("duration", "dt", "record_start_time", "solver", "matrix_solver", "matrix_a_deadband",
                 "early_stop", "signals", "data_logging_interval", "adaptive", "semiconductor_model",
                 "switching_losses", "thermal", "magnetic")) {
             if (topArgs.containsKey(key) && topArgs.get(key) != null) {
@@ -503,8 +608,14 @@ final class TestSuiteRunner {
                     ? dn.doubleValue() : model.getSimulationDuration();
             double effDt = runArgs.get("dt") instanceof Number dtn && dtn.doubleValue() > 0.0
                     ? dtn.doubleValue() : model.getTimeStep();
-            if (effDuration > 0.0 && effDt > 0.0) {
-                long expectedSteps = (long) Math.ceil(effDuration / effDt);
+            double recordStartVal = 0.0;
+            Double parsedRecordStart = optFiniteDouble(runArgs, "record_start_time");
+            if (parsedRecordStart != null && parsedRecordStart > 0.0) {
+                recordStartVal = parsedRecordStart;
+            }
+            double recordWindow = Math.max(0.0, effDuration - recordStartVal);
+            if (recordWindow > 0.0 && effDt > 0.0) {
+                long expectedSteps = (long) Math.ceil(recordWindow / effDt);
                 if (expectedSteps > maxPoints) {
                     int interval = Math.max(1, (int) Math.ceil((double) expectedSteps / maxPoints));
                     runArgs.put("data_logging_interval", interval);
@@ -516,6 +627,22 @@ final class TestSuiteRunner {
             }
         }
 
+        Path csvOutPath = null;
+        if (exportCsvDir != null && parseBooleanFlag(sm.get("export_csv"), true, "scenarios[" + index + "].export_csv")) {
+            String baseName = sanitizeFileName(name);
+            String fileName = baseName + ".csv";
+            int suffix = 2;
+            while (!usedCsvNames.add(fileName)) {
+                fileName = baseName + "_" + (suffix++) + ".csv";
+            }
+            csvOutPath = exportCsvDir.resolve(fileName);
+        }
+
+        boolean failOnBlowup = parseBooleanFlag(sm.get("fail_on_blowup"), baseFailOnBlowup,
+                "scenarios[" + index + "].fail_on_blowup");
+        boolean strictOverrides = parseBooleanFlag(sm.get("strict_overrides"), baseStrictOverrides,
+                "scenarios[" + index + "].strict_overrides");
+
         List<Map<String, Object>> metrics = new ArrayList<>(baseMetrics);
         if (sm.containsKey("metrics")) {
             metrics.addAll(normalizeMapList(sm.get("metrics"), "scenarios[" + index + "].metrics"));
@@ -524,7 +651,8 @@ final class TestSuiteRunner {
         if (sm.containsKey("checks")) {
             checks.addAll(normalizeMapList(sm.get("checks"), "scenarios[" + index + "].checks"));
         }
-        return new ScenarioSpec(name, category, overrides, runArgs, metrics, checks, autoWarnings);
+        return new ScenarioSpec(name, category, circuitPath, overrides, runArgs, metrics, checks,
+                autoWarnings, csvOutPath, failOnBlowup, strictOverrides);
     }
 
     private static ScenarioOutcome executeScenario(
@@ -535,20 +663,27 @@ final class TestSuiteRunner {
         try {
             SimulationResult res = RunOptions.runRaw(path, spec.runArgs);
             if (!res.isSuccess()) {
-                return new ScenarioOutcome(spec.name, spec.category, "FAIL", spec.overrides,
+                return new ScenarioOutcome(spec.name, spec.category, path.toString(), "FAIL", spec.overrides,
                         res.getExecutionTimeMs(), res.getTotalTimeSteps(), Map.of(), List.of(),
                         warnings, new LinkedHashMap<>(res.getMetadata()), res.getErrorMessage(),
-                        List.of(), fidelity, screenSummary, null);
+                        List.of(), fidelity, screenSummary, null, null);
             }
             if (!res.getWarnings().isEmpty()) {
                 warnings.addAll(res.getWarnings());
             }
+            warnings.addAll(RunOptions.detectNumericalBlowupWarnings(res));
 
             String[] names = res.getSignalNames();
             double[] time = res.getTimeArray();
             Map<String, float[]> dataMap = new LinkedHashMap<>();
             for (int i = 0; i < names.length; i++) {
                 dataMap.put(names[i].toLowerCase(Locale.ROOT), res.getSignalData(i));
+            }
+
+            String writtenCsvPath = null;
+            if (spec.csvOutPath != null && time != null && time.length > 0) {
+                writeCsvWaveforms(spec.csvOutPath, names, time, res);
+                writtenCsvPath = spec.csvOutPath.toString();
             }
 
             Map<String, Object> computedMetrics = new LinkedHashMap<>();
@@ -571,8 +706,35 @@ final class TestSuiteRunner {
                 evaluatedChecks.add(cr);
             }
 
+            String errorMsg = null;
+            if (spec.failOnBlowup) {
+                for (String w : warnings) {
+                    if (w != null && w.startsWith("NUMERICAL_BLOWUP:")) {
+                        anyFailed = true;
+                        errorMsg = w;
+                        break;
+                    }
+                }
+            }
+            if (spec.strictOverrides) {
+                Object unmatched = res.getMetadata().get("parameterOverridesUnmatched");
+                if (unmatched instanceof java.util.Collection<?> uCol && !uCol.isEmpty()) {
+                    anyFailed = true;
+                    String msg = "Unmatched parameter overrides: " + uCol;
+                    errorMsg = errorMsg == null ? msg : errorMsg + "; " + msg;
+                } else {
+                    for (String w : warnings) {
+                        if (w != null && w.contains("NATIVEC_OVERRIDE_ERROR")) {
+                            anyFailed = true;
+                            errorMsg = errorMsg == null ? w : errorMsg + "; " + w;
+                            break;
+                        }
+                    }
+                }
+            }
+
             List<SparklineTrace> sparklines = captureSparklines(names, dataMap, sparklineSignals);
-            String status = spec.checks.isEmpty()
+            String status = (spec.checks.isEmpty() && !anyFailed)
                     ? "MONITORED"
                     : (anyFailed ? "FAIL" : "PASS");
 
@@ -598,17 +760,55 @@ final class TestSuiteRunner {
                     scopePng = VisualRenderer.renderMultiPanelPng(spec.name, sub, panels, figDark, 1280, h);
                 }
             }
-            return new ScenarioOutcome(spec.name, spec.category, status, spec.overrides,
+            return new ScenarioOutcome(spec.name, spec.category, path.toString(), status, spec.overrides,
                     res.getExecutionTimeMs(), res.getTotalTimeSteps(),
                     computedMetrics, evaluatedChecks, warnings,
-                    new LinkedHashMap<>(res.getMetadata()), null, sparklines,
-                    fidelity, screenSummary, scopePng);
+                    new LinkedHashMap<>(res.getMetadata()), errorMsg, sparklines,
+                    fidelity, screenSummary, scopePng, writtenCsvPath);
         } catch (Exception e) {
-            return new ScenarioOutcome(spec.name, spec.category, "FAIL", spec.overrides,
+            return new ScenarioOutcome(spec.name, spec.category, path.toString(), "FAIL", spec.overrides,
                     0L, 0, Map.of(), List.of(), warnings, Map.of(),
                     e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
-                    List.of(), fidelity, screenSummary, null);
+                    List.of(), fidelity, screenSummary, null, null);
         }
+    }
+
+    private static void writeCsvWaveforms(Path csvPath, String[] names, double[] time, SimulationResult res)
+            throws IOException {
+        if (csvPath.getParent() != null) {
+            Files.createDirectories(csvPath.getParent());
+        }
+        float[][] cols = new float[names.length][];
+        for (int s = 0; s < names.length; s++) {
+            cols[s] = res.getSignalData(s);
+        }
+        try (BufferedWriter w = Files.newBufferedWriter(csvPath, StandardCharsets.UTF_8)) {
+            w.write("time");
+            for (String n : names) {
+                w.write(',');
+                w.write(csvCell(n));
+            }
+            w.newLine();
+            for (int i = 0; i < time.length; i++) {
+                w.write(Double.toString(time[i]));
+                for (int s = 0; s < names.length; s++) {
+                    w.write(',');
+                    float[] col = cols[s];
+                    if (col != null && i < col.length) {
+                        w.write(Float.toString(col[i]));
+                    }
+                }
+                w.newLine();
+            }
+        }
+    }
+
+    private static String csvCell(String s) {
+        if (s == null) return "";
+        if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0) {
+            return "\"" + s.replace("\"", "\"\"") + "\"";
+        }
+        return s;
     }
 
     private static List<SparklineTrace> captureSparklines(
@@ -805,7 +1005,9 @@ final class TestSuiteRunner {
             return null;
         }
 
-        if (metric.startsWith("angle_error_") || metric.startsWith("diff_")) {
+        if (metric.startsWith("angle_error_") || metric.startsWith("diff_")
+                || "active_power".equals(metric) || "apparent_power".equals(metric)
+                || "power_factor".equals(metric) || "ratio".equals(metric)) {
             String refSig = str(spec, "ref_signal", null);
             if (refSig == null || refSig.isBlank()) {
                 return null;
@@ -815,6 +1017,39 @@ final class TestSuiteRunner {
                 return null;
             }
             double scale = num(spec, "scale", 1.0);
+            if ("active_power".equals(metric) || "apparent_power".equals(metric)
+                    || "power_factor".equals(metric) || "ratio".equals(metric)) {
+                double sumA = 0.0;
+                double sumB = 0.0;
+                double sumAB = 0.0;
+                double sumASq = 0.0;
+                double sumBSq = 0.0;
+                int cnt = 0;
+                for (int i = i0; i <= i1; i++) {
+                    double a = data[i];
+                    double b = ref[i];
+                    if (!Double.isFinite(a) || !Double.isFinite(b)) continue;
+                    sumA += a;
+                    sumB += b;
+                    sumAB += a * b;
+                    sumASq += a * a;
+                    sumBSq += b * b;
+                    cnt++;
+                }
+                if (cnt == 0) return null;
+                double meanA = sumA / cnt;
+                double meanB = sumB / cnt;
+                double meanAB = sumAB / cnt;
+                double rmsA = Math.sqrt(sumASq / cnt);
+                double rmsB = Math.sqrt(sumBSq / cnt);
+                return switch (metric) {
+                    case "active_power" -> meanAB * scale;
+                    case "apparent_power" -> rmsA * rmsB * scale;
+                    case "power_factor" -> (rmsA > 1e-12 && rmsB > 1e-12) ? (meanAB / (rmsA * rmsB)) : null;
+                    case "ratio" -> Math.abs(meanB) > 1e-12 ? (meanA / meanB) * scale : null;
+                    default -> null;
+                };
+            }
             boolean angle = metric.startsWith("angle_error_");
             double sum = 0.0;
             double sumSq = 0.0;
@@ -840,6 +1075,92 @@ final class TestSuiteRunner {
                 case "angle_error_mean_deg", "diff_mean" -> sum / cnt;
                 default -> null;
             };
+        }
+
+        if ("thd_pct".equals(metric) || "fundamental_rms".equals(metric)
+                || "fundamental_freq_hz".equals(metric) || "iec_61000_3_2_violations".equals(metric)) {
+            int len = (i1 - i0) + 1;
+            if (len < 16) {
+                return null;
+            }
+            double[] subT = Arrays.copyOfRange(time, i0, i1 + 1);
+            float[] subData = Arrays.copyOfRange(data, i0, i1 + 1);
+            int requestedN = spec.get("fft_size") instanceof Number n ? n.intValue() : 2048;
+            int nFft = FrequencyAnalysis.nearestPow2(Math.max(256, Math.min(16384, requestedN)));
+            String window = str(spec, "window", "hann").toLowerCase(Locale.ROOT);
+            String standard = "iec_61000_3_2_violations".equals(metric)
+                    ? "iec61000-3-2" : str(spec, "standard", null);
+            if (standard != null) {
+                standard = standard.toLowerCase(Locale.ROOT);
+            }
+            Map<String, Object> fft = FrequencyAnalysis.computeFftMetrics(
+                    subT, subData, signal, 0.0, nFft, window, standard);
+            return switch (metric) {
+                case "thd_pct" -> fft.get("thd_pct") instanceof Number n ? n.doubleValue() : null;
+                case "fundamental_rms" -> fft.get("fundamental_rms") instanceof Number n ? n.doubleValue() : null;
+                case "fundamental_freq_hz" -> fft.get("fundamental_hz") instanceof Number n ? n.doubleValue() : null;
+                case "iec_61000_3_2_violations" -> fft.get("violations") instanceof List<?> v ? (double) v.size() : 0.0;
+                default -> null;
+            };
+        }
+
+        if ("integral".equals(metric)) {
+            double accum = 0.0;
+            boolean any = false;
+            for (int i = i0; i < i1; i++) {
+                double v0 = data[i];
+                double v1 = data[i + 1];
+                if (!Double.isFinite(v0) || !Double.isFinite(v1)) continue;
+                double dtSeg = Math.max(0.0, time[i + 1] - time[i]);
+                accum += 0.5 * (v0 + v1) * dtSeg;
+                any = true;
+            }
+            return any ? accum : null;
+        }
+
+        if ("in_range_pct".equals(metric)) {
+            Double low = optFiniteDouble(spec, "low");
+            if (low == null) low = optFiniteDouble(spec, "min_val");
+            Double high = optFiniteDouble(spec, "high");
+            if (high == null) high = optFiniteDouble(spec, "max_val");
+            if (low == null && high == null) {
+                return null;
+            }
+            double totalDt = 0.0;
+            double inRangeDt = 0.0;
+            for (int i = i0; i < i1; i++) {
+                double v = data[i];
+                if (!Double.isFinite(v)) continue;
+                double dtSeg = Math.max(0.0, time[i + 1] - time[i]);
+                totalDt += dtSeg;
+                boolean okLow = low == null || v >= low;
+                boolean okHigh = high == null || v <= high;
+                if (okLow && okHigh) {
+                    inRangeDt += dtSeg;
+                }
+            }
+            return totalDt > 0.0 ? (inRangeDt / totalDt) * 100.0 : null;
+        }
+
+        if ("count_crossings_ge".equals(metric) || "count_crossings_le".equals(metric)) {
+            double threshold = num(spec, "threshold", Double.NaN);
+            if (!Double.isFinite(threshold)) return null;
+            boolean ge = "count_crossings_ge".equals(metric);
+            int crossings = 0;
+            double prev = Double.NaN;
+            boolean hasPrev = false;
+            for (int i = i0; i <= i1; i++) {
+                double curr = data[i];
+                if (!Double.isFinite(curr)) continue;
+                if (hasPrev) {
+                    if (ge ? (prev < threshold && curr >= threshold) : (prev > threshold && curr <= threshold)) {
+                        crossings++;
+                    }
+                }
+                prev = curr;
+                hasPrev = true;
+            }
+            return (double) crossings;
         }
 
         if ("time_to_ge".equals(metric) || "time_to_le".equals(metric)) {
@@ -916,6 +1237,8 @@ final class TestSuiteRunner {
             case "mean", "dc_avg" -> mean;
             case "rms" -> rms;
             case "ripple_pp" -> max - min;
+            case "ripple_pct" -> Math.abs(mean) > 1e-12 ? ((max - min) / Math.abs(mean)) * 100.0 : null;
+            case "crest_factor" -> rms > 1e-12 ? absMax / rms : null;
             case "first" -> first;
             case "last" -> last;
             case "std" -> Math.sqrt(Math.max(0.0, sumSq / cnt - mean * mean));
@@ -941,20 +1264,27 @@ final class TestSuiteRunner {
     }
 
     private static String renderMarkdownReport(
-            String title, Path path, double effDt, double effDuration, String overallStatus,
+            String title, Path path, int uniqueCircuits, boolean multiCircuit,
+            double effDt, double effDuration, String overallStatus,
             int passed, int failed, int monitored, long wallMs, List<ScenarioOutcome> outcomes,
             String dashboardMdLink, Map<String, String> mdFigureLinks) {
+        String circuitLabel = path != null ? path.getFileName().toString()
+                : "Multiple circuits (" + uniqueCircuits + ")";
         StringBuilder md = new StringBuilder(4096);
         md.append("# ").append(mdCell(title)).append("\n\n");
-        md.append("- **Circuit:** `").append(path.getFileName()).append("`\n");
+        md.append("- **Circuit:** `").append(mdCell(circuitLabel)).append("`\n");
         md.append("- **Generated:** ").append(Instant.now()).append("\n");
         md.append("- **Overall Status:** **").append(overallStatus).append("**\n");
         md.append("- **Summary:** ").append(outcomes.size()).append(" scenarios — ")
                 .append(passed).append(" PASS, ").append(failed).append(" FAIL, ")
                 .append(monitored).append(" MONITORED (wall time: ")
                 .append(String.format(Locale.ROOT, "%.1f s", wallMs / 1000.0)).append(")\n");
-        md.append("- **Defaults:** `dt=").append(effDt)
-                .append(" s`, `t_end=").append(effDuration).append(" s`\n\n");
+        if (Double.isFinite(effDt) && Double.isFinite(effDuration)) {
+            md.append("- **Defaults:** `dt=").append(effDt)
+                    .append(" s`, `t_end=").append(effDuration).append(" s`\n\n");
+        } else {
+            md.append("- **Defaults:** per-circuit\n\n");
+        }
 
         if (dashboardMdLink != null) {
             md.append("![Campaign Dashboard](<").append(mdLinkDest(dashboardMdLink)).append(">)\n\n");
@@ -967,7 +1297,9 @@ final class TestSuiteRunner {
             md.append("|---|---|---:|---|---|\n");
             for (ScenarioOutcome o : entry.getValue()) {
                 String st = o.fidelity != null ? o.status + " (" + o.fidelity + ")" : o.status;
-                md.append("| ").append(mdCell(o.name))
+                String scName = multiCircuit && o.circuitPath != null
+                        ? o.name + " [" + Path.of(o.circuitPath).getFileName() + "]" : o.name;
+                md.append("| ").append(mdCell(scName))
                         .append(" | **").append(mdCell(st)).append("**")
                         .append(" | ").append(String.format(Locale.ROOT, "%.1f s", o.executionTimeMs / 1000.0))
                         .append(" | `").append(mdCell(formatOverrides(o.overrides))).append("`")
@@ -1008,9 +1340,15 @@ final class TestSuiteRunner {
     }
 
     private static String renderHtmlReport(
-            String title, Path path, double effDt, double effDuration, String overallStatus,
+            String title, Path path, int uniqueCircuits, boolean multiCircuit,
+            double effDt, double effDuration, String overallStatus,
             int passed, int failed, int monitored, long wallMs, List<ScenarioOutcome> outcomes,
             byte[] dashboardPng) {
+        String circuitLabel = path != null ? path.getFileName().toString()
+                : "Multiple circuits (" + uniqueCircuits + ")";
+        String defaultsLabel = (Double.isFinite(effDt) && Double.isFinite(effDuration))
+                ? " · dt=" + effDt + " s · t_end=" + effDuration + " s"
+                : " · per-circuit defaults";
         StringBuilder h = new StringBuilder(8192);
         h.append("<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"/>")
                 .append("<title>").append(esc(title)).append("</title>")
@@ -1030,10 +1368,9 @@ final class TestSuiteRunner {
                 .append("@media print{body{background:#fff;padding:0}}")
                 .append("</style></head><body><div class=\"shell\">")
                 .append("<header><div><h1>").append(esc(title)).append("</h1><div>")
-                .append(esc(path.getFileName().toString()))
-                .append(" · dt=").append(effDt)
-                .append(" s · t_end=").append(effDuration)
-                .append(" s</div></div><div><span class=\"pill ").append(esc(overallStatus)).append("\">")
+                .append(esc(circuitLabel))
+                .append(esc(defaultsLabel))
+                .append("</div></div><div><span class=\"pill ").append(esc(overallStatus)).append("\">")
                 .append(esc(overallStatus)).append("</span></div></header>");
 
         h.append("<div class=\"cards\">")
@@ -1055,7 +1392,9 @@ final class TestSuiteRunner {
                     .append("<table><thead><tr><th>Scenario</th><th>Status</th><th>Time</th><th>Overrides</th><th>Metrics</th><th>Sparkline</th></tr></thead><tbody>");
             for (ScenarioOutcome o : entry.getValue()) {
                 String fid = o.fidelity != null ? " <span class=\"mono\">(" + esc(o.fidelity) + ")</span>" : "";
-                h.append("<tr><td><strong>").append(esc(o.name)).append("</strong></td>")
+                String ckt = multiCircuit && o.circuitPath != null
+                        ? "<div class=\"mono\">" + esc(Path.of(o.circuitPath).getFileName().toString()) + "</div>" : "";
+                h.append("<tr><td><strong>").append(esc(o.name)).append("</strong>").append(ckt).append("</td>")
                         .append("<td><span class=\"pill ").append(esc(o.status)).append("\">").append(esc(o.status)).append("</span>").append(fid).append("</td>")
                         .append("<td class=\"mono\">").append(String.format(Locale.ROOT, "%.1f s", o.executionTimeMs / 1000.0)).append("</td>")
                         .append("<td class=\"mono\">").append(esc(formatOverrides(o.overrides))).append("</td>")

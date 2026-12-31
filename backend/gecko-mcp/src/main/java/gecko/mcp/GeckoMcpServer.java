@@ -12,10 +12,10 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Stdio MCP server exposing the GeckoCIRCUITS headless engine (and optional live
- * GUI co-design bridge) to LLM clients.
+ * Stdio MCP server and standalone headless CLI exposing the GeckoCIRCUITS engine
+ * (and optional live GUI co-design bridge) to both LLM clients and scripts.
  * <pre>
- * java -jar gecko-mcp.jar [mcp|tools|version]
+ * java -jar gecko-mcp.jar [mcp|suite|call|inspect|validate|signals|tools|version|help]
  * </pre>
  * All diagnostics go to stderr; stdout carries only the MCP protocol (or CLI output).
  */
@@ -23,21 +23,49 @@ public final class GeckoMcpServer {
 
     private static final String SERVER_NAME = "gecko-circuits";
     private static final String SERVER_VERSION = "2.0.0";
+    private static final int REQUIRED_JDK_FEATURE = 25;
 
     private GeckoMcpServer() {
     }
 
+    /** Ensures the JVM is strictly JDK 25. */
+    static void requireJdk25() {
+        requireJdk25(Runtime.version().feature());
+    }
+
+    /** Ensures the provided Java feature version is strictly 25. */
+    static void requireJdk25(int featureVersion) {
+        if (featureVersion != REQUIRED_JDK_FEATURE) {
+            throw new IllegalStateException(
+                    "GeckoCIRCUITS requires JDK 25 exclusively (running on JDK " + featureVersion + ").");
+        }
+    }
+
     public static void main(String[] args) {
+        try {
+            requireJdk25();
+        } catch (IllegalStateException e) {
+            System.err.println("[gecko-mcp] " + e.getMessage());
+            System.exit(2);
+        }
+
         if (args.length > 0 && !"mcp".equalsIgnoreCase(args[0])) {
-            if ("tools".equalsIgnoreCase(args[0])) {
+            String cmd = args[0].toLowerCase(java.util.Locale.ROOT);
+            if ("tools".equals(cmd)) {
                 printToolsManifest();
                 return;
             }
-            if ("version".equalsIgnoreCase(args[0]) || "--version".equalsIgnoreCase(args[0])) {
+            if ("version".equals(cmd) || "--version".equals(cmd)) {
                 printVersion();
                 return;
             }
-            System.err.println("Unknown subcommand: " + args[0] + " (expected: mcp | tools | version)");
+            if ("suite".equals(cmd) || "call".equals(cmd) || "inspect".equals(cmd)
+                    || "validate".equals(cmd) || "signals".equals(cmd)
+                    || "help".equals(cmd) || "--help".equals(cmd) || "-h".equals(cmd)) {
+                System.exit(TestSuiteCli.execute(args, System.in, System.out, System.err));
+            }
+            System.err.println("Unknown subcommand: " + args[0]
+                    + " (expected: mcp | suite | call | inspect | validate | signals | tools | version | help)");
             System.exit(2);
         }
 

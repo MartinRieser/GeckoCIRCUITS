@@ -227,9 +227,26 @@ final class RunOptions {
             throw new IllegalStateException("Simulation failed: " + result.getErrorMessage());
         }
         java.util.List<String> warnings = new java.util.ArrayList<>(result.getWarnings());
+        warnings.addAll(detectNumericalBlowupWarnings(result));
+        return new RunResult(result.getTotalTimeSteps(),
+                List.of(result.getSignalNames()),
+                result.getExecutionTimeMs(),
+                new LinkedHashMap<>(result.getMetadata()),
+                List.copyOf(warnings));
+    }
+
+    /**
+     * Scans a finished simulation result for non-finite values, extreme signal
+     * magnitudes ({@code > 1e6}), or runaway average loss power ({@code > 1 MW}).
+     */
+    static List<String> detectNumericalBlowupWarnings(SimulationResult result) {
+        List<String> warnings = new ArrayList<>();
+        if (result == null || !result.isSuccess()) {
+            return warnings;
+        }
         String[] names = result.getSignalNames();
-        java.util.List<String> nonFinite = new java.util.ArrayList<>();
-        java.util.List<String> blownUp = new java.util.ArrayList<>();
+        List<String> nonFinite = new ArrayList<>();
+        List<String> blownUp = new ArrayList<>();
         for (int s = 0; s < names.length; s++) {
             float[] data = result.getSignalData(s);
             if (data == null || data.length == 0) continue;
@@ -263,11 +280,7 @@ final class RunOptions {
                         eNum.doubleValue() / dur));
             }
         }
-        return new RunResult(result.getTotalTimeSteps(),
-                List.of(names),
-                result.getExecutionTimeMs(),
-                new LinkedHashMap<>(result.getMetadata()),
-                List.copyOf(warnings));
+        return warnings;
     }
 
     /** Applies the shared optional arguments onto a config builder. */
@@ -277,6 +290,14 @@ final class RunOptions {
         }
         if (args.get("data_logging_interval") instanceof Number interval) {
             builder.dataLoggingInterval(interval.intValue());
+        }
+        if (args.containsKey("record_start_time") && args.get("record_start_time") != null) {
+            double recordStartTime = parseFiniteDouble(args.get("record_start_time"), "record_start_time");
+            if (recordStartTime < 0.0) {
+                throw new IllegalArgumentException(
+                        "record_start_time must be finite and >= 0, got: " + args.get("record_start_time"));
+            }
+            builder.recordStartTime(recordStartTime);
         }
         applyParameterOverrides(builder, args);
         applyMatrixSolver(builder, args);
