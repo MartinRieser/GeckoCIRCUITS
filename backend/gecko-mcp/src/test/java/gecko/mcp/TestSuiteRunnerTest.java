@@ -604,4 +604,90 @@ class TestSuiteRunnerTest {
         byte[] png = VisualRenderer.renderMultiPanelPng("Float Panel", "sub", panels, false, 640, 360);
         assertTrue(png.length > 500);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void checkpointRepairWithoutTrailingNewlineAndDuplicateResumeAndRecordStartBlowup(@TempDir Path tempDir) throws Exception {
+        Path fixture = createTestFixture(tempDir.resolve("ckpt_repair.ipes"));
+        Path ckptFile = tempDir.resolve("repair.jsonl");
+
+        // Write a truncated line WITHOUT trailing newline
+        Files.writeString(ckptFile, "{\"name\":\"corrupt_no_nl\"");
+        Object lock = new Object();
+        TestSuiteRunner.ScenarioOutcome o1 = new TestSuiteRunner.ScenarioOutcome(
+                "sc_dup", null, null, "FAIL", Map.of(), 5L, 1,
+                Map.of("x", 1.0), List.of(), List.of(), Map.of(), "boom",
+                List.of(), null, null, null, null);
+        TestSuiteRunner.appendCheckpoint(ckptFile, lock, o1);
+        List<String> lines = Files.readAllLines(ckptFile);
+        assertEquals(2, lines.size(), "New JSONL line must start on its own line after truncated line without newline");
+        Map<String, TestSuiteRunner.ScenarioOutcome> loaded = TestSuiteRunner.loadCheckpointOutcomes(ckptFile);
+        assertTrue(loaded.containsKey("sc_dup"));
+        assertNull(loaded.get("sc_dup").category(), "Blank category stays null so withDefaults can apply fallback");
+        assertEquals("CustomCat", loaded.get("sc_dup").withDefaults("CustomCat", fixture.toString()).category());
+        assertEquals("FAIL", loaded.get("sc_dup").status());
+
+        // blowup_max_loss_w with record_start_time > 0 uses simulatedTime, not narrow recorded span
+        gecko.core.simulation.SimulationResult rawLong = RunOptions.runRaw(fixture, Map.of(
+                "duration", 0.004, "dt", 1e-5, "record_start_time", 0.003, "signals", List.of("v_dc")));
+        gecko.core.simulation.SimulationResult synthLoss = gecko.core.simulation.SimulationResult.builder()
+                .status(gecko.core.simulation.SimulationResult.Status.SUCCESS)
+                .dataContainer(rawLong.getDataContainer())
+                .simulatedTime(0.004)
+                .metadata("totalLossEnergy", 0.2) // 0.2/0.004 = 50 W (OK), whereas 0.2/0.001 = 200 W (false blowup)
+                .build();
+        assertTrue(RunOptions.detectNumericalBlowupWarnings(synthLoss, 1e6, 100.0).isEmpty(),
+                "record_start_time > 0 must not falsely inflate loss power");
+
+        // fail_on_blowup: false keeps scenario MONITORED/PASS despite blowup warning
+        Map<String, Object> allowBlowup = TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", fixture.toString(),
+                "duration", 0.001, "dt", 1e-5,
+                "signals", List.of("v_dc"),
+                "blowup_max_magnitude", 10.0,
+                "fail_on_blowup", false,
+                "scenarios", List.of(Map.of("name", "allow_mag"))));
+        assertEquals("MONITORED", allowBlowup.get("status"));
+
+        // Non-selected scenario skips PNG generation cleanly
+        Path figDir = tempDir.resolve("selective_figs");
+        Map<String, Object> selFig = TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", fixture.toString(),
+                "duration", 0.001, "dt", 1e-5,
+                "signals", List.of("v_dc"),
+                "figures_dir", figDir.toString(),
+                "figure_scenarios", List.of("only_me"),
+                "figure_panels", List.of(Map.of(
+                        "title", "V", "series", List.of(Map.of("signal", "v_dc")))),
+                "scenarios", List.of(
+                        Map.of("name", "only_me"),
+                        Map.of("name", "skip_me"))));
+        assertEquals("MONITORED", selFig.get("status"));
+        assertTrue(Files.exists(figDir.resolve("only_me_scope.png")));
+        assertFalse(Files.exists(figDir.resolve("skip_me_scope.png")));
+    }
+
+    @Test
+    void timeoutCancelsLiveEngineAndSetsFlag() throws Exception {
+        java.util.concurrent.atomic.AtomicReference<gecko.core.simulation.HeadlessSimulationEngine> ref =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean timedOut =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
+        gecko.core.simulation.HeadlessSimulationEngine mockEngine =
+                new gecko.core.simulation.HeadlessSimulationEngine();
+        ref.set(mockEngine);
+
+        TestSuiteRunner.ScenarioOutcome out = TestSuiteRunner.runWithTimeout(
+                "cancel_test", "Timeout", Path.of("x.ipes"), Map.of(), List.of(),
+                0.05, null, null, ref, timedOut,
+                () -> {
+                    while (!timedOut.get() && !Thread.currentThread().isInterrupted()) {
+                        Thread.onSpinWait();
+                    }
+                    throw new RuntimeException("cancelled");
+                });
+        assertTrue(timedOut.get(), "timedOutFlag must be set on TimeoutException");
+        assertEquals("FAIL", out.status());
+        assertEquals(Boolean.TRUE, out.metadata().get("timedOut"));
+    }
 }

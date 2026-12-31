@@ -102,4 +102,59 @@ class VisualAndReportToolsTest {
                         "title", "Missing",
                         "series", java.util.List.of(Map.of("signal", "does_not_exist")))))));
     }
+
+    @Test
+    void floatPanelsHandleNanEmptySingleSampleMissingRefDarkThemeAndWrapDegZeroCopy() throws Exception {
+        double[] tEmpty = {};
+        double[] tOne = {0.001};
+        double[] tMulti = {0.0, 0.001, 0.002, 0.003};
+        float[] nanArr = {Float.NaN, Float.POSITIVE_INFINITY, Float.NEGATIVE_INFINITY, Float.NaN};
+        float[] oneArr = {42.0f};
+        float[] rawArr = {0.5f, 1.5f, 2.5f, 3.5f};
+
+        java.util.List<String> missingRef = new java.util.ArrayList<>();
+        java.util.List<VisualRenderer.PanelSpec> pRef = VisualRenderer.buildPanelsFromFloatSpecs(
+                java.util.List.of(Map.of(
+                        "title", "Missing Ref",
+                        "series", java.util.List.of(
+                                Map.of("signal", "sig", "ref_signal", "missing_ref", "expr", "diff")))),
+                tMulti, Map.of("sig", rawArr), true, missingRef);
+        assertEquals(java.util.List.of("missing_ref"), missingRef,
+                "missingSignals must record ref_signal when ref_signal is missing");
+        assertTrue(pRef.get(0).series().isEmpty());
+
+        java.util.List<VisualRenderer.PanelSpec> pEdge = VisualRenderer.buildPanelsFromFloatSpecs(
+                java.util.List.of(
+                        Map.of("title", "Empty", "series", java.util.List.of()),
+                        Map.of("title", "NaN/Inf", "series", java.util.List.of(
+                                Map.of("signal", "n", "label", "nan_trace"))),
+                        Map.of("title", "Wrap Zero-Copy", "series", java.util.List.of(
+                                Map.of("signal", "sig", "wrap_deg", true, "label", "wrapped_zc")))),
+                tMulti, Map.of("n", nanArr, "sig", rawArr), true, null);
+        // Zero-copy fast path preserved when wrap_deg=true with expr=raw, scale=1, offset=0
+        assertNotNull(pEdge.get(2).series().get(0).floatValues());
+        assertNull(pEdge.get(2).series().get(0).values());
+        byte[] darkPng = VisualRenderer.renderMultiPanelPng("Dark Edge", "sub", pEdge, true, 640, 480);
+        assertEquals((byte) 0x89, darkPng[0]);
+        assertTrue(darkPng.length > 500);
+
+        // Single-sample envelope and wrapped angle traces render cleanly without exception
+        java.util.List<VisualRenderer.PanelSpec> pSingle = VisualRenderer.buildPanelsFromFloatSpecs(
+                java.util.List.of(Map.of(
+                        "title", "Single Sample",
+                        "series", java.util.List.of(
+                                Map.of("signal", "s", "label", "env_1"),
+                                Map.of("signal", "s", "wrap_deg", true, "label", "wrap_1")))),
+                tOne, Map.of("s", oneArr), false, null);
+        byte[] singlePng = VisualRenderer.renderMultiPanelPng("Single", "", pSingle, false, 480, 320);
+        assertTrue(singlePng.length > 300);
+
+        // Guard null/empty time in SeriesSpec.sampleCount()
+        VisualRenderer.SeriesSpec nullTime = new VisualRenderer.SeriesSpec(
+                "nullt", null, null, rawArr, java.awt.Color.RED, 1.0f, false, false);
+        assertEquals(0, nullTime.sampleCount());
+        assertTrue(VisualRenderer.buildPanelsFromFloatSpecs(
+                java.util.List.of(Map.of("title", "T", "series", java.util.List.of(Map.of("signal", "s")))),
+                tEmpty, Map.of("s", oneArr), false, null).get(0).series().get(0).sampleCount() == 0);
+    }
 }

@@ -136,7 +136,7 @@ final class GeckoTools {
                     status.put("java_feature_version", Runtime.version().feature());
                     status.put("java_home", System.getProperty("java.home"));
                     status.put("standalone_cli_commands", List.of(
-                            "suite", "call", "inspect", "validate", "signals", "tools", "version", "mcp"));
+                            "suite", "call", "inspect", "validate", "signals", "tools", "version", "help", "mcp"));
                     status.put("workspace_root", IpesSupport.workspaceRoot().toString());
                     status.put("engine", "in-process headless engine (gecko-simulation-core)");
                     status.put("catalog_component_count", ComponentCatalog.all().size());
@@ -144,7 +144,7 @@ final class GeckoTools {
                             "headless_simulation", "microcontroller_script_blocks",
                             "native_control_blocks", "power_metrics",
                             "fast_waveform_analysis", "parameter_overrides",
-                            "matrix_solver_selection", "adaptive_step_size",
+                            "matrix_solver_selection", "adaptive_step_size", "pwm_event_stepping",
                             "shockley_newton_raphson_diodes",
                             "electro_thermal_feedback", "magnetic_reluctance_networks",
                             "loss_calculation", "closed_loop_tuning",
@@ -451,7 +451,7 @@ final class GeckoTools {
                         Map.of("dt", num("Time step (s); default: circuit dt (fallback 1e-6)")),
                         Map.of("solver", str("Solver: be | trz | gs (default be)")),
                         Map.of("signals", arrayOf("Signal names to record; default auto-resolved", "string")),
-                Map.of("record_start_time", num("Optional start time (s) for waveform recording; skips logging earlier transients")),
+                        Map.of("record_start_time", num("Optional start time (s) for waveform recording; skips logging earlier transients")),
                         Map.of("parameter_overrides", objectOf("Parameter overrides applied before the run, "
                                 + "keyed '<component>.<param>': {\"R.load.resistance\": 4.0}", null)),
                         Map.of("matrix_solver", str("Linear solver: auto (default) | dense | sparse")),
@@ -507,6 +507,8 @@ final class GeckoTools {
                 Map.of("adaptive", objectOf("Adaptive step size control: "
                         + "{enabled, mode?: lte|pwm_event, pwm_event?, relative_tolerance, min_step|dt_min, max_step|dt_max}", null)),
                 Map.of("semiconductor_model", str("classic_pwl (default) | shockley_nr")),
+                Map.of("blowup_max_magnitude", num("Optional signal magnitude threshold for NUMERICAL_BLOWUP warnings (default 1e6)")),
+                Map.of("blowup_max_loss_w", num("Optional average loss power threshold in W for NUMERICAL_BLOWUP warnings (default 1e6)")),
                 Map.of("switching_losses", objectOf("Per-device scaled switching losses (see gecko_simulate)", null)),
                 Map.of("thermal", objectOf("Electro-thermal domain configuration (see gecko_simulate)", null)),
                 Map.of("magnetic", objectOf("Magnetic reluctance domain configuration (see gecko_simulate)", null)));
@@ -838,8 +840,8 @@ final class GeckoTools {
                 objectSchema(properties(
                         Map.of("circuit_path", str("Optional default .ipes circuit file path (may be omitted when every scenario specifies its own circuit_path)")),
                         Map.of("title", str("Optional report/suite title")),
-                        Map.of("scenarios", arrayOf("List of scenario objects: {name, category, circuit_path?, parameter_overrides, duration, dt, record_start_time, solver, matrix_solver, data_logging_interval, signals, export_csv?, fail_on_blowup?, blowup_max_magnitude?, blowup_max_loss_w?, strict_overrides?, timeout_seconds?, adaptive, semiconductor_model, switching_losses, thermal, magnetic, metrics, checks}", "object")),
-                        Map.of("metrics", arrayOf("Optional default metrics applied to every scenario: {name, signal, metric (mean|dc_avg|rms|min|max|abs_max|ripple_pp|ripple_pct|crest_factor|std|first|last|integral|in_range_pct|count_crossings_ge|count_crossings_le|time_to_ge|time_to_le|time_above|time_below|settling_time|angle_error_*|diff_*|active_power|apparent_power|power_factor|ratio|thd_pct|fundamental_rms|fundamental_freq_hz|iec_61000_3_2_violations|metadata), t_start, t_end, threshold, ref_signal, scale, target, tolerance, low, high, fft_size, window, standard}", "object")),
+                        Map.of("scenarios", arrayOf("List of scenario objects: {name, category, circuit_path?, parameter_overrides, duration, dt, record_start_time, solver, matrix_solver, matrix_a_deadband?, early_stop?, data_logging_interval, signals, export_csv?, fail_on_blowup?, blowup_max_magnitude?, blowup_max_loss_w?, strict_overrides?, timeout_seconds?, adaptive, semiconductor_model, switching_losses, thermal, magnetic, metrics, checks}", "object")),
+                        Map.of("metrics", arrayOf("Optional default metrics applied to every scenario: {name, signal, metric (mean|dc_avg|rms|min|max|abs_max|ripple_pp|ripple_pct|crest_factor|std|first|last|integral|in_range_pct|count_crossings_ge|count_crossings_le|time_to_ge|time_to_le|time_above|time_below|settling_time|angle_error_*|diff_*|active_power|apparent_power|power_factor|ratio|thd_pct|fundamental_rms|fundamental_freq_hz|iec_61000_3_2_violations|metadata), t_start, t_end, threshold, ref_signal, scale, target, tolerance, low|min_val, high|max_val, key (for metric='metadata'), fft_size, window, standard}", "object")),
                         Map.of("checks", arrayOf("Optional default checks applied to every scenario: {name, signal, metric, min, max, target, tolerance, tolerance_pct, must_reach}", "object")),
                         Map.of("signals", arrayOf("Signals to record", "string")),
                         Map.of("sparkline_signals", arrayOf("Up to 3 signals to plot as inline SVG sparklines in the HTML report", "string")),
@@ -852,6 +854,11 @@ final class GeckoTools {
                         Map.of("matrix_a_deadband", num("Optional relative parameter deadband in [0, 1) for slow thermal/magnetic/machine drift")),
                         Map.of("early_stop", anyOfSchema("Optional default early-stop condition (or array of conditions) inherited by every scenario",
                                 Map.of("type", "object"), Map.of("type", "array", "items", Map.of("type", "object")))),
+                        Map.of("adaptive", objectOf("Optional default adaptive step size control inherited by every scenario: {enabled, mode?: lte|pwm_event, pwm_event?, relative_tolerance, min_step|dt_min, max_step|dt_max}", null)),
+                        Map.of("semiconductor_model", str("Default semiconductor model inherited by every scenario: classic_pwl (default) | shockley_nr")),
+                        Map.of("switching_losses", objectOf("Optional default per-device scaled switching losses inherited by every scenario", null)),
+                        Map.of("thermal", objectOf("Optional default electro-thermal domain configuration inherited by every scenario", null)),
+                        Map.of("magnetic", objectOf("Optional default magnetic reluctance domain configuration inherited by every scenario", null)),
                         Map.of("screening", objectOf("Optional dual-fidelity screening config: {circuit_path?, dt?, duration?, record_start_time?, data_logging_interval?, promote_on_fail?, promote_top_k?, rank_metric?, rank_order?: max|min, margin_threshold?}", null)),
                         Map.of("figure_panels", arrayOf("Optional multi-panel oscilloscope spec rendered as PNGs for matching scenarios (see gecko_plot_waveforms_png panels)", "object")),
                         Map.of("figure_scenarios", anyOfSchema("Scenarios to render scope PNGs for: 'first_and_failed' (default), 'failed', 'all', or array of scenario names",
@@ -863,7 +870,7 @@ final class GeckoTools {
                         Map.of("blowup_max_loss_w", num("Optional average loss power threshold in W for NUMERICAL_BLOWUP detection (default 1e6)")),
                         Map.of("strict_overrides", bool("Mark scenarios FAIL on unmatched or rejected parameter overrides (default false)")),
                         Map.of("checkpoint_path", str("Optional JSONL file path to incrementally append each completed scenario outcome")),
-                        Map.of("resume", bool("When true and checkpoint_path exists, load prior completed scenario outcomes by name and skip re-running them (default false)")),
+                        Map.of("resume", bool("When true and checkpoint_path exists, load prior completed scenario outcomes by name (last valid entry wins, including FAIL) and skip re-running them (default false)")),
                         Map.of("timeout_seconds", num("Optional per-scenario wall-clock timeout in seconds (> 0 enforces timeout and marks timed-out scenarios FAIL)")),
                         Map.of("progress", bool("Stream per-scenario completion lines to stderr (default false)")),
                         Map.of("include_dashboard", bool("Include 4-panel campaign summary dashboard PNG in HTML/Markdown report")),

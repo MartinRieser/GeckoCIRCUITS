@@ -32,6 +32,7 @@ final class SuiteReportRenderer {
     private SuiteReportRenderer() {
     }
 
+    /** Writes recorded waveform columns to a UTF-8 CSV file with proper header escaping. */
     static void writeCsvWaveforms(Path csvPath, String[] names, double[] time, SimulationResult res)
             throws IOException {
         if (csvPath.getParent() != null) {
@@ -62,14 +63,16 @@ final class SuiteReportRenderer {
         }
     }
 
+    /** Quotes a CSV cell per RFC 4180 when it contains comma, quote, CR, or LF. */
     static String csvCell(String s) {
         if (s == null) return "";
-        if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0) {
+        if (s.indexOf(',') >= 0 || s.indexOf('"') >= 0 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0) {
             return "\"" + s.replace("\"", "\"\"") + "\"";
         }
         return s;
     }
 
+    /** Downsamples up to three requested (or first non-ground) signals into compact sparkline traces. */
     static List<TestSuiteRunner.SparklineTrace> captureSparklines(
             String[] names, Map<String, float[]> dataMap, List<String> requested) {
         List<String> targets = new ArrayList<>();
@@ -106,6 +109,7 @@ final class SuiteReportRenderer {
         return traces;
     }
 
+    /** Renders the Markdown campaign report with optional dashboard and scope figure links. */
     static String renderMarkdownReport(
             String title, Path path, int uniqueCircuits, boolean multiCircuit,
             double effDt, double effDuration, String overallStatus,
@@ -142,7 +146,7 @@ final class SuiteReportRenderer {
             for (TestSuiteRunner.ScenarioOutcome o : entry.getValue()) {
                 String st = o.fidelity() != null ? o.status() + " (" + o.fidelity() + ")" : o.status();
                 String scName = multiCircuit && o.circuitPath() != null
-                        ? o.name() + " [" + Path.of(o.circuitPath()).getFileName() + "]" : o.name();
+                        ? o.name() + " [" + fileNameOrPath(o.circuitPath()) + "]" : o.name();
                 md.append("| ").append(mdCell(scName))
                         .append(" | **").append(mdCell(st)).append("**")
                         .append(" | ").append(String.format(Locale.ROOT, "%.1f s", o.executionTimeMs() / 1000.0))
@@ -185,6 +189,7 @@ final class SuiteReportRenderer {
         return md.toString();
     }
 
+    /** Renders the self-contained HTML5 campaign report with embedded base64 PNG figures and SVG sparklines. */
     static String renderHtmlReport(
             String title, Path path, int uniqueCircuits, boolean multiCircuit,
             double effDt, double effDuration, String overallStatus,
@@ -240,7 +245,7 @@ final class SuiteReportRenderer {
             for (TestSuiteRunner.ScenarioOutcome o : entry.getValue()) {
                 String fid = o.fidelity() != null ? " <span class=\"mono\">(" + esc(o.fidelity()) + ")</span>" : "";
                 String ckt = multiCircuit && o.circuitPath() != null
-                        ? "<div class=\"mono\">" + esc(Path.of(o.circuitPath()).getFileName().toString()) + "</div>" : "";
+                        ? "<div class=\"mono\">" + esc(fileNameOrPath(o.circuitPath())) + "</div>" : "";
                 h.append("<tr><td><strong>").append(esc(o.name())).append("</strong>").append(ckt).append("</td>")
                         .append("<td><span class=\"pill ").append(esc(o.status())).append("\">").append(esc(o.status())).append("</span>").append(fid).append("</td>")
                         .append("<td class=\"mono\">").append(String.format(Locale.ROOT, "%.1f s", o.executionTimeMs() / 1000.0)).append("</td>")
@@ -289,6 +294,7 @@ final class SuiteReportRenderer {
         return h.toString();
     }
 
+    /** Decides whether a scenario's oscilloscope PNG figure should be rendered under {@code figScenariosSpec}. */
     static boolean shouldRenderFigure(
             String name, int index, String status, List<?> figurePanels, Object figScenariosSpec) {
         if (figurePanels == null || figurePanels.isEmpty()) {
@@ -311,10 +317,12 @@ final class SuiteReportRenderer {
         };
     }
 
+    /** Replaces filesystem-unsafe characters in a scenario name with underscores. */
     static String sanitizeFileName(String name) {
         return name.replaceAll("[^A-Za-z0-9._-]+", "_");
     }
 
+    /** Computes a Markdown-friendly path relative to {@code mdPathStr}, falling back to the filename. */
     static String relOrName(String mdPathStr, Path figPath) {
         if (mdPathStr == null) return figPath.getFileName().toString();
         Path mdParent = IpesSupport.resolve(mdPathStr).getParent();
@@ -326,6 +334,7 @@ final class SuiteReportRenderer {
         }
     }
 
+    /** Renders inline SVG polylines for up to three sparkline traces. */
     static String renderSparklinesSvg(List<TestSuiteRunner.SparklineTrace> traces) {
         if (traces.isEmpty()) return "";
         String[] colors = {"#2563eb", "#16a34a", "#dc2626"};
@@ -362,6 +371,7 @@ final class SuiteReportRenderer {
         return sb.toString();
     }
 
+    /** Groups scenario outcomes by category while preserving encounter order. */
     static Map<String, List<TestSuiteRunner.ScenarioOutcome>> groupByCategory(
             List<TestSuiteRunner.ScenarioOutcome> outcomes) {
         Map<String, List<TestSuiteRunner.ScenarioOutcome>> map = new LinkedHashMap<>();
@@ -371,6 +381,7 @@ final class SuiteReportRenderer {
         return map;
     }
 
+    /** Formats parameter overrides compactly for table cells and figure subtitles. */
     static String formatOverrides(Map<String, Object> ov) {
         if (ov.isEmpty()) return "(nominal)";
         StringBuilder sb = new StringBuilder();
@@ -381,6 +392,7 @@ final class SuiteReportRenderer {
         return sb.toString();
     }
 
+    /** Formats computed metrics compactly for Markdown/HTML summary tables. */
     static String formatMetricsCompact(Map<String, Object> metrics) {
         if (metrics.isEmpty()) return "—";
         StringBuilder sb = new StringBuilder();
@@ -394,6 +406,11 @@ final class SuiteReportRenderer {
             }
         }
         return sb.toString();
+    }
+
+    private static String fileNameOrPath(String pathStr) {
+        Path fileName = Path.of(pathStr).getFileName();
+        return fileName != null ? fileName.toString() : pathStr;
     }
 
     private static String kpiCard(String label, String val) {

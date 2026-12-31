@@ -8,11 +8,14 @@ package gecko.mcp;
 
 import gecko.core.io.CircuitFileParser;
 import gecko.core.io.CircuitModel;
+import gecko.core.simulation.HeadlessSimulationEngine;
 import gecko.core.simulation.SimulationResult;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
+import java.io.PrintStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,7 +36,9 @@ import java.util.concurrent.Future;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * General-purpose heterogeneous scenario test-suite runner with windowed/event
@@ -57,6 +62,14 @@ final class TestSuiteRunner {
      * writes JSONL checkpoints, CSV waveforms, Markdown, and/or HTML5 campaign reports.
      */
     public static Map<String, Object> runSuite(Map<String, Object> args) throws Exception {
+        return runSuite(args, System.err);
+    }
+
+    /**
+     * Executes a test suite, routing progress and checkpoint diagnostic output to {@code progressOut}.
+     */
+    public static Map<String, Object> runSuite(Map<String, Object> args, PrintStream progressOut) throws Exception {
+        PrintStream outStream = progressOut != null ? progressOut : System.err;
         long wallStart = System.currentTimeMillis();
         Path defaultPath = null;
         if (args.get("circuit_path") instanceof String cp && !cp.isBlank()) {
@@ -151,7 +164,7 @@ final class TestSuiteRunner {
         Map<String, ScenarioOutcome> priorOutcomes = Map.of();
         if (checkpointPath != null) {
             if (resume && Files.isRegularFile(checkpointPath)) {
-                priorOutcomes = loadCheckpointOutcomes(checkpointPath);
+                priorOutcomes = loadCheckpointOutcomes(checkpointPath, outStream);
             } else if (!resume) {
                 if (checkpointPath.getParent() != null) {
                     Files.createDirectories(checkpointPath.getParent());
@@ -223,34 +236,51 @@ final class TestSuiteRunner {
                         resumedCount++;
                         ScenarioOutcome normalizedPrior = prior.withDefaults(spec.category, spec.circuitPath.toString());
                         if (progress) {
-                            logProgress(completedCounter.incrementAndGet(), totalSpecs, normalizedPrior, "RESUMED");
+                            logProgress(outStream, completedCounter.incrementAndGet(), totalSpecs, normalizedPrior, "RESUMED");
                         }
                         futures.add(CompletableFuture.completedFuture(normalizedPrior));
                         continue;
                     }
                     Path screenPath = screenOverridePath != null ? screenOverridePath : spec.circuitPath;
+                    CircuitModel screenModel = modelCache.get(screenPath);
                     Map<String, Object> screenRunArgs = new LinkedHashMap<>(spec.runArgs);
                     screenRunArgs.remove("early_stop");
+                    boolean screenOverridesTiming = false;
                     for (String k : List.of("dt", "duration", "record_start_time", "data_logging_interval",
                             "matrix_a_deadband", "early_stop")) {
                         if (screeningCfg.containsKey(k) && screeningCfg.get(k) != null) {
                             screenRunArgs.put(k, screeningCfg.get(k));
+                            if ("dt".equals(k) || "duration".equals(k) || "record_start_time".equals(k)) {
+                                screenOverridesTiming = true;
+                            }
                         }
                     }
-                    if (screenRunArgs.containsKey("data_logging_interval")) {
-                        screenRunArgs.put("data_logging_interval", parseLoggingInterval(screenRunArgs.get("data_logging_interval")));
+                    List<String> screenAutoWarnings = new ArrayList<>(spec.autoWarnings);
+                    boolean screenHasExplicitInterval = screeningCfg.containsKey("data_logging_interval")
+                            && screeningCfg.get("data_logging_interval") != null;
+                    if (screenHasExplicitInterval) {
+                        screenRunArgs.put("data_logging_interval",
+                                parseLoggingInterval(screeningCfg.get("data_logging_interval")));
+                    } else if (screenOverridesTiming) {
+                        screenRunArgs.remove("data_logging_interval");
+                        screenAutoWarnings.removeIf(w -> w.startsWith("Auto-decimated data_logging_interval="));
+                        applyAutoDecimation(screenRunArgs, screenModel, maxPoints, screenAutoWarnings);
+                    } else if (screenRunArgs.containsKey("data_logging_interval")) {
+                        screenRunArgs.put("data_logging_interval",
+                                parseLoggingInterval(screenRunArgs.get("data_logging_interval")));
                     }
-                    ScenarioSpec screenSpec = new ScenarioSpec(spec.name, spec.category, screenPath, spec.overrides,
-                            screenRunArgs, spec.metrics, spec.checks, spec.autoWarnings,
+                    ScenarioSpec screenSpec = new ScenarioSpec(spec.index, spec.name, spec.category, screenPath, spec.overrides,
+                            screenRunArgs, spec.metrics, spec.checks, screenAutoWarnings,
                             null, spec.failOnBlowup, spec.strictOverrides,
                             spec.blowupMaxMagnitude, spec.blowupMaxLossW, spec.timeoutSeconds);
                     futures.add(exec.submit(() -> {
                         sem.acquire();
                         try {
                             ScenarioOutcome o = executeScenarioWithTimeout(
-                                    screenPath, screenSpec, finalSparklines, figurePanels, figDark, "SCREEN_ONLY", null);
+                                    screenSpec, finalSparklines, figurePanels, figDark, figScenariosSpec,
+                                    false, "SCREEN_ONLY", null);
                             if (progress) {
-                                logProgress(completedCounter.incrementAndGet(), totalSpecs, o, "SCREEN");
+                                logProgress(outStream, completedCounter.incrementAndGet(), totalSpecs, o, "SCREEN");
                             }
                             return o;
                         } finally {
@@ -328,12 +358,13 @@ final class TestSuiteRunner {
                             sem.acquire();
                             try {
                                 ScenarioOutcome o = executeScenarioWithTimeout(
-                                        spec.circuitPath, spec, finalSparklines, figurePanels, figDark, "FULL_VERIFIED", screenSnap);
+                                        spec, finalSparklines, figurePanels, figDark, figScenariosSpec,
+                                        true, "FULL_VERIFIED", screenSnap);
                                 if (finalCheckpointPath != null) {
                                     appendCheckpoint(finalCheckpointPath, checkpointLock, o);
                                 }
                                 if (progress) {
-                                    logProgress(verifyDone.incrementAndGet(), pIdxList.size(), o, "VERIFY");
+                                    logProgress(outStream, verifyDone.incrementAndGet(), pIdxList.size(), o, "VERIFY");
                                 }
                                 return o;
                             } finally {
@@ -376,7 +407,7 @@ final class TestSuiteRunner {
                         resumedCount++;
                         ScenarioOutcome normalizedPrior = prior.withDefaults(spec.category, spec.circuitPath.toString());
                         if (progress) {
-                            logProgress(completedCounter.incrementAndGet(), totalSpecs, normalizedPrior, "RESUMED");
+                            logProgress(outStream, completedCounter.incrementAndGet(), totalSpecs, normalizedPrior, "RESUMED");
                         }
                         futures.add(CompletableFuture.completedFuture(normalizedPrior));
                         continue;
@@ -385,12 +416,13 @@ final class TestSuiteRunner {
                         sem.acquire();
                         try {
                             ScenarioOutcome o = executeScenarioWithTimeout(
-                                    spec.circuitPath, spec, finalSparklines, figurePanels, figDark, null, null);
+                                    spec, finalSparklines, figurePanels, figDark, figScenariosSpec,
+                                    true, null, null);
                             if (finalCheckpointPath != null) {
                                 appendCheckpoint(finalCheckpointPath, checkpointLock, o);
                             }
                             if (progress) {
-                                logProgress(completedCounter.incrementAndGet(), totalSpecs, o, null);
+                                logProgress(outStream, completedCounter.incrementAndGet(), totalSpecs, o, null);
                             }
                             return o;
                         } finally {
@@ -559,14 +591,15 @@ final class TestSuiteRunner {
         return out;
     }
 
-    private static void logProgress(int done, int total, ScenarioOutcome o, String stage) {
+    private static void logProgress(PrintStream out, int done, int total, ScenarioOutcome o, String stage) {
         String prefix = stage != null ? "[gecko-suite:" + stage + "]" : "[gecko-suite]";
         String suffix = o.error != null ? " — " + o.error : "";
-        System.err.printf(Locale.ROOT, "%s [%d/%d] %s %s (%.1f s)%s%n",
+        out.printf(Locale.ROOT, "%s [%d/%d] %s %s (%.1f s)%s%n",
                 prefix, done, total, o.status, o.name, o.executionTimeMs / 1000.0, suffix);
     }
 
     private record ScenarioSpec(
+            int index,
             String name,
             String category,
             Path circuitPath,
@@ -584,9 +617,11 @@ final class TestSuiteRunner {
     ) {
     }
 
+    /** Downsampled signal trace rendered as an inline SVG sparkline in HTML reports. */
     record SparklineTrace(String signal, double[] values) {
     }
 
+    /** Serializable outcome of a single executed or resumed scenario. */
     record ScenarioOutcome(
             String name,
             String category,
@@ -613,7 +648,9 @@ final class TestSuiteRunner {
         }
 
         ScenarioOutcome withDefaults(String fallbackCategory, String fallbackCircuitPath) {
-            String cat = (category != null && !category.isBlank()) ? category : fallbackCategory;
+            String cat = (category != null && !category.isBlank())
+                    ? category
+                    : ((fallbackCategory != null && !fallbackCategory.isBlank()) ? fallbackCategory : "General");
             String ckt = (circuitPath != null && !circuitPath.isBlank()) ? circuitPath : fallbackCircuitPath;
             if (cat.equals(category) && (ckt == null ? circuitPath == null : ckt.equals(circuitPath))) {
                 return this;
@@ -658,13 +695,12 @@ final class TestSuiteRunner {
             return m;
         }
 
-        @SuppressWarnings("unchecked")
         static ScenarioOutcome fromJsonMap(Map<String, Object> m) {
             String name = m.get("name") instanceof String s && !s.isBlank() ? s.trim() : null;
             if (name == null) {
                 return null;
             }
-            String category = m.get("category") instanceof String s && !s.isBlank() ? s.trim() : "General";
+            String category = m.get("category") instanceof String s && !s.isBlank() ? s.trim() : null;
             String circuitPath = m.get("circuit_path") instanceof String s && !s.isBlank() ? s.trim() : null;
             String status = m.get("status") instanceof String s && !s.isBlank() ? s.trim() : "FAIL";
             Map<String, Object> overrides = m.get("parameter_overrides") instanceof Map<?, ?> rawOv
@@ -701,18 +737,38 @@ final class TestSuiteRunner {
         }
     }
 
+    /** Appends one scenario outcome as a JSONL line, repairing missing trailing newlines after a crash. */
     static void appendCheckpoint(Path checkpointPath, Object lock, ScenarioOutcome outcome) throws IOException {
         String line = JSON.writeValueAsString(outcome.toJsonMap(true)) + "\n";
         synchronized (lock) {
             if (checkpointPath.getParent() != null) {
                 Files.createDirectories(checkpointPath.getParent());
             }
-            Files.writeString(checkpointPath, line, StandardCharsets.UTF_8,
+            String prefix = "";
+            if (Files.isRegularFile(checkpointPath)) {
+                long size = Files.size(checkpointPath);
+                if (size > 0L) {
+                    try (RandomAccessFile raf = new RandomAccessFile(checkpointPath.toFile(), "r")) {
+                        raf.seek(size - 1L);
+                        int lastByte = raf.read();
+                        if (lastByte != '\n') {
+                            prefix = "\n";
+                        }
+                    }
+                }
+            }
+            Files.writeString(checkpointPath, prefix + line, StandardCharsets.UTF_8,
                     StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.APPEND);
         }
     }
 
+    /** Loads prior scenario outcomes from a JSONL checkpoint file, ignoring malformed lines. */
     static Map<String, ScenarioOutcome> loadCheckpointOutcomes(Path checkpointPath) throws IOException {
+        return loadCheckpointOutcomes(checkpointPath, System.err);
+    }
+
+    /** Loads prior scenario outcomes from a JSONL checkpoint file, logging skipped lines to {@code errOut}. */
+    static Map<String, ScenarioOutcome> loadCheckpointOutcomes(Path checkpointPath, PrintStream errOut) throws IOException {
         Map<String, ScenarioOutcome> loaded = new LinkedHashMap<>();
         List<String> lines = Files.readAllLines(checkpointPath, StandardCharsets.UTF_8);
         for (int i = 0; i < lines.size(); i++) {
@@ -730,9 +786,11 @@ final class TestSuiteRunner {
                     }
                 }
             } catch (Exception e) {
-                System.err.printf(Locale.ROOT,
-                        "[gecko-suite] Ignoring malformed checkpoint line %d in %s: %s%n",
-                        i + 1, checkpointPath.getFileName(), e.getMessage());
+                if (errOut != null) {
+                    errOut.printf(Locale.ROOT,
+                            "[gecko-suite] Ignoring malformed checkpoint line %d in %s: %s%n",
+                            i + 1, checkpointPath.getFileName(), e.getMessage());
+                }
             }
         }
         return loaded;
@@ -786,27 +844,7 @@ final class TestSuiteRunner {
         if (runArgs.containsKey("data_logging_interval") && runArgs.get("data_logging_interval") != null) {
             runArgs.put("data_logging_interval", parseLoggingInterval(runArgs.get("data_logging_interval")));
         } else {
-            double effDuration = runArgs.get("duration") instanceof Number dn && dn.doubleValue() > 0.0
-                    ? dn.doubleValue() : model.getSimulationDuration();
-            double effDt = runArgs.get("dt") instanceof Number dtn && dtn.doubleValue() > 0.0
-                    ? dtn.doubleValue() : model.getTimeStep();
-            double recordStartVal = 0.0;
-            Double parsedRecordStart = SuiteMetrics.optFiniteDouble(runArgs, "record_start_time");
-            if (parsedRecordStart != null && parsedRecordStart > 0.0) {
-                recordStartVal = parsedRecordStart;
-            }
-            double recordWindow = Math.max(0.0, effDuration - recordStartVal);
-            if (recordWindow > 0.0 && effDt > 0.0) {
-                long expectedSteps = (long) Math.ceil(recordWindow / effDt);
-                if (expectedSteps > maxPoints) {
-                    int interval = Math.max(1, (int) Math.ceil((double) expectedSteps / maxPoints));
-                    runArgs.put("data_logging_interval", interval);
-                    if (interval > 1) {
-                        autoWarnings.add("Auto-decimated data_logging_interval=" + interval
-                                + " (max_points=" + maxPoints + ")");
-                    }
-                }
-            }
+            applyAutoDecimation(runArgs, model, maxPoints, autoWarnings);
         }
 
         Path csvOutPath = null;
@@ -838,28 +876,70 @@ final class TestSuiteRunner {
         if (sm.containsKey("checks")) {
             checks.addAll(normalizeMapList(sm.get("checks"), "scenarios[" + index + "].checks"));
         }
-        return new ScenarioSpec(name, category, circuitPath, overrides, runArgs, metrics, checks,
+        return new ScenarioSpec(index, name, category, circuitPath, overrides, runArgs, metrics, checks,
                 autoWarnings, csvOutPath, failOnBlowup, strictOverrides,
                 blowupMaxMag, blowupMaxLossW, timeoutSeconds);
     }
 
-    private static ScenarioOutcome executeScenarioWithTimeout(
-            Path path, ScenarioSpec spec, List<String> sparklineSignals,
-            List<?> figurePanels, boolean figDark,
-            String fidelity, Map<String, Object> screenSummary) {
-        if (spec.timeoutSeconds <= 0.0) {
-            return executeScenario(path, spec, sparklineSignals, figurePanels, figDark, fidelity, screenSummary);
+    private static void applyAutoDecimation(
+            Map<String, Object> runArgs, CircuitModel model, int maxPoints, List<String> autoWarnings) {
+        double effDuration = runArgs.get("duration") instanceof Number dn && dn.doubleValue() > 0.0
+                ? dn.doubleValue() : (model != null ? model.getSimulationDuration() : 0.0);
+        double effDt = runArgs.get("dt") instanceof Number dtn && dtn.doubleValue() > 0.0
+                ? dtn.doubleValue() : (model != null ? model.getTimeStep() : 0.0);
+        double recordStartVal = 0.0;
+        Double parsedRecordStart = SuiteMetrics.optFiniteDouble(runArgs, "record_start_time");
+        if (parsedRecordStart != null && parsedRecordStart > 0.0) {
+            recordStartVal = parsedRecordStart;
         }
-        return runWithTimeout(
-                spec.name, spec.category, path, spec.overrides, spec.autoWarnings,
-                spec.timeoutSeconds, fidelity, screenSummary,
-                () -> executeScenario(path, spec, sparklineSignals, figurePanels, figDark, fidelity, screenSummary));
+        double recordWindow = Math.max(0.0, effDuration - recordStartVal);
+        if (recordWindow > 0.0 && effDt > 0.0) {
+            long expectedSteps = (long) Math.ceil(recordWindow / effDt);
+            if (expectedSteps > maxPoints) {
+                int interval = Math.max(1, (int) Math.ceil((double) expectedSteps / maxPoints));
+                runArgs.put("data_logging_interval", interval);
+                if (interval > 1) {
+                    autoWarnings.add("Auto-decimated data_logging_interval=" + interval
+                            + " (max_points=" + maxPoints + ")");
+                }
+            }
+        }
     }
 
+    private static ScenarioOutcome executeScenarioWithTimeout(
+            ScenarioSpec spec, List<String> sparklineSignals,
+            List<?> figurePanels, boolean figDark, Object figScenariosSpec, boolean allowFigureRender,
+            String fidelity, Map<String, Object> screenSummary) {
+        if (spec.timeoutSeconds <= 0.0) {
+            return executeScenario(spec, sparklineSignals, figurePanels, figDark,
+                    figScenariosSpec, allowFigureRender, fidelity, screenSummary, null, null);
+        }
+        AtomicReference<HeadlessSimulationEngine> engineRef = new AtomicReference<>();
+        AtomicBoolean timedOutFlag = new AtomicBoolean(false);
+        return runWithTimeout(
+                spec.name, spec.category, spec.circuitPath, spec.overrides, spec.autoWarnings,
+                spec.timeoutSeconds, fidelity, screenSummary, engineRef, timedOutFlag,
+                () -> executeScenario(spec, sparklineSignals, figurePanels, figDark,
+                        figScenariosSpec, allowFigureRender, fidelity, screenSummary, engineRef, timedOutFlag));
+    }
+
+    /** Runs a scenario task on a virtual thread with cooperative engine cancellation on timeout or interrupt. */
     static ScenarioOutcome runWithTimeout(
             String name, String category, Path path, Map<String, Object> overrides,
             List<String> autoWarnings, double timeoutSeconds, String fidelity,
             Map<String, Object> screenSummary, Callable<ScenarioOutcome> task) {
+        return runWithTimeout(name, category, path, overrides, autoWarnings, timeoutSeconds,
+                fidelity, screenSummary, new AtomicReference<>(), new AtomicBoolean(false), task);
+    }
+
+    /** Runs a scenario task with shared {@code engineRef} and {@code timedOutFlag} for clean cancellation. */
+    static ScenarioOutcome runWithTimeout(
+            String name, String category, Path path, Map<String, Object> overrides,
+            List<String> autoWarnings, double timeoutSeconds, String fidelity,
+            Map<String, Object> screenSummary,
+            AtomicReference<HeadlessSimulationEngine> engineRef,
+            AtomicBoolean timedOutFlag,
+            Callable<ScenarioOutcome> task) {
         long startMs = System.currentTimeMillis();
         CompletableFuture<ScenarioOutcome> cf = new CompletableFuture<>();
         Thread worker = Thread.ofVirtual().name("gecko-scenario-" + name).start(() -> {
@@ -873,7 +953,19 @@ final class TestSuiteRunner {
         try {
             return cf.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (TimeoutException te) {
+            if (timedOutFlag != null) {
+                timedOutFlag.set(true);
+            }
+            HeadlessSimulationEngine eng = engineRef != null ? engineRef.get() : null;
+            if (eng != null) {
+                eng.cancel();
+            }
             worker.interrupt();
+            try {
+                worker.join(2_000L);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+            }
             long elapsed = System.currentTimeMillis() - startMs;
             String errMsg = String.format(Locale.ROOT,
                     "Scenario '%s' timed out after %.3g s (timeout_seconds=%.3g)",
@@ -887,7 +979,19 @@ final class TestSuiteRunner {
                     elapsed, 0, Map.of(), List.of(), warnings, meta, errMsg,
                     List.of(), fidelity, screenSummary, null, null);
         } catch (InterruptedException ie) {
+            if (timedOutFlag != null) {
+                timedOutFlag.set(true);
+            }
+            HeadlessSimulationEngine eng = engineRef != null ? engineRef.get() : null;
+            if (eng != null) {
+                eng.cancel();
+            }
             worker.interrupt();
+            try {
+                worker.join(2_000L);
+            } catch (InterruptedException ignored) {
+                // Already restoring interrupt status below
+            }
             Thread.currentThread().interrupt();
             long elapsed = System.currentTimeMillis() - startMs;
             return new ScenarioOutcome(name, category, path.toString(), "FAIL", overrides,
@@ -904,20 +1008,32 @@ final class TestSuiteRunner {
     }
 
     private static ScenarioOutcome executeScenario(
-            Path path, ScenarioSpec spec, List<String> sparklineSignals,
-            List<?> figurePanels, boolean figDark,
-            String fidelity, Map<String, Object> screenSummary) {
+            ScenarioSpec spec, List<String> sparklineSignals,
+            List<?> figurePanels, boolean figDark, Object figScenariosSpec, boolean allowFigureRender,
+            String fidelity, Map<String, Object> screenSummary,
+            AtomicReference<HeadlessSimulationEngine> engineRef,
+            AtomicBoolean timedOutFlag) {
+        long startMs = System.currentTimeMillis();
+        Path path = spec.circuitPath;
         List<String> warnings = new ArrayList<>(spec.autoWarnings);
         try {
-            SimulationResult res = RunOptions.runRaw(path, spec.runArgs);
+            SimulationResult res = RunOptions.runRaw(path, spec.runArgs, engineRef);
+            if ((timedOutFlag != null && timedOutFlag.get()) || Thread.currentThread().isInterrupted()) {
+                long elapsed = System.currentTimeMillis() - startMs;
+                warnings.add("ABORTED: Scenario cancelled or timed out before post-processing");
+                return new ScenarioOutcome(spec.name, spec.category, path.toString(), "FAIL", spec.overrides,
+                        elapsed, res.getTotalTimeSteps(), Map.of(), List.of(),
+                        warnings, new LinkedHashMap<>(res.getMetadata()), "Scenario cancelled or timed out",
+                        List.of(), fidelity, screenSummary, null, null);
+            }
+            if (!res.getWarnings().isEmpty()) {
+                warnings.addAll(res.getWarnings());
+            }
             if (!res.isSuccess()) {
                 return new ScenarioOutcome(spec.name, spec.category, path.toString(), "FAIL", spec.overrides,
                         res.getExecutionTimeMs(), res.getTotalTimeSteps(), Map.of(), List.of(),
                         warnings, new LinkedHashMap<>(res.getMetadata()), res.getErrorMessage(),
                         List.of(), fidelity, screenSummary, null, null);
-            }
-            if (!res.getWarnings().isEmpty()) {
-                warnings.addAll(res.getWarnings());
             }
             warnings.addAll(RunOptions.detectNumericalBlowupWarnings(
                     res, spec.blowupMaxMagnitude, spec.blowupMaxLossW));
@@ -935,11 +1051,12 @@ final class TestSuiteRunner {
                 writtenCsvPath = spec.csvOutPath.toString();
             }
 
+            Map<String, Map<String, Object>> fftCache = new LinkedHashMap<>();
             Map<String, Object> computedMetrics = new LinkedHashMap<>();
             Map<String, String> metricKinds = new LinkedHashMap<>();
             for (Map<String, Object> mSpec : spec.metrics) {
                 String label = SuiteMetrics.metricLabel(mSpec);
-                Double val = SuiteMetrics.computeMetric(mSpec, time, dataMap, res.getMetadata());
+                Double val = SuiteMetrics.computeMetric(mSpec, time, dataMap, res.getMetadata(), fftCache);
                 computedMetrics.put(label, val);
                 metricKinds.put(label, SuiteMetrics.str(mSpec, "metric", "mean").toLowerCase(Locale.ROOT));
             }
@@ -948,7 +1065,7 @@ final class TestSuiteRunner {
             boolean anyFailed = false;
             for (Map<String, Object> cSpec : spec.checks) {
                 Map<String, Object> cr = SuiteMetrics.evaluateCheck(
-                        cSpec, computedMetrics, metricKinds, time, dataMap, res.getMetadata());
+                        cSpec, computedMetrics, metricKinds, time, dataMap, res.getMetadata(), fftCache);
                 if (!Boolean.TRUE.equals(cr.get("passed"))) {
                     anyFailed = true;
                 }
@@ -988,7 +1105,10 @@ final class TestSuiteRunner {
                     : (anyFailed ? "FAIL" : "PASS");
 
             byte[] scopePng = null;
-            if (figurePanels != null && !figurePanels.isEmpty() && time.length > 0) {
+            if (allowFigureRender
+                    && time != null && time.length > 0
+                    && SuiteReportRenderer.shouldRenderFigure(
+                            spec.name, spec.index, status, figurePanels, figScenariosSpec)) {
                 List<String> missingFigSignals = new ArrayList<>();
                 List<VisualRenderer.PanelSpec> panels = VisualRenderer.buildPanelsFromFloatSpecs(
                         figurePanels, time, dataMap, figDark, missingFigSignals);
@@ -1008,8 +1128,9 @@ final class TestSuiteRunner {
                     new LinkedHashMap<>(res.getMetadata()), errorMsg, sparklines,
                     fidelity, screenSummary, scopePng, writtenCsvPath);
         } catch (Exception e) {
+            long elapsed = System.currentTimeMillis() - startMs;
             return new ScenarioOutcome(spec.name, spec.category, path.toString(), "FAIL", spec.overrides,
-                    0L, 0, Map.of(), List.of(), warnings, Map.of(),
+                    elapsed, 0, Map.of(), List.of(), warnings, Map.of(),
                     e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(),
                     List.of(), fidelity, screenSummary, null, null);
         }

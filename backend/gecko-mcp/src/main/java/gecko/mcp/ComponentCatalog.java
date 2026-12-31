@@ -2066,9 +2066,11 @@ public final class ComponentCatalog {
         Map<String, Object> solvers = new LinkedHashMap<>();
         solvers.put("solver", "'be' = backward Euler (robust default), 'trz' = trapezoidal (less numerical damping, 2nd order), 'gs' = Gear-Shichman");
         solvers.put("matrix_solver", "'auto' (default; sparse LU for >= 50 nodes), 'dense' (classic JAMA LU), 'sparse' (Gilbert-Peierls LU with partial pivoting)");
-        solvers.put("adaptive", "Opt-in adaptive step size with LTE-based controller: enabled, relative_tolerance (default 1e-3), min/max step bounds");
+        solvers.put("adaptive", "Opt-in adaptive step size: enabled (default false; setting enabled=false disables both LTE and pwm_event), mode ('lte' or 'pwm_event'), pwm_event (boolean shortcut), relative_tolerance (default 1e-3), min_step/dt_min, max_step/dt_max");
         solvers.put("semiconductor_model", "'classic_pwl' (piecewise-linear flip state machine, default, matches the classic GUI) or 'shockley_nr' (Newton-Raphson on the Shockley diode equation for smooth convergence)");
         solvers.put("data_logging_interval", "Log every Nth time step (default 1)");
+        solvers.put("record_start_time", "Optional start time [s] for waveform recording; skips logging earlier transients");
+        solvers.put("blowup_thresholds", "blowup_max_magnitude (default 1e6) and blowup_max_loss_w (default 1e6 W, averaged over simulated time) control NUMERICAL_BLOWUP warnings");
         return solvers;
     }
 }

@@ -32,6 +32,21 @@ final class SuiteMetrics {
             double[] time,
             Map<String, float[]> dataMap,
             Map<String, Object> metadata) {
+        return evaluateCheck(spec, existingMetrics, metricKinds, time, dataMap, metadata, null);
+    }
+
+    /**
+     * Evaluates a single declarative check specification, optionally reusing cached
+     * FFT results across multiple metrics/checks in the same scenario.
+     */
+    static Map<String, Object> evaluateCheck(
+            Map<String, Object> spec,
+            Map<String, Object> existingMetrics,
+            Map<String, String> metricKinds,
+            double[] time,
+            Map<String, float[]> dataMap,
+            Map<String, Object> metadata,
+            Map<String, Map<String, Object>> fftCache) {
         String label = metricLabel(spec);
         boolean isPureReference = spec.containsKey("name")
                 && !spec.containsKey("signal")
@@ -50,7 +65,7 @@ final class SuiteMetrics {
             measured = existingMetrics.get(label) instanceof Number n ? n.doubleValue() : null;
         } else {
             metric = str(spec, "metric", "mean").toLowerCase(Locale.ROOT);
-            measured = computeMetric(spec, time, dataMap, metadata);
+            measured = computeMetric(spec, time, dataMap, metadata, fftCache);
         }
 
         Map<String, Object> row = new LinkedHashMap<>();
@@ -128,6 +143,10 @@ final class SuiteMetrics {
 
         row.put("measured", measured);
         boolean ok = true;
+        if (metric.startsWith("time_to_") && Boolean.FALSE.equals(spec.get("must_reach"))) {
+            ok = false;
+            row.put("error", "Threshold was reached at t=" + measured + " s (must_reach=false)");
+        }
         double minMargin = Double.POSITIVE_INFINITY;
         if (minBound != null) {
             row.put("min", minBound);
@@ -162,6 +181,19 @@ final class SuiteMetrics {
             double[] time,
             Map<String, float[]> dataMap,
             Map<String, Object> metadata) {
+        return computeMetric(spec, time, dataMap, metadata, null);
+    }
+
+    /**
+     * Computes a named metric over a time window of recorded waveform data or metadata,
+     * optionally reusing cached FFT results across metrics sharing the same signal/window/settings.
+     */
+    static Double computeMetric(
+            Map<String, Object> spec,
+            double[] time,
+            Map<String, float[]> dataMap,
+            Map<String, Object> metadata,
+            Map<String, Map<String, Object>> fftCache) {
         String metric = str(spec, "metric", "mean").toLowerCase(Locale.ROOT);
         if ("metadata".equals(metric)) {
             String key = str(spec, "key", "");
@@ -191,7 +223,7 @@ final class SuiteMetrics {
 
         if ("thd_pct".equals(metric) || "fundamental_rms".equals(metric)
                 || "fundamental_freq_hz".equals(metric) || "iec_61000_3_2_violations".equals(metric)) {
-            return computeFftMetric(metric, spec, signal, time, data, i0, i1);
+            return computeFftMetric(metric, spec, signal, time, data, i0, i1, fftCache);
         }
 
         if ("integral".equals(metric)) {
@@ -221,6 +253,7 @@ final class SuiteMetrics {
         return computeSummaryMetric(metric, data, i0, i1);
     }
 
+    /** Finds inclusive {@code [i0, i1]} indices matching {@code t_start}/{@code t_end}, or {@code null} if empty. */
     static int[] findWindowBounds(double[] time, Map<String, Object> spec) {
         double tStart = num(spec, "t_start", Double.NEGATIVE_INFINITY);
         double tEnd = num(spec, "t_end", Double.POSITIVE_INFINITY);
@@ -305,13 +338,12 @@ final class SuiteMetrics {
 
     private static Double computeFftMetric(
             String metric, Map<String, Object> spec, String signal,
-            double[] time, float[] data, int i0, int i1) {
+            double[] time, float[] data, int i0, int i1,
+            Map<String, Map<String, Object>> fftCache) {
         int len = (i1 - i0) + 1;
         if (len < 16) {
             return null;
         }
-        double[] subT = Arrays.copyOfRange(time, i0, i1 + 1);
-        float[] subData = Arrays.copyOfRange(data, i0, i1 + 1);
         int requestedN = spec.get("fft_size") instanceof Number n ? n.intValue() : 2048;
         int nFft = FrequencyAnalysis.nearestPow2(Math.max(256, Math.min(16384, requestedN)));
         String window = str(spec, "window", "hann").toLowerCase(Locale.ROOT);
@@ -320,8 +352,18 @@ final class SuiteMetrics {
         if (standard != null) {
             standard = standard.toLowerCase(Locale.ROOT);
         }
-        Map<String, Object> fft = FrequencyAnalysis.computeFftMetrics(
-                subT, subData, signal, 0.0, nFft, window, standard);
+        String cacheKey = signal.toLowerCase(Locale.ROOT) + "|" + i0 + "|" + i1 + "|"
+                + nFft + "|" + window + "|" + (standard != null ? standard : "");
+        Map<String, Object> fft = fftCache != null ? fftCache.get(cacheKey) : null;
+        if (fft == null) {
+            double[] subT = (i0 == 0 && i1 == time.length - 1) ? time : Arrays.copyOfRange(time, i0, i1 + 1);
+            float[] subData = (i0 == 0 && i1 == data.length - 1) ? data : Arrays.copyOfRange(data, i0, i1 + 1);
+            fft = FrequencyAnalysis.computeFftMetrics(
+                    subT, subData, signal, 0.0, nFft, window, standard);
+            if (fftCache != null) {
+                fftCache.put(cacheKey, fft);
+            }
+        }
         return switch (metric) {
             case "thd_pct" -> fft.get("thd_pct") instanceof Number n ? n.doubleValue() : null;
             case "fundamental_rms" -> fft.get("fundamental_rms") instanceof Number n ? n.doubleValue() : null;
@@ -389,7 +431,7 @@ final class SuiteMetrics {
             prev = curr;
             hasPrev = true;
         }
-        return (double) crossings;
+        return hasPrev ? (double) crossings : null;
     }
 
     private static Double computeTimeTo(
@@ -413,14 +455,16 @@ final class SuiteMetrics {
         if (!Double.isFinite(threshold)) return null;
         boolean above = "time_above".equals(metric);
         double accum = 0.0;
+        boolean anyFinite = false;
         for (int i = i0; i < i1; i++) {
             double v = data[i];
             if (!Double.isFinite(v)) continue;
+            anyFinite = true;
             if (above ? v > threshold : v < threshold) {
                 accum += Math.max(0.0, time[i + 1] - time[i]);
             }
         }
-        return accum;
+        return anyFinite ? accum : null;
     }
 
     private static Double computeSettlingTime(
@@ -479,6 +523,7 @@ final class SuiteMetrics {
         };
     }
 
+    /** Wraps an angle in radians to the principal interval {@code [-pi, pi]}. */
     static double wrapPi(double angle) {
         double twoPi = 2.0 * Math.PI;
         double r = angle % twoPi;
@@ -487,6 +532,7 @@ final class SuiteMetrics {
         return r;
     }
 
+    /** Returns the display/map label for a metric or check specification. */
     static String metricLabel(Map<String, Object> spec) {
         if (spec.get("name") instanceof String s && !s.isBlank()) {
             return s.trim();
@@ -496,6 +542,7 @@ final class SuiteMetrics {
         return sig + "." + metric;
     }
 
+    /** Returns the minimum finite margin across evaluated checks, or {@code null} if none exist. */
     static Double minCheckMargin(List<Map<String, Object>> checks) {
         double min = Double.POSITIVE_INFINITY;
         boolean found = false;
@@ -508,6 +555,7 @@ final class SuiteMetrics {
         return found ? min : null;
     }
 
+    /** Parses an optional finite double from a number or numeric string; returns {@code null} when absent. */
     static Double optFiniteDouble(Map<String, Object> m, String key) {
         Object v = m.get(key);
         if (v == null) {
@@ -531,13 +579,19 @@ final class SuiteMetrics {
         return d;
     }
 
+    /** Returns a string value for {@code key}, falling back to {@code def} when absent. */
     static String str(Map<String, Object> m, String key, String def) {
         Object v = m.get(key);
         return v instanceof String s ? s : (v != null ? String.valueOf(v) : def);
     }
 
+    /** Returns a finite double value for {@code key} (accepting numbers or numeric strings), else {@code def}. */
     static double num(Map<String, Object> m, String key, double def) {
-        Object v = m.get(key);
-        return v instanceof Number n ? n.doubleValue() : def;
+        try {
+            Double parsed = optFiniteDouble(m, key);
+            return parsed != null ? parsed : def;
+        } catch (IllegalArgumentException ignored) {
+            return def;
+        }
     }
 }
