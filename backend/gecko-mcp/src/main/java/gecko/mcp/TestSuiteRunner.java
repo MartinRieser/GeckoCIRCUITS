@@ -15,7 +15,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.io.RandomAccessFile;
+import java.nio.ByteBuffer;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -748,10 +749,10 @@ final class TestSuiteRunner {
             if (Files.isRegularFile(checkpointPath)) {
                 long size = Files.size(checkpointPath);
                 if (size > 0L) {
-                    try (RandomAccessFile raf = new RandomAccessFile(checkpointPath.toFile(), "r")) {
-                        raf.seek(size - 1L);
-                        int lastByte = raf.read();
-                        if (lastByte != '\n') {
+                    try (SeekableByteChannel ch = Files.newByteChannel(checkpointPath, StandardOpenOption.READ)) {
+                        ch.position(size - 1L);
+                        ByteBuffer last = ByteBuffer.allocate(1);
+                        if (ch.read(last) == 1 && last.get(0) != '\n') {
                             prefix = "\n";
                         }
                     }
@@ -989,8 +990,8 @@ final class TestSuiteRunner {
             worker.interrupt();
             try {
                 worker.join(2_000L);
-            } catch (InterruptedException ignored) {
-                // Already restoring interrupt status below
+            } catch (InterruptedException joinInterrupted) {
+                Thread.currentThread().interrupt();
             }
             Thread.currentThread().interrupt();
             long elapsed = System.currentTimeMillis() - startMs;

@@ -344,6 +344,7 @@ final class SwitchLuCache {
             int h = Long.hashCode(dtBits);
             for (int k = 0; k < switchParams.length; k++) {
                 final double[] p = switchParams[k];
+                // Slot 0 holds the active stamped resistance for all classic switch/diode elements.
                 final long b = (p != null && p.length > 0) ? Double.doubleToRawLongBits(p[0]) : 0L;
                 bits[k] = b;
                 h = 31 * h + Long.hashCode(b);

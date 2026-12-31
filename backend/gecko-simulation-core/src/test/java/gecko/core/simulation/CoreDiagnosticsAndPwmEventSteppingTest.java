@@ -241,11 +241,11 @@ class CoreDiagnosticsAndPwmEventSteppingTest {
     }
 
     // -------------------------------------------------------------------------
-    // 4. PWM-event variable stepping parity (< 1%) and step/wall-time speedup
+    // 4. PWM-event variable stepping parity (< 1% speed/torque, < 1.5% ia RMS) and step reduction
     // -------------------------------------------------------------------------
 
     @Test
-    void pwmEventSteppingMatchesFixedDtWithinOnePercentAndReducesStepsAndWallTime() {
+    void pwmEventSteppingMatchesFixedDtAndReducesSteps() {
         final CircuitModel model = buildSixSwitchSalientIpmsmModel();
         final List<String> signals = List.of("M1.n_rpm", "M1.ia", "M1.Te", "M1.iq");
         final double baseDt = 1.0e-6;

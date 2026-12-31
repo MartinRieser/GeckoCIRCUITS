@@ -246,7 +246,7 @@ Components without documented parameter names accept `parameters_raw` (raw slot 
   "signals": ["vout", "pwm"],
   "parameter_overrides": {"RL.resistance": 4.0},
   "matrix_solver": "auto",
-  "adaptive": {"enabled": false, "mode": "pwm_event", "dt_min": 1e-7, "dt_max": 2e-5, "relative_tolerance": 1e-3},
+  "adaptive": {"enabled": true, "mode": "pwm_event", "dt_min": 1e-7, "dt_max": 2e-5, "relative_tolerance": 1e-3},
   "semiconductor_model": "classic_pwl",
   "thermal": {
     "ambient_temperature": 25.0,
@@ -265,7 +265,7 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 ## Analysis Parameters, Loss Behavior & Diagnostics
 
 ### Additional Analysis Options
-- `adaptive.mode='pwm_event'` with `dt_min` / `dt_max`: enables PWM-event-aligned variable stepping (steps finely across switching edges/dead-time and coarser across constant-topology dwell intervals while landing exactly on scheduled events). Supported in **MCP and `gecko-simulation-core` only** (not exposed in the REST API or UI). Cannot be combined with LTE `adaptiveStepSize` (`adaptive.enabled: true`).
+- `adaptive.mode='pwm_event'` with `dt_min` / `dt_max`: enables PWM-event-aligned variable stepping (steps finely across switching edges/dead-time and coarser across constant-topology dwell intervals while snapping to periodic boundaries). Supported in **MCP and `gecko-simulation-core` only** (not exposed in the REST API or UI). Passing `"enabled": false` disables both modes; combining `"mode": "lte"` with `"pwm_event": true` is rejected.
 - `gecko_run_test_suite` options: supports per-scenario `circuit_path` (omitting top-level `circuit_path` when every scenario defines its own), `checkpoint_path` + `resume` (JSONL incremental resume by scenario name), `timeout_seconds` (per-scenario wall-clock timeout), `export_csv_dir`, `fail_on_blowup` (default `true`), `strict_overrides` (default `false`), `screening` (dual-fidelity promotion config), `figure_panels` (multi-panel oscilloscope PNGs), `include_dashboard` (4-panel campaign summary PNG), and configurable `blowup_max_magnitude` / `blowup_max_loss_w` (defaults `1e6`).
 - `blowup_max_magnitude` / `blowup_max_loss_w`: configurable signal-magnitude and average-loss-power (W) thresholds for `NUMERICAL_BLOWUP` detection (default `1e6`).
 - `end_time` (seconds): supported on `gecko_get_waveforms`, `gecko_measure_metrics`, and `gecko_fft_analysis` to bound the analysis window (`start_time` must be non-negative and strictly less than `end_time`).
