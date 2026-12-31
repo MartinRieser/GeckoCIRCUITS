@@ -176,6 +176,10 @@ public final class SimulationConfig {
     /**
      * Checks whether PWM-event-aligned variable stepping is enabled.
      *
+     * <p>When requested on a circuit that contains no PWM, {@code ControlTaskScheduler},
+     * or legacy C-library event sources, the engine automatically falls back to fixed-dt
+     * stepping and emits a {@code PWM_EVENT_STEPPING_DISABLED} warning.</p>
+     *
      * @return true when the engine steps between exact PWM switching, dead-time,
      *         carrier valley/peak, and scheduled control-task events
      */
@@ -527,12 +531,13 @@ public final class SimulationConfig {
 
         /**
          * Enables PWM-event-aligned variable stepping. Queries active
-         * {@code PwmThreePhaseCalculator} and {@code ControlTaskScheduler} blocks
-         * for exact upcoming switching, dead-time, carrier valley/peak, and
-         * fixed-frequency control tick times: steps finely ({@link #minStepWidth(double)},
-         * defaulting to {@code stepWidth}) across switching edges/dead-time and up
-         * to {@link #maxStepWidth(double)} across constant-topology dwell intervals
-         * while landing exactly on every scheduled event.
+         * {@code PwmThreePhaseCalculator}, {@code ControlTaskScheduler}, and legacy
+         * {@code CLibraryCalculator} blocks for exact upcoming switching, dead-time,
+         * carrier valley/peak, and fixed-frequency control tick times: steps finely
+         * ({@link #minStepWidth(double)}, defaulting to {@code stepWidth}) across switching
+         * edges/dead-time and up to {@link #maxStepWidth(double)} across constant-topology
+         * dwell intervals while landing on every scheduled event. If no event sources are
+         * present, the engine falls back to fixed-dt stepping with a warning.
          *
          * @param enabled true to enable PWM-event-aligned variable stepping
          * @return this builder
@@ -554,9 +559,10 @@ public final class SimulationConfig {
         }
 
         /**
-         * Sets the lower step-size bound of the adaptive controller.
+         * Sets the lower step-size bound for adaptive and PWM-event stepping.
          *
-         * @param minStep minimum step width; {@code <= 0} derives stepWidth/100
+         * @param minStep finite minimum step width; {@code <= 0} derives {@code stepWidth/100}
+         *                for adaptive stepping or {@code stepWidth} for PWM-event stepping
          * @return this builder
          */
         public Builder minStepWidth(double minStep) {
@@ -565,9 +571,9 @@ public final class SimulationConfig {
         }
 
         /**
-         * Sets the upper step-size bound of the adaptive controller.
+         * Sets the upper step-size bound for adaptive and PWM-event stepping.
          *
-         * @param maxStep maximum step width; {@code <= 0} derives from stepWidth
+         * @param maxStep finite maximum step width; {@code <= 0} derives from {@code stepWidth}
          * @return this builder
          */
         public Builder maxStepWidth(double maxStep) {
@@ -755,17 +761,26 @@ public final class SimulationConfig {
          * @return new SimulationConfig
          */
         public SimulationConfig build() {
+            if (!Double.isFinite(minStepWidth)) {
+                throw new IllegalArgumentException("minStepWidth must be finite, got: " + minStepWidth);
+            }
+            if (!Double.isFinite(maxStepWidth)) {
+                throw new IllegalArgumentException("maxStepWidth must be finite, got: " + maxStepWidth);
+            }
+            if (!Double.isFinite(relativeTolerance) || relativeTolerance <= 0.0) {
+                throw new IllegalArgumentException(
+                        "Relative tolerance must be positive, got: " + relativeTolerance);
+            }
             if (adaptiveStepSize && pwmEventStepping) {
                 throw new IllegalArgumentException(
                         "adaptiveStepSize and pwmEventStepping cannot both be enabled");
             }
-            if (pwmEventStepping && minStepWidth > 0.0 && maxStepWidth > 0.0 && minStepWidth > maxStepWidth) {
-                throw new IllegalArgumentException(
-                        "minStepWidth (" + minStepWidth + ") must be <= maxStepWidth (" + maxStepWidth + ")");
-            }
-            if (relativeTolerance <= 0.0) {
-                throw new IllegalArgumentException(
-                        "Relative tolerance must be positive, got: " + relativeTolerance);
+            if (pwmEventStepping && maxStepWidth > 0.0) {
+                final double effectiveMinDt = minStepWidth > 0.0 ? minStepWidth : solverSettings.getStepWidth();
+                if (effectiveMinDt > maxStepWidth) {
+                    throw new IllegalArgumentException(
+                            "effectiveMinDt (" + effectiveMinDt + ") must be <= maxStepWidth (" + maxStepWidth + ")");
+                }
             }
             if (thermalDomainEnabled && thermalCouplings.isEmpty()) {
                 throw new IllegalArgumentException(

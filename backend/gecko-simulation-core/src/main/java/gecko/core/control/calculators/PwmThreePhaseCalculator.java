@@ -422,11 +422,6 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
         return gateOutputsChanged;
     }
 
-    /** Returns {@code true} if an ADC trigger pulse was asserted on the most recent evaluation. */
-    public boolean didEmitTriggerPulse() {
-        return prevAdcTrigOut || prevAdcTrig2Out;
-    }
-
     /**
      * Returns {@code true} when a downstream control block updated the PWM enable/mode
      * input (pin 3) after this block evaluated on the current tick, so the next step
@@ -455,18 +450,20 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
     /**
      * Computes the earliest upcoming periodic carrier / ADC-trigger / shadow-reload boundary
      * strictly after {@code currentTime} [s] (valley, peak, custom or dual-shunt sample phases).
+     *
+     * @param currentTime current simulation time [s]
+     * @return next periodic boundary time strictly after {@code currentTime}, or
+     *         {@link Double#POSITIVE_INFINITY} if none exists
      */
     public double nextPeriodicEventTime(final double currentTime) {
         final double t = Math.max(0.0, currentTime);
-        final double timeEps = 1e-12;
+        final double timeEps = Math.max(1e-15, EPS * periodSec);
         double best = Double.POSITIVE_INFINITY;
 
         final double uNow = t * fPwmHz;
         final long mBase = (long) Math.floor(uNow + EPS);
-        final double nextValley = (mBase + 1L) * periodSec;
-        if (nextValley > t + timeEps) {
-            best = Math.min(best, nextValley);
-        }
+        final double nextValley = nextCarrierPhaseTime(t, mBase, 0.0, timeEps);
+        best = Math.min(best, nextValley);
         if (carrierMode == CARRIER_CENTER_ALIGNED
                 || samplePhasePreset == SAMPLE_PEAK
                 || samplePhasePreset == SAMPLE_VALLEY_AND_PEAK
@@ -488,10 +485,18 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
     /**
      * Computes the earliest upcoming phase-leg compare crossing or active dead-time
      * expiration strictly after {@code currentTime} [s].
+     *
+     * <p>Compare crossings are nudged forward by {@code edgeNudge = max(1e-11, 1e-7 * periodSec)}
+     * so the stepped time lands strictly past the switching threshold rather than sitting on
+     * an ambiguous floating-point tie.</p>
+     *
+     * @param currentTime current simulation time [s]
+     * @return next switching/dead-time event time strictly after {@code currentTime}, or
+     *         {@link Double#POSITIVE_INFINITY} if none exists
      */
     public double nextSwitchingEventTime(final double currentTime) {
         final double t = Math.max(0.0, currentTime);
-        final double timeEps = 1e-12;
+        final double timeEps = Math.max(1e-15, EPS * periodSec);
         double best = Double.POSITIVE_INFINITY;
 
         // 1. Active dead-time expirations

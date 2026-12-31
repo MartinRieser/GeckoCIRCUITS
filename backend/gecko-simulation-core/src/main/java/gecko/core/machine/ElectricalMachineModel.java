@@ -63,6 +63,15 @@ public interface ElectricalMachineModel {
      * after {@link #commitStep}. Models with salient/saturated inductive residual
      * voltages may carry forward their committed residual {@code d(psi_res)/dt}
      * to start the next step's fixed-point solve close to the converged solution.
+     *
+     * <p><strong>Buffer aliasing:</strong> implementations may return a reused internal
+     * array buffer whose contents are overwritten on subsequent calls to
+     * {@link #computeCompanionEmf} or {@code predictNextCompanionEmf}.</p>
+     *
+     * @param lastCurrents converged branch currents [A] from the just-committed step
+     * @param dt integration step width [s]
+     * @param nextTime simulation time of the upcoming step [s]
+     * @return companion EMF vector [V] (may alias an internal scratch buffer)
      */
     default double[] predictNextCompanionEmf(double[] lastCurrents, double dt, double nextTime) {
         return computeCompanionEmf(lastCurrents, dt, nextTime);

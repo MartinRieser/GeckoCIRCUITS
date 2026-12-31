@@ -16,6 +16,7 @@ package gecko.core.simulation;
 import gecko.core.circuit.circuitcomponents.CircuitTypCore;
 import gecko.core.circuit.netlist.CircuitNetlist;
 import gecko.core.circuit.parameters.DiodeParameters;
+import gecko.core.circuit.parameters.SwitchParameters;
 
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -72,9 +73,13 @@ final class SwitchLuCache {
     private Map<SwitchStateKey, Object> fallbackMap;
     private SwitchStateKey fallbackProbe;
 
+    /** Maximum permitted {@code maxEntries} so power-of-two table sizing cannot overflow {@code int}. */
+    private static final int MAX_SUPPORTED_ENTRIES = 1 << 29;
+
     SwitchLuCache(final CircuitNetlist netlist, final int[] switchIndices, final int maxEntries) {
-        if (maxEntries < 1) {
-            throw new IllegalArgumentException("maxEntries must be >= 1, got: " + maxEntries);
+        if (maxEntries < 1 || maxEntries > MAX_SUPPORTED_ENTRIES) {
+            throw new IllegalArgumentException(
+                    "maxEntries must be in [1, " + MAX_SUPPORTED_ENTRIES + "], got: " + maxEntries);
         }
         this.maxEntries = maxEntries;
         this.switchCount = switchIndices.length;
@@ -89,8 +94,8 @@ final class SwitchLuCache {
             final int elemIdx = switchIndices[k];
             final double[] p = netlist.getParameter(elemIdx);
             final CircuitTypCore type = netlist.getType(elemIdx);
-            final int onIdx = (type == CircuitTypCore.LK_S) ? 1 : DiodeParameters.INDEX_R_ON;
-            final int offIdx = (type == CircuitTypCore.LK_S) ? 2 : DiodeParameters.INDEX_R_OFF;
+            final int onIdx = (type == CircuitTypCore.LK_S) ? SwitchParameters.INDEX_R_ON : DiodeParameters.INDEX_R_ON;
+            final int offIdx = (type == CircuitTypCore.LK_S) ? SwitchParameters.INDEX_R_OFF : DiodeParameters.INDEX_R_OFF;
             this.switchParams[k] = p;
             this.rOnSlot[k] = onIdx;
             this.rOffSlot[k] = offIdx;
@@ -163,7 +168,11 @@ final class SwitchLuCache {
             putBitmask(lastBitmask, lastDtBits, factorization);
         } else {
             ensureFallback();
-            fallbackMap.put(fallbackProbe.copy(), factorization);
+            final SwitchStateKey key = fallbackProbe.copy();
+            if (!fallbackMap.containsKey(key) && size() >= maxEntries) {
+                evictOneEntryForFallback();
+            }
+            fallbackMap.put(key, factorization);
         }
     }
 
@@ -233,8 +242,14 @@ final class SwitchLuCache {
             }
             slot = (slot + 1) & tableMask;
         }
-        if (bitmaskSize >= maxEntries) {
-            evictLeastRecentlyUsed();
+        if (size() >= maxEntries) {
+            if (fallbackMap != null && !fallbackMap.isEmpty()) {
+                final var it = fallbackMap.entrySet().iterator();
+                it.next();
+                it.remove();
+            } else {
+                evictLeastRecentlyUsed();
+            }
             slot = hashSlot(mask, dtBits);
             while (values[slot] != null) {
                 slot = (slot + 1) & tableMask;
@@ -278,6 +293,16 @@ final class SwitchLuCache {
         dtKeys[hole] = 0L;
         accessStamp[hole] = 0L;
         bitmaskSize--;
+    }
+
+    private void evictOneEntryForFallback() {
+        if (bitmaskSize > 0) {
+            evictLeastRecentlyUsed();
+        } else if (fallbackMap != null && !fallbackMap.isEmpty()) {
+            final var it = fallbackMap.entrySet().iterator();
+            it.next();
+            it.remove();
+        }
     }
 
     private int hashSlot(final long mask, final long dtBits) {
