@@ -193,8 +193,10 @@ class CustomResistorStamperTest {
 
 ### Backend (`backend/`)
 
+All backend modules and the root reactor enforce **JDK 25 exclusively (`[25,26)`)** via `maven-enforcer-plugin`. For standalone headless CLI / test-suite runs without an MCP client, use `scripts/gecko-cli.ps1` (Windows) or `scripts/gecko-cli.sh` (Linux/macOS).
+
 ```bash
-# Build, unit/integration tests, GUI-free enforcer check, and >=30% core JaCoCo coverage gate
+# Build, unit/integration tests, JDK 25 & GUI-free enforcer checks, and >=30% core JaCoCo coverage gate
 mvn clean verify
 
 # View JaCoCo coverage report

@@ -73,6 +73,11 @@ Immutable configuration for a headless simulation run. Built using the builder p
 | `stepWidth(dt)` | `double` | Simulation time step (seconds) |
 | `simulationDuration(t)` | `double` | Total simulation time (seconds) |
 | `solverType(type)` | `SolverType` | Solver algorithm (BE, TRZ, GS) |
+| `adaptiveStepSize(flag)` | `boolean` | Enable LTE-based adaptive step-size control (mutually exclusive with `pwmEventStepping`) |
+| `pwmEventStepping(flag)` | `boolean` | Enable PWM-event-aligned variable stepping across switching edges and dwell intervals (MCP + core only; not exposed in REST/UI) |
+| `relativeTolerance(tol)` | `double` | Relative LTE tolerance for adaptive stepping (must be positive) |
+| `minStepWidth(dt)` | `double` | Lower step-size bound (`<= 0` derives `stepWidth/100` for adaptive or `stepWidth` for `pwmEventStepping`) |
+| `maxStepWidth(dt)` | `double` | Upper step-size bound (`<= 0` derives from `stepWidth`) |
 | `parameterOverride(name, value)` | `String, double` | Override circuit parameter |
 | `enableDataLogging(flag)` | `boolean` | Enable/disable data recording |
 | `dataLoggingInterval(n)` | `int` | Record every N-th step |
@@ -86,6 +91,7 @@ Immutable configuration for a headless simulation run. Built using the builder p
 | `getParameterOverrides()` | `Map<String, Double>` | Unmodifiable parameter map |
 | `isDataLoggingEnabled()` | `boolean` | Whether logging is on |
 | `getDataLoggingInterval()` | `int` | Logging step interval |
+| `isPwmEventStepping()` | `boolean` | Whether PWM-event-aligned variable stepping is enabled |
 
 ---
 
@@ -157,6 +163,13 @@ if (!events.isEmpty()) {
 | `getCrossingTime()` | `double` | Exact time of zero crossing |
 | `getDirection()` | `Direction` | `RISING` or `FALLING` |
 | `getThreshold()` | `double` | Threshold value crossed |
+
+---
+
+## Performance & Caching Internals
+
+- **`SwitchLuCache`**: Package-private switch-topology LU factorization cache used by `HeadlessSimulationEngine`. For circuits with `<= 64` binary piecewise-linear switches/diodes (`rOn`/`rOff` matching exact IEEE-754 bits), it packs topology state into a single `long` bitmask paired with `dtBits` in a zero-allocation open-addressed linear-probing table with LRU eviction. Keying by `(switchMask, dtBits)` preserves factorizations across variable-timestep transitions (`pwmEventStepping`, `adaptiveStepSize`). Circuits with `> 64` switches or intermediate resistances fall back transparently to an exact `long[]` `SwitchStateKey` `LinkedHashMap`.
+- **Anderson Acceleration (`AA(1)`)**: Used in the electric machine fixed-point coupling loop inside `HeadlessSimulationEngine` to eliminate linear saliency contraction modes and speed up convergence.
 
 ---
 

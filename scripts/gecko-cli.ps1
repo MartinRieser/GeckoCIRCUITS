@@ -1,8 +1,8 @@
 <#
 .SYNOPSIS
     Strict JDK 25 launcher for the GeckoCIRCUITS standalone headless CLI.
-    Preserves the caller's working directory so external benches (e.g. mtb_sim)
-    resolve relative paths cleanly without requiring GECKO_HOME.
+    Preserves the caller's working directory so external benches resolve relative paths
+    cleanly without requiring GECKO_HOME.
 #>
 $ErrorActionPreference = 'Stop'
 
@@ -16,7 +16,7 @@ function Test-IsJdk25 {
         # PowerShell 5.1 turns native stderr (java -version) into ErrorRecords under 'Stop'.
         $ErrorActionPreference = 'Continue'
         $verOutput = (& $JavaExe -version 2>&1) | ForEach-Object { $_.ToString() } | Out-String
-        return ($verOutput -match 'version "25(\.|"|\s|$)')
+        return ($verOutput -match 'version "25([.+ -]|"|$)')
     } catch {
         return $false
     } finally {
@@ -28,7 +28,12 @@ function Resolve-Jdk25Executable {
     $candidates = New-Object System.Collections.Generic.List[string]
 
     if ($env:GECKO_JDK25_HOME) {
-        $candidates.Add((Join-Path $env:GECKO_JDK25_HOME 'bin\java.exe'))
+        $gHomeJava = Join-Path $env:GECKO_JDK25_HOME 'bin\java.exe'
+        if (-not (Test-IsJdk25 -JavaExe $gHomeJava)) {
+            [Console]::Error.WriteLine("[gecko-cli] WARNING: GECKO_JDK25_HOME is set to '$env:GECKO_JDK25_HOME', which does not provide JDK 25; searching other locations.")
+        } else {
+            $candidates.Add($gHomeJava)
+        }
     }
     if ($env:JAVA_HOME) {
         $candidates.Add((Join-Path $env:JAVA_HOME 'bin\java.exe'))
@@ -65,10 +70,12 @@ $repoRoot = Split-Path -Parent $PSScriptRoot
 $jarPath = Join-Path $repoRoot 'backend\gecko-mcp\target\gecko-mcp.jar'
 if (-not (Test-Path -LiteralPath $jarPath)) {
     [Console]::Error.WriteLine("[gecko-cli] ERROR: Packaged JAR not found: $jarPath")
-    [Console]::Error.WriteLine('[gecko-cli] Build it with JDK 25: mvn -pl backend/gecko-mcp package')
+    [Console]::Error.WriteLine('[gecko-cli] Build it with JDK 25: mvn -pl backend/gecko-mcp -am package')
     exit 2
 }
 
 $xmx = if ($env:GECKO_XMX -and $env:GECKO_XMX.Trim()) { $env:GECKO_XMX.Trim() } else { '4g' }
-& $javaExe '--enable-native-access=ALL-UNNAMED' "-Xmx$xmx" '-jar' $jarPath @args
+$cliArgs = if ($args.Count -eq 0) { @('help') } else { $args }
+$ErrorActionPreference = 'Continue'
+& $javaExe '--enable-native-access=ALL-UNNAMED' "-Xmx$xmx" '-jar' $jarPath @cliArgs
 exit $LASTEXITCODE

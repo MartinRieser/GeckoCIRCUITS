@@ -37,7 +37,7 @@ GeckoCIRCUITS/
 ├── backend/
 │   ├── gecko-simulation-core/       # 197 Java classes: MNA engine, .ipes I/O, DRC, NativeC, calculators
 │   ├── gecko-rest-api/              # 60 Java classes: Spring Boot 4.1.1 REST, SSE, STOMP WebSocket, embedded UI
-│   └── gecko-mcp/                   # 29 Java classes: stdio MCP JSON-RPC 2.0 server (29 tools) + SVG/PNG exporter
+│   └── gecko-mcp/                   # 32 Java classes: stdio MCP JSON-RPC 2.0 server (29 tools) + standalone CLI + SVG/PNG exporter
 ├── frontend/                        # 82 TS/TSX files: React 19 schematic editor, scope plots, FFT, loss view
 ├── desktop/                         # 10 Rust files: Tauri 2 desktop shell (`gecko-desktop`) + `gecko-engine` crate
 ├── geckopy/                         # Python SDK wrapping gecko-mcp (`Circuit`, `SimulationResult`, `Metrics`)
@@ -65,15 +65,15 @@ GeckoCIRCUITS/
 1. **Parser (`gecko.core.io.CircuitFileParser`)**: Reads plain UTF-8 `.ipes` circuit files (plus gzip-compressed `.ipes` archives).
 2. **Design Rule Check (`CircuitValidator`)**: Verifies ground references, short circuits, floating terminals, and control-block syntax/libraries.
 3. **Netlist & MNA Stampers (`gecko.core.circuit.netlist`, `gecko.core.circuit.matrix`)**: `IMatrixStamper` and `IStatefulStamper` implementations stamp conductances/sources into `MatrixAccumulator` and track switching transitions.
-4. **Solvers (`gecko.core.simulation.solver`)**: Backward Euler (`SOLVER_BE`), Trapezoidal (`SOLVER_TRZ`), and Gear-Shichman (`SOLVER_GS`), plus `ZeroCrossingDetector` and multi-domain coupling (`DomainCoupler`).
+4. **Solvers (`gecko.core.simulation.solver`)**: Backward Euler (`SOLVER_BE`), Trapezoidal (`SOLVER_TRZ`), and Gear-Shichman (`SOLVER_GS`), plus `ZeroCrossingDetector`, `SwitchLuCache` (bitmask `(switchMask, dtBits)` LU factorization cache), Anderson Acceleration (`AA(1)`) for electric machine coupling, and multi-domain coupling (`DomainCoupler`).
 5. **Control & Firmware Blocks**:
    - **74 calculator classes** under `gecko.core.control.calculators` implementing `AbstractControlCalculatable`.
    - **Script Block (`typ 61`)**: Pure-Java per-step script evaluator (`ScriptBlockCalculator`).
    - **NativeC Block (`typ 88`)**: Loads user-compiled C/C++ shared libraries via JDK 25 FFM (`CLibraryCalculator`, `gecko_c_block.h`).
 
-### 3.2 GUI-Free Enforcer Boundary
+### 3.2 JDK 25 & GUI-Free Enforcer Boundary
 
-`backend/gecko-simulation-core/pom.xml` configures `maven-enforcer-plugin` to ban GUI framework dependencies (`org.openjfx`, SWT) and enforce >=30% JaCoCo instruction coverage during `mvn verify`.
+All backend modules (`gecko-simulation-core`, `gecko-rest-api`, `gecko-mcp`) and the root reactor `pom.xml` enforce JDK 25 exclusively (`[25,26)`) via `maven-enforcer-plugin`. `backend/gecko-simulation-core/pom.xml` also bans GUI framework dependencies (`org.openjfx`, SWT) and enforces >=30% JaCoCo instruction coverage during `mvn verify`.
 
 ---
 
@@ -98,7 +98,7 @@ Served under servlet context path `/gecko` on port `8080` by default (see [REST 
 
 ### 4.3 MCP Server & Python SDK (`backend/gecko-mcp`, `geckopy/`)
 
-`gecko-mcp.jar` runs headless in-process simulations over MCP JSON-RPC 2.0 stdio with 29 tools (plus 8 resources and 6 prompts) covering circuit creation (`pfc`, `llc`, generic netlists), atomic batch edits, DRC validation, SPICE/LTspice import, component/script patching, simulation metrics/waveforms, configurable switching losses, parallel sweeps, scenario test suites, FFT/Bode analysis, solver verification, PFC tuning, SVG/PNG/report export, live GUI co-editing, and engine reset. `geckopy/` provides a Python API (`Circuit`, `SimulationResult`, `Metrics`, `Waveforms`) over `gecko-mcp.jar`. See [MCP Interface](mcp.md).
+`gecko-mcp.jar` runs headless in-process simulations over MCP JSON-RPC 2.0 stdio with 29 tools (plus 8 resources and 6 prompts) covering circuit creation (`pfc`, `llc`, generic netlists), atomic batch edits, DRC validation, SPICE/LTspice import, component/script patching, simulation metrics/waveforms, configurable switching losses, parallel sweeps, scenario test suites, FFT/Bode analysis, solver verification, PFC tuning, SVG/PNG/report export, live GUI co-editing, and engine reset. It also exposes a standalone headless CLI via `scripts/gecko-cli.ps1` / `scripts/gecko-cli.sh` (`suite`, `call`, `inspect`, `validate`, `signals`, `help`). `geckopy/` provides a Python API (`Circuit`, `SimulationResult`, `Metrics`, `Waveforms`) over `gecko-mcp.jar`. See [MCP Interface](mcp.md).
 
 ---
 

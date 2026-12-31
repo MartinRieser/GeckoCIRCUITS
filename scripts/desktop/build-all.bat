@@ -18,18 +18,21 @@ python scripts\desktop\build-engine.py %*
 if errorlevel 1 exit /b 1
 
 set "TAURI_BUILD_ARGS="
-if not defined TAURI_SIGNING_PRIVATE_KEY (
-    echo TAURI_SIGNING_PRIVATE_KEY not set -- building without updater artifacts.
-    set TAURI_BUILD_ARGS=--config "{\"bundle\":{\"createUpdaterArtifacts\":false}}"
+set "HAS_SIGNING_KEY="
+if defined TAURI_SIGNING_PRIVATE_KEY set "HAS_SIGNING_KEY=1"
+if defined TAURI_SIGNING_PRIVATE_KEY_PATH set "HAS_SIGNING_KEY=1"
+if not defined HAS_SIGNING_KEY (
+    echo TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PATH not set -- building without updater artifacts.
+    set "TAURI_BUILD_ARGS=--config {\"bundle\":{\"createUpdaterArtifacts\":false}}"
 )
 if defined GECKO_TAURI_BUNDLES (
-    set TAURI_BUILD_ARGS=%TAURI_BUILD_ARGS% --bundles %GECKO_TAURI_BUNDLES%
+    set "TAURI_BUILD_ARGS=%TAURI_BUILD_ARGS% --bundles %GECKO_TAURI_BUNDLES%"
 )
 
 cd desktop\app
 where tauri >nul 2>nul
 if %errorlevel% equ 0 (
-    tauri build %TAURI_BUILD_ARGS%
+    call tauri build %TAURI_BUILD_ARGS%
     exit /b %errorlevel%
 )
 where cargo-tauri >nul 2>nul
@@ -37,5 +40,5 @@ if %errorlevel% equ 0 (
     cargo tauri build %TAURI_BUILD_ARGS%
     exit /b %errorlevel%
 )
-npx @tauri-apps/cli build %TAURI_BUILD_ARGS%
+call npx @tauri-apps/cli build %TAURI_BUILD_ARGS%
 exit /b %errorlevel%

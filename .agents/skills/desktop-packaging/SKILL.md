@@ -19,9 +19,15 @@ python3 scripts/desktop/build-engine.py
 scripts/desktop/build-all.bat        # Windows: NSIS .exe, .msi in desktop/target/release/bundle
 ./scripts/desktop/build-all.sh       # Linux/macOS: .deb, .rpm, .AppImage, .dmg
 
+# Optional env vars for build-all.{bat,sh}:
+#   GECKO_TAURI_BUNDLES=nsis                              # Build specific bundle(s) only
+#   TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PATH
+#     When neither is set, updater artifacts are disabled automatically.
+
 # Helper scripts
 python3 scripts/desktop/set-version.py X.Y.Z             # Sync version across tauri.conf.json & pom.xml
 python3 scripts/desktop/write-mcp-launchers.py --dest <dir>  # Emit standalone MCP launchers
+./scripts/gecko-cli.sh help                              # Standalone headless CLI (or scripts\gecko-cli.ps1)
 ```
 
 ### Packaging Output Directory

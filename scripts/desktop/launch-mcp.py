@@ -6,31 +6,56 @@ and starts the shaded gecko-mcp jar over stdio.
 """
 
 import os
+import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+_JDK25_VERSION_RE = re.compile(r'version "25([.+-]|\s|"|$)')
+
+
+def _is_jdk25(java_exe: Path) -> bool:
+    if not java_exe.is_file():
+        return False
+    try:
+        proc = subprocess.run(
+            [str(java_exe), "-version"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+    except OSError:
+        return False
+    output = f"{proc.stdout}\n{proc.stderr}"
+    return bool(_JDK25_VERSION_RE.search(output))
 
 
 def find_java() -> Path:
+    exe_name = "java.exe" if sys.platform == "win32" else "java"
+
     # 1. Bundled desktop engine runtime
-    bundled = REPO_ROOT / "desktop" / "app" / "engine" / "runtime" / "bin" / ("java.exe" if sys.platform == "win32" else "java")
-    if bundled.is_file():
+    bundled = REPO_ROOT / "desktop" / "app" / "engine" / "runtime" / "bin" / exe_name
+    if _is_jdk25(bundled):
         return bundled
 
-    # 2. JAVA_HOME
-    if os.environ.get("JAVA_HOME"):
-        cand = Path(os.environ["JAVA_HOME"]) / "bin" / ("java.exe" if sys.platform == "win32" else "java")
-        if cand.is_file():
-            return cand
+    # 2. GECKO_JDK25_HOME / JAVA_HOME
+    for env_var in ("GECKO_JDK25_HOME", "JAVA_HOME"):
+        home = os.environ.get(env_var)
+        if home:
+            for cand in (Path(home) / "bin" / exe_name, Path(home) / "Contents" / "Home" / "bin" / exe_name):
+                if _is_jdk25(cand):
+                    return cand
 
     # 3. ~/.jdks
     jdk_home = Path.home() / ".jdks"
     if jdk_home.is_dir():
         for cand in sorted(jdk_home.glob("jdk-25*"), reverse=True):
-            exe = cand / "bin" / ("java.exe" if sys.platform == "win32" else "java")
-            if exe.is_file():
-                return exe
+            for exe in (cand / "bin" / exe_name, cand / "Contents" / "Home" / "bin" / exe_name):
+                if _is_jdk25(exe):
+                    return exe
 
     # 4. Program Files on Windows
     if sys.platform == "win32":
@@ -39,13 +64,12 @@ def find_java() -> Path:
             if base.is_dir():
                 for cand in sorted(base.glob("jdk-25*"), reverse=True):
                     exe = cand / "bin" / "java.exe"
-                    if exe.is_file():
+                    if _is_jdk25(exe):
                         return exe
 
     # 5. Default java on PATH
-    import shutil
     resolved = shutil.which("java")
-    if resolved:
+    if resolved and _is_jdk25(Path(resolved)):
         return Path(resolved)
 
     raise SystemExit("ERROR: JDK 25 java executable not found.")
@@ -113,6 +137,7 @@ def main():
     atexit.register(_cleanup)
     cmd = [
         str(java),
+        "--enable-native-access=ALL-UNNAMED",
         "-Dsun.zip.disableMemoryMapping=true",
         f"-Dgecko.mcp.sourceJar={jar}",
         "-jar",

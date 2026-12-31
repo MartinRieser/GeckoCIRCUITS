@@ -16,10 +16,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 UNIX_BODY = ('#!/usr/bin/env bash\n'
              'DIR="$(cd "$(dirname "$0")" && pwd)"\n'
-             'exec "$DIR/engine/runtime/bin/java" -jar "$DIR/engine/gecko-mcp.jar" "$@"\n')
+             'exec "$DIR/engine/runtime/bin/java" --enable-native-access=ALL-UNNAMED -jar "$DIR/engine/gecko-mcp.jar" "$@"\n')
 WIN_BODY = ('@echo off\r\n'
             'set "DIR=%~dp0"\r\n'
-            '"%DIR%engine\\runtime\\bin\\java.exe" -jar "%DIR%engine\\gecko-mcp.jar" %*\r\n')
+            '"%DIR%engine\\runtime\\bin\\java.exe" --enable-native-access=ALL-UNNAMED -jar "%DIR%engine\\gecko-mcp.jar" %*\r\n')
 
 
 def main():

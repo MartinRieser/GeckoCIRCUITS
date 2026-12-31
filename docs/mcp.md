@@ -16,7 +16,7 @@ GeckoCIRCUITS ships a native [Model Context Protocol (MCP)](https://modelcontext
 | **Tools Exposed** | **29 tools** (authoring, live GUI bridge, atomic batch edits, SPICE import, PNG visual feedback, sweeps, scenario test suites, verification, FFT/Bode, specs, HTML reports) |
 | **Resources** | **8** (catalog, script language, control blocks, workflow, multi-domain, topologies, examples, live session) |
 | **Prompts** | **6** (`design-buck`, `design-llc`, `thermal-audit`, `debug-convergence`, `emi-filter-design`, `compare-pfc-topologies`) |
-| **CLI Modes** | `java -jar gecko-mcp.jar [mcp \| tools \| version]` |
+| **CLI Modes** | `java -jar gecko-mcp.jar [mcp \| suite \| call \| inspect \| validate \| signals \| tools \| version \| help]` |
 
 Simulations run in-process via the bundled Java server (`launch-mcp.py` / `gecko-mcp.jar`), the full `SimulationConfig` surface is exposed (parameter overrides, matrix solver selection, adaptive stepping, thermal and magnetic domains), and circuits are authored through the same `CircuitModel` the engine consumes.
 
@@ -168,6 +168,36 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 
 ---
 
+## Standalone Headless CLI
+
+`gecko-mcp.jar` also ships a standalone headless CLI (`gecko.mcp.TestSuiteCli`) for CI, Python, PowerShell, and Bash workflows without any MCP server or LLM client. Use the JDK 25 wrapper scripts:
+
+```powershell
+# Windows (PowerShell)
+.\scripts\gecko-cli.ps1 help
+.\scripts\gecko-cli.ps1 suite path\to\suite.json
+.\scripts\gecko-cli.ps1 inspect path\to\circuit.ipes
+.\scripts\gecko-cli.ps1 validate path\to\circuit.ipes
+.\scripts\gecko-cli.ps1 signals path\to\circuit.ipes
+.\scripts\gecko-cli.ps1 call gecko_simulate --args-file args.json
+```
+
+```sh
+# Linux / macOS (POSIX sh)
+./scripts/gecko-cli.sh help
+./scripts/gecko-cli.sh suite path/to/suite.json
+./scripts/gecko-cli.sh inspect path/to/circuit.ipes
+./scripts/gecko-cli.sh validate path/to/circuit.ipes
+./scripts/gecko-cli.sh signals path/to/circuit.ipes
+./scripts/gecko-cli.sh call gecko_simulate --args-file args.json
+```
+
+- **JDK 25 enforcement**: Both launchers require JDK 25 exclusively (`[25,26)`), checking `GECKO_JDK25_HOME`, the bundled runtime (in `gecko-cli.sh`), `JAVA_HOME`, `~/.jdks/jdk-25*`, standard OS locations, and `PATH`. Running with no arguments prints `help`.
+- **Path resolution**: All relative paths passed on the CLI resolve against the **caller's current working directory** (never `GECKO_HOME`). Relative paths *inside* a suite JSON file resolve against that suite file's **parent directory**.
+- **Exit codes**: `0` success/pass, `1` suite `FAIL`, `2` usage/runtime error.
+
+---
+
 ## Key Tool Schemas
 
 ### `gecko_create_circuit`
@@ -216,7 +246,7 @@ Components without documented parameter names accept `parameters_raw` (raw slot 
   "signals": ["vout", "pwm"],
   "parameter_overrides": {"RL.resistance": 4.0},
   "matrix_solver": "auto",
-  "adaptive": {"enabled": false, "relative_tolerance": 1e-3},
+  "adaptive": {"enabled": false, "mode": "pwm_event", "dt_min": 1e-7, "dt_max": 2e-5, "relative_tolerance": 1e-3},
   "semiconductor_model": "classic_pwl",
   "thermal": {
     "ambient_temperature": 25.0,
@@ -235,6 +265,9 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 ## Analysis Parameters, Loss Behavior & Diagnostics
 
 ### Additional Analysis Options
+- `adaptive.mode='pwm_event'` with `dt_min` / `dt_max`: enables PWM-event-aligned variable stepping (steps finely across switching edges/dead-time and coarser across constant-topology dwell intervals while landing exactly on scheduled events). Supported in **MCP and `gecko-simulation-core` only** (not exposed in the REST API or UI). Cannot be combined with LTE `adaptiveStepSize` (`adaptive.enabled: true`).
+- `gecko_run_test_suite` options: supports per-scenario `circuit_path` (omitting top-level `circuit_path` when every scenario defines its own), `checkpoint_path` + `resume` (JSONL incremental resume by scenario name), `timeout_seconds` (per-scenario wall-clock timeout), `export_csv_dir`, `fail_on_blowup` (default `true`), `strict_overrides` (default `false`), `screening` (dual-fidelity promotion config), `figure_panels` (multi-panel oscilloscope PNGs), `include_dashboard` (4-panel campaign summary PNG), and configurable `blowup_max_magnitude` / `blowup_max_loss_w` (defaults `1e6`).
+- `blowup_max_magnitude` / `blowup_max_loss_w`: configurable signal-magnitude and average-loss-power (W) thresholds for `NUMERICAL_BLOWUP` detection (default `1e6`).
 - `end_time` (seconds): supported on `gecko_get_waveforms`, `gecko_measure_metrics`, and `gecko_fft_analysis` to bound the analysis window (`start_time` must be non-negative and strictly less than `end_time`).
 - `settling_time` (seconds): supported on `gecko_bode_sweep` to discard initial turn-on/DC-bias transients before single-bin DFT extraction (detrended and Hann-windowed over whole cycles).
 - `include_svg` (boolean): supported on `gecko_create_circuit` to return the rendered schematic SVG inline.
@@ -253,7 +286,8 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 - IEC 61000-3-2 Class A even harmonic limits use `0.23 * (8 / n)` for `n >= 8`.
 
 ### Runtime & DRC Warnings / Errors
-- `NUMERICAL_BLOWUP`: emitted on NaN/Inf values, `|v| > 1e6`, or average loss `> 1 MW`.
+- `NUMERICAL_BLOWUP`: emitted on NaN/Inf values, `|v| > blowup_max_magnitude` (default `1e6`), or average loss `> blowup_max_loss_w` (default `1e6` W / 1 MW).
+- `EXTERNAL_TORQUE_OVERRIDES_CONSTANT_LOAD`: warning emitted when a PMSM machine has both an external torque input and a non-zero constant load torque configured.
 - `SCRIPT_COMPILE_ERROR`: emitted when a script block fails to compile (outputs remain at their initial values).
 - `SCRIPT_DIVIDE_BY_ZERO`: emitted when a script block evaluates division or modulo by zero at runtime (result forced to `0`).
 - `CONTROL_WIRE_SHORT`: error emitted when two control outputs share the same control net.

@@ -75,6 +75,8 @@ editor in a standalone app window:
 | Windows | `run-gecko.bat` or `.\run-gecko.ps1` |
 | Linux / macOS / WSL | `./run-gecko.sh` |
 
+For standalone headless CLI & test-suite execution without starting the GUI or an MCP client, use `.\scripts\gecko-cli.ps1` (Windows) or `./scripts/gecko-cli.sh` (Linux/macOS); see the [MCP Guide](docs/mcp.md).
+
 ## Examples
 
 The [`examples/`](examples/README.md) directory ships **44 curated quick-open circuits** accessible from **File > Open Example...** — including **13 Motor Drives examples** (a full 6-switch inverter with low-side shunts, flux observer & graphical FOC, plus open- and closed-loop PMSM, ASM/induction, brushed DC/universal TRIAC, SynRM, and wound-rotor EESM), buck/boost/flyback/LLC converters, coupled electro-thermal stacks, conducted-EMC LISN benches, multi-op-amp analog filters, nonlinear magnetics, and full multi-domain showcases. Additional educational circuits live in `resources/`:
@@ -110,9 +112,9 @@ run-gecko.bat    &:: Windows
 mvn test
 ```
 
-Requires: Java 25 JDK + Maven 3.6+
+Requires: **JDK 25 exclusively (`[25,26)`)** + Maven 3.6+ (enforced by `maven-enforcer-plugin` in the reactor and all backend module POMs).
 
-> If the build fails with `error: release version 25 not supported`, Maven is running on an older JDK.
+> If the build fails with `GeckoCIRCUITS requires JDK 25 exclusively` or `error: release version 25 not supported`, Maven is running on a different JDK version.
 > Point `JAVA_HOME` at a JDK 25 installation and verify with `mvn -version` (it prints the Java version Maven uses).
 
 ## Logging Configuration

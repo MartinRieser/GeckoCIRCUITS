@@ -133,7 +133,10 @@
         {
             "label": "Desktop: Build Installer (Full)",
             "type": "shell",
-            "command": "./scripts/desktop/build-all.sh",
+            "command": "bash",
+            "args": [
+                "scripts/desktop/build-all.sh"
+            ],
             "windows": {
                 "command": "cmd",
                 "args": [
@@ -156,9 +159,10 @@
         {
             "label": "Desktop: Build Windows Setup (.exe only)",
             "type": "shell",
-            "command": "echo",
+            "command": "sh",
             "args": [
-                "This task builds the Windows NSIS setup .exe and is only supported on Windows."
+                "-c",
+                "echo 'This task builds the Windows NSIS setup .exe and is only supported on Windows.' >&2; exit 1"
             ],
             "windows": {
                 "command": "cmd",
@@ -237,17 +241,18 @@
         },
         {
             "label": "Desktop: Run Windows Setup (.exe)",
-            "type": "shell",
-            "command": "echo",
+            "type": "process",
+            "command": "sh",
             "args": [
-                "This task launches the Windows NSIS setup .exe and is only supported on Windows."
+                "-c",
+                "echo 'This task launches the Windows NSIS setup .exe and is only supported on Windows.' >&2; exit 1"
             ],
             "windows": {
                 "command": "powershell",
                 "args": [
                     "-NoProfile",
                     "-Command",
-                    "$v = (Get-Content 'desktop/app/tauri.conf.json' | ConvertFrom-Json).version; $exe = Join-Path 'desktop/target/release/bundle/nsis' \"GeckoCIRCUITS_${v}_x64-setup.exe\"; if (-not (Test-Path $exe)) { Write-Error \"Installer not found: $exe. Run 'Desktop: Build Windows Setup (.exe only)' or 'Desktop: Build Installer (Full)' first.\"; exit 1 }; Start-Process -FilePath (Resolve-Path $exe)"
+                    "$v = (Get-Content 'desktop/app/tauri.conf.json' | ConvertFrom-Json).version; $dir = 'desktop/target/release/bundle/nsis'; $candidates = @(\"GeckoCIRCUITS_${v}_x64-setup.exe\", \"GeckoCIRCUITS_${v}_arm64-setup.exe\") | ForEach-Object { Join-Path $dir $_ }; $exe = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1; if (-not $exe) { Write-Error \"Installer not found under $dir for version $v (checked x64 and arm64). Run 'Desktop: Build Windows Setup (.exe only)' or 'Desktop: Build Installer (Full)' first.\"; exit 1 }; Start-Process -FilePath (Resolve-Path $exe)"
                 ]
             },
             "presentation": {

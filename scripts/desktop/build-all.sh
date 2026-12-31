@@ -7,8 +7,8 @@ cd "$(dirname "$0")/../.."
 python3 scripts/desktop/build-engine.py "$@"
 export NO_STRIP=true
 BUILD_FLAGS=()
-if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
-    echo "TAURI_SIGNING_PRIVATE_KEY not set -- building without updater artifacts."
+if [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ] && [ -z "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}" ]; then
+    echo "TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PATH not set -- building without updater artifacts."
     BUILD_FLAGS=(--config '{"bundle":{"createUpdaterArtifacts":false}}')
 fi
 if [ -n "${GECKO_TAURI_BUNDLES:-}" ]; then

@@ -57,6 +57,12 @@ scripts/desktop/build-all.bat        # Windows
 ./scripts/desktop/build-all.sh       # Linux/macOS
 ```
 
+Optional environment variables for `build-all.bat` / `build-all.sh`:
+- `GECKO_TAURI_BUNDLES`: limit bundle targets (e.g. `nsis` on Windows to build only the `.exe` setup).
+- `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PATH`: if neither is set, updater artifacts are automatically disabled (`createUpdaterArtifacts: false`) for local unsigned builds.
+
+For standalone headless CLI / test-suite execution against `gecko-mcp.jar`, use `scripts/gecko-cli.ps1` (Windows) or `scripts/gecko-cli.sh` (Linux/macOS); see [MCP Interface](mcp.md).
+
 `build-engine.py` derives the jlink module set from the fat jar (jdeps plus a
 pinned safety list) and finishes with a smoke test: a real RC-lowpass
 simulation must run through the bundled runtime and the Boot jar

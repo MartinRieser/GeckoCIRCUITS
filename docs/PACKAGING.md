@@ -35,6 +35,10 @@ Native installers (NSIS `.exe` / `.msi` on Windows, `.dmg` on macOS, `.deb` / `.
 scripts\desktop\build-all.bat
 ```
 
+Environment variables supported by `build-all.bat` / `build-all.sh`:
+- `GECKO_TAURI_BUNDLES`: restrict output bundle types (e.g., `nsis` on Windows to skip `.msi`).
+- `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PATH`: when **neither** is set, the scripts automatically pass `--config '{"bundle":{"createUpdaterArtifacts":false}}'` so local unsigned builds succeed without failing on missing updater keys.
+
 ### Step-by-Step Build
 
 ```bash
@@ -81,9 +85,13 @@ Run the REST API + Web UI locally on `http://localhost:8080/gecko/`:
 java -jar backend/gecko-rest-api/target/gecko-rest-api.jar
 ```
 
-Run the headless CLI directly from the Spring Boot JAR:
+Run the standalone headless CLI via `scripts/gecko-cli.ps1` / `scripts/gecko-cli.sh` (or directly from the Spring Boot JAR):
 
 ```bash
+# Recommended standalone MCP/CLI launcher (JDK 25 enforced)
+./scripts/gecko-cli.sh suite path/to/suite.json
+
+# Or via Spring Boot JAR
 java -Dloader.main=gecko.core.GeckoHeadless \
      -cp backend/gecko-rest-api/target/gecko-rest-api.jar \
      org.springframework.boot.loader.launch.PropertiesLauncher \
