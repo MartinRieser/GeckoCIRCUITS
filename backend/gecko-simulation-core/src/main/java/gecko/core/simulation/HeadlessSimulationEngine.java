@@ -35,6 +35,9 @@ import gecko.core.circuit.parameters.ResistorParameters;
 import gecko.core.circuit.netlist.NetlistBuilder;
 import gecko.core.control.ControlCalculatorBuilder;
 import gecko.core.control.calculators.AbstractControlCalculatable;
+import gecko.core.control.calculators.CLibraryCalculator;
+import gecko.core.control.calculators.ControlTaskScheduler;
+import gecko.core.control.calculators.PwmThreePhaseCalculator;
 import gecko.core.control.calculators.ScriptBlockCalculator;
 import gecko.core.control.calculators.ScriptDebugHook;
 import gecko.core.control.calculators.ScriptDebugSnapshot;
@@ -56,7 +59,6 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -218,7 +220,18 @@ public class HeadlessSimulationEngine {
         final NonlinearConvergenceController nrController;
         final List<EarlyStopWatcher> earlyStopWatchers;
         final boolean[] earlyStopDisarmed;
+        final boolean pwmEventStepping;
+        final double pwmFineDt;
+        final double pwmMaxDt;
+        final double[] pwmStepLadder;
+        final PwmThreePhaseCalculator[] pwmCalculators;
+        final ControlTaskScheduler[] controlSchedulers;
+        final CLibraryCalculator[] legacyCLibCalculators;
         long loggedGridRows;
+        long totalSubIterations;
+        double lastAttemptDt;
+        boolean lastStepStatesChanged;
+        double nextPwmLogTime;
         double targetDuration;
         long effectiveLoggingInterval;
         long maxTotalRecordedRows;
@@ -236,6 +249,10 @@ public class HeadlessSimulationEngine {
                      AdaptiveStepController stepController, MnaSolver shadowSolver,
                      NonlinearConvergenceController nrController,
                      List<EarlyStopWatcher> earlyStopWatchers,
+                     boolean pwmEventStepping, double pwmFineDt, double pwmMaxDt,
+                     PwmThreePhaseCalculator[] pwmCalculators,
+                     ControlTaskScheduler[] controlSchedulers,
+                     CLibraryCalculator[] legacyCLibCalculators,
                      double targetDuration) {
             this.config = config;
             this.settings = settings;
@@ -262,11 +279,22 @@ public class HeadlessSimulationEngine {
             this.nrController = nrController;
             this.earlyStopWatchers = earlyStopWatchers != null ? earlyStopWatchers : List.of();
             this.earlyStopDisarmed = new boolean[this.earlyStopWatchers.size()];
+            this.pwmEventStepping = pwmEventStepping;
+            this.pwmFineDt = pwmFineDt;
+            this.pwmMaxDt = pwmMaxDt;
+            this.pwmStepLadder = pwmEventStepping ? buildPwmStepLadder(pwmFineDt, pwmMaxDt) : new double[0];
+            this.pwmCalculators = pwmCalculators;
+            this.controlSchedulers = controlSchedulers;
+            this.legacyCLibCalculators = legacyCLibCalculators;
             this.targetDuration = targetDuration;
             this.effectiveLoggingInterval = Math.max(1L, config.getDataLoggingInterval());
             this.maxTotalRecordedRows = 0L;
             this.completedToTarget = false;
             this.lastCompletedTime = 0.0;
+            this.totalSubIterations = 0L;
+            this.lastAttemptDt = pwmEventStepping ? pwmFineDt : dt;
+            this.lastStepStatesChanged = false;
+            this.nextPwmLogTime = config.getRecordStartTime();
         }
     }
 
@@ -814,21 +842,174 @@ public class HeadlessSimulationEngine {
         final List<EarlyStopWatcher> earlyStopWatchers = resolveEarlyStopWatchers(
                 config.getEarlyStopConditions(), circuitModel, signalNames);
 
+        // Collect PWM & multi-rate scheduler sources once for opt-in PWM-event variable stepping
+        final boolean pwmEventStepping = config.isPwmEventStepping()
+                && circuitNetlist != null && circuitNetlist.getElementCount() > 0;
+        final double pwmFineDt = config.getMinStepWidth() > 0.0 ? config.getMinStepWidth() : dt;
+        final double pwmMaxDt = config.getMaxStepWidth() > 0.0
+                ? Math.max(config.getMaxStepWidth(), pwmFineDt)
+                : Math.max(pwmFineDt, Math.min(DEFAULT_PWM_MAX_STEP_CAP, dt * DEFAULT_PWM_MAX_STEP_MULTIPLIER));
+        final List<PwmThreePhaseCalculator> pwmCalcs = new ArrayList<>();
+        final List<ControlTaskScheduler> schedulers = new ArrayList<>();
+        final List<CLibraryCalculator> legacyCLibs = new ArrayList<>();
+        if (pwmEventStepping && controlCoupling != null) {
+            for (AbstractControlCalculatable calc : controlCoupling.calculators()) {
+                if (calc instanceof PwmThreePhaseCalculator pwm) {
+                    pwmCalcs.add(pwm);
+                } else if (calc instanceof ScriptBlockCalculator script && script.getScheduler() != null) {
+                    schedulers.add(script.getScheduler());
+                } else if (calc instanceof CLibraryCalculator clib) {
+                    if (clib.getScheduler() != null) {
+                        schedulers.add(clib.getScheduler());
+                    } else {
+                        legacyCLibs.add(clib);
+                    }
+                }
+            }
+        }
+
         SessionState session = new SessionState(
                 config, settings, dt, expectedSteps, dataContainer, values, signalNames,
                 signalNodes, signalVirtual, signalProbes, signalTaps,
                 signalIsLoss, signalIsThermal, thermalSignalCoupling,
                 signalIsMagnetic, magneticSignalNetwork, magneticSignalWinding,
                 signalIsMachine, machineSignalIndex, machineSignalKey,
-                stepController, shadowSolver, nrController, earlyStopWatchers, duration);
+                stepController, shadowSolver, nrController, earlyStopWatchers,
+                pwmEventStepping, pwmFineDt, pwmMaxDt,
+                pwmCalcs.toArray(new PwmThreePhaseCalculator[0]),
+                schedulers.toArray(new ControlTaskScheduler[0]),
+                legacyCLibs.toArray(new CLibraryCalculator[0]),
+                duration);
         if (retainSessionAfterRun) {
             this.activeSession = session;
         }
         return runLoop(session, startTime);
     }
 
-    /** Maximum number of distinct switch-state LU factorizations cached per run. */
+    /** Maximum number of distinct switch-state LU factorizations cached per fixed-dt run. */
     private static final int MAX_LU_CACHE_ENTRIES = 64;
+
+    /** Larger LU cache capacity when dt varies across fine/dwell buckets. */
+    private static final int MAX_VARIABLE_DT_LU_CACHE_ENTRIES = 256;
+
+    /** Default upper bound for PWM-event dwell steps when maxStepWidth is unset [s]. */
+    private static final double DEFAULT_PWM_MAX_STEP_CAP = 15.0e-6;
+
+    /** Default multiplier over base dt for PWM-event dwell steps when maxStepWidth is unset. */
+    private static final double DEFAULT_PWM_MAX_STEP_MULTIPLIER = 6.0;
+
+    /** Minimum event-snap step floor to avoid ill-conditioned sub-nanosecond MNA steps [s]. */
+    private static final double MIN_PWM_EVENT_STEP_FLOOR = 1.0e-8;
+
+    /**
+     * Builds a small descending canonical step-width ladder from {@code maxDt} down to
+     * {@code fineDt} (compact integer multiples of {@code fineDt}: 1x, 2x, 3x, 4x, 6x, 8x...
+     * plus {@code maxDt}). Keeping dwell steps within this small discrete set ensures
+     * {@link SwitchLuCache} stays near 99%+ hit rate while covering arbitrary dwell spans
+     * in 1-2 steps.
+     */
+    private static double[] buildPwmStepLadder(final double fineDt, final double maxDt) {
+        final int[] mults = {1, 2, 3, 4, 6, 8, 12, 16, 24, 32};
+        final List<Double> asc = new ArrayList<>();
+        for (int m : mults) {
+            final double step = fineDt * m;
+            if (step < maxDt * (1.0 - 1e-9)) {
+                asc.add(step);
+            } else {
+                break;
+            }
+        }
+        asc.add(maxDt);
+        final double[] desc = new double[asc.size()];
+        for (int i = 0; i < asc.size(); i++) {
+            desc[i] = asc.get(asc.size() - 1 - i);
+        }
+        return desc;
+    }
+
+    private static double computePwmEventStepWidth(
+            final SessionState s,
+            final double now,
+            final double duration,
+            final boolean gatesChanged,
+            final boolean prevStatesChanged) {
+        final double fineDt = s.pwmFineDt;
+        final double maxDt = s.pwmMaxDt;
+        final double minFloor = Math.min(MIN_PWM_EVENT_STEP_FLOOR, fineDt * 0.01);
+
+        double nextPeriodic = Double.POSITIVE_INFINITY;
+        double nextSwitch = Double.POSITIVE_INFINITY;
+        boolean inDeadTime = false;
+        boolean pendingModeChange = false;
+        boolean pwmGateChanged = false;
+        for (PwmThreePhaseCalculator pwm : s.pwmCalculators) {
+            nextPeriodic = Math.min(nextPeriodic, pwm.nextPeriodicEventTime(now));
+            nextSwitch = Math.min(nextSwitch, pwm.nextSwitchingEventTime(now));
+            if (pwm.isInDeadTime()) {
+                inDeadTime = true;
+            }
+            if (pwm.hasPendingModeChange()) {
+                pendingModeChange = true;
+            }
+            if (pwm.didGateOutputsChange()) {
+                pwmGateChanged = true;
+            }
+        }
+        for (ControlTaskScheduler sched : s.controlSchedulers) {
+            nextPeriodic = Math.min(nextPeriodic, sched.nextEventTime(now));
+        }
+        for (CLibraryCalculator clib : s.legacyCLibCalculators) {
+            nextPeriodic = Math.min(nextPeriodic, clib.nextEventTime(now));
+        }
+
+        final double distPeriodic = Double.isFinite(nextPeriodic) ? (nextPeriodic - now) : Double.POSITIVE_INFINITY;
+        final double distSwitch = Double.isFinite(nextSwitch) ? (nextSwitch - now) : Double.POSITIVE_INFINITY;
+        final double distAny = Math.min(distPeriodic, distSwitch);
+
+        double chosen;
+        if (distPeriodic < fineDt - minFloor) {
+            // Land exact on periodic carrier valley/peak, ADC trigger, or fixed-freq ISR tick.
+            // Quantize to 0.1 ns (ceil) so recurring half-period remainders produce bit-identical
+            // IEEE-754 dt keys across all PWM cycles for maximum LU cache reuse.
+            chosen = quantizePeriodicRemainder(distPeriodic, minFloor);
+        } else if (inDeadTime || pendingModeChange || pwmGateChanged || distAny < fineDt) {
+            // Inside dead-time or within one fine step of a switching compare crossing:
+            // advance by canonical fineDt (100% LU cache hit, exact dead-time/edge resolution),
+            // clamped only to periodic boundaries so now never drifts off-grid.
+            chosen = Math.min(fineDt, distPeriodic);
+            if (chosen < fineDt - minFloor) {
+                chosen = quantizePeriodicRemainder(chosen, minFloor);
+            }
+        } else {
+            // Constant-topology dwell (including immediately after dead-time completes and
+            // switches enter steady dwell): pick the largest canonical ladder step <= distAny.
+            chosen = fineDt;
+            for (double candidate : s.pwmStepLadder) {
+                if (candidate <= distAny + 1e-12) {
+                    chosen = candidate;
+                    break;
+                }
+            }
+        }
+
+        if (now < duration && now + chosen > duration + minFloor) {
+            chosen = duration - now;
+        }
+        if (chosen < minFloor) {
+            chosen = minFloor;
+        }
+        for (double candidate : s.pwmStepLadder) {
+            if (Math.abs(chosen - candidate) <= 1e-11 * candidate) {
+                return candidate;
+            }
+        }
+        return chosen;
+    }
+
+    private static double quantizePeriodicRemainder(final double dist, final double minFloor) {
+        final double q = Math.ceil(dist * 1e10 - 1e-3) * 1e-10;
+        return Math.max(q, minFloor);
+    }
 
     private static int[] collectSwitchElementIndices(final CircuitNetlist netlist) {
         if (netlist == null) {
@@ -857,52 +1038,6 @@ public class HeadlessSimulationEngine {
                 || type == CircuitTypCore.LK_MOSFET
                 || type == CircuitTypCore.LK_IGBT
                 || type == CircuitTypCore.LK_THYR;
-    }
-
-    /** Zero-allocation lookup key over raw IEEE-754 bits of each switch/diode resistance slot. */
-    private static final class SwitchStateKey {
-        private final long[] bits;
-        private int hash;
-
-        SwitchStateKey(final int size) {
-            this.bits = new long[size];
-        }
-
-        private SwitchStateKey(final long[] bits, final int hash) {
-            this.bits = bits;
-            this.hash = hash;
-        }
-
-        void capture(final CircuitNetlist netlist, final int[] switchIndices) {
-            int h = 1;
-            for (int k = 0; k < switchIndices.length; k++) {
-                final double[] p = netlist.getParameter(switchIndices[k]);
-                final long b = (p != null && p.length > 0) ? Double.doubleToRawLongBits(p[0]) : 0L;
-                bits[k] = b;
-                h = 31 * h + Long.hashCode(b);
-            }
-            hash = h;
-        }
-
-        SwitchStateKey copy() {
-            return new SwitchStateKey(bits.clone(), hash);
-        }
-
-        @Override
-        public int hashCode() {
-            return hash;
-        }
-
-        @Override
-        public boolean equals(final Object obj) {
-            if (this == obj) {
-                return true;
-            }
-            if (!(obj instanceof SwitchStateKey other)) {
-                return false;
-            }
-            return this.hash == other.hash && Arrays.equals(this.bits, other.bits);
-        }
     }
 
     private static int clampStep(long step) {
@@ -966,17 +1101,14 @@ public class HeadlessSimulationEngine {
         double lastMatrixADt = Double.NaN;
         final int[] switchIndices = (matrixACacheEnabled && nrController == null)
                 ? collectSwitchElementIndices(circuitNetlist) : new int[0];
-        final Map<SwitchStateKey, Object> luCache = (switchIndices.length > 0)
-                ? new LinkedHashMap<>(MAX_LU_CACHE_ENTRIES, 0.75f, true) {
-                    @Override
-                    protected boolean removeEldestEntry(Map.Entry<SwitchStateKey, Object> eldest) {
-                        return size() > MAX_LU_CACHE_ENTRIES;
-                    }
-                }
+        final int luCacheCap = (s.pwmEventStepping || stepController != null)
+                ? MAX_VARIABLE_DT_LU_CACHE_ENTRIES : MAX_LU_CACHE_ENTRIES;
+        final SwitchLuCache luCache = (switchIndices.length > 0)
+                ? new SwitchLuCache(circuitNetlist, switchIndices, luCacheCap)
                 : null;
-        final SwitchStateKey switchProbe = luCache != null ? new SwitchStateKey(switchIndices.length) : null;
         long luCacheHits = 0L;
         long luCacheMisses = 0L;
+        long totalSubIterations = s.totalSubIterations;
 
         long lastProgressTime = startTime;
 
@@ -985,6 +1117,7 @@ public class HeadlessSimulationEngine {
 
             if (cancelRequested.get()) {
                 s.loggedGridRows = loggedGridRows;
+                s.totalSubIterations = totalSubIterations;
                 dataContainer.setContainerStatus(ContainerStatus.PAUSED);
                 return SimulationResult.builder()
                         .status(SimulationResult.Status.CANCELLED)
@@ -995,11 +1128,13 @@ public class HeadlessSimulationEngine {
                         .simulatedTime(currentStep > 0L ? s.lastCompletedTime : 0.0)
                         .metadata("targetDuration", s.targetDuration)
                         .metadata("dt", dt)
+                        .metadata("totalSubIterations", totalSubIterations)
                         .build();
             }
 
             if (timeoutRequested.get()) {
                 s.loggedGridRows = loggedGridRows;
+                s.totalSubIterations = totalSubIterations;
                 s.completedToTarget = false;
                 dataContainer.setContainerStatus(ContainerStatus.PAUSED);
                 return SimulationResult.builder()
@@ -1011,36 +1146,52 @@ public class HeadlessSimulationEngine {
                         .simulatedTime(currentStep > 0L ? s.lastCompletedTime : 0.0)
                         .metadata("targetDuration", s.targetDuration)
                         .metadata("dt", dt)
+                        .metadata("totalSubIterations", totalSubIterations)
                         .build();
             }
 
-            // Determine this step's width: adaptive controller or the fixed dt
-            // Adaptive mode refines dt within the base grid; fixed mode
-            // keeps the legacy constant dt. Adaptive steps never cross a
-            // logging-grid point: each step ends on the grid (or mid-cell for
-            // a finer requested width), so the row logged at grid time t holds
-            // the exact state at t like the classic fixed-dt engine.
-            double attemptDt = stepController != null ? stepController.getCurrentStepWidth() : dt;
-            if (stepController != null) {
-                // Distance to the next grid point strictly after currentTime
-                // (the row at a grid point we are sitting on logs at the end
-                // of this very iteration)
-                final double nextGridIndex =
-                        Math.floor(currentTime / dt + GRID_ALIGNMENT_EPSILON) + 1.0;
-                final double dtToNextGrid = nextGridIndex * dt - currentTime;
-                attemptDt = Math.min(attemptDt,
-                        Math.max(dtToNextGrid, dt * GRID_ALIGNMENT_EPSILON));
+            double attemptDt;
+            boolean gatesChanged;
+            boolean avgInvResistanceChanged;
+            if (s.pwmEventStepping) {
+                // PWM-event-aligned variable stepping: run control at currentTime first so
+                // shadow-register duty reloads, switching edges, dead-time timers, and
+                // ControlTaskScheduler ticks reflect currentTime before querying nextEventTime.
+                domainCoupler.coupleDomainsForTimeStep(circuitNetlist, controlNetlist, s.lastAttemptDt, currentTime);
+                gatesChanged = controlCoupling.applyGateSignals(circuitNetlist);
+                avgInvResistanceChanged = !avgInverterRuntimes.isEmpty()
+                        && applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
+                attemptDt = computePwmEventStepWidth(
+                        s, currentTime, duration, gatesChanged, s.lastStepStatesChanged);
+            } else {
+                // Determine this step's width: adaptive controller or the fixed dt
+                // Adaptive mode refines dt within the base grid; fixed mode
+                // keeps the legacy constant dt. Adaptive steps never cross a
+                // logging-grid point: each step ends on the grid (or mid-cell for
+                // a finer requested width), so the row logged at grid time t holds
+                // the exact state at t like the classic fixed-dt engine.
+                attemptDt = stepController != null ? stepController.getCurrentStepWidth() : dt;
+                if (stepController != null) {
+                    // Distance to the next grid point strictly after currentTime
+                    // (the row at a grid point we are sitting on logs at the end
+                    // of this very iteration)
+                    final double nextGridIndex =
+                            Math.floor(currentTime / dt + GRID_ALIGNMENT_EPSILON) + 1.0;
+                    final double dtToNextGrid = nextGridIndex * dt - currentTime;
+                    attemptDt = Math.min(attemptDt,
+                            Math.max(dtToNextGrid, dt * GRID_ALIGNMENT_EPSILON));
+                }
+
+                // Execute domain coupling (LK → CONTROL → LK) once per step;
+                // rejected adaptive attempts re-solve only the power domain.
+                domainCoupler.coupleDomainsForTimeStep(circuitNetlist, controlNetlist, attemptDt, currentTime);
+
+                // Gate-driven switches: rewrite the switch resistance from the
+                // current control signals before the matrix is built
+                gatesChanged = controlCoupling.applyGateSignals(circuitNetlist);
+                avgInvResistanceChanged = !avgInverterRuntimes.isEmpty()
+                        && applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
             }
-
-            // Execute domain coupling (LK → CONTROL → LK) once per step;
-            // rejected adaptive attempts re-solve only the power domain.
-            domainCoupler.coupleDomainsForTimeStep(circuitNetlist, controlNetlist, attemptDt, currentTime);
-
-            // Gate-driven switches: rewrite the switch resistance from the
-            // current control signals before the matrix is built
-            boolean gatesChanged = controlCoupling.applyGateSignals(circuitNetlist);
-            boolean avgInvResistanceChanged = !avgInverterRuntimes.isEmpty()
-                    && applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
             if (avgInvResistanceChanged && luCache != null) {
                 luCache.clear();
             }
@@ -1059,19 +1210,16 @@ public class HeadlessSimulationEngine {
             }
 
             boolean accepted = false;
+            boolean stepStatesChanged = false;
             while (!accepted) {
                 // Real MNA solver: build and solve circuit matrices
                 if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
                     prepareSlewRateClamps(circuitNetlist, matrixSolver, attemptDt);
                     final boolean dtChanged = attemptDt != lastMatrixADt;
-                    if (dtChanged && luCache != null) {
-                        luCache.clear();
-                    }
                     boolean capturedNewFactorization = false;
                     if (!matrixACacheEnabled || matrixADirty || dtChanged) {
                         if (luCache != null && matrixACacheEnabled) {
-                            switchProbe.capture(circuitNetlist, switchIndices);
-                            final Object cachedFact = luCache.get(switchProbe);
+                            final Object cachedFact = luCache.lookup(attemptDt);
                             if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
                                 luCacheHits++;
                             } else {
@@ -1088,10 +1236,7 @@ public class HeadlessSimulationEngine {
                     matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
                     matrixSolver.solve();
                     if (capturedNewFactorization) {
-                        final Object fact = matrixSolver.captureFactorization();
-                        if (fact != null) {
-                            luCache.put(switchProbe.copy(), fact);
-                        }
+                        luCache.putLast(matrixSolver.captureFactorization());
                     }
 
                     // Semiconductor state machine (port of legacy
@@ -1102,10 +1247,14 @@ public class HeadlessSimulationEngine {
                     boolean isNewIteration = false;
                     int errorCounter = 0;
                     boolean converged = false;
+                    stepStatesChanged = false;
                     while (!converged) {
                         boolean statesChanged = componentCurrentCalculator.calculateComponentCurrents(
                                 matrixSolver, circuitNetlist, stoergroesse, attemptDt, currentTime,
                                 isNewIteration, errorCounter);
+                        if (statesChanged) {
+                            stepStatesChanged = true;
+                        }
                         boolean diodesConverged = true;
                         if (nrController != null) {
                             if (nrController.isFallbackToPiecewiseLinear()) {
@@ -1121,7 +1270,8 @@ public class HeadlessSimulationEngine {
                         boolean nonlinRelChanged = errorCounter <= 40
                                 && updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP());
                         boolean machinesChanged = !machineRuntimes.isEmpty() && errorCounter <= 30
-                                && updateMachineCompanionSources(circuitNetlist, matrixSolver.getP(), attemptDt, currentTime, errorCounter);
+                                && updateMachineCompanionSources(circuitNetlist, matrixSolver.getP(), attemptDt, currentTime,
+                                        errorCounter, statesChanged || !diodesConverged || opAmpClampsChanged || nonlinRelChanged);
                         boolean avgInvChanged = !avgInverterRuntimes.isEmpty() && errorCounter <= 30
                                 && updateAvgInverterFeedback(circuitNetlist, matrixSolver.getP());
                         converged = !statesChanged && diodesConverged && !opAmpClampsChanged && !nonlinRelChanged && !machinesChanged && !avgInvChanged;
@@ -1129,6 +1279,7 @@ public class HeadlessSimulationEngine {
                             break;
                         }
                         isNewIteration = true;
+                        totalSubIterations++;
                         if (++errorCounter > MAX_SEMICONDUCTOR_ITERATIONS) {
                             throw new IllegalStateException(
                                     "Numerical instability of switch states at t=" + currentTime);
@@ -1145,8 +1296,7 @@ public class HeadlessSimulationEngine {
                         boolean subCaptured = false;
                         if (subIterDirtyA) {
                             if (luCache != null && matrixACacheEnabled) {
-                                switchProbe.capture(circuitNetlist, switchIndices);
-                                final Object cachedFact = luCache.get(switchProbe);
+                                final Object cachedFact = luCache.lookup(attemptDt);
                                 if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
                                     luCacheHits++;
                                 } else {
@@ -1163,10 +1313,7 @@ public class HeadlessSimulationEngine {
                         matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
                         matrixSolver.solve();
                         if (subCaptured) {
-                            final Object fact = matrixSolver.captureFactorization();
-                            if (fact != null) {
-                                luCache.put(switchProbe.copy(), fact);
-                            }
+                            luCache.putLast(matrixSolver.captureFactorization());
                         }
                     }
                 }
@@ -1308,7 +1455,30 @@ public class HeadlessSimulationEngine {
             if (config.isDataLoggingEnabled()) {
                 long logInt = Math.max(1L, s.effectiveLoggingInterval);
                 long maxRows = s.maxTotalRecordedRows;
-                if (stepController == null) {
+                if (s.pwmEventStepping) {
+                    if (currentTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
+                        if (logInt == 1L) {
+                            logInt = compactIfNeeded(s, dataContainer, maxRows);
+                            if (logInt == 1L || currentTime >= s.nextPwmLogTime - GRID_ALIGNMENT_EPSILON * dt) {
+                                dataContainer.insertValuesAtEnd(values, currentTime);
+                                rowLoggedThisStep = true;
+                                if (logInt > 1L) {
+                                    double stride = logInt * dt;
+                                    s.nextPwmLogTime = currentTime + stride;
+                                }
+                            }
+                        } else if (currentTime >= s.nextPwmLogTime - GRID_ALIGNMENT_EPSILON * dt) {
+                            logInt = compactIfNeeded(s, dataContainer, maxRows);
+                            dataContainer.insertValuesAtEnd(values, currentTime);
+                            rowLoggedThisStep = true;
+                            double stride = logInt * dt;
+                            s.nextPwmLogTime += stride;
+                            if (s.nextPwmLogTime <= currentTime) {
+                                s.nextPwmLogTime = currentTime + stride;
+                            }
+                        }
+                    }
+                } else if (stepController == null) {
                     if (currentStep % logInt == 0L
                             && currentTime >= recordStartTime - GRID_ALIGNMENT_EPSILON * dt) {
                         logInt = compactIfNeeded(s, dataContainer, maxRows);
@@ -1387,6 +1557,8 @@ public class HeadlessSimulationEngine {
             }
 
             s.lastCompletedTime = currentTime;
+            s.lastAttemptDt = attemptDt;
+            s.lastStepStatesChanged = stepStatesChanged;
             currentTime += attemptDt;
             currentStep++;
 
@@ -1425,6 +1597,7 @@ public class HeadlessSimulationEngine {
             }
         }
         s.loggedGridRows = loggedGridRows;
+        s.totalSubIterations = totalSubIterations;
         s.completedToTarget = true;
 
         dataContainer.setContainerStatus(ContainerStatus.FINISHED);
@@ -1440,6 +1613,7 @@ public class HeadlessSimulationEngine {
                 .metadata("solver", settings.getSolverType().toString())
                 .metadata("matrixSolver", matrixSolver.getClass().getSimpleName())
                 .metadata("adaptive", stepController != null)
+                .metadata("pwmEventStepping", s.pwmEventStepping)
                 .metadata("rejectedSteps", stepController != null
                         ? stepController.getRejectedSteps() : 0)
                 .metadata("dt", dt)
@@ -1457,11 +1631,16 @@ public class HeadlessSimulationEngine {
                 .metadata("maxJunctionTemperature",
                         thermalCouplings.isEmpty() ? 0.0 : maxJunctionTemperature)
                 .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux)
+                .metadata("totalSubIterations", totalSubIterations)
                 .metadata("earlyStopped", earlyStopped);
         if (earlyStopped) {
             resultBuilder.metadata("earlyStopTime", earlyStopTime);
             resultBuilder.metadata("earlyStopSignal", earlyStopSignal);
             resultBuilder.metadata("earlyStopReason", earlyStopReason);
+        }
+        if (s.pwmEventStepping) {
+            resultBuilder.metadata("pwmMinStepWidth", s.pwmFineDt);
+            resultBuilder.metadata("pwmMaxStepWidth", s.pwmMaxDt);
         }
         if (matrixADeadband > 0.0) {
             resultBuilder.metadata("matrixAParameterDeadband", matrixADeadband);
@@ -2416,6 +2595,11 @@ public class HeadlessSimulationEngine {
         private final gecko.core.machine.ElectricalMachineModel model;
         private final ControlCalculatorBuilder.SignalTap externalTorqueTap;
         private final ControlCalculatorBuilder.SignalTap externalLockTap;
+        private final double[] currentsBuf;
+        private final double[] voltagesBuf;
+        private final double[] prevEmfTarget;
+        private final double[] prevResidual;
+        private boolean hasAaHistory;
 
         MachineRuntime(final CircuitNetlist.MachineBinding binding,
                        final gecko.core.machine.ElectricalMachineModel model,
@@ -2425,6 +2609,11 @@ public class HeadlessSimulationEngine {
             this.model = model;
             this.externalTorqueTap = externalTorqueTap;
             this.externalLockTap = externalLockTap;
+            final int n = binding.rElemIndices().length;
+            this.currentsBuf = new double[n];
+            this.voltagesBuf = new double[n];
+            this.prevEmfTarget = new double[n];
+            this.prevResidual = new double[n];
         }
     }
 
@@ -2465,6 +2654,17 @@ public class HeadlessSimulationEngine {
             if (isPmsm) {
                 final double[] mp = gecko.core.machine.PmsmParameters.extractArray(compData);
                 final String lutCsv = gecko.core.machine.PmsmParameters.extractLutCsv(compData);
+                if (gecko.core.machine.PmsmParameters.isExternalTorqueOverridingConstantLoad(mp, torqueTap != null)) {
+                    final String label = (binding.name() != null && !binding.name().isBlank())
+                            ? binding.name() : "PMSM";
+                    final double loadT = gecko.core.machine.PmsmParameters.loadTorque(mp);
+                    circuitNetlist.addBuildWarning(
+                            "EXTERNAL_TORQUE_OVERRIDES_CONSTANT_LOAD: PMSM '" + label
+                            + "' has load_type=0 with load_torque=" + loadT
+                            + " N*m, which is overridden by wired external torque signal '"
+                            + binding.externalTorqueLabel()
+                            + "'. Set load_type=2 to use external torque explicitly or remove the torque wire to use load_torque.");
+                }
                 machineModel = gecko.core.machine.PmsmParameters.createModel(
                         binding.name(), mp, lutCsv, torqueTap != null, solverType);
                 final double ia0 = gecko.core.machine.PmsmParameters.ia0(mp);
@@ -2688,15 +2888,19 @@ public class HeadlessSimulationEngine {
                                                   final double[] pVec,
                                                   final double dt,
                                                   final double time,
-                                                  final int errorCounter) {
+                                                  final int errorCounter,
+                                                  final boolean topologyChanged) {
         if (pVec == null) {
             return false;
         }
         boolean changed = false;
-        final double relax = errorCounter > 10 ? 0.5 : 1.0;
+        final boolean resetAa = (errorCounter == 0) || topologyChanged;
         for (final MachineRuntime rt : machineRuntimes) {
+            if (resetAa) {
+                rt.hasAaHistory = false;
+            }
             final int nBranches = rt.binding.rElemIndices().length;
-            final double[] currents = new double[nBranches];
+            final double[] currents = rt.currentsBuf;
             for (int k = 0; k < nBranches; k++) {
                 final int rIdx = rt.binding.rElemIndices()[k];
                 final double[] rp = netlist.getParameter(rIdx);
@@ -2709,6 +2913,7 @@ public class HeadlessSimulationEngine {
                 currents[k] = (vx - vy) / rs;
             }
             final double[] emf = rt.model.computeCompanionEmf(currents, dt, time);
+            boolean rtChanged = false;
             for (int k = 0; k < nBranches; k++) {
                 final int eIdx = rt.binding.eElemIndices()[k];
                 final double[] ep = netlist.getParameter(eIdx);
@@ -2720,11 +2925,76 @@ public class HeadlessSimulationEngine {
                 final double target = emf[k];
                 final double tol = 1e-6 + 1e-6 * Math.abs(target);
                 if (Math.abs(target - prev) > tol) {
-                    ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] =
-                            prev + relax * (target - prev);
-                    changed = true;
+                    rtChanged = true;
+                    break;
                 }
             }
+            if (!rtChanged) {
+                continue;
+            }
+            changed = true;
+            // Anderson Acceleration (m=1) eliminates the linear saliency contraction modes
+            // in 1-2 iterations instead of 15-20 plain Picard steps; falls back to damped
+            // Picard if nonlinear saturation causes slow convergence beyond 15 iterations.
+            if (errorCounter > 15) {
+                rt.hasAaHistory = false;
+                for (int k = 0; k < nBranches; k++) {
+                    final int eIdx = rt.binding.eElemIndices()[k];
+                    final double[] ep = netlist.getParameter(eIdx);
+                    if (ep == null || k >= emf.length
+                            || ep.length <= gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                        continue;
+                    }
+                    final double prev = ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC];
+                    ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] =
+                            prev + 0.5 * (emf[k] - prev);
+                }
+                continue;
+            }
+
+            double gamma = 0.0;
+            boolean useAa = false;
+            if (rt.hasAaHistory) {
+                double num = 0.0;
+                double den = 0.0;
+                for (int k = 0; k < nBranches; k++) {
+                    final int eIdx = rt.binding.eElemIndices()[k];
+                    final double[] ep = netlist.getParameter(eIdx);
+                    if (ep == null || k >= emf.length
+                            || ep.length <= gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                        continue;
+                    }
+                    final double res = emf[k] - ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC];
+                    final double dr = res - rt.prevResidual[k];
+                    num += dr * res;
+                    den += dr * dr;
+                }
+                if (den > 1e-24) {
+                    final double g = num / den;
+                    if (Double.isFinite(g) && Math.abs(g) <= 8.0) {
+                        gamma = g;
+                        useAa = true;
+                    }
+                }
+            }
+            for (int k = 0; k < nBranches; k++) {
+                final int eIdx = rt.binding.eElemIndices()[k];
+                final double[] ep = netlist.getParameter(eIdx);
+                if (ep == null || k >= emf.length
+                        || ep.length <= gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC) {
+                    continue;
+                }
+                final double prev = ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC];
+                final double target = emf[k];
+                final double res = target - prev;
+                final double next = useAa
+                        ? target - gamma * (target - rt.prevEmfTarget[k])
+                        : target;
+                rt.prevEmfTarget[k] = target;
+                rt.prevResidual[k] = res;
+                ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = next;
+            }
+            rt.hasAaHistory = true;
         }
         return changed;
     }
@@ -2734,8 +3004,8 @@ public class HeadlessSimulationEngine {
         final double[] pVec = matrixSolver.getP();
         for (final MachineRuntime rt : machineRuntimes) {
             final int nBranches = rt.binding.rElemIndices().length;
-            final double[] currents = new double[nBranches];
-            final double[] voltages = new double[nBranches];
+            final double[] currents = rt.currentsBuf;
+            final double[] voltages = rt.voltagesBuf;
             for (int k = 0; k < nBranches; k++) {
                 final int rIdx = rt.binding.rElemIndices()[k];
                 final double[] rp = circuitNetlist.getParameter(rIdx);
@@ -2762,8 +3032,8 @@ public class HeadlessSimulationEngine {
 
             rt.model.commitStep(currents, voltages, dt, time, extTorque, extLock);
 
-            // Seed next-step back-EMF onto the companion sources and sync R(T)
-            final double[] nextEmf = rt.model.computeCompanionEmf(currents, dt, time + dt);
+            // Seed next-step back-EMF (+ predicted inductive residual) onto companion sources and sync R(T)
+            final double[] nextEmf = rt.model.predictNextCompanionEmf(currents, dt, time + dt);
             for (int k = 0; k < nBranches; k++) {
                 final double[] ep = circuitNetlist.getParameter(rt.binding.eElemIndices()[k]);
                 if (ep != null && k < nextEmf.length

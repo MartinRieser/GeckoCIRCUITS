@@ -207,6 +207,21 @@ public final class PmsmParameters {
         return new BackEmfProfile(mode, h5, h7, cogAmp, cogOrder, 0.0);
     }
 
+    /**
+     * Returns {@code true} when {@code load_type == 0} (constant load default),
+     * an external torque signal is wired ({@code hasExternalTorque == true}), AND
+     * {@code load_torque != 0.0}. Per legacy semantics, {@link #createLoadModel}
+     * uses the external signal in this case, overriding the configured constant torque.
+     */
+    public static boolean isExternalTorqueOverridingConstantLoad(final double[] p,
+                                                                 final boolean hasExternalTorque) {
+        if (!hasExternalTorque) {
+            return false;
+        }
+        final int type = (int) Math.round(getFinite(p, INDEX_LOAD_TYPE, 0.0));
+        return type == 0 && loadTorque(p) != 0.0;
+    }
+
     /** Builds the {@link MechanicalLoadModel} from {@code INDEX_LOAD_TYPE} and {@code p0..p8}. */
     public static MechanicalLoadModel createLoadModel(final double[] p, final boolean hasExternalTorque) {
         final int type = (int) Math.round(getFinite(p, INDEX_LOAD_TYPE, 0.0));

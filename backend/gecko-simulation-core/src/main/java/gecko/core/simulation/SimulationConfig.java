@@ -48,6 +48,7 @@ public final class SimulationConfig {
     private final List<String> signals;
     private final MatrixSolverKind matrixSolverKind;
     private final boolean adaptiveStepSize;
+    private final boolean pwmEventStepping;
     private final double relativeTolerance;
     private final double minStepWidth;
     private final double maxStepWidth;
@@ -73,6 +74,7 @@ public final class SimulationConfig {
         this.signals = builder.signals == null ? null : List.copyOf(builder.signals);
         this.matrixSolverKind = builder.matrixSolverKind;
         this.adaptiveStepSize = builder.adaptiveStepSize;
+        this.pwmEventStepping = builder.pwmEventStepping;
         this.relativeTolerance = builder.relativeTolerance;
         this.minStepWidth = builder.minStepWidth;
         this.maxStepWidth = builder.maxStepWidth;
@@ -169,6 +171,16 @@ public final class SimulationConfig {
      */
     public boolean isAdaptiveStepSize() {
         return adaptiveStepSize;
+    }
+
+    /**
+     * Checks whether PWM-event-aligned variable stepping is enabled.
+     *
+     * @return true when the engine steps between exact PWM switching, dead-time,
+     *         carrier valley/peak, and scheduled control-task events
+     */
+    public boolean isPwmEventStepping() {
+        return pwmEventStepping;
     }
 
     /**
@@ -325,6 +337,7 @@ public final class SimulationConfig {
         private List<String> signals;
         private MatrixSolverKind matrixSolverKind = MatrixSolverKind.AUTO;
         private boolean adaptiveStepSize = false;
+        private boolean pwmEventStepping = false;
         private double relativeTolerance = DEFAULT_RELATIVE_TOLERANCE;
         private double minStepWidth;
         private double maxStepWidth;
@@ -509,6 +522,23 @@ public final class SimulationConfig {
          */
         public Builder adaptiveStepSize(boolean adaptive) {
             this.adaptiveStepSize = adaptive;
+            return this;
+        }
+
+        /**
+         * Enables PWM-event-aligned variable stepping. Queries active
+         * {@code PwmThreePhaseCalculator} and {@code ControlTaskScheduler} blocks
+         * for exact upcoming switching, dead-time, carrier valley/peak, and
+         * fixed-frequency control tick times: steps finely ({@link #minStepWidth(double)},
+         * defaulting to {@code stepWidth}) across switching edges/dead-time and up
+         * to {@link #maxStepWidth(double)} across constant-topology dwell intervals
+         * while landing exactly on every scheduled event.
+         *
+         * @param enabled true to enable PWM-event-aligned variable stepping
+         * @return this builder
+         */
+        public Builder pwmEventStepping(boolean enabled) {
+            this.pwmEventStepping = enabled;
             return this;
         }
 
@@ -725,6 +755,14 @@ public final class SimulationConfig {
          * @return new SimulationConfig
          */
         public SimulationConfig build() {
+            if (adaptiveStepSize && pwmEventStepping) {
+                throw new IllegalArgumentException(
+                        "adaptiveStepSize and pwmEventStepping cannot both be enabled");
+            }
+            if (pwmEventStepping && minStepWidth > 0.0 && maxStepWidth > 0.0 && minStepWidth > maxStepWidth) {
+                throw new IllegalArgumentException(
+                        "minStepWidth (" + minStepWidth + ") must be <= maxStepWidth (" + maxStepWidth + ")");
+            }
             if (relativeTolerance <= 0.0) {
                 throw new IllegalArgumentException(
                         "Relative tolerance must be positive, got: " + relativeTolerance);

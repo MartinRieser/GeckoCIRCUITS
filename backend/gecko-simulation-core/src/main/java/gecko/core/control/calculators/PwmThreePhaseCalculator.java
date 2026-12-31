@@ -86,6 +86,8 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
     private double prevPhase;
     private long prevPeriodIdx;
     private double lastTime;
+    private double lastModeSignal;
+    private boolean gateOutputsChanged;
 
     /** Backward-compatible 7-argument constructor defaulting {@code samplePhase2} to {@code 0.75}. */
     public PwmThreePhaseCalculator(final double fPwmHz,
@@ -168,6 +170,8 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
         prevPhase = 0.0;
         prevPeriodIdx = 0L;
         lastTime = 0.0;
+        lastModeSignal = 0.0;
+        gateOutputsChanged = false;
     }
 
     @Override
@@ -224,12 +228,17 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
                 : (phase <= 0.5 ? 2.0 * phase : 2.0 * (1.0 - phase));
 
         final double modeSignal = inputOrDefault(3, 0.0);
+        lastModeSignal = modeSignal;
         final boolean allOff = modeSignal <= 0.5;
         final boolean lowOnly = modeSignal > 1.5;
         final double dtStep = initialized ? Math.max(0.0, t - lastTime) : Math.max(0.0, deltaT);
 
+        boolean anyGateChanged = false;
         if (allOff) {
             for (int k = 0; k < 3; k++) {
+                if (_outputSignal[2 * k][0] != 0.0 || _outputSignal[2 * k + 1][0] != 0.0) {
+                    anyGateChanged = true;
+                }
                 _outputSignal[2 * k][0] = 0.0;
                 _outputSignal[2 * k + 1][0] = 0.0;
                 highWait[k] = 0.0;
@@ -282,10 +291,14 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
 
                 prevHighRaw[k] = highRaw;
                 prevLowRaw[k] = lowRaw;
+                if (_outputSignal[2 * k][0] != gh || _outputSignal[2 * k + 1][0] != gl) {
+                    anyGateChanged = true;
+                }
                 _outputSignal[2 * k][0] = gh;
                 _outputSignal[2 * k + 1][0] = gl;
             }
         }
+        gateOutputsChanged = anyGateChanged;
 
         // Emit one-step trigger pulses. With coarse timesteps every step can contain
         // a carrier crossing; without this shaping adc_trig would stay permanently high
@@ -392,5 +405,144 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
     /** Returns the PWM carrier switching period {@code 1 / f_pwm} [s]. */
     public double getPeriodSec() {
         return periodSec;
+    }
+
+    /** Returns {@code true} while any inverter leg is currently counting down dead-time. */
+    public boolean isInDeadTime() {
+        for (int k = 0; k < 3; k++) {
+            if (highWait[k] > EPS || lowWait[k] > EPS) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Returns {@code true} if any of the 6 PWM gate outputs changed on the latest tick. */
+    public boolean didGateOutputsChange() {
+        return gateOutputsChanged;
+    }
+
+    /** Returns {@code true} if an ADC trigger pulse was asserted on the most recent evaluation. */
+    public boolean didEmitTriggerPulse() {
+        return prevAdcTrigOut || prevAdcTrig2Out;
+    }
+
+    /**
+     * Returns {@code true} when a downstream control block updated the PWM enable/mode
+     * input (pin 3) after this block evaluated on the current tick, so the next step
+     * should advance by fine {@code dt} to apply the mode transition promptly.
+     */
+    public boolean hasPendingModeChange() {
+        if (!initialized) {
+            return false;
+        }
+        final double curr = inputOrDefault(3, 0.0);
+        return (curr <= 0.5) != (lastModeSignal <= 0.5)
+                || (curr > 1.5) != (lastModeSignal > 1.5);
+    }
+
+    /**
+     * Computes the earliest upcoming exact event time strictly after {@code currentTime} [s]
+     * across both periodic carrier/ADC boundaries and switching/dead-time events.
+     *
+     * @param currentTime current simulation time [s] (after {@link #calculateYOUT} at this instant)
+     * @return next exact event time {@code > currentTime}, or {@link Double#POSITIVE_INFINITY} if none
+     */
+    public double nextEventTime(final double currentTime) {
+        return Math.min(nextPeriodicEventTime(currentTime), nextSwitchingEventTime(currentTime));
+    }
+
+    /**
+     * Computes the earliest upcoming periodic carrier / ADC-trigger / shadow-reload boundary
+     * strictly after {@code currentTime} [s] (valley, peak, custom or dual-shunt sample phases).
+     */
+    public double nextPeriodicEventTime(final double currentTime) {
+        final double t = Math.max(0.0, currentTime);
+        final double timeEps = 1e-12;
+        double best = Double.POSITIVE_INFINITY;
+
+        final double uNow = t * fPwmHz;
+        final long mBase = (long) Math.floor(uNow + EPS);
+        final double nextValley = (mBase + 1L) * periodSec;
+        if (nextValley > t + timeEps) {
+            best = Math.min(best, nextValley);
+        }
+        if (carrierMode == CARRIER_CENTER_ALIGNED
+                || samplePhasePreset == SAMPLE_PEAK
+                || samplePhasePreset == SAMPLE_VALLEY_AND_PEAK
+                || dutyUpdateMode == UPDATE_NEXT_PEAK
+                || dutyUpdateMode == UPDATE_VALLEY_AND_PEAK) {
+            best = Math.min(best, nextCarrierPhaseTime(t, mBase, 0.5, timeEps));
+        }
+        if (samplePhasePreset == SAMPLE_CUSTOM) {
+            best = Math.min(best, nextCarrierPhaseTime(t, mBase, customSamplePhase, timeEps));
+        } else if (samplePhasePreset == SAMPLE_SINGLE_SHUNT_DUAL) {
+            final double phi1 = wrap01(inputOrDefault(4, customSamplePhase));
+            final double phi2 = wrap01(inputOrDefault(5, defaultSamplePhase2));
+            best = Math.min(best, nextCarrierPhaseTime(t, mBase, phi1, timeEps));
+            best = Math.min(best, nextCarrierPhaseTime(t, mBase, phi2, timeEps));
+        }
+        return best;
+    }
+
+    /**
+     * Computes the earliest upcoming phase-leg compare crossing or active dead-time
+     * expiration strictly after {@code currentTime} [s].
+     */
+    public double nextSwitchingEventTime(final double currentTime) {
+        final double t = Math.max(0.0, currentTime);
+        final double timeEps = 1e-12;
+        double best = Double.POSITIVE_INFINITY;
+
+        // 1. Active dead-time expirations
+        for (int k = 0; k < 3; k++) {
+            if (highWait[k] > EPS) {
+                best = Math.min(best, t + highWait[k]);
+            }
+            if (lowWait[k] > EPS) {
+                best = Math.min(best, t + lowWait[k]);
+            }
+        }
+
+        // 2. Phase-leg switching compare crossings (only during active complementary PWM)
+        final double modeSignal = inputOrDefault(3, 0.0);
+        if (initialized && modeSignal > 0.5 && modeSignal <= 1.5) {
+            final double uNow = t * fPwmHz;
+            final long mBase = (long) Math.floor(uNow + EPS);
+            final double edgeNudge = Math.max(1e-11, 1e-7 * periodSec);
+            for (int k = 0; k < 3; k++) {
+                final double d = activeDuty[k];
+                if (d <= EPS || d >= 1.0 - EPS) {
+                    continue;
+                }
+                final double cCross = comparePolarity == COMPARE_ACTIVE_LOW ? (1.0 - d) : d;
+                if (carrierMode == CARRIER_SAWTOOTH) {
+                    best = Math.min(best, nextCompareCrossingTime(t, mBase, cCross, edgeNudge, timeEps));
+                } else {
+                    final double phiRise = 0.5 * cCross;
+                    final double phiFall = 1.0 - 0.5 * cCross;
+                    best = Math.min(best, nextCompareCrossingTime(t, mBase, phiRise, edgeNudge, timeEps));
+                    best = Math.min(best, nextCompareCrossingTime(t, mBase, phiFall, edgeNudge, timeEps));
+                }
+            }
+        }
+        return best;
+    }
+
+    private double nextCarrierPhaseTime(final double t, final long mBase, final double phi, final double timeEps) {
+        final double t0 = (mBase + phi) * periodSec;
+        if (t0 > t + timeEps) {
+            return t0;
+        }
+        return (mBase + 1L + phi) * periodSec;
+    }
+
+    private double nextCompareCrossingTime(final double t, final long mBase, final double phi,
+                                           final double edgeNudge, final double timeEps) {
+        final double t0 = (mBase + phi) * periodSec + edgeNudge;
+        if (t0 > t + timeEps) {
+            return t0;
+        }
+        return (mBase + 1L + phi) * periodSec + edgeNudge;
     }
 }

@@ -66,6 +66,7 @@ public final class PmsmMachineModel implements ElectricalMachineModel {
     private long committedSteps;
     private final double[] emfShapeBuf = new double[3];
     private final double[] companionEmfBuf = new double[3];
+    private final double[] psiResWorkBuf = new double[3];
 
     private double lastId;
     private double lastIq;
@@ -244,13 +245,29 @@ public final class PmsmMachineModel implements ElectricalMachineModel {
             return companionEmfBuf;
         }
 
-        final double[] psiResNow = new double[3];
-        evaluateResidualPsiAbc(currents, thetaE, psiResNow);
+        evaluateResidualPsiAbc(currents, thetaE, psiResWorkBuf);
         for (int k = 0; k < 3; k++) {
             final double ePm = omegaE * psiMTemp * emfShapeBuf[k];
             final double eInd = computeInductiveResidualEmf(
-                    psiResNow[k], prevPsiResAbc[k], prev2PsiResAbc[k], prevEIndAbc[k], dt);
+                    psiResWorkBuf[k], prevPsiResAbc[k], prev2PsiResAbc[k], prevEIndAbc[k], dt);
             companionEmfBuf[k] = ePm + eInd;
+        }
+        return companionEmfBuf;
+    }
+
+    @Override
+    public double[] predictNextCompanionEmf(final double[] lastCurrents, final double dt, final double nextTime) {
+        final double thetaE = shaft.getThetaE();
+        final double omegaE = shaft.getOmegaE();
+        backEmfProfile.normalizedPhaseEmf(thetaE, emfShapeBuf);
+        if (fluxModel.isLinearIsotropic() || dt <= 0.0) {
+            for (int k = 0; k < 3; k++) {
+                companionEmfBuf[k] = omegaE * psiMTemp * emfShapeBuf[k];
+            }
+            return companionEmfBuf;
+        }
+        for (int k = 0; k < 3; k++) {
+            companionEmfBuf[k] = omegaE * psiMTemp * emfShapeBuf[k] + prevEIndAbc[k];
         }
         return companionEmfBuf;
     }
@@ -292,15 +309,14 @@ public final class PmsmMachineModel implements ElectricalMachineModel {
         // BEFORE advancing theta_e, so the next step captures d(psi_res)/dt including
         // the speed-voltage term with the active solver's exact integration stencil.
         if (!fluxModel.isLinearIsotropic()) {
-            final double[] psiResCommitted = new double[3];
-            evaluateResidualPsiAbc(currents, thetaE, psiResCommitted);
+            evaluateResidualPsiAbc(currents, thetaE, psiResWorkBuf);
             for (int k = 0; k < 3; k++) {
                 if (dt > 0.0) {
                     prevEIndAbc[k] = computeInductiveResidualEmf(
-                            psiResCommitted[k], prevPsiResAbc[k], prev2PsiResAbc[k], prevEIndAbc[k], dt);
+                            psiResWorkBuf[k], prevPsiResAbc[k], prev2PsiResAbc[k], prevEIndAbc[k], dt);
                 }
                 prev2PsiResAbc[k] = prevPsiResAbc[k];
-                prevPsiResAbc[k] = psiResCommitted[k];
+                prevPsiResAbc[k] = psiResWorkBuf[k];
             }
         }
         committedSteps++;

@@ -88,6 +88,68 @@ public final class ControlTaskScheduler {
         return slots.isEmpty();
     }
 
+    /**
+     * Returns the earliest scheduled future tick time strictly after {@code currentTime} [s]
+     * across all {@code FIXED_FREQ} and {@code PWM_EVENT} tasks in this scheduler, or
+     * {@link Double#POSITIVE_INFINITY} when no time-predictable tasks are configured.
+     */
+    public double nextEventTime(final double currentTime) {
+        final double t = Math.max(0.0, currentTime);
+        double best = Double.POSITIVE_INFINITY;
+        for (TaskSlot slot : slots) {
+            TaskConfig cfg = slot.config;
+            String mode = cfg.triggerMode();
+            if (ControlBlockConfig.TRIGGER_FIXED_FREQ.equals(mode)) {
+                double freq = cfg.freqHz();
+                if (freq > 0.0) {
+                    double period = 1.0 / freq;
+                    double offset = cfg.phaseOffsetSec();
+                    if (!slot.initialized) {
+                        if (offset > t + EPS) {
+                            best = Math.min(best, offset);
+                        }
+                    } else {
+                        double tNext = offset + slot.nextTick * period;
+                        if (tNext <= t + EPS) {
+                            long k = (long) Math.floor((t - offset) / period + 1e-9) + 1L;
+                            tNext = offset + k * period;
+                        }
+                        if (tNext > t + EPS) {
+                            best = Math.min(best, tNext);
+                        }
+                    }
+                }
+            } else if (ControlBlockConfig.TRIGGER_PWM_EVENT.equals(mode)) {
+                PwmCarrierSource pwm = slot.boundPwm;
+                if (pwm != null && pwm.carrierFrequencyHz() > 0.0) {
+                    double f = pwm.carrierFrequencyHz();
+                    double period = 1.0 / f;
+                    long mBase = (long) Math.floor(t * f + EPS);
+                    String ev = cfg.pwmEvent();
+                    if (ControlBlockConfig.PWM_PEAK.equals(ev)) {
+                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.5));
+                    } else if (ControlBlockConfig.PWM_VALLEY_PEAK.equals(ev)) {
+                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0));
+                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.5));
+                    } else if (ControlBlockConfig.PWM_CUSTOM_PHASE.equals(ev)) {
+                        best = Math.min(best, nextPhaseTime(t, mBase, period, wrap01(cfg.pwmPhase())));
+                    } else {
+                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0));
+                    }
+                }
+            }
+        }
+        return best;
+    }
+
+    private static double nextPhaseTime(double t, long mBase, double period, double phase) {
+        double t0 = (mBase + phase) * period;
+        if (t0 > t + EPS) {
+            return t0;
+        }
+        return (mBase + 1L + phase) * period;
+    }
+
     /** Binds a named wireless control signal array for {@code SIGNAL_EDGE} tasks. */
     public void bindSignal(String signalName, double[] signalArray) {
         if (signalName == null || signalName.isBlank() || signalArray == null) {

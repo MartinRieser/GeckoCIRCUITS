@@ -59,6 +59,16 @@ public interface ElectricalMachineModel {
     double[] computeCompanionEmf(double[] phaseCurrents, double dt, double time);
 
     /**
+     * Predicts the initial companion EMF vector for the next time step immediately
+     * after {@link #commitStep}. Models with salient/saturated inductive residual
+     * voltages may carry forward their committed residual {@code d(psi_res)/dt}
+     * to start the next step's fixed-point solve close to the converged solution.
+     */
+    default double[] predictNextCompanionEmf(double[] lastCurrents, double dt, double nextTime) {
+        return computeCompanionEmf(lastCurrents, dt, nextTime);
+    }
+
+    /**
      * Commits the converged electrical state and advances the mechanical shaft by {@code dt}.
      */
     void commitStep(double[] phaseCurrents,

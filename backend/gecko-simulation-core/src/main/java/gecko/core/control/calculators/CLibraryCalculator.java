@@ -173,6 +173,40 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         return scheduler;
     }
 
+    /**
+     * Returns the earliest upcoming scheduled tick time strictly after {@code currentTime} [s]
+     * for either multi-task mode (delegating to {@link ControlTaskScheduler}) or legacy
+     * fixed-frequency fast/slow scheduling, or {@link Double#POSITIVE_INFINITY} if none.
+     */
+    public double nextEventTime(final double currentTime) {
+        if (multiTaskMode && scheduler != null) {
+            return scheduler.nextEventTime(currentTime);
+        }
+        final double t = Math.max(0.0, currentTime);
+        double best = Double.POSITIVE_INFINITY;
+        if (schedule.execMode() == EXEC_FIXED_FREQUENCY && schedule.fastFreqHz() > 0.0) {
+            best = Math.min(best, nextLegacyFixedTick(t, schedule.fastFreqHz(), fastInitialized, nextFastTick));
+        }
+        if (schedule.slowTaskMode() == SLOW_FIXED_FREQUENCY && schedule.slowFreqHz() > 0.0) {
+            best = Math.min(best, nextLegacyFixedTick(t, schedule.slowFreqHz(), slowInitialized, nextSlowTick));
+        }
+        return best;
+    }
+
+    private static double nextLegacyFixedTick(final double t, final double freqHz,
+                                              final boolean initialized, final long nextTick) {
+        final double period = 1.0 / freqHz;
+        if (!initialized) {
+            return Double.POSITIVE_INFINITY;
+        }
+        double tNext = nextTick * period;
+        if (tNext <= t + 1e-12) {
+            long k = (long) Math.floor(t / period + 1e-9) + 1L;
+            tNext = k * period;
+        }
+        return tNext;
+    }
+
     /** Load error, or null when the library bound successfully. */
     public String getLoadError() {
         return loadError;
