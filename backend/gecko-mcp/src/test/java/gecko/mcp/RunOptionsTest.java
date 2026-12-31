@@ -539,6 +539,39 @@ class RunOptionsTest {
             assertThrows(IllegalArgumentException.class,
                     () -> RunOptions.buildConfig(circuit, Map.of(
                             "adaptive", Map.of("mode", "bogus"))));
+
+            // enabled=false disables both LTE and pwm_event even when mode='pwm_event'
+            SimulationConfig disabledCfg = RunOptions.buildConfig(circuit, Map.of(
+                    "adaptive", Map.of("enabled", false, "mode", "pwm_event")));
+            assertFalse(disabledCfg.isPwmEventStepping());
+            assertFalse(disabledCfg.isAdaptiveStepSize());
+
+            // mode='lte' enables LTE even when enabled is omitted
+            SimulationConfig lteCfg = RunOptions.buildConfig(circuit, Map.of(
+                    "adaptive", Map.of("mode", "lte", "relative_tolerance", "2e-4",
+                            "min_step", "1e-7", "max_step", "5e-6")));
+            assertTrue(lteCfg.isAdaptiveStepSize());
+            assertFalse(lteCfg.isPwmEventStepping());
+            assertEquals(2e-4, lteCfg.getRelativeTolerance(), 1e-12);
+            assertEquals(1e-7, lteCfg.getMinStepWidth(), 1e-12);
+            assertEquals(5e-6, lteCfg.getMaxStepWidth(), 1e-12);
+
+            // Conflicting mode='lte' + pwm_event=true rejected
+            assertThrows(IllegalArgumentException.class,
+                    () -> RunOptions.buildConfig(circuit, Map.of(
+                            "adaptive", Map.of("mode", "lte", "pwm_event", true))));
+
+            // Non-string mode rejected
+            assertThrows(IllegalArgumentException.class,
+                    () -> RunOptions.buildConfig(circuit, Map.of(
+                            "adaptive", Map.of("mode", 123))));
+
+            // End-to-end pwm_event simulation succeeds
+            RunOptions.RunResult pwmRun = RunOptions.run(circuit, Map.of(
+                    "duration", 0.0005,
+                    "dt", 2e-6,
+                    "adaptive", Map.of("mode", "pwm_event", "min_step", 1e-6, "max_step", 5e-6)));
+            assertTrue(pwmRun.totalSteps() > 0);
         } finally {
             Files.deleteIfExists(circuit);
         }

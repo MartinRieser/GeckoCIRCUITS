@@ -44,6 +44,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Maps the JSON run arguments of the simulate tool family
@@ -225,7 +226,25 @@ final class RunOptions {
 
     /** Runs the engine and returns the raw result (for CSV-style extraction). */
     static SimulationResult runRaw(Path circuit, Map<String, Object> args) {
-        return new HeadlessSimulationEngine().runSimulation(buildConfig(circuit, args));
+        return runRaw(circuit, args, null);
+    }
+
+    /**
+     * Runs the engine and returns the raw result, optionally publishing the live
+     * {@link HeadlessSimulationEngine} instance to {@code engineRef} before starting
+     * so callers can cancel it from a timeout handler.
+     */
+    static SimulationResult runRaw(
+            Path circuit, Map<String, Object> args, AtomicReference<HeadlessSimulationEngine> engineRef) {
+        SimulationConfig config = buildConfig(circuit, args);
+        HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        if (engineRef != null) {
+            engineRef.set(engine);
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            engine.cancel();
+        }
+        return engine.runSimulation(config);
     }
 
     private static RunResult toRunResult(SimulationResult result, double maxMag, double maxLossW) {
@@ -254,14 +273,6 @@ final class RunOptions {
             throw new IllegalArgumentException(key + " must be finite and > 0, got: " + args.get(key));
         }
         return val;
-    }
-
-    /**
-     * Scans a finished simulation result for non-finite values, extreme signal
-     * magnitudes ({@code > 1e6}), or runaway average loss power ({@code > 1 MW}).
-     */
-    static List<String> detectNumericalBlowupWarnings(SimulationResult result) {
-        return detectNumericalBlowupWarnings(result, DEFAULT_BLOWUP_MAX_MAGNITUDE, DEFAULT_BLOWUP_MAX_LOSS_W);
     }
 
     /**
@@ -309,12 +320,14 @@ final class RunOptions {
         Object energy = result.getMetadata().get("totalLossEnergy");
         if (energy instanceof Number eNum && tArr != null && tArr.length >= 2) {
             double dur = tArr[tArr.length - 1] - tArr[0];
-            if (dur > 0.0 && eNum.doubleValue() / dur > effMaxLossW) {
+            double simTime = result.getSimulatedTime();
+            double effectiveDur = simTime > 0.0 ? simTime : (tArr[tArr.length - 1] > 0.0 ? tArr[tArr.length - 1] : dur);
+            if (effectiveDur > 0.0 && eNum.doubleValue() / effectiveDur > effMaxLossW) {
                 String lossLabel = effMaxLossW == DEFAULT_BLOWUP_MAX_LOSS_W
                         ? "1 MW" : String.format(Locale.ROOT, "%.3g W", effMaxLossW);
                 warnings.add(String.format(Locale.ROOT,
                         "NUMERICAL_BLOWUP: Average loss power %.3g W exceeds %s (possible solver/model divergence; try smaller dt or classic_pwl).",
-                        eNum.doubleValue() / dur, lossLabel));
+                        eNum.doubleValue() / effectiveDur, lossLabel));
             }
         }
         return warnings;
@@ -498,28 +511,43 @@ final class RunOptions {
         if (!(args.get("adaptive") instanceof Map<?, ?> adaptive)) {
             return;
         }
-        String mode = adaptive.get("mode") instanceof String s && !s.isBlank()
-                ? s.trim().toLowerCase(Locale.ROOT) : "";
-        boolean pwmEvent = "pwm_event".equals(mode) || Boolean.TRUE.equals(adaptive.get("pwm_event"));
+        if (Boolean.FALSE.equals(adaptive.get("enabled"))) {
+            return;
+        }
+        Object modeRaw = adaptive.get("mode");
+        String mode = "";
+        if (modeRaw != null) {
+            if (!(modeRaw instanceof String s)) {
+                throw new IllegalArgumentException(
+                        "adaptive.mode must be a string (lte | pwm_event), got: " + modeRaw);
+            }
+            mode = s.trim().toLowerCase(Locale.ROOT);
+        }
         if (!mode.isEmpty() && !"lte".equals(mode) && !"pwm_event".equals(mode)) {
             throw new IllegalArgumentException(
                     "adaptive.mode must be lte | pwm_event, got: " + mode);
         }
+        if ("lte".equals(mode) && Boolean.TRUE.equals(adaptive.get("pwm_event"))) {
+            throw new IllegalArgumentException(
+                    "Conflicting adaptive options: mode='lte' cannot be combined with pwm_event=true");
+        }
+        boolean pwmEvent = "pwm_event".equals(mode) || Boolean.TRUE.equals(adaptive.get("pwm_event"));
         if (pwmEvent) {
             builder.pwmEventStepping(true);
-        } else if (Boolean.TRUE.equals(adaptive.get("enabled"))) {
+        } else if ("lte".equals(mode) || Boolean.TRUE.equals(adaptive.get("enabled"))) {
             builder.adaptiveStepSize(true);
         }
-        if (adaptive.get("relative_tolerance") instanceof Number tolerance) {
-            builder.relativeTolerance(tolerance.doubleValue());
+        Object tolRaw = adaptive.get("relative_tolerance");
+        if (tolRaw != null) {
+            builder.relativeTolerance(parseFiniteDouble(tolRaw, "adaptive.relative_tolerance"));
         }
         Object minStepRaw = adaptive.get("min_step") != null ? adaptive.get("min_step") : adaptive.get("dt_min");
-        if (minStepRaw instanceof Number minStep) {
-            builder.minStepWidth(minStep.doubleValue());
+        if (minStepRaw != null) {
+            builder.minStepWidth(parseFiniteDouble(minStepRaw, "adaptive.min_step"));
         }
         Object maxStepRaw = adaptive.get("max_step") != null ? adaptive.get("max_step") : adaptive.get("dt_max");
-        if (maxStepRaw instanceof Number maxStep) {
-            builder.maxStepWidth(maxStep.doubleValue());
+        if (maxStepRaw != null) {
+            builder.maxStepWidth(parseFiniteDouble(maxStepRaw, "adaptive.max_step"));
         }
     }
 

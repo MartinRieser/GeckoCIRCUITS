@@ -212,6 +212,10 @@ public final class PmsmParameters {
      * an external torque signal is wired ({@code hasExternalTorque == true}), AND
      * {@code load_torque != 0.0}. Per legacy semantics, {@link #createLoadModel}
      * uses the external signal in this case, overriding the configured constant torque.
+     *
+     * @param p raw PMSM parameter array
+     * @param hasExternalTorque {@code true} if an external torque control signal is connected
+     * @return {@code true} when the external torque signal overrides a non-zero constant load torque
      */
     public static boolean isExternalTorqueOverridingConstantLoad(final double[] p,
                                                                  final boolean hasExternalTorque) {

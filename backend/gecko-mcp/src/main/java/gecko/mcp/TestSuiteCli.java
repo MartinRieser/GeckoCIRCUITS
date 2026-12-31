@@ -72,6 +72,14 @@ public final class TestSuiteCli {
                 case "inspect" -> runShortcutCommand("gecko_inspect_circuit", args, out, err, false);
                 case "validate" -> runShortcutCommand("gecko_validate_circuit", args, out, err, true);
                 case "signals" -> runShortcutCommand("gecko_list_signals", args, out, err, false);
+                case "tools" -> {
+                    writeJsonOutput(GeckoMcpServer.buildToolsManifest(), null, out);
+                    yield 0;
+                }
+                case "version", "--version" -> {
+                    out.println(GeckoMcpServer.formatVersion());
+                    yield 0;
+                }
                 default -> {
                     err.println("[gecko-cli] Unknown subcommand: " + args[0]);
                     printUsage(err);
@@ -137,9 +145,8 @@ public final class TestSuiteCli {
         }
 
         LinkedHashMap<String, Object> suiteArgs = parseJsonMap(jsonText);
-        if (suiteDir != null) {
-            resolveRelativeSuitePaths(suiteArgs, suiteDir);
-        }
+        Path baseDir = suiteDir != null ? suiteDir : Path.of("").toAbsolutePath().normalize();
+        resolveRelativeSuitePaths(suiteArgs, baseDir);
         if (maxParallel != null) {
             suiteArgs.put("max_parallel", maxParallel);
         }
@@ -161,15 +168,21 @@ public final class TestSuiteCli {
         if (strictOverrides) {
             suiteArgs.put("strict_overrides", true);
         }
-        suiteArgs.put("progress", !quiet);
+        if (quiet) {
+            suiteArgs.put("progress", false);
+        } else if (!suiteArgs.containsKey("progress") || suiteArgs.get("progress") == null) {
+            suiteArgs.put("progress", true);
+        }
 
-        Map<String, Object> result = TestSuiteRunner.runSuite(suiteArgs);
+        Map<String, Object> result = TestSuiteRunner.runSuite(suiteArgs, err);
         writeJsonOutput(result, outFile, out);
 
-        double wallSec = result.get("wall_time_ms") instanceof Number n ? n.doubleValue() / 1000.0 : 0.0;
-        err.printf(Locale.ROOT, "[gecko-suite] DONE status=%s passed=%s failed=%s monitored=%s wall=%.1fs%n",
-                result.get("status"), result.get("passed"), result.get("failed"),
-                result.get("monitored"), wallSec);
+        if (!quiet) {
+            double wallSec = result.get("wall_time_ms") instanceof Number n ? n.doubleValue() / 1000.0 : 0.0;
+            err.printf(Locale.ROOT, "[gecko-suite] DONE status=%s passed=%s failed=%s monitored=%s wall=%.1fs%n",
+                    result.get("status"), result.get("passed"), result.get("failed"),
+                    result.get("monitored"), wallSec);
+        }
 
         return "FAIL".equals(result.get("status")) ? 1 : 0;
     }
@@ -206,6 +219,7 @@ public final class TestSuiteCli {
         }
 
         Map<String, Object> toolArgs = new LinkedHashMap<>();
+        Path argsBaseDir = Path.of("").toAbsolutePath().normalize();
         if (argsSource != null) {
             String jsonText;
             if ("-".equals(argsSource)) {
@@ -215,10 +229,14 @@ public final class TestSuiteCli {
                 if (!Files.isRegularFile(argsPath)) {
                     throw new IllegalArgumentException("Tool args JSON file not found: " + argsPath);
                 }
+                if (argsPath.getParent() != null) {
+                    argsBaseDir = argsPath.getParent();
+                }
                 jsonText = Files.readString(argsPath, StandardCharsets.UTF_8);
             }
             toolArgs = parseJsonMap(jsonText);
         }
+        resolveRelativeCallPaths(toolArgs, argsBaseDir);
 
         Object result = spec.handler().apply(toolArgs);
         if (result instanceof GeckoTools.RichToolResult rich) {
@@ -300,6 +318,16 @@ public final class TestSuiteCli {
         }
     }
 
+    private static void resolveRelativeCallPaths(Map<String, Object> args, Path baseDir) {
+        for (String inKey : List.of("circuit_path", "spice_path", "input_path")) {
+            resolveInputPathField(args, inKey, baseDir);
+        }
+        for (String outKey : List.of("output_path", "report_markdown_path", "report_html_path",
+                "figures_dir", "export_csv_dir", "checkpoint_path")) {
+            resolveOutputPathField(args, outKey, baseDir);
+        }
+    }
+
     private static void resolveInputPathField(Map<String, Object> map, String key, Path suiteDir) {
         if (!(map.get(key) instanceof String s) || s.isBlank()) {
             return;
@@ -316,7 +344,10 @@ public final class TestSuiteCli {
         Path cwdRel = Path.of("").toAbsolutePath().normalize().resolve(p).normalize();
         if (Files.exists(cwdRel)) {
             map.put(key, cwdRel.toString());
+            return;
         }
+        // Always resolve against suiteDir/baseDir rather than leaving relative for GECKO_HOME fallback
+        map.put(key, suiteRel.toString());
     }
 
     private static void resolveOutputPathField(Map<String, Object> map, String key, Path suiteDir) {

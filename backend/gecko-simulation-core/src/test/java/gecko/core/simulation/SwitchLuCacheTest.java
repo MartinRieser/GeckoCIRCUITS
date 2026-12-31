@@ -62,9 +62,94 @@ class SwitchLuCacheTest {
     }
 
     @Test
-    void rejectsNonPositiveCapacity() {
+    void rejectsInvalidCapacity() {
         final CircuitNetlist nl = createSwitchNetlist(2, CircuitTypCore.LK_S);
         assertThrows(IllegalArgumentException.class, () -> new SwitchLuCache(nl, range(2), 0));
+        assertThrows(IllegalArgumentException.class, () -> new SwitchLuCache(nl, range(2), -5));
+        assertThrows(IllegalArgumentException.class, () -> new SwitchLuCache(nl, range(2), (1 << 29) + 1));
+    }
+
+    @Test
+    void edgeCasesZeroSwitchesNullFactorizationAndShortParams() {
+        final CircuitNetlist emptyNl = createSwitchNetlist(0, CircuitTypCore.LK_S);
+        final SwitchLuCache zeroCache = new SwitchLuCache(emptyNl, new int[0], 4);
+        assertFalse(zeroCache.isBitmaskEligible());
+        assertNull(zeroCache.lookup(1e-6));
+        zeroCache.putLast(null);
+        assertEquals(0, zeroCache.size());
+        final Object f = new Object();
+        zeroCache.putLast(f);
+        assertEquals(1, zeroCache.size());
+        assertSame(f, zeroCache.lookup(1e-6));
+
+        // Null and short parameter arrays disable bitmask path safely
+        final CircuitNetlist shortNl = new CircuitNetlist();
+        shortNl.initNetlist(
+                new CircuitTypCore[]{CircuitTypCore.LK_S, CircuitTypCore.LK_D},
+                new int[]{0, 1}, new int[]{1, 2}, new int[]{-1, -1},
+                new double[][]{null, new double[]{1e6}}, 2, 0, 2);
+        final SwitchLuCache shortCache = new SwitchLuCache(shortNl, new int[]{0, 1}, 4);
+        assertFalse(shortCache.isBitmaskEligible());
+        assertNull(shortCache.lookup(2e-6));
+        final Object fs = new Object();
+        shortCache.putLast(fs);
+        assertSame(fs, shortCache.lookup(2e-6));
+    }
+
+    @Test
+    void mixedBinaryAndNonBinaryEntriesStayBoundedByMaxEntries() {
+        final CircuitNetlist nl = createSwitchNetlist(2, CircuitTypCore.LK_S);
+        final SwitchLuCache cache = new SwitchLuCache(nl, range(2), 3);
+        assertTrue(cache.isBitmaskEligible());
+
+        // Insert 2 binary entries
+        assertNull(cache.lookup(1e-6));
+        cache.putLast(new Object());
+        assertNull(cache.lookup(2e-6));
+        cache.putLast(new Object());
+        assertEquals(2, cache.size());
+
+        // Insert 2 non-binary entries -> total combined size must stay <= 3
+        nl.getParameter(0)[0] = 11.1;
+        assertNull(cache.lookup(1e-6));
+        cache.putLast(new Object());
+        assertEquals(3, cache.size());
+
+        nl.getParameter(0)[0] = 22.2;
+        assertNull(cache.lookup(1e-6));
+        cache.putLast(new Object());
+        assertEquals(3, cache.size());
+
+        // Insert another binary entry -> evicts from fallback first, stays <= 3
+        nl.getParameter(0)[0] = nl.getParameter(0)[1];
+        assertNull(cache.lookup(3e-6));
+        cache.putLast(new Object());
+        assertEquals(3, cache.size());
+    }
+
+    @Test
+    void igbtAndThyristorTypesUseBitmaskPathAndKnuthWrapAroundDeletion() {
+        final CircuitNetlist igbtNl = createSwitchNetlist(4, CircuitTypCore.LK_IGBT);
+        final SwitchLuCache igbtCache = new SwitchLuCache(igbtNl, range(4), 4);
+        assertTrue(igbtCache.isBitmaskEligible());
+        assertNull(igbtCache.lookup(1e-6));
+        assertTrue(igbtCache.wasLastLookupBitmask());
+        igbtCache.putLast(new Object());
+
+        final CircuitNetlist thyrNl = createSwitchNetlist(4, CircuitTypCore.LK_THYR);
+        final SwitchLuCache thyrCache = new SwitchLuCache(thyrNl, range(4), 4);
+        assertTrue(thyrCache.isBitmaskEligible());
+        // Insert and evict many distinct dt values to exercise wrap-around Knuth Algorithm R deletion
+        for (int i = 0; i < 64; i++) {
+            final double dt = (i + 1) * 1e-7;
+            assertNull(thyrCache.lookup(dt));
+            thyrCache.putLast(Integer.valueOf(i));
+            assertTrue(thyrCache.size() <= 4);
+        }
+        assertEquals(4, thyrCache.size());
+        for (int i = 60; i < 64; i++) {
+            assertEquals(Integer.valueOf(i), thyrCache.lookup((i + 1) * 1e-7));
+        }
     }
 
     @Test
@@ -200,6 +285,18 @@ class SwitchLuCacheTest {
 
         // Different dt must miss on fallback path too
         assertNull(cache.lookup(5e-6));
+
+        // Exceed maxEntries (4) on >64 switch fallback -> LRU entry (fact0) evicted
+        for (int i = 2; i < 5; i++) {
+            nl.getParameter(i)[0] = nl.getParameter(i)[DiodeParameters.INDEX_R_ON];
+            assertNull(cache.lookup(1e-6));
+            cache.putLast(new Object());
+        }
+        assertEquals(4, cache.size());
+        for (int i = 0; i < n; i++) {
+            nl.getParameter(i)[0] = nl.getParameter(i)[DiodeParameters.INDEX_R_OFF];
+        }
+        assertNull(cache.lookup(1e-6));
     }
 
     @Test

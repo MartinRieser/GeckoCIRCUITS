@@ -79,6 +79,18 @@ class TestSuiteCliTest {
         CliRun bad = runCli(null, "bogus");
         assertEquals(2, bad.exitCode);
         assertTrue(bad.stderr.contains("Unknown subcommand"));
+
+        CliRun tools = runCli(null, "tools");
+        assertEquals(0, tools.exitCode, tools.stderr);
+        assertTrue(tools.stdout.contains("\"tool_count\""));
+
+        CliRun version = runCli(null, "version");
+        assertEquals(0, version.exitCode, version.stderr);
+        assertTrue(version.stdout.contains("gecko-circuits"));
+
+        CliRun versionFlag = runCli(null, "--version");
+        assertEquals(0, versionFlag.exitCode, versionFlag.stderr);
+        assertTrue(versionFlag.stdout.contains("gecko-circuits"));
     }
 
     @Test
@@ -121,6 +133,20 @@ class TestSuiteCliTest {
         CliRun failRun = runCli(JSON.writeValueAsString(failSuite), "suite", "-", "--quiet");
         assertEquals(1, failRun.exitCode, failRun.stderr);
         assertTrue(failRun.stdout.contains("\"status\" : \"FAIL\""));
+        assertFalse(failRun.stderr.contains("[gecko-suite] DONE"), "--quiet must silence DONE line");
+
+        // Explicit JSON progress: false suppresses progress output even without --quiet
+        Map<String, Object> noProgressSuite = Map.of(
+                "circuit_path", fixture.toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "progress", false,
+                "scenarios", List.of(Map.of(
+                        "name", "silent_case",
+                        "checks", List.of(Map.of("name", "v_ok", "signal", "v_in", "metric", "mean", "min", 9.0)))));
+        CliRun silentRun = runCli(JSON.writeValueAsString(noProgressSuite), "suite", "-");
+        assertEquals(0, silentRun.exitCode, silentRun.stderr);
+        assertFalse(silentRun.stderr.contains("silent_case"), "Explicit progress=false must not log scenario progress");
 
         // UTF-8 BOM prefix (common from Windows PowerShell 5.1 Set-Content -Encoding UTF8) is accepted
         CliRun bomRun = runCli("\uFEFF" + JSON.writeValueAsString(Map.of(
@@ -228,6 +254,14 @@ class TestSuiteCliTest {
 
         assertEquals(2, runCli(null, "call").exitCode);
         assertEquals(2, runCli(null, "call", "gecko_server_status", "--bogus").exitCode);
+        assertEquals(2, runCli(null, "call", "gecko_server_status", tempDir.resolve("no_args.json").toString()).exitCode);
+
+        // call with args JSON file resolves relative circuit_path against args file parent
+        Path argsFile = tempDir.resolve("inspect_args.json");
+        Files.writeString(argsFile, JSON.writeValueAsString(Map.of("circuit_path", fixture.getFileName().toString())));
+        CliRun callFile = runCli(null, "call", "gecko_inspect_circuit", argsFile.toString());
+        assertEquals(0, callFile.exitCode, callFile.stderr);
+        assertTrue(callFile.stdout.contains("R_LOAD"));
 
         CliRun insp = runCli(null, "inspect", fixture.toString());
         assertEquals(0, insp.exitCode, insp.stderr);

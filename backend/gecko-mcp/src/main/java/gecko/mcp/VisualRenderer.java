@@ -290,14 +290,6 @@ final class VisualRenderer {
         return new GeckoTools.RichToolResult(meta, Base64.getEncoder().encodeToString(png), "image/png");
     }
 
-    /**
-     * Runs a headless simulation and plots selected signals into a stacked or overlay PNG image.
-     *
-     * @param ipesPath source circuit file path
-     * @param args     simulation and layout options ({@code signals}, {@code layout}, {@code theme}, {@code width}, {@code height}, {@code parameter_overrides})
-     * @return {@link GeckoTools.RichToolResult} bundling metrics JSON metadata and base64 PNG data
-     * @throws IOException if saving the optional {@code output_path} fails
-     */
     /** Styled waveform trace for multi-panel oscilloscope rendering. */
     record SeriesSpec(String label, double[] time, double[] values, float[] floatValues, Color color,
                       float strokeWidth, boolean wrapDeg, boolean dashed) {
@@ -307,6 +299,9 @@ final class VisualRenderer {
         }
 
         int sampleCount() {
+            if (time == null) {
+                return 0;
+            }
             int vLen = floatValues != null ? floatValues.length : (values != null ? values.length : 0);
             return Math.min(time.length, vLen);
         }
@@ -328,6 +323,14 @@ final class VisualRenderer {
     record DashboardScenario(String name, String status, long executionTimeMs,
                              Map<String, Object> metrics) {}
 
+    /**
+     * Runs a headless simulation and plots selected signals into a stacked or overlay PNG image.
+     *
+     * @param ipesPath source circuit file path
+     * @param args     simulation and layout options ({@code signals}, {@code layout}, {@code theme}, {@code width}, {@code height}, {@code parameter_overrides})
+     * @return {@link GeckoTools.RichToolResult} bundling metrics JSON metadata and base64 PNG data
+     * @throws IOException if saving the optional {@code output_path} fails
+     */
     static GeckoTools.RichToolResult renderWaveformsPng(Path ipesPath, Map<String, Object> args) throws IOException {
         if (args.get("panels") instanceof List<?> panelList && !panelList.isEmpty()) {
             return renderMultiPanelFromSim(ipesPath, args, panelList);
@@ -494,17 +497,18 @@ final class VisualRenderer {
             throw new IllegalArgumentException(
                     "Too many panels: " + rawPanels.size() + " (max " + MAX_MULTI_PANELS + ")");
         }
-        SimulationService.ParsedCsv csv = SimulationService.simulateToCsv(ipesPath, args);
-        List<Double> rawTime = csv.columns().getOrDefault("time", List.of());
-        if (rawTime.isEmpty()) {
+        gecko.core.simulation.SimulationResult res = RunOptions.runRaw(ipesPath, args);
+        if (!res.isSuccess()) {
+            throw new IllegalStateException("Simulation failed: " + res.getErrorMessage());
+        }
+        double[] time = res.getTimeArray();
+        if (time == null || time.length == 0) {
             throw new IllegalStateException("No samples produced by simulation.");
         }
-        double[] time = toDoubleArray(rawTime);
-        Map<String, double[]> cols = new LinkedHashMap<>();
-        for (Map.Entry<String, List<Double>> e : csv.columns().entrySet()) {
-            if (!"time".equalsIgnoreCase(e.getKey())) {
-                cols.put(e.getKey().toLowerCase(Locale.ROOT), toDoubleArray(e.getValue()));
-            }
+        String[] names = res.getSignalNames();
+        Map<String, float[]> cols = new LinkedHashMap<>();
+        for (int i = 0; i < names.length; i++) {
+            cols.put(names[i].toLowerCase(Locale.ROOT), res.getSignalData(i));
         }
         boolean dark = "dark".equalsIgnoreCase(args.get("theme") != null ? String.valueOf(args.get("theme")) : "dark");
         int imgW = args.get("width") instanceof Number n ? Math.max(600, Math.min(2400, n.intValue())) : 1440;
@@ -517,7 +521,7 @@ final class VisualRenderer {
                 : String.format(Locale.ROOT, "%d samples · t = [%.4g, %.4g] s", time.length, time[0], time[time.length - 1]);
 
         List<String> missingSignals = new ArrayList<>();
-        List<PanelSpec> panels = buildPanelsFromSpecs(rawPanels, time, cols, dark, missingSignals);
+        List<PanelSpec> panels = buildPanelsFromFloatSpecs(rawPanels, time, cols, dark, missingSignals);
         boolean anySeries = panels.stream().anyMatch(p -> !p.series().isEmpty());
         if (panels.isEmpty() || !anySeries) {
             throw new IllegalArgumentException("No plottable series could be constructed from 'panels' specification."
@@ -547,17 +551,13 @@ final class VisualRenderer {
         return new GeckoTools.RichToolResult(meta, Base64.getEncoder().encodeToString(png), "image/png");
     }
 
-    /** Builds panel specs from JSON definitions against live signal arrays. */
-    static List<PanelSpec> buildPanelsFromSpecs(
-            List<?> rawPanels, double[] time, Map<String, double[]> cols, boolean dark) {
-        return buildPanelsFromSpecs(rawPanels, time, cols, dark, null);
-    }
-
+    /** Builds panel specs from JSON definitions against live {@code double[]} signal arrays. */
     static List<PanelSpec> buildPanelsFromSpecs(
             List<?> rawPanels, double[] time, Map<String, double[]> cols, boolean dark,
             List<String> missingSignals) {
         return buildPanelsInternal(rawPanels, time, dark, missingSignals,
-                (sm, defaultCol) -> evaluateSeriesFromData(sm, time, cols, defaultCol));
+                (sm, defaultCol) -> evaluateSeriesFromData(sm, time, cols, defaultCol),
+                key -> cols.containsKey(key));
     }
 
     /**
@@ -568,12 +568,14 @@ final class VisualRenderer {
             List<?> rawPanels, double[] time, Map<String, float[]> cols, boolean dark,
             List<String> missingSignals) {
         return buildPanelsInternal(rawPanels, time, dark, missingSignals,
-                (sm, defaultCol) -> evaluateSeriesFromFloatData(sm, time, cols, defaultCol));
+                (sm, defaultCol) -> evaluateSeriesFromFloatData(sm, time, cols, defaultCol),
+                key -> cols.containsKey(key));
     }
 
     private static List<PanelSpec> buildPanelsInternal(
             List<?> rawPanels, double[] time, boolean dark, List<String> missingSignals,
-            java.util.function.BiFunction<Map<?, ?>, Color, SeriesSpec> seriesEvaluator) {
+            java.util.function.BiFunction<Map<?, ?>, Color, SeriesSpec> seriesEvaluator,
+            java.util.function.Predicate<String> hasSignal) {
         Color[] palette = dark ? TRACE_COLORS_DARK : TRACE_COLORS_LIGHT;
         double defaultT0 = time.length > 0 ? time[0] : 0.0;
         double defaultT1 = time.length > 0 ? time[time.length - 1] : 1.0;
@@ -597,8 +599,19 @@ final class VisualRenderer {
                     SeriesSpec spec = seriesEvaluator.apply(sm, defaultCol);
                     if (spec != null) {
                         series.add(spec);
-                    } else if (missingSignals != null && sm.get("signal") != null) {
-                        missingSignals.add(String.valueOf(sm.get("signal")));
+                    } else if (missingSignals != null) {
+                        String sig = sm.get("signal") != null ? String.valueOf(sm.get("signal")) : null;
+                        String expr = sm.get("expr") != null
+                                ? String.valueOf(sm.get("expr")).trim().toLowerCase(Locale.ROOT) : "raw";
+                        String ref = sm.get("ref_signal") != null ? String.valueOf(sm.get("ref_signal")) : null;
+                        if (sig != null && !hasSignal.test(sig.toLowerCase(Locale.ROOT))) {
+                            missingSignals.add(sig);
+                        } else if (("angle_error_deg".equals(expr) || "diff".equals(expr))
+                                && ref != null && !ref.isBlank() && !hasSignal.test(ref.toLowerCase(Locale.ROOT))) {
+                            missingSignals.add(ref);
+                        } else if (sig != null) {
+                            missingSignals.add(sig);
+                        }
                     }
                 }
             }
@@ -620,69 +633,29 @@ final class VisualRenderer {
     /** Evaluates raw or derived series ({@code wrap_deg}, {@code angle_error_deg}, {@code diff}) directly from {@code float[]}. */
     static SeriesSpec evaluateSeriesFromFloatData(
             Map<?, ?> sm, double[] time, Map<String, float[]> cols, Color defaultColor) {
-        String sigName = sm.get("signal") != null ? String.valueOf(sm.get("signal")) : null;
-        if (sigName == null || sigName.isBlank()) {
-            return null;
-        }
-        float[] raw = cols.get(sigName.toLowerCase(Locale.ROOT));
-        if (raw == null || raw.length == 0) {
-            return null;
-        }
-        String expr = sm.get("expr") != null
-                ? String.valueOf(sm.get("expr")).trim().toLowerCase(Locale.ROOT) : "raw";
-        double scale = sm.get("scale") instanceof Number n ? n.doubleValue() : 1.0;
-        double offset = sm.get("offset") instanceof Number n ? n.doubleValue() : 0.0;
-        boolean wrapDeg = Boolean.TRUE.equals(sm.get("wrap_deg")) || "wrap_deg".equals(expr);
-        boolean dashed = Boolean.TRUE.equals(sm.get("dashed"));
-        float width = sm.get("width") instanceof Number n ? Math.max(0.5f, Math.min(5.0f, n.floatValue())) : 1.5f;
-        Color color = parseColor(sm.get("color"), defaultColor);
-        String label = sm.get("label") != null ? String.valueOf(sm.get("label")) : sigName;
-
-        if ("raw".equals(expr) && scale == 1.0 && offset == 0.0) {
-            return new SeriesSpec(label, time, null, raw, color, width, wrapDeg, dashed);
-        }
-
-        int n = Math.min(time.length, raw.length);
-        double[] y = new double[n];
-        if ("wrap_deg".equals(expr)) {
-            for (int i = 0; i < n; i++) {
-                y[i] = Float.isFinite(raw[i]) ? Math.toDegrees(wrap2Pi(raw[i] * scale + offset)) : Double.NaN;
-            }
-        } else if ("angle_error_deg".equals(expr) || "diff".equals(expr)) {
-            String refName = sm.get("ref_signal") != null ? String.valueOf(sm.get("ref_signal")) : null;
-            if (refName == null || refName.isBlank()) {
-                return null;
-            }
-            float[] ref = cols.get(refName.toLowerCase(Locale.ROOT));
-            if (ref == null || ref.length < n) {
-                return null;
-            }
-            boolean isAngleErr = "angle_error_deg".equals(expr);
-            for (int i = 0; i < n; i++) {
-                if (!Float.isFinite(raw[i]) || !Float.isFinite(ref[i])) {
-                    y[i] = Double.NaN;
-                } else {
-                    double d = raw[i] - scale * ref[i];
-                    y[i] = isAngleErr ? Math.toDegrees(wrapPi(d)) + offset : d + offset;
-                }
-            }
-        } else {
-            for (int i = 0; i < n; i++) {
-                y[i] = raw[i] * scale + offset;
-            }
-        }
-        return new SeriesSpec(label, time, y, color, width, wrapDeg, dashed);
+        return evaluateSeriesInternal(sm, time, cols, defaultColor,
+                (arr, idx) -> ((float[]) arr)[idx],
+                arr -> ((float[]) arr).length);
     }
 
     /** Evaluates raw or derived series ({@code wrap_deg}, {@code angle_error_deg}, {@code diff}). */
     static SeriesSpec evaluateSeriesFromData(
             Map<?, ?> sm, double[] time, Map<String, double[]> cols, Color defaultColor) {
+        return evaluateSeriesInternal(sm, time, cols, defaultColor,
+                (arr, idx) -> ((double[]) arr)[idx],
+                arr -> ((double[]) arr).length);
+    }
+
+    private static SeriesSpec evaluateSeriesInternal(
+            Map<?, ?> sm, double[] time, Map<String, ?> cols, Color defaultColor,
+            java.util.function.ToDoubleBiFunction<Object, Integer> valueAt,
+            java.util.function.ToIntFunction<Object> lengthOf) {
         String sigName = sm.get("signal") != null ? String.valueOf(sm.get("signal")) : null;
         if (sigName == null || sigName.isBlank()) {
             return null;
         }
-        double[] raw = cols.get(sigName.toLowerCase(Locale.ROOT));
-        if (raw == null || raw.length == 0) {
+        Object raw = cols.get(sigName.toLowerCase(Locale.ROOT));
+        if (raw == null || lengthOf.applyAsInt(raw) == 0) {
             return null;
         }
         String expr = sm.get("expr") != null
@@ -695,33 +668,41 @@ final class VisualRenderer {
         Color color = parseColor(sm.get("color"), defaultColor);
         String label = sm.get("label") != null ? String.valueOf(sm.get("label")) : sigName;
 
-        int n = Math.min(time.length, raw.length);
+        // Zero-copy fast path for unmodified float[] traces
+        if (raw instanceof float[] floatRaw && "raw".equals(expr) && scale == 1.0 && offset == 0.0) {
+            return new SeriesSpec(label, time, null, floatRaw, color, width, wrapDeg, dashed);
+        }
+
+        int n = Math.min(time.length, lengthOf.applyAsInt(raw));
         double[] y = new double[n];
         if ("wrap_deg".equals(expr)) {
             for (int i = 0; i < n; i++) {
-                y[i] = Double.isFinite(raw[i]) ? Math.toDegrees(wrap2Pi(raw[i] * scale + offset)) : Double.NaN;
+                double v = valueAt.applyAsDouble(raw, i);
+                y[i] = Double.isFinite(v) ? Math.toDegrees(wrap2Pi(v * scale + offset)) : Double.NaN;
             }
         } else if ("angle_error_deg".equals(expr) || "diff".equals(expr)) {
             String refName = sm.get("ref_signal") != null ? String.valueOf(sm.get("ref_signal")) : null;
             if (refName == null || refName.isBlank()) {
                 return null;
             }
-            double[] ref = cols.get(refName.toLowerCase(Locale.ROOT));
-            if (ref == null || ref.length < n) {
+            Object ref = cols.get(refName.toLowerCase(Locale.ROOT));
+            if (ref == null || lengthOf.applyAsInt(ref) < n) {
                 return null;
             }
             boolean isAngleErr = "angle_error_deg".equals(expr);
             for (int i = 0; i < n; i++) {
-                if (!Double.isFinite(raw[i]) || !Double.isFinite(ref[i])) {
+                double rv = valueAt.applyAsDouble(raw, i);
+                double fv = valueAt.applyAsDouble(ref, i);
+                if (!Double.isFinite(rv) || !Double.isFinite(fv)) {
                     y[i] = Double.NaN;
                 } else {
-                    double d = raw[i] - scale * ref[i];
-                    y[i] = isAngleErr ? Math.toDegrees(wrapPi(d)) + offset : d + offset;
+                    double d = rv - scale * fv;
+                    y[i] = isAngleErr ? Math.toDegrees(SuiteMetrics.wrapPi(d)) + offset : d + offset;
                 }
             }
         } else {
             for (int i = 0; i < n; i++) {
-                y[i] = raw[i] * scale + offset;
+                y[i] = valueAt.applyAsDouble(raw, i) * scale + offset;
             }
         }
         return new SeriesSpec(label, time, y, color, width, wrapDeg, dashed);
@@ -960,8 +941,10 @@ final class VisualRenderer {
                 : new BasicStroke(s.strokeWidth(), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
         int prevX = -1;
         int prevY = -1;
+        int plottedCols = 0;
         for (int c = 0; c < w; c++) {
             if (!has[c]) continue;
+            plottedCols++;
             int px = x + c;
             int pyFirst = y + h - (int) Math.round(((colFirst[c] - minY) / ySpan) * h);
             int pyMin = y + h - (int) Math.round(((colMin[c] - minY) / ySpan) * h);
@@ -975,6 +958,10 @@ final class VisualRenderer {
             }
             prevX = px;
             prevY = pyLast;
+        }
+        if (plottedCols == 1 && prevX >= 0) {
+            int r = Math.max(2, Math.round(s.strokeWidth() + 1.0f));
+            g.fillOval(prevX - r, prevY - r, 2 * r, 2 * r);
         }
     }
 
@@ -992,6 +979,9 @@ final class VisualRenderer {
         Path2D path = new Path2D.Double();
         boolean penDown = false;
         double prevDeg = Double.NaN;
+        int finiteCount = 0;
+        double lastPx = 0.0;
+        double lastPy = 0.0;
         for (int i = 0; i < n; i++) {
             double tv = s.time()[i];
             if (tv < t0 || tv > t1) {
@@ -1014,8 +1004,15 @@ final class VisualRenderer {
                 path.lineTo(px, py);
             }
             prevDeg = deg;
+            lastPx = px;
+            lastPy = py;
+            finiteCount++;
         }
         g.draw(path);
+        if (finiteCount == 1) {
+            int r = Math.max(2, Math.round(s.strokeWidth() + 1.0f));
+            g.fillOval((int) Math.round(lastPx) - r, (int) Math.round(lastPy) - r, 2 * r, 2 * r);
+        }
     }
 
     /** Renders a 4-panel campaign summary bar dashboard PNG for test-suite reports. */
@@ -1153,24 +1150,10 @@ final class VisualRenderer {
         g.drawString("min: " + formatCompact(minV) + "  max: " + formatCompact(maxV), px, y + h - 8);
     }
 
-    private static double[] toDoubleArray(List<Double> list) {
-        double[] out = new double[list.size()];
-        for (int i = 0; i < list.size(); i++) out[i] = list.get(i);
-        return out;
-    }
-
     private static double wrap2Pi(double a) {
         double twoPi = 2.0 * Math.PI;
         double r = a % twoPi;
         return r < 0.0 ? r + twoPi : r;
-    }
-
-    private static double wrapPi(double a) {
-        double twoPi = 2.0 * Math.PI;
-        double r = a % twoPi;
-        if (r > Math.PI) r -= twoPi;
-        if (r < -Math.PI) r += twoPi;
-        return r;
     }
 
     private static Color parseColor(Object raw, Color fallback) {

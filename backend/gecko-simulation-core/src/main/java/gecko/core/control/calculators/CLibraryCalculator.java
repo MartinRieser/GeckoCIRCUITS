@@ -177,6 +177,13 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
      * Returns the earliest upcoming scheduled tick time strictly after {@code currentTime} [s]
      * for either multi-task mode (delegating to {@link ControlTaskScheduler}) or legacy
      * fixed-frequency fast/slow scheduling, or {@link Double#POSITIVE_INFINITY} if none.
+     *
+     * <p>In legacy mode, an uninitialized task returns {@link Double#POSITIVE_INFINITY} because
+     * its first firing occurs immediately on the next evaluation call.</p>
+     *
+     * @param currentTime current simulation time [s]
+     * @return next scheduled event time strictly after {@code currentTime}, or
+     *         {@link Double#POSITIVE_INFINITY} when uninitialized or non-periodic
      */
     public double nextEventTime(final double currentTime) {
         if (multiTaskMode && scheduler != null) {
@@ -184,10 +191,12 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         }
         final double t = Math.max(0.0, currentTime);
         double best = Double.POSITIVE_INFINITY;
-        if (schedule.execMode() == EXEC_FIXED_FREQUENCY && schedule.fastFreqHz() > 0.0) {
+        if (schedule.execMode() == EXEC_FIXED_FREQUENCY
+                && Double.isFinite(schedule.fastFreqHz()) && schedule.fastFreqHz() > 0.0) {
             best = Math.min(best, nextLegacyFixedTick(t, schedule.fastFreqHz(), fastInitialized, nextFastTick));
         }
-        if (schedule.slowTaskMode() == SLOW_FIXED_FREQUENCY && schedule.slowFreqHz() > 0.0) {
+        if (schedule.slowTaskMode() == SLOW_FIXED_FREQUENCY
+                && Double.isFinite(schedule.slowFreqHz()) && schedule.slowFreqHz() > 0.0) {
             best = Math.min(best, nextLegacyFixedTick(t, schedule.slowFreqHz(), slowInitialized, nextSlowTick));
         }
         return best;
@@ -195,12 +204,13 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
 
     private static double nextLegacyFixedTick(final double t, final double freqHz,
                                               final boolean initialized, final long nextTick) {
-        final double period = 1.0 / freqHz;
-        if (!initialized) {
+        if (!initialized || !Double.isFinite(freqHz) || freqHz <= 0.0) {
             return Double.POSITIVE_INFINITY;
         }
+        final double period = 1.0 / freqHz;
+        final double timeEps = Math.max(1e-15, 1e-12 * period);
         double tNext = nextTick * period;
-        if (tNext <= t + 1e-12) {
+        if (tNext <= t + timeEps) {
             long k = (long) Math.floor(t / period + 1e-9) + 1L;
             tNext = k * period;
         }

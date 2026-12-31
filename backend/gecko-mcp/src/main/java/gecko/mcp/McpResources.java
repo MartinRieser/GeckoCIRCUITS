@@ -518,6 +518,14 @@ public final class McpResources {
                 - Keep wire polylines of different nets disjoint (no shared grid points).
                 - Transformers are 4-terminal: nodes order [p1, p2, s1, s2].
                 - All 8 electric machine types (`14, 15, 16, 17, 18, 20, 21, 51`) and `AVG_INVERTER` (`54`) are natively executable headlessly and accept named catalog parameters (with optional `parameters_raw` overrides).
+
+                ## Adaptive Stepping, Recording, Blowup Thresholds, & Test Suites
+
+                - **Adaptive stepping**: opt in via `adaptive: {enabled: true, mode: "lte" | "pwm_event", relative_tolerance: 1e-3, min_step | dt_min, max_step | dt_max}`. Setting `enabled: false` disables both `lte` and `pwm_event`. `mode: "lte"` cannot be combined with `pwm_event: true`.
+                - **Recording window**: set `record_start_time` [s] to skip logging startup transients and reduce memory usage.
+                - **Blowup detection**: `blowup_max_magnitude` (default `1e6`) and `blowup_max_loss_w` (default `1e6` W, averaged over total simulated time) govern `NUMERICAL_BLOWUP` warnings.
+                - **Checkpointing, resume & timeouts** (`gecko_run_test_suite`): pass `checkpoint_path` (`.jsonl`) to append each scenario as it completes; set `resume: true` to skip scenarios already present (malformed/truncated trailing lines without newline are repaired on append). Use `timeout_seconds` (> 0) for cooperative per-scenario cancellation before CSV/PNG export.
+                - **Standalone CLI**: run `java -jar gecko-mcp.jar <suite|call|inspect|validate|signals|tools|version|help|mcp>` without an MCP client; pass `--quiet` to suppress progress and `DONE` lines on stderr.
                 """;
 
         return new SyncResourceSpecification(resource, (exchange, req) ->

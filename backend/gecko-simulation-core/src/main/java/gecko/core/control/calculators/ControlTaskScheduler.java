@@ -92,6 +92,10 @@ public final class ControlTaskScheduler {
      * Returns the earliest scheduled future tick time strictly after {@code currentTime} [s]
      * across all {@code FIXED_FREQ} and {@code PWM_EVENT} tasks in this scheduler, or
      * {@link Double#POSITIVE_INFINITY} when no time-predictable tasks are configured.
+     *
+     * @param currentTime current simulation time [s]
+     * @return next scheduled event time strictly after {@code currentTime}, or
+     *         {@link Double#POSITIVE_INFINITY} if none exists
      */
     public double nextEventTime(final double currentTime) {
         final double t = Math.max(0.0, currentTime);
@@ -101,40 +105,50 @@ public final class ControlTaskScheduler {
             String mode = cfg.triggerMode();
             if (ControlBlockConfig.TRIGGER_FIXED_FREQ.equals(mode)) {
                 double freq = cfg.freqHz();
-                if (freq > 0.0) {
+                if (Double.isFinite(freq) && freq > 0.0) {
                     double period = 1.0 / freq;
+                    double timeEps = Math.max(1e-15, EPS * period);
                     double offset = cfg.phaseOffsetSec();
                     if (!slot.initialized) {
-                        if (offset > t + EPS) {
+                        if (offset > t + timeEps) {
                             best = Math.min(best, offset);
+                        } else {
+                            long k = (long) Math.floor((t - offset) / period + 1e-9) + 1L;
+                            double tNext = offset + k * period;
+                            if (tNext > t + timeEps) {
+                                best = Math.min(best, tNext);
+                            }
                         }
                     } else {
                         double tNext = offset + slot.nextTick * period;
-                        if (tNext <= t + EPS) {
+                        if (tNext <= t + timeEps) {
                             long k = (long) Math.floor((t - offset) / period + 1e-9) + 1L;
                             tNext = offset + k * period;
                         }
-                        if (tNext > t + EPS) {
+                        if (tNext > t + timeEps) {
                             best = Math.min(best, tNext);
                         }
                     }
                 }
             } else if (ControlBlockConfig.TRIGGER_PWM_EVENT.equals(mode)) {
                 PwmCarrierSource pwm = slot.boundPwm;
-                if (pwm != null && pwm.carrierFrequencyHz() > 0.0) {
+                if (pwm != null) {
                     double f = pwm.carrierFrequencyHz();
-                    double period = 1.0 / f;
-                    long mBase = (long) Math.floor(t * f + EPS);
-                    String ev = cfg.pwmEvent();
-                    if (ControlBlockConfig.PWM_PEAK.equals(ev)) {
-                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.5));
-                    } else if (ControlBlockConfig.PWM_VALLEY_PEAK.equals(ev)) {
-                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0));
-                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.5));
-                    } else if (ControlBlockConfig.PWM_CUSTOM_PHASE.equals(ev)) {
-                        best = Math.min(best, nextPhaseTime(t, mBase, period, wrap01(cfg.pwmPhase())));
-                    } else {
-                        best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0));
+                    if (Double.isFinite(f) && f > 0.0) {
+                        double period = 1.0 / f;
+                        double timeEps = Math.max(1e-15, EPS * period);
+                        long mBase = (long) Math.floor(t * f + EPS);
+                        String ev = cfg.pwmEvent();
+                        if (ControlBlockConfig.PWM_PEAK.equals(ev)) {
+                            best = Math.min(best, nextPhaseTime(t, mBase, period, 0.5, timeEps));
+                        } else if (ControlBlockConfig.PWM_VALLEY_PEAK.equals(ev)) {
+                            best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0, timeEps));
+                            best = Math.min(best, nextPhaseTime(t, mBase, period, 0.5, timeEps));
+                        } else if (ControlBlockConfig.PWM_CUSTOM_PHASE.equals(ev)) {
+                            best = Math.min(best, nextPhaseTime(t, mBase, period, wrap01(cfg.pwmPhase()), timeEps));
+                        } else {
+                            best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0, timeEps));
+                        }
                     }
                 }
             }
@@ -142,9 +156,9 @@ public final class ControlTaskScheduler {
         return best;
     }
 
-    private static double nextPhaseTime(double t, long mBase, double period, double phase) {
+    private static double nextPhaseTime(double t, long mBase, double period, double phase, double timeEps) {
         double t0 = (mBase + phase) * period;
-        if (t0 > t + EPS) {
+        if (t0 > t + timeEps) {
             return t0;
         }
         return (mBase + 1L + phase) * period;

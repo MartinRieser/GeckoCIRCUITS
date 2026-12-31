@@ -603,6 +603,9 @@ final class FrequencyAnalysis {
     }
 
     static int nearestPow2(int n) {
+        if (n >= (1 << 30)) {
+            return 1 << 30;
+        }
         int p = 1;
         while (p < n) p <<= 1;
         return p;
