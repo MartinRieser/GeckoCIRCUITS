@@ -107,6 +107,29 @@ final class SuiteMetrics {
 
         boolean hasBounds = minBound != null || maxBound != null || targetVal != null;
         boolean hasMustReach = spec.containsKey("must_reach");
+        Boolean mustReach = null;
+        if (hasMustReach) {
+            Object mrRaw = spec.get("must_reach");
+            if (!(mrRaw instanceof Boolean b)) {
+                row.put("measured", measured);
+                row.put("passed", false);
+                row.put("error", "must_reach must be a boolean, got: " + mrRaw);
+                return row;
+            }
+            mustReach = b;
+            if (!metric.startsWith("time_to_")) {
+                row.put("measured", measured);
+                row.put("passed", false);
+                row.put("error", "must_reach is only valid for time_to_* metrics, got: " + metric);
+                return row;
+            }
+            if (Boolean.FALSE.equals(mustReach) && hasBounds) {
+                row.put("measured", measured);
+                row.put("passed", false);
+                row.put("error", "must_reach=false cannot be combined with min/max/target bounds");
+                return row;
+            }
+        }
         if (!hasBounds && !hasMustReach) {
             row.put("measured", measured);
             row.put("passed", false);
@@ -116,8 +139,8 @@ final class SuiteMetrics {
 
         if (measured == null || !Double.isFinite(measured)) {
             boolean validTimeToNoHit = false;
-            if (metric.startsWith("time_to_") && !hasBounds && Boolean.FALSE.equals(spec.get("must_reach"))) {
-                // Only pass when the signal exists and threshold is valid (i.e. genuinely not reached).
+            if (metric.startsWith("time_to_") && Boolean.FALSE.equals(mustReach) && !isPureReference) {
+                // Only pass when the signal exists, threshold is finite, and the window has >= 1 finite sample.
                 String sig = str(spec, "signal", null);
                 Double thr = null;
                 try {
@@ -125,17 +148,24 @@ final class SuiteMetrics {
                 } catch (IllegalArgumentException ignored) {
                     thr = null;
                 }
-                if (isPureReference && existingMetrics.containsKey(label)) {
-                    validTimeToNoHit = true;
-                } else if (sig != null && dataMap.containsKey(sig.toLowerCase(Locale.ROOT)) && thr != null) {
-                    validTimeToNoHit = true;
+                float[] data = sig != null ? dataMap.get(sig.toLowerCase(Locale.ROOT)) : null;
+                if (data != null && thr != null && time != null && time.length > 0) {
+                    int[] w = findWindowBounds(time, spec);
+                    if (w != null) {
+                        for (int i = w[0]; i <= w[1] && i < data.length; i++) {
+                            if (Float.isFinite(data[i])) {
+                                validTimeToNoHit = true;
+                                break;
+                            }
+                        }
+                    }
                 }
             }
             row.put("measured", null);
             row.put("passed", validTimeToNoHit);
             if (!validTimeToNoHit) {
                 row.put("error", metric.startsWith("time_to_")
-                        ? "Threshold was not reached or signal/threshold was missing"
+                        ? "Threshold was not reached or signal/window/threshold was missing"
                         : "Metric or signal not available");
             }
             return row;
@@ -143,7 +173,7 @@ final class SuiteMetrics {
 
         row.put("measured", measured);
         boolean ok = true;
-        if (metric.startsWith("time_to_") && Boolean.FALSE.equals(spec.get("must_reach"))) {
+        if (metric.startsWith("time_to_") && Boolean.FALSE.equals(mustReach)) {
             ok = false;
             row.put("error", "Threshold was reached at t=" + measured + " s (must_reach=false)");
         }

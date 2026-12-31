@@ -156,5 +156,21 @@ class VisualAndReportToolsTest {
         assertTrue(VisualRenderer.buildPanelsFromFloatSpecs(
                 java.util.List.of(Map.of("title", "T", "series", java.util.List.of(Map.of("signal", "s")))),
                 tEmpty, Map.of("s", oneArr), false, null).get(0).series().get(0).sampleCount() == 0);
+
+        // Top-level default start_time / end_time honored when per-panel bounds are omitted
+        java.util.List<VisualRenderer.PanelSpec> pBounds = VisualRenderer.buildPanelsFromFloatSpecs(
+                java.util.List.of(Map.of("title", "Default Bounds",
+                        "series", java.util.List.of(Map.of("signal", "sig")))),
+                tMulti, Map.of("sig", rawArr), false, null, 0.001, 0.002);
+        assertEquals(0.001, pBounds.get(0).tStart(), 1e-12);
+        assertEquals(0.002, pBounds.get(0).tEnd(), 1e-12);
+
+        // > 12 panels rejected cleanly
+        java.util.List<Map<String, Object>> tooMany = new java.util.ArrayList<>();
+        for (int i = 0; i < 13; i++) {
+            tooMany.add(Map.of("title", "P" + i, "series", java.util.List.of(Map.of("signal", "sig"))));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> VisualRenderer.renderWaveformsPng(Path.of("unused.ipes"), Map.of("panels", tooMany)));
     }
 }

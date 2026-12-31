@@ -89,6 +89,32 @@ public final class ControlTaskScheduler {
     }
 
     /**
+     * Returns {@code true} if at least one task in this scheduler produces
+     * time-predictable periodic events ({@code FIXED_FREQ} or bound {@code PWM_EVENT}).
+     */
+    public boolean hasPeriodicEvents() {
+        for (TaskSlot slot : slots) {
+            TaskConfig cfg = slot.config;
+            String mode = cfg.triggerMode();
+            if (ControlBlockConfig.TRIGGER_FIXED_FREQ.equals(mode)) {
+                double freq = cfg.freqHz();
+                if (Double.isFinite(freq) && freq > 0.0 && (1.0 / freq) > 0.0) {
+                    return true;
+                }
+            } else if (ControlBlockConfig.TRIGGER_PWM_EVENT.equals(mode)) {
+                PwmCarrierSource pwm = slot.boundPwm;
+                if (pwm != null) {
+                    double f = pwm.carrierFrequencyHz();
+                    if (Double.isFinite(f) && f > 0.0 && (1.0 / f) > 0.0) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    /**
      * Returns the earliest scheduled future tick time strictly after {@code currentTime} [s]
      * across all {@code FIXED_FREQ} and {@code PWM_EVENT} tasks in this scheduler, or
      * {@link Double#POSITIVE_INFINITY} when no time-predictable tasks are configured.
@@ -98,6 +124,9 @@ public final class ControlTaskScheduler {
      *         {@link Double#POSITIVE_INFINITY} if none exists
      */
     public double nextEventTime(final double currentTime) {
+        if (!Double.isFinite(currentTime)) {
+            return Double.POSITIVE_INFINITY;
+        }
         final double t = Math.max(0.0, currentTime);
         double best = Double.POSITIVE_INFINITY;
         for (TaskSlot slot : slots) {
@@ -107,6 +136,9 @@ public final class ControlTaskScheduler {
                 double freq = cfg.freqHz();
                 if (Double.isFinite(freq) && freq > 0.0) {
                     double period = 1.0 / freq;
+                    if (period <= 0.0) {
+                        continue;
+                    }
                     double timeEps = Math.max(1e-15, EPS * period);
                     double offset = cfg.phaseOffsetSec();
                     if (!slot.initialized) {
@@ -136,6 +168,9 @@ public final class ControlTaskScheduler {
                     double f = pwm.carrierFrequencyHz();
                     if (Double.isFinite(f) && f > 0.0) {
                         double period = 1.0 / f;
+                        if (period <= 0.0) {
+                            continue;
+                        }
                         double timeEps = Math.max(1e-15, EPS * period);
                         long mBase = (long) Math.floor(t * f + EPS);
                         String ev = cfg.pwmEvent();
@@ -145,7 +180,10 @@ public final class ControlTaskScheduler {
                             best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0, timeEps));
                             best = Math.min(best, nextPhaseTime(t, mBase, period, 0.5, timeEps));
                         } else if (ControlBlockConfig.PWM_CUSTOM_PHASE.equals(ev)) {
-                            best = Math.min(best, nextPhaseTime(t, mBase, period, wrap01(cfg.pwmPhase()), timeEps));
+                            double phase = cfg.pwmPhase();
+                            if (Double.isFinite(phase)) {
+                                best = Math.min(best, nextPhaseTime(t, mBase, period, wrap01(phase), timeEps));
+                            }
                         } else {
                             best = Math.min(best, nextPhaseTime(t, mBase, period, 0.0, timeEps));
                         }

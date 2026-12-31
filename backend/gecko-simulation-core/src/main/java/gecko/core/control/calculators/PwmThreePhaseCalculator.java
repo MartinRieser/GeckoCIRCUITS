@@ -456,6 +456,9 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
      *         {@link Double#POSITIVE_INFINITY} if none exists
      */
     public double nextPeriodicEventTime(final double currentTime) {
+        if (!Double.isFinite(currentTime)) {
+            return Double.POSITIVE_INFINITY;
+        }
         final double t = Math.max(0.0, currentTime);
         final double timeEps = Math.max(1e-15, EPS * periodSec);
         double best = Double.POSITIVE_INFINITY;
@@ -495,6 +498,9 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
      *         {@link Double#POSITIVE_INFINITY} if none exists
      */
     public double nextSwitchingEventTime(final double currentTime) {
+        if (!Double.isFinite(currentTime)) {
+            return Double.POSITIVE_INFINITY;
+        }
         final double t = Math.max(0.0, currentTime);
         final double timeEps = Math.max(1e-15, EPS * periodSec);
         double best = Double.POSITIVE_INFINITY;
@@ -514,7 +520,7 @@ public final class PwmThreePhaseCalculator extends AbstractControlCalculatable
         if (initialized && modeSignal > 0.5 && modeSignal <= 1.5) {
             final double uNow = t * fPwmHz;
             final long mBase = (long) Math.floor(uNow + EPS);
-            final double edgeNudge = Math.max(1e-11, 1e-7 * periodSec);
+            final double edgeNudge = Math.min(Math.max(1e-11, 1e-7 * periodSec), 0.1 * periodSec);
             for (int k = 0; k < 3; k++) {
                 final double d = activeDuty[k];
                 if (d <= EPS || d >= 1.0 - EPS) {

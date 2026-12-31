@@ -230,7 +230,6 @@ public class HeadlessSimulationEngine {
         long loggedGridRows;
         long totalSubIterations;
         double lastAttemptDt;
-        boolean lastStepStatesChanged;
         double nextPwmLogTime;
         double targetDuration;
         long effectiveLoggingInterval;
@@ -293,7 +292,6 @@ public class HeadlessSimulationEngine {
             this.lastCompletedTime = 0.0;
             this.totalSubIterations = 0L;
             this.lastAttemptDt = pwmEventStepping ? pwmFineDt : dt;
-            this.lastStepStatesChanged = false;
             this.nextPwmLogTime = config.getRecordStartTime();
         }
     }
@@ -343,6 +341,16 @@ public class HeadlessSimulationEngine {
         }
         if (!state.compareAndSet(EngineState.IDLE, EngineState.RUNNING)) {
             return SimulationResult.failed("Engine is already running a simulation");
+        }
+
+        if (Thread.currentThread().isInterrupted()) {
+            state.set(EngineState.IDLE);
+            return SimulationResult.builder()
+                    .status(SimulationResult.Status.CANCELLED)
+                    .totalTimeSteps(0)
+                    .simulatedTime(0.0)
+                    .executionTimeMs(0L)
+                    .build();
         }
 
         cancelRequested.set(false);
@@ -408,6 +416,16 @@ public class HeadlessSimulationEngine {
         }
         if (!state.compareAndSet(EngineState.IDLE, EngineState.RUNNING)) {
             return SimulationResult.failed("Engine is already running a simulation");
+        }
+
+        if (Thread.currentThread().isInterrupted()) {
+            state.set(EngineState.IDLE);
+            return SimulationResult.builder()
+                    .status(SimulationResult.Status.CANCELLED)
+                    .totalTimeSteps(0)
+                    .simulatedTime(0.0)
+                    .executionTimeMs(0L)
+                    .build();
         }
 
         cancelRequested.set(false);
@@ -501,6 +519,16 @@ public class HeadlessSimulationEngine {
 
         if (!state.compareAndSet(EngineState.IDLE, EngineState.RUNNING)) {
             return SimulationResult.failed("Engine is already running a simulation");
+        }
+
+        if (Thread.currentThread().isInterrupted()) {
+            state.set(EngineState.IDLE);
+            return SimulationResult.builder()
+                    .status(SimulationResult.Status.CANCELLED)
+                    .totalTimeSteps(0)
+                    .simulatedTime(0.0)
+                    .executionTimeMs(0L)
+                    .build();
         }
 
         cancelRequested.set(false);
@@ -856,12 +884,16 @@ public class HeadlessSimulationEngine {
             for (AbstractControlCalculatable calc : controlCoupling.calculators()) {
                 if (calc instanceof PwmThreePhaseCalculator pwm) {
                     pwmCalcs.add(pwm);
-                } else if (calc instanceof ScriptBlockCalculator script && script.getScheduler() != null) {
+                } else if (calc instanceof ScriptBlockCalculator script
+                        && script.getScheduler() != null
+                        && script.getScheduler().hasPeriodicEvents()) {
                     schedulers.add(script.getScheduler());
                 } else if (calc instanceof CLibraryCalculator clib) {
                     if (clib.getScheduler() != null) {
-                        schedulers.add(clib.getScheduler());
-                    } else {
+                        if (clib.getScheduler().hasPeriodicEvents()) {
+                            schedulers.add(clib.getScheduler());
+                        }
+                    } else if (clib.hasPeriodicEvents()) {
                         legacyCLibs.add(clib);
                     }
                 }
@@ -962,9 +994,9 @@ public class HeadlessSimulationEngine {
      * Computes the next PWM-event-aligned variable timestep width starting at {@code now}.
      *
      * <p>Lands accurately on upcoming periodic carrier/ADC/scheduler boundaries (quantizing
-     * short remainders upward via {@link #quantizePeriodicRemainder(double, double, double)}
-     * so recurring cycles share identical IEEE-754 {@code dt} cache keys), refines to
-     * {@code fineDt} whenever gates/states just changed, dead-time is active, a mode change
+     * short remainders via {@link #quantizePeriodicRemainder(double, double, double)} so
+     * recurring cycles share identical IEEE-754 {@code dt} cache keys), refines to
+     * {@code fineDt} whenever gates just changed, dead-time is active, a mode change
      * is pending, or a compare crossing is within one fine step, and otherwise selects the
      * largest canonical ladder step fitting before the next event.</p>
      *
@@ -972,15 +1004,13 @@ public class HeadlessSimulationEngine {
      * @param now current simulation time [s]
      * @param duration target simulation end time [s]
      * @param gatesChanged {@code true} if control gate outputs changed on this step
-     * @param prevStatesChanged {@code true} if semiconductor switch states flipped on the previous step
      * @return chosen integration step width {@code dt} [s]
      */
     private static double computePwmEventStepWidth(
             final SessionState s,
             final double now,
             final double duration,
-            final boolean gatesChanged,
-            final boolean prevStatesChanged) {
+            final boolean gatesChanged) {
         final double fineDt = s.pwmFineDt;
         final double maxDt = s.pwmMaxDt;
         final double minFloor = Math.min(MIN_PWM_EVENT_STEP_FLOOR, fineDt * 0.01);
@@ -1015,20 +1045,17 @@ public class HeadlessSimulationEngine {
         final double distAny = Math.min(distPeriodic, distSwitch);
 
         double chosen;
-        if (distPeriodic < fineDt - minFloor) {
+        if (distPeriodic < fineDt) {
             // Land exact on periodic carrier valley/peak, ADC trigger, or fixed-freq ISR tick.
-            // Quantize upward so recurring half-period remainders produce bit-identical
-            // IEEE-754 dt keys across all PWM cycles for maximum LU cache reuse.
+            // Quantize so recurring half-period remainders produce bit-identical IEEE-754 dt
+            // keys across all PWM cycles for maximum LU cache reuse.
             chosen = quantizePeriodicRemainder(distPeriodic, minFloor, fineDt);
-        } else if (gatesChanged || prevStatesChanged || inDeadTime || pendingModeChange
+        } else if (gatesChanged || inDeadTime || pendingModeChange
                 || pwmGateChanged || distAny < fineDt) {
-            // Immediately after a gate/state flip, inside dead-time, or within one fine step
+            // Immediately after a gate flip, inside dead-time, or within one fine step
             // of a switching compare crossing: advance by canonical fineDt (100% LU cache hit,
-            // exact dead-time/edge resolution), clamped only to periodic boundaries.
-            chosen = Math.min(fineDt, distPeriodic);
-            if (chosen < fineDt - minFloor) {
-                chosen = quantizePeriodicRemainder(chosen, minFloor, fineDt);
-            }
+            // exact dead-time/edge resolution).
+            chosen = fineDt;
         } else {
             // Constant-topology dwell (including immediately after dead-time completes and
             // switches enter steady dwell): pick the largest canonical ladder step <= distAny.
@@ -1056,22 +1083,25 @@ public class HeadlessSimulationEngine {
     }
 
     /**
-     * Rounds a periodic-event remainder step upward to a coarse quantization grid
-     * scaled to {@code fineDt} so recurring PWM cycles produce identical IEEE-754
-     * {@code dt} cache keys without undershooting {@code dist} or overshooting
-     * {@code fineDt} for sub-100 ps fine steps.
+     * Rounds a periodic-event remainder step onto a coarse quantization grid scaled to
+     * {@code fineDt} so recurring PWM cycles produce identical IEEE-754 {@code dt} cache
+     * keys. The small {@code -1e-9} grid slack snaps +1 ULP floating-point clock drift
+     * onto the exact periodic grid point instead of splitting it across adjacent keys.
      *
      * @param dist distance to the next periodic event [s]
      * @param minFloor minimum permitted event-snap step width [s]
      * @param fineDt configured fine switching step width [s]
-     * @return quantized step width {@code >= max(dist, minFloor)} [s]
+     * @return quantized step width {@code >= minFloor} [s]
      */
     private static double quantizePeriodicRemainder(final double dist,
                                                     final double minFloor,
                                                     final double fineDt) {
-        final double qStep = Math.max(1e-15, Math.min(1e-10, fineDt * 1e-3));
-        final double q = Math.ceil(dist / qStep) * qStep;
-        return Math.max(Math.max(q, dist), minFloor);
+        final double qStep = Math.min(1e-10, fineDt * 1e-3);
+        if (qStep <= 0.0) {
+            return Math.max(dist, minFloor);
+        }
+        final double q = Math.ceil(dist / qStep - 1e-9) * qStep;
+        return Math.max(q, minFloor);
     }
 
     private static int[] collectSwitchElementIndices(final CircuitNetlist netlist) {
@@ -1224,8 +1254,7 @@ public class HeadlessSimulationEngine {
                 gatesChanged = controlCoupling.applyGateSignals(circuitNetlist);
                 avgInvResistanceChanged = !avgInverterRuntimes.isEmpty()
                         && applyAvgInverterDuties(circuitNetlist, matrixSolver.getP());
-                attemptDt = computePwmEventStepWidth(
-                        s, currentTime, duration, gatesChanged, s.lastStepStatesChanged);
+                attemptDt = computePwmEventStepWidth(s, currentTime, duration, gatesChanged);
             } else {
                 // Determine this step's width: adaptive controller or the fixed dt
                 // Adaptive mode refines dt within the base grid; fixed mode
@@ -1273,7 +1302,7 @@ public class HeadlessSimulationEngine {
             }
 
             boolean accepted = false;
-            boolean stepStatesChanged = false;
+            boolean attemptChangedNonSwitchA = false;
             while (!accepted) {
                 // Real MNA solver: build and solve circuit matrices
                 if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
@@ -1311,14 +1340,10 @@ public class HeadlessSimulationEngine {
                     int errorCounter = 0;
                     boolean converged = false;
                     boolean prevIterTopologyChanged = false;
-                    stepStatesChanged = false;
                     while (!converged) {
                         boolean statesChanged = componentCurrentCalculator.calculateComponentCurrents(
                                 matrixSolver, circuitNetlist, stoergroesse, attemptDt, currentTime,
                                 isNewIteration, errorCounter);
-                        if (s.pwmEventStepping && statesChanged) {
-                            stepStatesChanged = true;
-                        }
                         boolean diodesConverged = true;
                         if (nrController != null) {
                             if (nrController.isFallbackToPiecewiseLinear()) {
@@ -1333,13 +1358,17 @@ public class HeadlessSimulationEngine {
                                 && updateClampedVcvsStates(circuitNetlist, matrixSolver.getP());
                         boolean nonlinRelChanged = errorCounter <= 40
                                 && updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP());
+                        if (opAmpClampsChanged || nonlinRelChanged) {
+                            attemptChangedNonSwitchA = true;
+                        }
+                        final boolean currTopologyChanged = statesChanged || !diodesConverged
+                                || opAmpClampsChanged || nonlinRelChanged;
                         boolean machinesChanged = !machineRuntimes.isEmpty() && errorCounter <= 30
                                 && updateMachineCompanionSources(circuitNetlist, matrixSolver.getP(), attemptDt, currentTime,
-                                        errorCounter, prevIterTopologyChanged || statesChanged || !diodesConverged || opAmpClampsChanged || nonlinRelChanged);
+                                        errorCounter, prevIterTopologyChanged || currTopologyChanged, currTopologyChanged);
                         boolean avgInvChanged = !avgInverterRuntimes.isEmpty() && errorCounter <= 30
                                 && updateAvgInverterFeedback(circuitNetlist, matrixSolver.getP());
-                        prevIterTopologyChanged = statesChanged || !diodesConverged
-                                || opAmpClampsChanged || nonlinRelChanged || avgInvChanged;
+                        prevIterTopologyChanged = currTopologyChanged || avgInvChanged;
                         converged = !prevIterTopologyChanged && !machinesChanged;
                         if (converged) {
                             break;
@@ -1404,9 +1433,13 @@ public class HeadlessSimulationEngine {
                     accepted = true;
                 } else {
                     // Roll back the element state and retry with the smaller width.
-                    // SwitchLuCache is keyed by (switchMask, dtBits) and non-switch Matrix A
-                    // changes already clear it inside the inner loop, so no flush is needed here.
+                    // Clear SwitchLuCache only if a non-switch Matrix A entry (op-amp clamp or
+                    // nonlinear reluctance) was modified during this rejected attempt.
                     restoreElementParameters(circuitNetlist, preAttemptParameters);
+                    if (attemptChangedNonSwitchA && luCache != null) {
+                        luCache.clear();
+                        attemptChangedNonSwitchA = false;
+                    }
                     matrixADirty = true;
                     attemptDt = decision.nextStepWidth();
                 }
@@ -1616,9 +1649,6 @@ public class HeadlessSimulationEngine {
                 if (earlyStopped) {
                     s.lastCompletedTime = currentTime;
                     s.lastAttemptDt = attemptDt;
-                    if (s.pwmEventStepping) {
-                        s.lastStepStatesChanged = stepStatesChanged;
-                    }
                     currentTime += attemptDt;
                     currentStep++;
                     break;
@@ -1627,9 +1657,6 @@ public class HeadlessSimulationEngine {
 
             s.lastCompletedTime = currentTime;
             s.lastAttemptDt = attemptDt;
-            if (s.pwmEventStepping) {
-                s.lastStepStatesChanged = stepStatesChanged;
-            }
             currentTime += attemptDt;
             currentStep++;
 
@@ -2960,12 +2987,13 @@ public class HeadlessSimulationEngine {
                                                   final double dt,
                                                   final double time,
                                                   final int errorCounter,
-                                                  final boolean topologyChanged) {
+                                                  final boolean clearPriorHistory,
+                                                  final boolean currTopologyChanged) {
         if (pVec == null) {
             return false;
         }
         boolean changed = false;
-        final boolean resetAa = (errorCounter == 0) || topologyChanged;
+        final boolean resetAa = (errorCounter == 0) || clearPriorHistory;
         for (final MachineRuntime rt : machineRuntimes) {
             if (resetAa) {
                 rt.hasAaHistory = false;
@@ -3017,7 +3045,7 @@ public class HeadlessSimulationEngine {
              *   - errorCounter > 15 falls back to damped Picard (0.5 relaxation) when strong
              *     nonlinear saturation prevents AA(1) from converging quickly.
              *
-             * When topologyChanged is true, pVec was solved under the pre-flip topology, so
+             * When currTopologyChanged is true, pVec was solved under the pre-flip topology, so
              * history is cleared and NOT re-seeded until the next iteration's post-flip solve.
              */
             if (errorCounter > 15) {
@@ -3078,7 +3106,7 @@ public class HeadlessSimulationEngine {
                 rt.prevResidual[k] = res;
                 ep[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = next;
             }
-            rt.hasAaHistory = !topologyChanged;
+            rt.hasAaHistory = !currTopologyChanged;
         }
         return changed;
     }

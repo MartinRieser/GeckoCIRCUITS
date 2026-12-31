@@ -41,6 +41,28 @@ public final class GeckoMcpServer {
         }
     }
 
+    /** Dispatches standalone CLI subcommands for unit testing without calling {@code System.exit}. */
+    static int runCli(String[] args, java.io.InputStream in, java.io.PrintStream out, java.io.PrintStream err) {
+        String cmd = args[0].toLowerCase(java.util.Locale.ROOT);
+        if ("tools".equals(cmd)) {
+            JsonMapper mapper = JsonMapper.builder().build();
+            out.println(mapper.writeValueAsString(buildToolsManifest()));
+            return 0;
+        }
+        if ("version".equals(cmd) || "--version".equals(cmd)) {
+            out.println(formatVersion());
+            return 0;
+        }
+        if ("suite".equals(cmd) || "call".equals(cmd) || "inspect".equals(cmd)
+                || "validate".equals(cmd) || "signals".equals(cmd)
+                || "help".equals(cmd) || "--help".equals(cmd) || "-h".equals(cmd)) {
+            return TestSuiteCli.execute(args, in, out, err);
+        }
+        err.println("Unknown subcommand: " + args[0]
+                + " (expected: mcp | suite | call | inspect | validate | signals | tools | version | help)");
+        return 2;
+    }
+
     public static void main(String[] args) {
         try {
             requireJdk25();
@@ -50,23 +72,11 @@ public final class GeckoMcpServer {
         }
 
         if (args.length > 0 && !"mcp".equalsIgnoreCase(args[0])) {
-            String cmd = args[0].toLowerCase(java.util.Locale.ROOT);
-            if ("tools".equals(cmd)) {
-                printToolsManifest();
-                return;
+            int code = runCli(args, System.in, System.out, System.err);
+            if (code != 0) {
+                System.exit(code);
             }
-            if ("version".equals(cmd) || "--version".equals(cmd)) {
-                printVersion();
-                return;
-            }
-            if ("suite".equals(cmd) || "call".equals(cmd) || "inspect".equals(cmd)
-                    || "validate".equals(cmd) || "signals".equals(cmd)
-                    || "help".equals(cmd) || "--help".equals(cmd) || "-h".equals(cmd)) {
-                System.exit(TestSuiteCli.execute(args, System.in, System.out, System.err));
-            }
-            System.err.println("Unknown subcommand: " + args[0]
-                    + " (expected: mcp | suite | call | inspect | validate | signals | tools | version | help)");
-            System.exit(2);
+            return;
         }
 
         java.io.PrintStream mcpOut = System.out;
@@ -142,15 +152,6 @@ public final class GeckoMcpServer {
                 + " (tools=" + GeckoTools.all().size()
                 + ", resources=" + McpResources.all().size()
                 + ", prompts=" + McpPrompts.all().size() + ")";
-    }
-
-    private static void printToolsManifest() {
-        JsonMapper mapper = JsonMapper.builder().build();
-        System.out.println(mapper.writeValueAsString(buildToolsManifest()));
-    }
-
-    private static void printVersion() {
-        System.out.println(formatVersion());
     }
 
     private static McpServerFeatures.SyncToolSpecification toSpecification(

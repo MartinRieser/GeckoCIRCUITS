@@ -314,9 +314,8 @@ class CoreDiagnosticsAndPwmEventSteppingTest {
                 rpmRmsErr, finalSpeedErr, iaRmsErr, iaFixedRms, iaPwmRms, teRmsErr, stepRatio);
         assertTrue(rpmRmsErr < 1.0, "Speed RMS deviation >= 1%: " + diag);
         assertTrue(finalSpeedErr < 1.0, "Final speed deviation >= 1%: " + diag);
-        // Under Backward Euler with maxStepWidth=15x fineDt and 20-step logging, high-frequency
-        // phase-current ripple damping produces ~1.2% RMS difference (1.07% at interval=1)
-        // while torque (0.115%) and speed (0.046%) stay well under 1%.
+        // Under Backward Euler with maxStepWidth=15x fineDt and left-endpoint logging timestamps,
+        // phase-current RMS differs by ~1.15% while torque (0.09%) and speed (0.04%) stay well under 1%.
         assertTrue(iaRmsErr < 1.5, "Phase current RMS deviation >= 1.5%: " + diag);
         assertTrue(teRmsErr < 1.0, "Torque RMS deviation >= 1%: " + diag);
 
@@ -502,8 +501,9 @@ class CoreDiagnosticsAndPwmEventSteppingTest {
                 .anyMatch(w -> w.startsWith("PWM_EVENT_STEPPING_DISABLED:")),
                 "Expected PWM_EVENT_STEPPING_DISABLED warning, got: " + fallback.getWarnings());
 
-        // 2. Interrupt-based cancellation returns CANCELLED cleanly
+        // 2. Interrupt-based cancellation returns CANCELLED cleanly and preserves worker interrupt flag
         final AtomicReference<SimulationResult> cancelRes = new AtomicReference<>();
+        final java.util.concurrent.atomic.AtomicBoolean workerInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
         final Thread worker = new Thread(() -> {
             Thread.currentThread().interrupt();
             cancelRes.set(new HeadlessSimulationEngine().runSimulation(
@@ -513,12 +513,13 @@ class CoreDiagnosticsAndPwmEventSteppingTest {
                             .simulationDuration(1e-2)
                             .signals(List.of("I(L1)"))
                             .build()));
+            workerInterrupted.set(Thread.currentThread().isInterrupted());
         });
         worker.start();
         worker.join(5000);
         assertFalse(worker.isAlive(), "Interrupted engine thread must terminate promptly");
         assertEquals(SimulationResult.Status.CANCELLED, cancelRes.get().getStatus());
-        assertFalse(Thread.interrupted());
+        assertTrue(workerInterrupted.get(), "Worker thread interrupt flag must be preserved");
 
         // 3. pwmEventStepping with recordStartTime > 0, wide maxDt/fineDt > 32, and SOLVER_TRZ
         final CircuitModel inverterPmsm = buildSixSwitchSalientIpmsmModel();
@@ -540,27 +541,30 @@ class CoreDiagnosticsAndPwmEventSteppingTest {
         assertTrue(pwmOpts.getTimeArray()[0] >= 1e-3 - 1e-9,
                 "First logged row must respect recordStartTime, got " + pwmOpts.getTimeArray()[0]);
 
-        // 4. earlyStopConditions + continueSimulation()
+        // 4. earlyStopConditions + continueSimulation() under pwmEventStepping(true)
         final HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
         engine.setRetainSessionAfterRun(true);
         try {
             final SimulationResult stopped = engine.runSimulation(
                     SimulationConfig.builder()
-                            .circuitModel(simpleRl)
-                            .stepWidth(1e-5)
-                            .simulationDuration(10e-3)
+                            .circuitModel(inverterPmsm)
+                            .stepWidth(1e-6)
+                            .simulationDuration(20e-3)
+                            .pwmEventStepping(true)
+                            .minStepWidth(1e-6)
+                            .maxStepWidth(12e-6)
                             .earlyStopConditions(List.of(
-                                    new EarlyStopCondition("I(L1)", EarlyStopCondition.Operator.GE,
-                                            0.5, 0.0, 0.0, 0.0, "I_limit")))
-                            .signals(List.of("I(L1)"))
+                                    new EarlyStopCondition("M1.n_rpm", EarlyStopCondition.Operator.GE,
+                                            50.0, 0.0, 0.0, 0.0, "speed_reached")))
+                            .signals(List.of("M1.n_rpm"))
                             .build());
             assertTrue(stopped.isSuccess(), stopped.getErrorMessage());
             assertEquals(Boolean.TRUE, stopped.getMetadata().get("earlyStopped"));
-            assertTrue(stopped.getSimulatedTime() < 9e-3);
+            assertTrue(stopped.getSimulatedTime() < 19e-3);
 
-            final SimulationResult resumed = engine.continueSimulation(10e-3);
+            final SimulationResult resumed = engine.continueSimulation(20e-3);
             assertTrue(resumed.isSuccess(), resumed.getErrorMessage());
-            assertTrue(resumed.getSimulatedTime() >= 9.9e-3);
+            assertTrue(resumed.getSimulatedTime() >= 19.9e-3);
         } finally {
             engine.closeSession();
         }
@@ -902,6 +906,54 @@ class CoreDiagnosticsAndPwmEventSteppingTest {
             }
         }
         return totalT > 0.0 ? Math.sqrt(sumSq / totalT) : 0.0;
+    }
+
+    @Test
+    void nextEventTimeRejectsNonFiniteInputsAndReportsHasPeriodicEvents() {
+        final PwmThreePhaseCalculator pwm = new PwmThreePhaseCalculator(
+                10_000.0, PwmThreePhaseCalculator.CARRIER_CENTER_ALIGNED, 0.0,
+                PwmThreePhaseCalculator.SAMPLE_CUSTOM, 0.25, 1,
+                PwmThreePhaseCalculator.UPDATE_NEXT_VALLEY);
+        assertEquals(Double.POSITIVE_INFINITY, pwm.nextPeriodicEventTime(Double.POSITIVE_INFINITY));
+        assertEquals(Double.POSITIVE_INFINITY, pwm.nextPeriodicEventTime(Double.NaN));
+        assertEquals(Double.POSITIVE_INFINITY, pwm.nextSwitchingEventTime(Double.POSITIVE_INFINITY));
+        assertEquals(Double.POSITIVE_INFINITY, pwm.nextSwitchingEventTime(Double.NaN));
+
+        final ControlTaskScheduler everyStepSched = new ControlTaskScheduler(List.of(
+                new ControlBlockConfig.TaskConfig("step", ControlBlockConfig.TRIGGER_EVERY_STEP,
+                        0.0, 0.0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                        "", ControlBlockConfig.PWM_VALLEY, 0.0, 1, "", 0, "")));
+        assertFalse(everyStepSched.hasPeriodicEvents());
+        assertEquals(Double.POSITIVE_INFINITY, everyStepSched.nextEventTime(Double.POSITIVE_INFINITY));
+        assertEquals(Double.POSITIVE_INFINITY, everyStepSched.nextEventTime(Double.NaN));
+
+        final ControlTaskScheduler nanPhaseSched = new ControlTaskScheduler(List.of(
+                new ControlBlockConfig.TaskConfig("custom", ControlBlockConfig.TRIGGER_PWM_EVENT,
+                        0.0, 0.0, 0, "", ControlBlockConfig.EDGE_RISING, 0.5,
+                        "PWM1", ControlBlockConfig.PWM_CUSTOM_PHASE, Double.NaN, 1, "", 0, "")));
+        nanPhaseSched.bindPwmSource("PWM1", pwm);
+        assertTrue(nanPhaseSched.hasPeriodicEvents());
+        assertFalse(Double.isNaN(nanPhaseSched.nextEventTime(0.0)), "NaN custom phase must not leak NaN");
+        assertEquals(Double.POSITIVE_INFINITY, nanPhaseSched.nextEventTime(Double.POSITIVE_INFINITY));
+
+        final CLibraryCalculator clibEvery = new CLibraryCalculator(
+                1, 1, "nonexistent", null, null, CLibraryCalculator.ScheduleConfig.everyStep());
+        assertFalse(clibEvery.hasPeriodicEvents());
+        assertEquals(Double.POSITIVE_INFINITY, clibEvery.nextEventTime(Double.POSITIVE_INFINITY));
+        assertEquals(Double.POSITIVE_INFINITY, clibEvery.nextEventTime(Double.NaN));
+
+        final CLibraryCalculator clibInfFreq = new CLibraryCalculator(
+                1, 1, "nonexistent", null, null,
+                new CLibraryCalculator.ScheduleConfig(
+                        CLibraryCalculator.EXEC_FIXED_FREQUENCY, Double.POSITIVE_INFINITY, 1, 0, 0, 0.0, 1));
+        assertFalse(clibInfFreq.hasPeriodicEvents());
+
+        assertThrows(IllegalArgumentException.class, () -> SimulationConfig.builder()
+                .stepWidth(1e-6).simulationDuration(1e-3).pwmEventStepping(true)
+                .minStepWidth(Double.POSITIVE_INFINITY).build());
+        assertThrows(IllegalArgumentException.class, () -> SimulationConfig.builder()
+                .stepWidth(1e-6).simulationDuration(1e-3).pwmEventStepping(true)
+                .maxStepWidth(Double.NaN).build());
     }
 
     private static double relPct(final double ref, final double test) {

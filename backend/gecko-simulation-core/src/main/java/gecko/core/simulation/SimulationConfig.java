@@ -573,7 +573,9 @@ public final class SimulationConfig {
         /**
          * Sets the upper step-size bound for adaptive and PWM-event stepping.
          *
-         * @param maxStep finite maximum step width; {@code <= 0} derives from {@code stepWidth}
+         * @param maxStep finite maximum step width; for {@code adaptiveStepSize}, {@code <= 0}
+         *                derives from {@code stepWidth}; for {@code pwmEventStepping}, {@code <= 0}
+         *                derives {@code max(effectiveMinDt, min(15 us, 6 * stepWidth))}
          * @return this builder
          */
         public Builder maxStepWidth(double maxStep) {

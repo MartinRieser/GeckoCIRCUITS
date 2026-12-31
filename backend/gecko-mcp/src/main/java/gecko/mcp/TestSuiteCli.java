@@ -124,7 +124,7 @@ public final class TestSuiteCli {
                 case "--export-csv-dir" -> exportCsvDir = resolveCwd(requireValue(args, ++i, "--export-csv-dir"));
                 case "--checkpoint" -> checkpointPath = resolveCwd(requireValue(args, ++i, "--checkpoint"));
                 case "--resume" -> resume = true;
-                case "--timeout-seconds" -> timeoutSeconds = parsePositiveDouble(requireValue(args, ++i, "--timeout-seconds"), "--timeout-seconds");
+                case "--timeout-seconds" -> timeoutSeconds = parseNonNegativeDouble(requireValue(args, ++i, "--timeout-seconds"), "--timeout-seconds");
                 case "--strict-overrides" -> strictOverrides = true;
                 case "--quiet" -> quiet = true;
                 default -> throw new IllegalArgumentException("Unknown flag for 'suite': " + flag);
@@ -236,7 +236,11 @@ public final class TestSuiteCli {
             }
             toolArgs = parseJsonMap(jsonText);
         }
-        resolveRelativeCallPaths(toolArgs, argsBaseDir);
+        if ("gecko_run_test_suite".equals(toolName)) {
+            resolveRelativeSuitePaths(toolArgs, argsBaseDir);
+        } else {
+            resolveRelativeCallPaths(toolArgs, argsBaseDir);
+        }
 
         Object result = spec.handler().apply(toolArgs);
         if (result instanceof GeckoTools.RichToolResult rich) {
@@ -417,15 +421,15 @@ public final class TestSuiteCli {
         }
     }
 
-    private static double parsePositiveDouble(String raw, String flag) {
+    private static double parseNonNegativeDouble(String raw, String flag) {
         try {
             double val = Double.parseDouble(raw.trim());
-            if (!Double.isFinite(val) || val <= 0.0) {
-                throw new IllegalArgumentException(flag + " must be a positive number, got: " + raw);
+            if (!Double.isFinite(val) || val < 0.0) {
+                throw new IllegalArgumentException(flag + " must be a non-negative number, got: " + raw);
             }
             return val;
         } catch (NumberFormatException e) {
-            throw new IllegalArgumentException(flag + " must be a positive number, got: " + raw, e);
+            throw new IllegalArgumentException(flag + " must be a non-negative number, got: " + raw, e);
         }
     }
 

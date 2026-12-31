@@ -167,7 +167,6 @@ class TestSuiteCliTest {
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--max-points", "abc").exitCode);
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--out").exitCode);
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--checkpoint").exitCode);
-        assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--timeout-seconds", "0").exitCode);
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--timeout-seconds", "-5").exitCode);
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--timeout-seconds", "abc").exitCode);
     }
@@ -276,5 +275,35 @@ class TestSuiteCliTest {
 
         assertEquals(2, runCli(null, "inspect").exitCode);
         assertEquals(2, runCli(null, "validate", fixture.toString(), "--bad").exitCode);
+
+        // GeckoMcpServer.runCli dispatch (tools, version, --version, unknown)
+        java.io.ByteArrayOutputStream gOut = new java.io.ByteArrayOutputStream();
+        java.io.ByteArrayOutputStream gErr = new java.io.ByteArrayOutputStream();
+        assertEquals(0, GeckoMcpServer.runCli(new String[]{"tools"},
+                new java.io.ByteArrayInputStream(new byte[0]),
+                new java.io.PrintStream(gOut, true, StandardCharsets.UTF_8),
+                new java.io.PrintStream(gErr, true, StandardCharsets.UTF_8)));
+        assertTrue(gOut.toString(StandardCharsets.UTF_8).contains("gecko_run_test_suite"));
+
+        gOut.reset();
+        assertEquals(0, GeckoMcpServer.runCli(new String[]{"--version"},
+                new java.io.ByteArrayInputStream(new byte[0]),
+                new java.io.PrintStream(gOut, true, StandardCharsets.UTF_8),
+                new java.io.PrintStream(gErr, true, StandardCharsets.UTF_8)));
+        assertFalse(gOut.toString(StandardCharsets.UTF_8).isBlank());
+
+        assertEquals(2, GeckoMcpServer.runCli(new String[]{"no_such_cmd"},
+                new java.io.ByteArrayInputStream(new byte[0]),
+                new java.io.PrintStream(gOut, true, StandardCharsets.UTF_8),
+                new java.io.PrintStream(gErr, true, StandardCharsets.UTF_8)));
+
+        // --timeout-seconds 0 is accepted on CLI to disable timeout
+        Path suiteJson = tempDir.resolve("s_zero_to.json");
+        Files.writeString(suiteJson, JSON.writeValueAsString(Map.of(
+                "circuit_path", fixture.getFileName().toString(),
+                "duration", 0.0002, "dt", 1e-5,
+                "scenarios", List.of(Map.of("name", "z")))));
+        CliRun zeroTo = runCli(null, "suite", suiteJson.toString(), "--timeout-seconds", "0", "--quiet");
+        assertEquals(0, zeroTo.exitCode, zeroTo.stderr);
     }
 }

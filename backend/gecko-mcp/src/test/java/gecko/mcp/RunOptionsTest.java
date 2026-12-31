@@ -572,6 +572,46 @@ class RunOptionsTest {
                     "dt", 2e-6,
                     "adaptive", Map.of("mode", "pwm_event", "min_step", 1e-6, "max_step", 5e-6)));
             assertTrue(pwmRun.totalSteps() > 0);
+
+            // String "false" disables both modes; contradictory mode='pwm_event' + pwm_event=false rejected; non-Map rejected
+            SimulationConfig strDisabled = RunOptions.buildConfig(circuit, Map.of(
+                    "adaptive", Map.of("enabled", "false", "mode", "pwm_event")));
+            assertFalse(strDisabled.isPwmEventStepping());
+            assertFalse(strDisabled.isAdaptiveStepSize());
+            assertThrows(IllegalArgumentException.class,
+                    () -> RunOptions.buildConfig(circuit, Map.of(
+                            "adaptive", Map.of("mode", "pwm_event", "pwm_event", false))));
+            assertThrows(IllegalArgumentException.class,
+                    () -> RunOptions.buildConfig(circuit, Map.of("adaptive", "pwm_event")));
+
+            // Pre-cancelled flag prevents engine start
+            java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean(true);
+            gecko.core.simulation.SimulationResult cancelledRes =
+                    RunOptions.runRaw(circuit, Map.of("duration", 0.01, "dt", 1e-6), null, cancelled, null);
+            assertEquals(gecko.core.simulation.SimulationResult.Status.CANCELLED, cancelledRes.getStatus());
+
+            // Non-finite loss energy and < 2 time samples still emit NUMERICAL_BLOWUP
+            gecko.core.datacontainer.DataContainerGlobal dcSingle =
+                    new gecko.core.datacontainer.DataContainerGlobal();
+            dcSingle.init(1, 1, new String[]{"v"}, "time [s]");
+            dcSingle.insertValuesAtEnd(new float[]{1.0f}, 0.01);
+            gecko.core.simulation.SimulationResult nanLossRes = gecko.core.simulation.SimulationResult.builder()
+                    .status(gecko.core.simulation.SimulationResult.Status.SUCCESS)
+                    .dataContainer(dcSingle)
+                    .simulatedTime(0.01)
+                    .metadata("totalLossEnergy", Double.NaN)
+                    .build();
+            List<String> nanLossWarns = RunOptions.detectNumericalBlowupWarnings(nanLossRes, 1e6, 1e6);
+            assertTrue(nanLossWarns.stream().anyMatch(w -> w.contains("Non-finite totalLossEnergy")));
+
+            gecko.core.simulation.SimulationResult singleSampleBlowup = gecko.core.simulation.SimulationResult.builder()
+                    .status(gecko.core.simulation.SimulationResult.Status.SUCCESS)
+                    .dataContainer(dcSingle)
+                    .simulatedTime(0.01)
+                    .metadata("totalLossEnergy", 1e6)
+                    .build();
+            List<String> lossWarns = RunOptions.detectNumericalBlowupWarnings(singleSampleBlowup, 1e6, 1e5);
+            assertTrue(lossWarns.stream().anyMatch(w -> w.contains("Average loss power")));
         } finally {
             Files.deleteIfExists(circuit);
         }

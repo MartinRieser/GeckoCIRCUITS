@@ -14,6 +14,7 @@ fi
 if [ -n "${GECKO_TAURI_BUNDLES:-}" ]; then
     BUILD_FLAGS+=(--bundles "$GECKO_TAURI_BUNDLES")
 fi
+cd desktop/app
 if command -v tauri &>/dev/null; then
     tauri build "${BUILD_FLAGS[@]}"
 elif command -v cargo-tauri &>/dev/null; then

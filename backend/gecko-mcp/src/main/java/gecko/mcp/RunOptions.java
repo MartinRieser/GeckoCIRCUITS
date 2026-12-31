@@ -87,8 +87,17 @@ final class RunOptions {
      * argument map of a simulate-family tool call.
      */
     static SimulationConfig buildConfig(Path circuit, Map<String, Object> args) {
-        CircuitModel model = null;
-        if (circuit != null && Files.isRegularFile(circuit)) {
+        return buildConfig(circuit, args, null);
+    }
+
+    /**
+     * Builds a simulation config from a circuit file path plus the JSON argument map,
+     * optionally reusing a pre-parsed read-only {@code cachedModel} to avoid re-parsing
+     * the {@code .ipes} file from disk for override canonicalization and default timing.
+     */
+    static SimulationConfig buildConfig(Path circuit, Map<String, Object> args, CircuitModel cachedModel) {
+        CircuitModel model = cachedModel;
+        if (model == null && circuit != null && Files.isRegularFile(circuit)) {
             boolean missingDuration = !hasFinitePositive(args, "duration")
                     && !hasFinitePositive(args, "simulation_time");
             boolean missingDt = !hasFinitePositive(args, "dt");
@@ -236,13 +245,39 @@ final class RunOptions {
      */
     static SimulationResult runRaw(
             Path circuit, Map<String, Object> args, AtomicReference<HeadlessSimulationEngine> engineRef) {
-        SimulationConfig config = buildConfig(circuit, args);
+        return runRaw(circuit, args, engineRef, null, null);
+    }
+
+    /**
+     * Runs the engine and returns the raw result with full pre-start and mid-run
+     * cancellation support plus optional reuse of a pre-parsed {@link CircuitModel}.
+     */
+    static SimulationResult runRaw(
+            Path circuit,
+            Map<String, Object> args,
+            AtomicReference<HeadlessSimulationEngine> engineRef,
+            java.util.concurrent.atomic.AtomicBoolean cancelledFlag,
+            CircuitModel cachedModel) {
+        if ((cancelledFlag != null && cancelledFlag.get()) || Thread.currentThread().isInterrupted()) {
+            return SimulationResult.builder()
+                    .status(SimulationResult.Status.CANCELLED)
+                    .totalTimeSteps(0)
+                    .simulatedTime(0.0)
+                    .executionTimeMs(0L)
+                    .build();
+        }
+        SimulationConfig config = buildConfig(circuit, args, cachedModel);
         HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
         if (engineRef != null) {
             engineRef.set(engine);
         }
-        if (Thread.currentThread().isInterrupted()) {
-            engine.cancel();
+        if ((cancelledFlag != null && cancelledFlag.get()) || Thread.currentThread().isInterrupted()) {
+            return SimulationResult.builder()
+                    .status(SimulationResult.Status.CANCELLED)
+                    .totalTimeSteps(0)
+                    .simulatedTime(0.0)
+                    .executionTimeMs(0L)
+                    .build();
         }
         return engine.runSimulation(config);
     }
@@ -318,16 +353,26 @@ final class RunOptions {
         }
         double[] tArr = result.getTimeArray();
         Object energy = result.getMetadata().get("totalLossEnergy");
-        if (energy instanceof Number eNum && tArr != null && tArr.length >= 2) {
-            double dur = tArr[tArr.length - 1] - tArr[0];
-            double simTime = result.getSimulatedTime();
-            double effectiveDur = simTime > 0.0 ? simTime : (tArr[tArr.length - 1] > 0.0 ? tArr[tArr.length - 1] : dur);
-            if (effectiveDur > 0.0 && eNum.doubleValue() / effectiveDur > effMaxLossW) {
-                String lossLabel = effMaxLossW == DEFAULT_BLOWUP_MAX_LOSS_W
-                        ? "1 MW" : String.format(Locale.ROOT, "%.3g W", effMaxLossW);
-                warnings.add(String.format(Locale.ROOT,
-                        "NUMERICAL_BLOWUP: Average loss power %.3g W exceeds %s (possible solver/model divergence; try smaller dt or classic_pwl).",
-                        eNum.doubleValue() / effectiveDur, lossLabel));
+        if (energy instanceof Number eNum) {
+            double eVal = eNum.doubleValue();
+            if (!Double.isFinite(eVal)) {
+                warnings.add("NUMERICAL_BLOWUP: Non-finite totalLossEnergy detected (NaN/Inf).");
+            } else {
+                double simTime = result.getSimulatedTime();
+                double effectiveDur = 0.0;
+                if (Double.isFinite(simTime) && simTime > 0.0) {
+                    effectiveDur = simTime;
+                } else if (tArr != null && tArr.length >= 2) {
+                    double dur = tArr[tArr.length - 1] - tArr[0];
+                    effectiveDur = tArr[tArr.length - 1] > 0.0 ? tArr[tArr.length - 1] : dur;
+                }
+                if (effectiveDur > 0.0 && eVal / effectiveDur > effMaxLossW) {
+                    String lossLabel = effMaxLossW == DEFAULT_BLOWUP_MAX_LOSS_W
+                            ? "1 MW" : String.format(Locale.ROOT, "%.3g W", effMaxLossW);
+                    warnings.add(String.format(Locale.ROOT,
+                            "NUMERICAL_BLOWUP: Average loss power %.3g W exceeds %s (possible solver/model divergence; try smaller dt or classic_pwl).",
+                            eVal / effectiveDur, lossLabel));
+                }
             }
         }
         return warnings;
@@ -507,11 +552,36 @@ final class RunOptions {
         return new EarlyStopCondition(signal, op, threshold, tolerance, holdDuration, minTime, label);
     }
 
+    private static Boolean parseOptionalStrictBoolean(Object raw, String fieldName) {
+        if (raw == null) {
+            return null;
+        }
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        if (raw instanceof String s) {
+            String t = s.trim().toLowerCase(Locale.ROOT);
+            if ("true".equals(t)) {
+                return Boolean.TRUE;
+            }
+            if ("false".equals(t)) {
+                return Boolean.FALSE;
+            }
+        }
+        throw new IllegalArgumentException(fieldName + " must be a boolean, got: " + raw);
+    }
+
     private static void applyAdaptive(SimulationConfig.Builder builder, Map<String, Object> args) {
-        if (!(args.get("adaptive") instanceof Map<?, ?> adaptive)) {
+        Object adaptiveRaw = args.get("adaptive");
+        if (adaptiveRaw == null) {
             return;
         }
-        if (Boolean.FALSE.equals(adaptive.get("enabled"))) {
+        if (!(adaptiveRaw instanceof Map<?, ?> adaptive)) {
+            throw new IllegalArgumentException(
+                    "adaptive must be an object, got: " + adaptiveRaw);
+        }
+        Boolean enabledOpt = parseOptionalStrictBoolean(adaptive.get("enabled"), "adaptive.enabled");
+        if (Boolean.FALSE.equals(enabledOpt)) {
             return;
         }
         Object modeRaw = adaptive.get("mode");
@@ -527,14 +597,19 @@ final class RunOptions {
             throw new IllegalArgumentException(
                     "adaptive.mode must be lte | pwm_event, got: " + mode);
         }
-        if ("lte".equals(mode) && Boolean.TRUE.equals(adaptive.get("pwm_event"))) {
+        Boolean pwmEventFlag = parseOptionalStrictBoolean(adaptive.get("pwm_event"), "adaptive.pwm_event");
+        if ("lte".equals(mode) && Boolean.TRUE.equals(pwmEventFlag)) {
             throw new IllegalArgumentException(
                     "Conflicting adaptive options: mode='lte' cannot be combined with pwm_event=true");
         }
-        boolean pwmEvent = "pwm_event".equals(mode) || Boolean.TRUE.equals(adaptive.get("pwm_event"));
+        if ("pwm_event".equals(mode) && Boolean.FALSE.equals(pwmEventFlag)) {
+            throw new IllegalArgumentException(
+                    "Conflicting adaptive options: mode='pwm_event' cannot be combined with pwm_event=false");
+        }
+        boolean pwmEvent = "pwm_event".equals(mode) || Boolean.TRUE.equals(pwmEventFlag);
         if (pwmEvent) {
             builder.pwmEventStepping(true);
-        } else if ("lte".equals(mode) || Boolean.TRUE.equals(adaptive.get("enabled"))) {
+        } else if ("lte".equals(mode) || Boolean.TRUE.equals(enabledOpt)) {
             builder.adaptiveStepSize(true);
         }
         Object tolRaw = adaptive.get("relative_tolerance");

@@ -174,6 +174,22 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
     }
 
     /**
+     * Returns {@code true} if this C-library block has at least one time-predictable
+     * periodic event source (multi-task scheduler or legacy fixed-frequency fast/slow tick).
+     */
+    public boolean hasPeriodicEvents() {
+        if (multiTaskMode && scheduler != null) {
+            return scheduler.hasPeriodicEvents();
+        }
+        return (schedule.execMode() == EXEC_FIXED_FREQUENCY
+                && Double.isFinite(schedule.fastFreqHz()) && schedule.fastFreqHz() > 0.0
+                && (1.0 / schedule.fastFreqHz()) > 0.0)
+                || (schedule.slowTaskMode() == SLOW_FIXED_FREQUENCY
+                && Double.isFinite(schedule.slowFreqHz()) && schedule.slowFreqHz() > 0.0
+                && (1.0 / schedule.slowFreqHz()) > 0.0);
+    }
+
+    /**
      * Returns the earliest upcoming scheduled tick time strictly after {@code currentTime} [s]
      * for either multi-task mode (delegating to {@link ControlTaskScheduler}) or legacy
      * fixed-frequency fast/slow scheduling, or {@link Double#POSITIVE_INFINITY} if none.
@@ -186,6 +202,9 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
      *         {@link Double#POSITIVE_INFINITY} when uninitialized or non-periodic
      */
     public double nextEventTime(final double currentTime) {
+        if (!Double.isFinite(currentTime)) {
+            return Double.POSITIVE_INFINITY;
+        }
         if (multiTaskMode && scheduler != null) {
             return scheduler.nextEventTime(currentTime);
         }
@@ -208,6 +227,9 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
             return Double.POSITIVE_INFINITY;
         }
         final double period = 1.0 / freqHz;
+        if (period <= 0.0) {
+            return Double.POSITIVE_INFINITY;
+        }
         final double timeEps = Math.max(1e-15, 1e-12 * period);
         double tNext = nextTick * period;
         if (tNext <= t + timeEps) {

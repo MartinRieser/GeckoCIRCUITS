@@ -214,6 +214,9 @@ final class TestSuiteRunner {
                 if (!Files.exists(screenOverridePath)) {
                     throw new IllegalArgumentException("Screening circuit file not found: " + screenOverridePath);
                 }
+                if (!modelCache.containsKey(screenOverridePath)) {
+                    modelCache.put(screenOverridePath, parser.parse(screenOverridePath.toString()));
+                }
             }
             boolean promoteOnFail = parseBooleanFlag(screeningCfg.get("promote_on_fail"), true, "screening.promote_on_fail");
             int promoteTopK = screeningCfg.get("promote_top_k") instanceof Number n
@@ -279,7 +282,7 @@ final class TestSuiteRunner {
                         try {
                             ScenarioOutcome o = executeScenarioWithTimeout(
                                     screenSpec, finalSparklines, figurePanels, figDark, figScenariosSpec,
-                                    false, "SCREEN_ONLY", null);
+                                    true, "SCREEN_ONLY", null, screenModel);
                             if (progress) {
                                 logProgress(outStream, completedCounter.incrementAndGet(), totalSpecs, o, "SCREEN");
                             }
@@ -360,7 +363,7 @@ final class TestSuiteRunner {
                             try {
                                 ScenarioOutcome o = executeScenarioWithTimeout(
                                         spec, finalSparklines, figurePanels, figDark, figScenariosSpec,
-                                        true, "FULL_VERIFIED", screenSnap);
+                                        true, "FULL_VERIFIED", screenSnap, modelCache.get(spec.circuitPath));
                                 if (finalCheckpointPath != null) {
                                     appendCheckpoint(finalCheckpointPath, checkpointLock, o);
                                 }
@@ -418,7 +421,7 @@ final class TestSuiteRunner {
                         try {
                             ScenarioOutcome o = executeScenarioWithTimeout(
                                     spec, finalSparklines, figurePanels, figDark, figScenariosSpec,
-                                    true, null, null);
+                                    true, null, null, modelCache.get(spec.circuitPath));
                             if (finalCheckpointPath != null) {
                                 appendCheckpoint(finalCheckpointPath, checkpointLock, o);
                             }
@@ -771,7 +774,17 @@ final class TestSuiteRunner {
     /** Loads prior scenario outcomes from a JSONL checkpoint file, logging skipped lines to {@code errOut}. */
     static Map<String, ScenarioOutcome> loadCheckpointOutcomes(Path checkpointPath, PrintStream errOut) throws IOException {
         Map<String, ScenarioOutcome> loaded = new LinkedHashMap<>();
-        List<String> lines = Files.readAllLines(checkpointPath, StandardCharsets.UTF_8);
+        java.nio.charset.CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPLACE)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPLACE);
+        List<String> lines = new ArrayList<>();
+        try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(Files.newInputStream(checkpointPath), decoder))) {
+            String l;
+            while ((l = br.readLine()) != null) {
+                lines.add(l);
+            }
+        }
         for (int i = 0; i < lines.size(); i++) {
             String line = lines.get(i);
             if (line == null || line.isBlank()) {
@@ -910,10 +923,10 @@ final class TestSuiteRunner {
     private static ScenarioOutcome executeScenarioWithTimeout(
             ScenarioSpec spec, List<String> sparklineSignals,
             List<?> figurePanels, boolean figDark, Object figScenariosSpec, boolean allowFigureRender,
-            String fidelity, Map<String, Object> screenSummary) {
+            String fidelity, Map<String, Object> screenSummary, CircuitModel cachedModel) {
         if (spec.timeoutSeconds <= 0.0) {
             return executeScenario(spec, sparklineSignals, figurePanels, figDark,
-                    figScenariosSpec, allowFigureRender, fidelity, screenSummary, null, null);
+                    figScenariosSpec, allowFigureRender, fidelity, screenSummary, null, null, cachedModel);
         }
         AtomicReference<HeadlessSimulationEngine> engineRef = new AtomicReference<>();
         AtomicBoolean timedOutFlag = new AtomicBoolean(false);
@@ -921,7 +934,7 @@ final class TestSuiteRunner {
                 spec.name, spec.category, spec.circuitPath, spec.overrides, spec.autoWarnings,
                 spec.timeoutSeconds, fidelity, screenSummary, engineRef, timedOutFlag,
                 () -> executeScenario(spec, sparklineSignals, figurePanels, figDark,
-                        figScenariosSpec, allowFigureRender, fidelity, screenSummary, engineRef, timedOutFlag));
+                        figScenariosSpec, allowFigureRender, fidelity, screenSummary, engineRef, timedOutFlag, cachedModel));
     }
 
     /** Runs a scenario task on a virtual thread with cooperative engine cancellation on timeout or interrupt. */
@@ -1008,18 +1021,23 @@ final class TestSuiteRunner {
         }
     }
 
+    private static boolean isCancelledOrTimedOut(AtomicBoolean timedOutFlag) {
+        return (timedOutFlag != null && timedOutFlag.get()) || Thread.currentThread().isInterrupted();
+    }
+
     private static ScenarioOutcome executeScenario(
             ScenarioSpec spec, List<String> sparklineSignals,
             List<?> figurePanels, boolean figDark, Object figScenariosSpec, boolean allowFigureRender,
             String fidelity, Map<String, Object> screenSummary,
             AtomicReference<HeadlessSimulationEngine> engineRef,
-            AtomicBoolean timedOutFlag) {
+            AtomicBoolean timedOutFlag,
+            CircuitModel cachedModel) {
         long startMs = System.currentTimeMillis();
         Path path = spec.circuitPath;
         List<String> warnings = new ArrayList<>(spec.autoWarnings);
         try {
-            SimulationResult res = RunOptions.runRaw(path, spec.runArgs, engineRef);
-            if ((timedOutFlag != null && timedOutFlag.get()) || Thread.currentThread().isInterrupted()) {
+            SimulationResult res = RunOptions.runRaw(path, spec.runArgs, engineRef, timedOutFlag, cachedModel);
+            if (isCancelledOrTimedOut(timedOutFlag)) {
                 long elapsed = System.currentTimeMillis() - startMs;
                 warnings.add("ABORTED: Scenario cancelled or timed out before post-processing");
                 return new ScenarioOutcome(spec.name, spec.category, path.toString(), "FAIL", spec.overrides,
@@ -1047,7 +1065,7 @@ final class TestSuiteRunner {
             }
 
             String writtenCsvPath = null;
-            if (spec.csvOutPath != null && time != null && time.length > 0) {
+            if (spec.csvOutPath != null && time != null && time.length > 0 && !isCancelledOrTimedOut(timedOutFlag)) {
                 SuiteReportRenderer.writeCsvWaveforms(spec.csvOutPath, names, time, res);
                 writtenCsvPath = spec.csvOutPath.toString();
             }
@@ -1107,6 +1125,7 @@ final class TestSuiteRunner {
 
             byte[] scopePng = null;
             if (allowFigureRender
+                    && !isCancelledOrTimedOut(timedOutFlag)
                     && time != null && time.length > 0
                     && SuiteReportRenderer.shouldRenderFigure(
                             spec.name, spec.index, status, figurePanels, figScenariosSpec)) {

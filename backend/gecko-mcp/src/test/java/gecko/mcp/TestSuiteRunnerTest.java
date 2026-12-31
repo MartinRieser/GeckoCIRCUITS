@@ -690,4 +690,30 @@ class TestSuiteRunnerTest {
         assertEquals("FAIL", out.status());
         assertEquals(Boolean.TRUE, out.metadata().get("timedOut"));
     }
+
+    @Test
+    void screeningKeepsScreenOnlyFigureAndLoadsCorruptUtf8Checkpoint(@TempDir Path tempDir) throws Exception {
+        Path fixture = createTestFixture(tempDir.resolve("screen_fig.ipes"));
+        Path figDir = tempDir.resolve("screen_figs");
+        Map<String, Object> res = TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", fixture.toString(),
+                "duration", 0.001, "dt", 1e-5,
+                "signals", List.of("v_dc"),
+                "figures_dir", figDir.toString(),
+                "figure_scenarios", "all",
+                "figure_panels", List.of(Map.of(
+                        "title", "V", "series", List.of(Map.of("signal", "v_dc")))),
+                "screening", Map.of("dt", 2e-5, "promote_on_fail", false, "promote_top_k", 0),
+                "scenarios", List.of(Map.of("name", "screen_only_sc"))));
+        assertEquals("MONITORED", res.get("status"));
+        assertTrue(Files.exists(figDir.resolve("screen_only_sc_scope.png")),
+                "Non-promoted SCREEN_ONLY scenario must retain requested scope PNG");
+
+        // Truncated invalid UTF-8 bytes at EOF of checkpoint file must not abort resume
+        Path cp = tempDir.resolve("bad_utf8.jsonl");
+        Files.write(cp, new byte[]{(byte) 0xFF, (byte) 0xFE, '{', 'b', 'a', 'd'});
+        Map<String, TestSuiteRunner.ScenarioOutcome> loaded =
+                TestSuiteRunner.loadCheckpointOutcomes(cp, new java.io.PrintStream(new java.io.ByteArrayOutputStream()));
+        assertTrue(loaded.isEmpty());
+    }
 }

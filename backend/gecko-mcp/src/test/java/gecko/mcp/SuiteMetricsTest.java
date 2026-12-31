@@ -133,5 +133,36 @@ class SuiteMetricsTest {
         assertEquals(0.0, SuiteMetrics.num(Map.of("t_start", "not-a-num"), "t_start", 0.0), 1e-12);
         assertEquals(1073741824, FrequencyAnalysis.nearestPow2(Integer.MAX_VALUE));
         assertEquals(1073741824, FrequencyAnalysis.nearestPow2(1 << 30));
+
+        // must_reach validation hardening
+        Map<String, Object> missingSigRef = new LinkedHashMap<>();
+        missingSigRef.put("no_ov", null);
+        Map<String, Object> pureRefFail = SuiteMetrics.evaluateCheck(
+                Map.of("name", "no_ov", "must_reach", false),
+                missingSigRef, Map.of("no_ov", "time_to_ge"), t, data, Map.of());
+        assertEquals(Boolean.FALSE, pureRefFail.get("passed"));
+
+        Map<String, Object> emptyWinFail = SuiteMetrics.evaluateCheck(
+                Map.of("name", "empty_win", "signal", "s", "metric", "time_to_ge",
+                        "threshold", 99.0, "t_start", 10.0, "must_reach", false),
+                Map.of(), Map.of(), t, data, Map.of());
+        assertEquals(Boolean.FALSE, emptyWinFail.get("passed"));
+
+        Map<String, Object> nonBoolFail = SuiteMetrics.evaluateCheck(
+                Map.of("name", "bad_mr", "signal", "s", "metric", "time_to_ge",
+                        "threshold", 99.0, "must_reach", "false"),
+                Map.of(), Map.of(), t, data, Map.of());
+        assertEquals(Boolean.FALSE, nonBoolFail.get("passed"));
+
+        Map<String, Object> nonTimeToFail = SuiteMetrics.evaluateCheck(
+                Map.of("name", "bad_kind", "signal", "s", "metric", "mean", "must_reach", false),
+                Map.of(), Map.of(), t, data, Map.of());
+        assertEquals(Boolean.FALSE, nonTimeToFail.get("passed"));
+
+        Map<String, Object> comboFail = SuiteMetrics.evaluateCheck(
+                Map.of("name", "combo", "signal", "s", "metric", "time_to_ge",
+                        "threshold", 99.0, "must_reach", false, "max", 1.0),
+                Map.of(), Map.of(), t, data, Map.of());
+        assertEquals(Boolean.FALSE, comboFail.get("passed"));
     }
 }

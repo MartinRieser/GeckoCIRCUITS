@@ -29,11 +29,14 @@ function Resolve-Jdk25Executable {
 
     if ($env:GECKO_JDK25_HOME) {
         $gHomeJava = Join-Path $env:GECKO_JDK25_HOME 'bin\java.exe'
-        if (-not (Test-IsJdk25 -JavaExe $gHomeJava)) {
-            [Console]::Error.WriteLine("[gecko-cli] WARNING: GECKO_JDK25_HOME is set to '$env:GECKO_JDK25_HOME', which does not provide JDK 25; searching other locations.")
-        } else {
-            $candidates.Add($gHomeJava)
+        if (Test-IsJdk25 -JavaExe $gHomeJava) {
+            return $gHomeJava
         }
+        [Console]::Error.WriteLine("[gecko-cli] WARNING: GECKO_JDK25_HOME is set to '$env:GECKO_JDK25_HOME', which does not provide JDK 25; searching other locations.")
+    }
+    $bundledJava = Join-Path (Split-Path -Parent $PSScriptRoot) 'desktop\app\engine\runtime\bin\java.exe'
+    if (Test-Path -LiteralPath $bundledJava) {
+        $candidates.Add($bundledJava)
     }
     if ($env:JAVA_HOME) {
         $candidates.Add((Join-Path $env:JAVA_HOME 'bin\java.exe'))
@@ -42,6 +45,13 @@ function Resolve-Jdk25Executable {
         $jdksDir = Join-Path $env:USERPROFILE '.jdks'
         if (Test-Path -LiteralPath $jdksDir) {
             Get-ChildItem -LiteralPath $jdksDir -Directory -Filter 'jdk-25*' -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                ForEach-Object { $candidates.Add((Join-Path $_.FullName 'bin\java.exe')) }
+        }
+    }
+    foreach ($base in @('C:\Program Files\Java', 'C:\Program Files\Eclipse Adoptium')) {
+        if (Test-Path -LiteralPath $base) {
+            Get-ChildItem -LiteralPath $base -Directory -Filter 'jdk-25*' -ErrorAction SilentlyContinue |
                 Sort-Object Name -Descending |
                 ForEach-Object { $candidates.Add((Join-Path $_.FullName 'bin\java.exe')) }
         }

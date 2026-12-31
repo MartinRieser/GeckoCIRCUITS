@@ -336,6 +336,36 @@ class SwitchLuCacheTest {
         }
     }
 
+    @Test
+    void mixedBitmaskAndFallbackRespectCapOneAndOverwriteAndClear() {
+        final CircuitNetlist netlist = createSwitchNetlist(1, CircuitTypCore.LK_S);
+        final int s0 = 0;
+        final SwitchLuCache cache = new SwitchLuCache(netlist, new int[]{s0}, 1);
+
+        // 1. Insert binary entry
+        assertNull(cache.lookup(1e-6));
+        assertTrue(cache.wasLastLookupBitmask());
+        cache.putLast("bin");
+        assertEquals(1, cache.size());
+
+        // 2. Insert non-binary entry -> must evict binary entry to keep size <= 1
+        netlist.getParameter(s0)[0] = 5.0;
+        assertNull(cache.lookup(1e-6));
+        assertFalse(cache.wasLastLookupBitmask());
+        cache.putLast("fb1");
+        assertEquals(1, cache.size());
+
+        // 3. Overwrite existing fallback key at full capacity -> size stays 1
+        assertEquals("fb1", cache.lookup(1e-6));
+        cache.putLast("fb1_updated");
+        assertEquals(1, cache.size());
+        assertEquals("fb1_updated", cache.lookup(1e-6));
+
+        // 4. Clear with both tables used
+        cache.clear();
+        assertEquals(0, cache.size());
+    }
+
     private static CircuitModel buildSixSwitchInverterRlCircuit() {
         final CircuitModel m = new CircuitModel();
         // DC bus 300 V

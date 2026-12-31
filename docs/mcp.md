@@ -179,7 +179,7 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 .\scripts\gecko-cli.ps1 inspect path\to\circuit.ipes
 .\scripts\gecko-cli.ps1 validate path\to\circuit.ipes
 .\scripts\gecko-cli.ps1 signals path\to\circuit.ipes
-.\scripts\gecko-cli.ps1 call gecko_simulate --args-file args.json
+.\scripts\gecko-cli.ps1 call gecko_simulate args.json
 ```
 
 ```sh
@@ -189,10 +189,10 @@ It generates `gecko-mcp.bat` (Windows) or `gecko-mcp.sh` (Linux/macOS) which use
 ./scripts/gecko-cli.sh inspect path/to/circuit.ipes
 ./scripts/gecko-cli.sh validate path/to/circuit.ipes
 ./scripts/gecko-cli.sh signals path/to/circuit.ipes
-./scripts/gecko-cli.sh call gecko_simulate --args-file args.json
+./scripts/gecko-cli.sh call gecko_simulate args.json
 ```
 
-- **JDK 25 enforcement**: Both launchers require JDK 25 exclusively (`[25,26)`), checking `GECKO_JDK25_HOME`, the bundled runtime (in `gecko-cli.sh`), `JAVA_HOME`, `~/.jdks/jdk-25*`, standard OS locations, and `PATH`. Running with no arguments prints `help`.
+- **JDK 25 enforcement**: Both launchers require JDK 25 exclusively (`[25,26)`), checking `GECKO_JDK25_HOME`, the bundled desktop runtime, `JAVA_HOME`, `~/.jdks/jdk-25*`, standard OS locations, and `PATH`. Running with no arguments prints `help`.
 - **Path resolution**: All relative paths passed on the CLI resolve against the **caller's current working directory** (never `GECKO_HOME`). Relative paths *inside* a suite JSON file resolve against that suite file's **parent directory**.
 - **Exit codes**: `0` success/pass, `1` suite `FAIL`, `2` usage/runtime error.
 
