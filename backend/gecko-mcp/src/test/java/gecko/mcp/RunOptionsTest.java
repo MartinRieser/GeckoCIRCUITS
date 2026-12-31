@@ -509,6 +509,41 @@ class RunOptionsTest {
         }
     }
 
+    @Test
+    void pwmEventAdaptiveMode_mapsOntoSimulationConfig() throws Exception {
+        Path circuit = writeDividerCircuit(10.0);
+        try {
+            SimulationConfig cfg = RunOptions.buildConfig(circuit, Map.of(
+                    "duration", 0.002,
+                    "dt", 2e-6,
+                    "adaptive", Map.of(
+                            "mode", "pwm_event",
+                            "min_step", 2e-6,
+                            "max_step", 12e-6)));
+            assertTrue(cfg.isPwmEventStepping());
+            assertFalse(cfg.isAdaptiveStepSize());
+            assertEquals(2e-6, cfg.getMinStepWidth(), 1e-12);
+            assertEquals(12e-6, cfg.getMaxStepWidth(), 1e-12);
+
+            SimulationConfig aliasCfg = RunOptions.buildConfig(circuit, Map.of(
+                    "duration", 0.002,
+                    "dt", 2e-6,
+                    "adaptive", Map.of(
+                            "pwm_event", true,
+                            "dt_min", 1e-6,
+                            "dt_max", 10e-6)));
+            assertTrue(aliasCfg.isPwmEventStepping());
+            assertEquals(1e-6, aliasCfg.getMinStepWidth(), 1e-12);
+            assertEquals(10e-6, aliasCfg.getMaxStepWidth(), 1e-12);
+
+            assertThrows(IllegalArgumentException.class,
+                    () -> RunOptions.buildConfig(circuit, Map.of(
+                            "adaptive", Map.of("mode", "bogus"))));
+        } finally {
+            Files.deleteIfExists(circuit);
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static double extractAvg(Map<String, Object> row, String signal) {
         Map<String, Object> metrics = (Map<String, Object>) row.get("metrics");

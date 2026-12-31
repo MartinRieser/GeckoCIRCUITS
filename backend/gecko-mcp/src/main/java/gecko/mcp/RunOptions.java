@@ -498,16 +498,27 @@ final class RunOptions {
         if (!(args.get("adaptive") instanceof Map<?, ?> adaptive)) {
             return;
         }
-        if (Boolean.TRUE.equals(adaptive.get("enabled"))) {
+        String mode = adaptive.get("mode") instanceof String s && !s.isBlank()
+                ? s.trim().toLowerCase(Locale.ROOT) : "";
+        boolean pwmEvent = "pwm_event".equals(mode) || Boolean.TRUE.equals(adaptive.get("pwm_event"));
+        if (!mode.isEmpty() && !"lte".equals(mode) && !"pwm_event".equals(mode)) {
+            throw new IllegalArgumentException(
+                    "adaptive.mode must be lte | pwm_event, got: " + mode);
+        }
+        if (pwmEvent) {
+            builder.pwmEventStepping(true);
+        } else if (Boolean.TRUE.equals(adaptive.get("enabled"))) {
             builder.adaptiveStepSize(true);
         }
         if (adaptive.get("relative_tolerance") instanceof Number tolerance) {
             builder.relativeTolerance(tolerance.doubleValue());
         }
-        if (adaptive.get("min_step") instanceof Number minStep) {
+        Object minStepRaw = adaptive.get("min_step") != null ? adaptive.get("min_step") : adaptive.get("dt_min");
+        if (minStepRaw instanceof Number minStep) {
             builder.minStepWidth(minStep.doubleValue());
         }
-        if (adaptive.get("max_step") instanceof Number maxStep) {
+        Object maxStepRaw = adaptive.get("max_step") != null ? adaptive.get("max_step") : adaptive.get("dt_max");
+        if (maxStepRaw instanceof Number maxStep) {
             builder.maxStepWidth(maxStep.doubleValue());
         }
     }

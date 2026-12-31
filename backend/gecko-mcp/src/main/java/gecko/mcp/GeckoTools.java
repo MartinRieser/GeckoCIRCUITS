@@ -459,7 +459,7 @@ final class GeckoTools {
                         Map.of("early_stop", anyOfSchema("Optional early-stop condition or array of conditions: {signal, operator: ge|le|abs_ge|abs_le|within_band, threshold|target, tolerance?, hold_duration?, min_time?, label?}",
                                 Map.of("type", "object"), Map.of("type", "array", "items", Map.of("type", "object")))),
                         Map.of("adaptive", objectOf("Adaptive step size control: "
-                                + "{enabled, relative_tolerance, min_step, max_step}", null)),
+                                + "{enabled, mode?: lte|pwm_event, pwm_event?, relative_tolerance, min_step|dt_min, max_step|dt_max}", null)),
                         Map.of("semiconductor_model", str("classic_pwl (default) | shockley_nr")),
                         Map.of("switching_losses", objectOf("Per-device scaled switching losses: "
                                 + "{\"enabled\": false} to disable P_sw_*, or "
@@ -505,7 +505,7 @@ final class GeckoTools {
                 Map.of("early_stop", anyOfSchema("Optional early-stop condition or array of conditions: {signal, operator: ge|le|abs_ge|abs_le|within_band, threshold|target, tolerance?, hold_duration?, min_time?, label?}",
                         Map.of("type", "object"), Map.of("type", "array", "items", Map.of("type", "object")))),
                 Map.of("adaptive", objectOf("Adaptive step size control: "
-                        + "{enabled, relative_tolerance, min_step, max_step}", null)),
+                        + "{enabled, mode?: lte|pwm_event, pwm_event?, relative_tolerance, min_step|dt_min, max_step|dt_max}", null)),
                 Map.of("semiconductor_model", str("classic_pwl (default) | shockley_nr")),
                 Map.of("switching_losses", objectOf("Per-device scaled switching losses (see gecko_simulate)", null)),
                 Map.of("thermal", objectOf("Electro-thermal domain configuration (see gecko_simulate)", null)),
