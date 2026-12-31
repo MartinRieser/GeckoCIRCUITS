@@ -129,6 +129,144 @@
             },
             "problemMatcher": [],
             "detail": "Download and verify Maven dependencies"
+        },
+        {
+            "label": "Desktop: Build Installer (Full)",
+            "type": "shell",
+            "command": "./scripts/desktop/build-all.sh",
+            "windows": {
+                "command": "cmd",
+                "args": [
+                    "/c",
+                    "scripts\\desktop\\build-all.bat"
+                ]
+            },
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "dedicated",
+                "showReuseMessage": true,
+                "clear": false
+            },
+            "problemMatcher": [],
+            "detail": "Build frontend, Java engine bundle, and native desktop installers (Windows NSIS .exe + .msi, macOS .dmg, Linux .deb/.rpm/.AppImage)"
+        },
+        {
+            "label": "Desktop: Build Windows Setup (.exe only)",
+            "type": "shell",
+            "command": "echo",
+            "args": [
+                "This task builds the Windows NSIS setup .exe and is only supported on Windows."
+            ],
+            "windows": {
+                "command": "cmd",
+                "args": [
+                    "/c",
+                    "scripts\\desktop\\build-all.bat"
+                ],
+                "options": {
+                    "env": {
+                        "GECKO_TAURI_BUNDLES": "nsis"
+                    }
+                }
+            },
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "dedicated",
+                "showReuseMessage": true,
+                "clear": false
+            },
+            "problemMatcher": [],
+            "detail": "Build frontend, Java engine bundle, and Windows NSIS setup .exe only (skips .msi)"
+        },
+        {
+            "label": "Desktop: Build Engine Bundle",
+            "type": "shell",
+            "command": "python3",
+            "args": [
+                "scripts/desktop/build-engine.py"
+            ],
+            "windows": {
+                "command": "python",
+                "args": [
+                    "scripts\\desktop\\build-engine.py"
+                ]
+            },
+            "group": "build",
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "showReuseMessage": true,
+                "clear": false
+            },
+            "problemMatcher": [],
+            "detail": "Build frontend, Maven jars, jlink Java 25 runtime, and run headless smoke test into desktop/app/engine"
+        },
+        {
+            "label": "Desktop: Set Version",
+            "type": "shell",
+            "command": "python3",
+            "args": [
+                "scripts/desktop/set-version.py",
+                "${input:releaseVersion}"
+            ],
+            "windows": {
+                "command": "python",
+                "args": [
+                    "scripts\\desktop\\set-version.py",
+                    "${input:releaseVersion}"
+                ]
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "showReuseMessage": true,
+                "clear": false
+            },
+            "problemMatcher": [],
+            "detail": "Sync release version across tauri.conf.json, Cargo.toml, Cargo.lock, and application.properties"
+        },
+        {
+            "label": "Desktop: Run Windows Setup (.exe)",
+            "type": "shell",
+            "command": "echo",
+            "args": [
+                "This task launches the Windows NSIS setup .exe and is only supported on Windows."
+            ],
+            "windows": {
+                "command": "powershell",
+                "args": [
+                    "-NoProfile",
+                    "-Command",
+                    "$v = (Get-Content 'desktop/app/tauri.conf.json' | ConvertFrom-Json).version; $exe = Join-Path 'desktop/target/release/bundle/nsis' \"GeckoCIRCUITS_${v}_x64-setup.exe\"; if (-not (Test-Path $exe)) { Write-Error \"Installer not found: $exe. Run 'Desktop: Build Windows Setup (.exe only)' or 'Desktop: Build Installer (Full)' first.\"; exit 1 }; Start-Process -FilePath (Resolve-Path $exe)"
+                ]
+            },
+            "presentation": {
+                "echo": true,
+                "reveal": "always",
+                "focus": false,
+                "panel": "shared",
+                "showReuseMessage": true,
+                "clear": false
+            },
+            "problemMatcher": [],
+            "detail": "Launch the built NSIS setup .exe matching desktop/app/tauri.conf.json to install or update GeckoCIRCUITS"
+        }
+    ],
+    "inputs": [
+        {
+            "id": "releaseVersion",
+            "type": "promptString",
+            "description": "Release version (semver e.g. 1.2.3 or CalVer week-year e.g. 1-2027)"
         }
     ]
 }

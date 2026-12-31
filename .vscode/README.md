@@ -24,6 +24,11 @@ Ensure JDK 25 is configured on `JAVA_HOME` (or selected in VS Code Java Runtime 
   - `Run Frontend Tests` (`npm --prefix frontend test`)
   - `Clean Build Directories` (`mvn clean`)
   - `Maven: Resolve Dependencies` (`mvn dependency:resolve`)
+  - `Desktop: Build Installer (Full)` (`scripts/desktop/build-all.bat` / `build-all.sh`)
+  - `Desktop: Build Windows Setup (.exe only)` (`GECKO_TAURI_BUNDLES=nsis` + `build-all.bat`)
+  - `Desktop: Build Engine Bundle` (`scripts/desktop/build-engine.py`)
+  - `Desktop: Set Version` (`scripts/desktop/set-version.py`)
+  - `Desktop: Run Windows Setup (.exe)` (launches the built NSIS setup `.exe` matching `desktop/app/tauri.conf.json`)
 
 ### 3. Launch & Debug
 
@@ -38,7 +43,7 @@ Open the Run and Debug view (`Ctrl+Shift+D`) and select a configuration:
 
 ## Files in This Directory
 
-- `tasks.json`: Maven and Vitest task definitions
+- `tasks.json`: Maven, Vitest, and desktop packaging task definitions
 - `launch.json`: Java 25 run/debug launch configurations
 - `settings.json`: Workspace Java, Maven, formatting, and file exclusion settings
 - `extensions.json`: Recommended VS Code extensions
