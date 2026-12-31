@@ -140,6 +140,65 @@ class TestSuiteCliTest {
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--max-parallel", "0").exitCode);
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--max-points", "abc").exitCode);
         assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--out").exitCode);
+        assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--checkpoint").exitCode);
+        assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--timeout-seconds", "0").exitCode);
+        assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--timeout-seconds", "-5").exitCode);
+        assertEquals(2, runCli(null, "suite", suiteFile.toString(), "--timeout-seconds", "abc").exitCode);
+    }
+
+    @Test
+    void suiteCommandSupportsCheckpointResumeAndTimeoutFlags(@TempDir Path tempDir) throws Exception {
+        Path fixture = createSimpleFixture(tempDir.resolve("ckpt_cli.ipes"));
+        Path ckptFile = tempDir.resolve("suite.jsonl");
+        Path outJson1 = tempDir.resolve("run1.json");
+        Path outJson2 = tempDir.resolve("run2.json");
+        Path suiteFile = tempDir.resolve("suite_ckpt.json");
+
+        Map<String, Object> suite1 = Map.of(
+                "title", "CLI Checkpoint Suite",
+                "circuit_path", fixture.getFileName().toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "scenarios", List.of(
+                        Map.of("name", "s1",
+                                "checks", List.of(Map.of("name", "v_ok", "signal", "v_in", "metric", "mean", "min", 9.0)))));
+        Files.writeString(suiteFile, JSON.writeValueAsString(suite1), StandardCharsets.UTF_8);
+
+        CliRun run1 = runCli(null,
+                "suite", suiteFile.toString(),
+                "--checkpoint", ckptFile.toString(),
+                "--timeout-seconds", "30",
+                "--out", outJson1.toString(),
+                "--quiet");
+        assertEquals(0, run1.exitCode, run1.stderr);
+        assertTrue(Files.exists(ckptFile));
+        assertEquals(1, Files.readAllLines(ckptFile).size());
+
+        // Add a second scenario and resume from checkpoint
+        Map<String, Object> suite2 = Map.of(
+                "title", "CLI Checkpoint Suite",
+                "circuit_path", fixture.getFileName().toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "scenarios", List.of(
+                        Map.of("name", "s1",
+                                "checks", List.of(Map.of("name", "v_ok", "signal", "v_in", "metric", "mean", "min", 9.0))),
+                        Map.of("name", "s2",
+                                "checks", List.of(Map.of("name", "v_ok", "signal", "v_in", "metric", "mean", "min", 9.0)))));
+        Files.writeString(suiteFile, JSON.writeValueAsString(suite2), StandardCharsets.UTF_8);
+
+        CliRun run2 = runCli(null,
+                "suite", suiteFile.toString(),
+                "--checkpoint", ckptFile.toString(),
+                "--resume",
+                "--timeout-seconds", "30",
+                "--out", outJson2.toString(),
+                "--quiet");
+        assertEquals(0, run2.exitCode, run2.stderr);
+        String out2Text = Files.readString(outJson2, StandardCharsets.UTF_8);
+        assertTrue(out2Text.contains("\"resumed_scenarios\" : 1"), out2Text);
+        assertTrue(out2Text.contains("\"total_scenarios\" : 2"), out2Text);
+        assertEquals(2, Files.readAllLines(ckptFile).size());
     }
 
     @Test

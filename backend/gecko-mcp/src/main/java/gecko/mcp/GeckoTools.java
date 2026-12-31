@@ -466,6 +466,8 @@ final class GeckoTools {
                                 + "{\"Q1\": {e_on_j, e_off_j, i_ref, v_ref, temp_coeff}, \"*\": {...}} "
                                 + "(defaults to generic 1 mJ @ 10 A / 600 V estimate when omitted)", null)),
                         Map.of("data_logging_interval", num("Log every Nth step (default 1)")),
+                        Map.of("blowup_max_magnitude", num("Optional signal magnitude threshold for NUMERICAL_BLOWUP warnings (default 1e6)")),
+                        Map.of("blowup_max_loss_w", num("Optional average loss power threshold in W for NUMERICAL_BLOWUP warnings (default 1e6)")),
                         Map.of("thermal", objectOf("Electro-thermal domain: {ambient_temperature, couplings: "
                                 + "[{device, kind: resistor|diode, model: {kind: foster|cauer, r_th: [], tau: [] or c_th: []}, "
                                 + "temperature_coefficient | forward_voltage_slope}]}; logs Tj_<device> channels", null)),
@@ -836,7 +838,7 @@ final class GeckoTools {
                 objectSchema(properties(
                         Map.of("circuit_path", str("Optional default .ipes circuit file path (may be omitted when every scenario specifies its own circuit_path)")),
                         Map.of("title", str("Optional report/suite title")),
-                        Map.of("scenarios", arrayOf("List of scenario objects: {name, category, circuit_path?, parameter_overrides, duration, dt, record_start_time, solver, matrix_solver, data_logging_interval, signals, export_csv?, fail_on_blowup?, strict_overrides?, adaptive, semiconductor_model, switching_losses, thermal, magnetic, metrics, checks}", "object")),
+                        Map.of("scenarios", arrayOf("List of scenario objects: {name, category, circuit_path?, parameter_overrides, duration, dt, record_start_time, solver, matrix_solver, data_logging_interval, signals, export_csv?, fail_on_blowup?, blowup_max_magnitude?, blowup_max_loss_w?, strict_overrides?, timeout_seconds?, adaptive, semiconductor_model, switching_losses, thermal, magnetic, metrics, checks}", "object")),
                         Map.of("metrics", arrayOf("Optional default metrics applied to every scenario: {name, signal, metric (mean|dc_avg|rms|min|max|abs_max|ripple_pp|ripple_pct|crest_factor|std|first|last|integral|in_range_pct|count_crossings_ge|count_crossings_le|time_to_ge|time_to_le|time_above|time_below|settling_time|angle_error_*|diff_*|active_power|apparent_power|power_factor|ratio|thd_pct|fundamental_rms|fundamental_freq_hz|iec_61000_3_2_violations|metadata), t_start, t_end, threshold, ref_signal, scale, target, tolerance, low, high, fft_size, window, standard}", "object")),
                         Map.of("checks", arrayOf("Optional default checks applied to every scenario: {name, signal, metric, min, max, target, tolerance, tolerance_pct, must_reach}", "object")),
                         Map.of("signals", arrayOf("Signals to record", "string")),
@@ -857,7 +859,12 @@ final class GeckoTools {
                         Map.of("figures_dir", str("Optional directory to save generated PNG figures")),
                         Map.of("export_csv_dir", str("Optional directory to export per-scenario waveform CSV files (written immediately after each run)")),
                         Map.of("fail_on_blowup", bool("Mark scenarios FAIL on NUMERICAL_BLOWUP warnings (default true)")),
+                        Map.of("blowup_max_magnitude", num("Optional signal magnitude threshold for NUMERICAL_BLOWUP detection (default 1e6)")),
+                        Map.of("blowup_max_loss_w", num("Optional average loss power threshold in W for NUMERICAL_BLOWUP detection (default 1e6)")),
                         Map.of("strict_overrides", bool("Mark scenarios FAIL on unmatched or rejected parameter overrides (default false)")),
+                        Map.of("checkpoint_path", str("Optional JSONL file path to incrementally append each completed scenario outcome")),
+                        Map.of("resume", bool("When true and checkpoint_path exists, load prior completed scenario outcomes by name and skip re-running them (default false)")),
+                        Map.of("timeout_seconds", num("Optional per-scenario wall-clock timeout in seconds (> 0 enforces timeout and marks timed-out scenarios FAIL)")),
                         Map.of("progress", bool("Stream per-scenario completion lines to stderr (default false)")),
                         Map.of("include_dashboard", bool("Include 4-panel campaign summary dashboard PNG in HTML/Markdown report")),
                         Map.of("theme", str("Figure color theme: 'light' (default for printable reports) or 'dark'")),

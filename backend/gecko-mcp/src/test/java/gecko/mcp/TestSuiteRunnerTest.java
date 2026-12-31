@@ -392,4 +392,216 @@ class TestSuiteRunnerTest {
                         "parameter_overrides", Map.of("NO_SUCH_BLOCK.param0", 1.0)))));
         assertEquals("MONITORED", lenientRes.get("status"));
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void checkpointingAndResumeSkipsPriorScenariosAndMergesReports(@TempDir Path tempDir) throws Exception {
+        Path fixture = createTestFixture(tempDir.resolve("ckpt_fixture.ipes"));
+        Path ckptFile = tempDir.resolve("progress.jsonl");
+        Path mdReport = tempDir.resolve("resumed.md");
+        Path htmlReport = tempDir.resolve("resumed.html");
+
+        // Initial run of 2 scenarios writes 2 JSONL lines
+        Map<String, Object> first = TestSuiteRunner.runSuite(Map.of(
+                "title", "Checkpoint Suite",
+                "circuit_path", fixture.toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "signals", List.of("v_dc", "cfg_out"),
+                "checkpoint_path", ckptFile.toString(),
+                "scenarios", List.of(
+                        Map.of("name", "sc_a", "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 1.0),
+                                "metrics", List.of(Map.of("name", "cfg_mean", "signal", "cfg_out", "metric", "mean")),
+                                "checks", List.of(Map.of("name", "cfg_mean", "min", 50.0))),
+                        Map.of("name", "sc_b", "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 2.0),
+                                "metrics", List.of(Map.of("name", "cfg_mean", "signal", "cfg_out", "metric", "mean")),
+                                "checks", List.of(Map.of("name", "cfg_mean", "min", 100.0))))));
+        assertEquals("PASS", first.get("status"));
+        assertEquals(ckptFile.toString(), first.get("checkpoint_path"));
+        List<String> lines = Files.readAllLines(ckptFile);
+        assertEquals(2, lines.size(), "Expected 2 JSONL lines in checkpoint");
+
+        // Append a malformed trailing line + a sentinel pre-completed scenario to prove resume skips re-execution
+        String sentinelJson = "{\"name\":\"sc_preseeded\",\"category\":\"Resumed\",\"status\":\"PASS\","
+                + "\"parameter_overrides\":{},\"execution_time_ms\":7,\"total_steps\":10,"
+                + "\"metrics\":{\"cfg_mean\":999.25}}";
+        Files.writeString(ckptFile,
+                String.join("\n", lines) + "\n" + sentinelJson + "\n{truncated-corrupt-line\n");
+
+        Map<String, Object> resumeReq = new java.util.LinkedHashMap<>();
+        resumeReq.put("title", "Resumed Suite");
+        resumeReq.put("circuit_path", fixture.toString());
+        resumeReq.put("duration", 0.001);
+        resumeReq.put("dt", 1e-5);
+        resumeReq.put("signals", List.of("v_dc", "cfg_out"));
+        resumeReq.put("checkpoint_path", ckptFile.toString());
+        resumeReq.put("resume", true);
+        resumeReq.put("progress", true);
+        resumeReq.put("report_markdown_path", mdReport.toString());
+        resumeReq.put("report_html_path", htmlReport.toString());
+        resumeReq.put("scenarios", List.of(
+                Map.of("name", "sc_a", "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 0.01),
+                        "checks", List.of(Map.of("name", "cfg_mean", "min", 50.0))),
+                Map.of("name", "sc_preseeded", "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 0.01),
+                        "checks", List.of(Map.of("name", "cfg_mean", "min", 900.0))),
+                Map.of("name", "sc_new", "parameter_overrides", Map.of("CTRL_MCU.cfg_scale", 1.5),
+                        "metrics", List.of(Map.of("name", "cfg_mean", "signal", "cfg_out", "metric", "mean")),
+                        "checks", List.of(Map.of("name", "cfg_mean", "min", 100.0)))));
+        Map<String, Object> resumed = TestSuiteRunner.runSuite(resumeReq);
+
+        assertEquals("PASS", resumed.get("status"));
+        assertEquals(3, resumed.get("total_scenarios"));
+        assertEquals(3, resumed.get("passed"));
+        assertEquals(2, resumed.get("resumed_scenarios"));
+        List<Map<String, Object>> scList = (List<Map<String, Object>>) resumed.get("scenarios");
+        Map<String, Object> preseededOut = scList.get(1);
+        assertEquals("sc_preseeded", preseededOut.get("name"));
+        assertEquals(999.25, ((Number) ((Map<String, Object>) preseededOut.get("metrics")).get("cfg_mean")).doubleValue(), 1e-6);
+
+        assertTrue(Files.readString(mdReport).contains("sc_preseeded"));
+        assertTrue(Files.readString(mdReport).contains("999.3"));
+        assertTrue(Files.readString(htmlReport).contains("sc_new"));
+
+        // Fresh run with resume=false clears stale checkpoint and writes only the new scenario
+        Map<String, Object> fresh = TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", fixture.toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "checkpoint_path", ckptFile.toString(),
+                "resume", false,
+                "scenarios", List.of(Map.of("name", "only_one"))));
+        assertEquals("MONITORED", fresh.get("status"));
+        assertEquals(1, Files.readAllLines(ckptFile).size());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void perScenarioTimeoutAndConfigurableBlowupThresholds(@TempDir Path tempDir) throws Exception {
+        Path fixture = createTestFixture(tempDir.resolve("timeout_blowup_fixture.ipes"));
+
+        // Deterministic unit test of runWithTimeout on an interruptible blocking task
+        TestSuiteRunner.ScenarioOutcome timedOut = TestSuiteRunner.runWithTimeout(
+                "slow_task", "Timeout", fixture, Map.of(), List.of(), 0.05, null, null,
+                () -> {
+                    Thread.sleep(5_000L);
+                    return new TestSuiteRunner.ScenarioOutcome(
+                            "slow_task", "Timeout", fixture.toString(), "PASS", Map.of(),
+                            10L, 1, Map.of(), List.of(), List.of(), Map.of(), null,
+                            List.of(), null, null, null, null);
+                });
+        assertEquals("FAIL", timedOut.status());
+        assertNotNull(timedOut.error());
+        assertTrue(timedOut.error().contains("timed out"), "Error: " + timedOut.error());
+        assertEquals(Boolean.TRUE, timedOut.metadata().get("timedOut"));
+        assertTrue(timedOut.warnings().stream().anyMatch(w -> w.startsWith("TIMEOUT:")));
+
+        // Fast task succeeds inside timeout
+        TestSuiteRunner.ScenarioOutcome fastOk = TestSuiteRunner.runWithTimeout(
+                "fast_task", "Timeout", fixture, Map.of(), List.of(), 5.0, null, null,
+                () -> new TestSuiteRunner.ScenarioOutcome(
+                        "fast_task", "Timeout", fixture.toString(), "PASS", Map.of(),
+                        5L, 10, Map.of(), List.of(), List.of(), Map.of(), null,
+                        List.of(), null, null, null, null));
+        assertEquals("PASS", fastOk.status());
+
+        // Negative timeout rejected
+        assertThrows(IllegalArgumentException.class, () -> TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", fixture.toString(),
+                "timeout_seconds", -1.0,
+                "scenarios", List.of(Map.of("name", "bad_to")))));
+
+        // Configurable blowup_max_magnitude: v_dc=100V fails when threshold=50V, passes when threshold=500V
+        Map<String, Object> blowupRes = TestSuiteRunner.runSuite(Map.of(
+                "circuit_path", fixture.toString(),
+                "duration", 0.001,
+                "dt", 1e-5,
+                "signals", List.of("v_dc", "cfg_out"),
+                "timeout_seconds", 30.0,
+                "blowup_max_magnitude", 50.0,
+                "scenarios", List.of(
+                        Map.of("name", "strict_50v",
+                                "checks", List.of(Map.of("name", "v_ok", "signal", "v_dc", "metric", "mean", "min", 90.0))),
+                        Map.of("name", "relaxed_500v",
+                                "blowup_max_magnitude", 500.0,
+                                "checks", List.of(Map.of("name", "v_ok", "signal", "v_dc", "metric", "mean", "min", 90.0))))));
+        assertEquals("FAIL", blowupRes.get("status"));
+        assertEquals(1, blowupRes.get("passed"));
+        assertEquals(1, blowupRes.get("failed"));
+        List<Map<String, Object>> bScenarios = (List<Map<String, Object>>) blowupRes.get("scenarios");
+        assertEquals("FAIL", bScenarios.get(0).get("status"));
+        assertTrue(String.valueOf(bScenarios.get(0).get("error")).contains("NUMERICAL_BLOWUP: Magnitude > 50.0"));
+        assertEquals("PASS", bScenarios.get(1).get("status"));
+
+        // Configurable blowup_max_loss_w via RunOptions.detectNumericalBlowupWarnings
+        gecko.core.simulation.SimulationResult rawForLoss = RunOptions.runRaw(fixture, Map.of(
+                "duration", 0.001, "dt", 1e-5, "signals", List.of("v_dc")));
+        gecko.core.simulation.SimulationResult synth = gecko.core.simulation.SimulationResult.builder()
+                .status(gecko.core.simulation.SimulationResult.Status.SUCCESS)
+                .dataContainer(rawForLoss.getDataContainer())
+                .metadata("totalLossEnergy", 0.5)
+                .build();
+        assertTrue(RunOptions.detectNumericalBlowupWarnings(synth, 1e6, 1e6).isEmpty());
+        List<String> lowLossWarn = RunOptions.detectNumericalBlowupWarnings(synth, 1e6, 100.0);
+        assertEquals(1, lowLossWarn.size());
+        assertTrue(lowLossWarn.get(0).contains("NUMERICAL_BLOWUP: Average loss power"), lowLossWarn.toString());
+        assertTrue(lowLossWarn.get(0).contains("exceeds 100 W"), lowLossWarn.toString());
+
+        // Invalid blowup thresholds rejected
+        assertThrows(IllegalArgumentException.class, () -> RunOptions.parseBlowupThreshold(
+                Map.of("blowup_max_magnitude", 0.0), "blowup_max_magnitude", 1e6));
+        assertThrows(IllegalArgumentException.class, () -> RunOptions.parseBlowupThreshold(
+                Map.of("blowup_max_loss_w", -5.0), "blowup_max_loss_w", 1e6));
+    }
+
+    @Test
+    void refactoredMetricsRendererAndFloatPanelsDirectCoverage() throws Exception {
+        double[] t = {0.0, 0.001, 0.002, 0.003, 0.004};
+        float[] sigA = {0.0f, 1.0f, 2.0f, 3.0f, 4.0f};
+        float[] sigB = {0.0f, 0.5f, 1.0f, 1.5f, 2.0f};
+        Map<String, float[]> dataMap = Map.of("a", sigA, "b", sigB);
+
+        assertEquals(0.0, SuiteMetrics.computeMetric(Map.of("signal", "a", "metric", "first"), t, dataMap, Map.of()), 1e-9);
+        assertEquals(4.0, SuiteMetrics.computeMetric(Map.of("signal", "a", "metric", "last"), t, dataMap, Map.of()), 1e-9);
+        assertEquals(0.002, SuiteMetrics.computeMetric(Map.of("signal", "a", "metric", "time_above", "threshold", 1.5), t, dataMap, Map.of()), 1e-9);
+        assertEquals(0.002, SuiteMetrics.computeMetric(Map.of("signal", "a", "metric", "time_below", "threshold", 1.5), t, dataMap, Map.of()), 1e-9);
+        assertEquals(2.0, SuiteMetrics.computeMetric(Map.of("signal", "a", "ref_signal", "b", "metric", "diff_abs_max"), t, dataMap, Map.of()), 1e-9);
+        assertEquals(1.0, SuiteMetrics.computeMetric(Map.of("signal", "a", "ref_signal", "b", "metric", "diff_mean"), t, dataMap, Map.of()), 1e-9);
+        assertEquals(42.0, SuiteMetrics.computeMetric(Map.of("metric", "metadata", "key", "answer"), t, dataMap, Map.of("answer", 42)), 1e-9);
+        assertTrue(SuiteMetrics.computeMetric(Map.of("signal", "a", "metric", "std"), t, dataMap, Map.of()) > 1.0);
+        assertThrows(IllegalArgumentException.class, () ->
+                SuiteMetrics.computeMetric(Map.of("signal", "a", "metric", "bogus_metric"), t, dataMap, Map.of()));
+
+        // SuiteReportRenderer helpers
+        assertEquals("\"a,b\"", SuiteReportRenderer.csvCell("a,b"));
+        assertEquals("\"a\"\"b\"", SuiteReportRenderer.csvCell("a\"b"));
+        assertEquals("plain", SuiteReportRenderer.csvCell("plain"));
+        assertTrue(SuiteReportRenderer.shouldRenderFigure("sc2", 1, "PASS", List.of(Map.of()), "all"));
+        assertFalse(SuiteReportRenderer.shouldRenderFigure("sc2", 1, "PASS", List.of(Map.of()), "failed"));
+        assertTrue(SuiteReportRenderer.shouldRenderFigure("sc2", 1, "PASS", List.of(Map.of()), List.of("sc2")));
+        assertEquals("(nominal)", SuiteReportRenderer.formatOverrides(Map.of()));
+        assertEquals("—", SuiteReportRenderer.formatMetricsCompact(Map.of()));
+
+        // VisualRenderer float[] panels (raw zero-copy + derived expressions + missing signal)
+        List<String> missing = new java.util.ArrayList<>();
+        List<VisualRenderer.PanelSpec> panels = VisualRenderer.buildPanelsFromFloatSpecs(
+                List.of(Map.of(
+                        "title", "Float Direct",
+                        "y_label", "V",
+                        "series", List.of(
+                                Map.of("signal", "a", "label", "raw_a"),
+                                Map.of("signal", "a", "scale", 2.0, "offset", 1.0, "label", "scaled_a"),
+                                Map.of("signal", "a", "ref_signal", "b", "expr", "diff", "label", "a_minus_b"),
+                                Map.of("signal", "a", "expr", "wrap_deg", "label", "wrapped"),
+                                Map.of("signal", "a", "ref_signal", "b", "expr", "angle_error_deg", "label", "ang_err"),
+                                Map.of("signal", "no_such_signal")))),
+                t, dataMap, false, missing);
+        assertEquals(1, panels.size());
+        assertEquals(5, panels.get(0).series().size());
+        assertEquals(List.of("no_such_signal"), missing);
+        // Raw series uses floatValues directly without allocating double[] copy
+        assertNotNull(panels.get(0).series().get(0).floatValues());
+        assertNull(panels.get(0).series().get(0).values());
+        byte[] png = VisualRenderer.renderMultiPanelPng("Float Panel", "sub", panels, false, 640, 360);
+        assertTrue(png.length > 500);
+    }
 }

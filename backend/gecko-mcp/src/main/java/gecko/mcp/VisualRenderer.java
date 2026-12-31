@@ -299,8 +299,22 @@ final class VisualRenderer {
      * @throws IOException if saving the optional {@code output_path} fails
      */
     /** Styled waveform trace for multi-panel oscilloscope rendering. */
-    record SeriesSpec(String label, double[] time, double[] values, Color color,
-                      float strokeWidth, boolean wrapDeg, boolean dashed) {}
+    record SeriesSpec(String label, double[] time, double[] values, float[] floatValues, Color color,
+                      float strokeWidth, boolean wrapDeg, boolean dashed) {
+        SeriesSpec(String label, double[] time, double[] values, Color color,
+                   float strokeWidth, boolean wrapDeg, boolean dashed) {
+            this(label, time, values, null, color, strokeWidth, wrapDeg, dashed);
+        }
+
+        int sampleCount() {
+            int vLen = floatValues != null ? floatValues.length : (values != null ? values.length : 0);
+            return Math.min(time.length, vLen);
+        }
+
+        double valueAt(int index) {
+            return floatValues != null ? floatValues[index] : values[index];
+        }
+    }
 
     /** Dashed horizontal reference line rendered across a panel. */
     record HLineSpec(String label, double y, Color color) {}
@@ -542,6 +556,24 @@ final class VisualRenderer {
     static List<PanelSpec> buildPanelsFromSpecs(
             List<?> rawPanels, double[] time, Map<String, double[]> cols, boolean dark,
             List<String> missingSignals) {
+        return buildPanelsInternal(rawPanels, time, dark, missingSignals,
+                (sm, defaultCol) -> evaluateSeriesFromData(sm, time, cols, defaultCol));
+    }
+
+    /**
+     * Builds panel specs directly from raw {@code float[]} signal arrays without
+     * copying every recorded signal into an intermediate {@code double[]} map.
+     */
+    static List<PanelSpec> buildPanelsFromFloatSpecs(
+            List<?> rawPanels, double[] time, Map<String, float[]> cols, boolean dark,
+            List<String> missingSignals) {
+        return buildPanelsInternal(rawPanels, time, dark, missingSignals,
+                (sm, defaultCol) -> evaluateSeriesFromFloatData(sm, time, cols, defaultCol));
+    }
+
+    private static List<PanelSpec> buildPanelsInternal(
+            List<?> rawPanels, double[] time, boolean dark, List<String> missingSignals,
+            java.util.function.BiFunction<Map<?, ?>, Color, SeriesSpec> seriesEvaluator) {
         Color[] palette = dark ? TRACE_COLORS_DARK : TRACE_COLORS_LIGHT;
         double defaultT0 = time.length > 0 ? time[0] : 0.0;
         double defaultT1 = time.length > 0 ? time[time.length - 1] : 1.0;
@@ -562,7 +594,7 @@ final class VisualRenderer {
                 for (Object so : sList) {
                     if (!(so instanceof Map<?, ?> sm)) continue;
                     Color defaultCol = palette[cIdx++ % palette.length];
-                    SeriesSpec spec = evaluateSeriesFromData(sm, time, cols, defaultCol);
+                    SeriesSpec spec = seriesEvaluator.apply(sm, defaultCol);
                     if (spec != null) {
                         series.add(spec);
                     } else if (missingSignals != null && sm.get("signal") != null) {
@@ -583,6 +615,63 @@ final class VisualRenderer {
             out.add(new PanelSpec(pTitle, yLabel, tStart, tEnd, series, hlines, yMin, yMax, note));
         }
         return out;
+    }
+
+    /** Evaluates raw or derived series ({@code wrap_deg}, {@code angle_error_deg}, {@code diff}) directly from {@code float[]}. */
+    static SeriesSpec evaluateSeriesFromFloatData(
+            Map<?, ?> sm, double[] time, Map<String, float[]> cols, Color defaultColor) {
+        String sigName = sm.get("signal") != null ? String.valueOf(sm.get("signal")) : null;
+        if (sigName == null || sigName.isBlank()) {
+            return null;
+        }
+        float[] raw = cols.get(sigName.toLowerCase(Locale.ROOT));
+        if (raw == null || raw.length == 0) {
+            return null;
+        }
+        String expr = sm.get("expr") != null
+                ? String.valueOf(sm.get("expr")).trim().toLowerCase(Locale.ROOT) : "raw";
+        double scale = sm.get("scale") instanceof Number n ? n.doubleValue() : 1.0;
+        double offset = sm.get("offset") instanceof Number n ? n.doubleValue() : 0.0;
+        boolean wrapDeg = Boolean.TRUE.equals(sm.get("wrap_deg")) || "wrap_deg".equals(expr);
+        boolean dashed = Boolean.TRUE.equals(sm.get("dashed"));
+        float width = sm.get("width") instanceof Number n ? Math.max(0.5f, Math.min(5.0f, n.floatValue())) : 1.5f;
+        Color color = parseColor(sm.get("color"), defaultColor);
+        String label = sm.get("label") != null ? String.valueOf(sm.get("label")) : sigName;
+
+        if ("raw".equals(expr) && scale == 1.0 && offset == 0.0) {
+            return new SeriesSpec(label, time, null, raw, color, width, wrapDeg, dashed);
+        }
+
+        int n = Math.min(time.length, raw.length);
+        double[] y = new double[n];
+        if ("wrap_deg".equals(expr)) {
+            for (int i = 0; i < n; i++) {
+                y[i] = Float.isFinite(raw[i]) ? Math.toDegrees(wrap2Pi(raw[i] * scale + offset)) : Double.NaN;
+            }
+        } else if ("angle_error_deg".equals(expr) || "diff".equals(expr)) {
+            String refName = sm.get("ref_signal") != null ? String.valueOf(sm.get("ref_signal")) : null;
+            if (refName == null || refName.isBlank()) {
+                return null;
+            }
+            float[] ref = cols.get(refName.toLowerCase(Locale.ROOT));
+            if (ref == null || ref.length < n) {
+                return null;
+            }
+            boolean isAngleErr = "angle_error_deg".equals(expr);
+            for (int i = 0; i < n; i++) {
+                if (!Float.isFinite(raw[i]) || !Float.isFinite(ref[i])) {
+                    y[i] = Double.NaN;
+                } else {
+                    double d = raw[i] - scale * ref[i];
+                    y[i] = isAngleErr ? Math.toDegrees(wrapPi(d)) + offset : d + offset;
+                }
+            }
+        } else {
+            for (int i = 0; i < n; i++) {
+                y[i] = raw[i] * scale + offset;
+            }
+        }
+        return new SeriesSpec(label, time, y, color, width, wrapDeg, dashed);
     }
 
     /** Evaluates raw or derived series ({@code wrap_deg}, {@code angle_error_deg}, {@code diff}). */
@@ -694,11 +783,11 @@ final class VisualRenderer {
                 double maxY = p.yMax() != null ? p.yMax() : Double.NEGATIVE_INFINITY;
                 if (p.yMin() == null || p.yMax() == null) {
                     for (SeriesSpec s : p.series()) {
-                        int n = Math.min(s.time().length, s.values().length);
+                        int n = s.sampleCount();
                         for (int i = 0; i < n; i++) {
                             double tv = s.time()[i];
                             if (tv < t0 || tv > t1) continue;
-                            double yv = s.values()[i];
+                            double yv = s.valueAt(i);
                             if (!Double.isFinite(yv)) continue;
                             if (p.yMin() == null && yv < minY) minY = yv;
                             if (p.yMax() == null && yv > maxY) maxY = yv;
@@ -835,7 +924,7 @@ final class VisualRenderer {
     private static void drawEnvelopeTrace(
             Graphics2D g, SeriesSpec s, double t0, double tSpan,
             int x, int y, int w, int h, double minY, double ySpan) {
-        int n = Math.min(s.time().length, s.values().length);
+        int n = s.sampleCount();
         if (n == 0 || w <= 0) return;
         double[] colMin = new double[w];
         double[] colMax = new double[w];
@@ -850,7 +939,7 @@ final class VisualRenderer {
         for (int i = 0; i < n; i++) {
             double tv = s.time()[i];
             if (tv < t0 || tv > t1) continue;
-            double v = s.values()[i];
+            double v = s.valueAt(i);
             if (!Double.isFinite(v)) continue;
             int col = Math.max(0, Math.min(w - 1, (int) Math.floor(((tv - t0) / tSpan) * w)));
             if (!has[col]) {
@@ -892,7 +981,7 @@ final class VisualRenderer {
     private static void drawWrappedAngleTrace(
             Graphics2D g, SeriesSpec s, double t0, double tSpan,
             int x, int y, int w, int h, double minY, double ySpan) {
-        int n = Math.min(s.time().length, s.values().length);
+        int n = s.sampleCount();
         if (n == 0 || w <= 0) return;
         double t1 = t0 + tSpan;
         g.setColor(s.color());
@@ -910,7 +999,7 @@ final class VisualRenderer {
                 prevDeg = Double.NaN;
                 continue;
             }
-            double deg = s.values()[i];
+            double deg = s.valueAt(i);
             if (!Double.isFinite(deg)) {
                 penDown = false;
                 prevDeg = Double.NaN;

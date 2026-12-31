@@ -64,6 +64,10 @@ final class RunOptions {
     private static final double DEFAULT_DT = 1e-6;
     /** Default ambient temperature for thermal-domain runs. */
     private static final double DEFAULT_AMBIENT_TEMPERATURE = 25.0;
+    /** Default signal magnitude threshold for numerical blowup detection. */
+    static final double DEFAULT_BLOWUP_MAX_MAGNITUDE = 1e6;
+    /** Default average loss power threshold [W] for numerical blowup detection. */
+    static final double DEFAULT_BLOWUP_MAX_LOSS_W = 1e6;
 
     /** Thermal model kinds of the coupling JSON. */
     private static final String MODEL_KIND_FOSTER = "foster";
@@ -213,8 +217,10 @@ final class RunOptions {
      * extracts the reporting (signal names, metadata, warnings).
      */
     static RunResult run(Path circuit, Map<String, Object> args) throws IOException {
+        double maxMag = parseBlowupThreshold(args, "blowup_max_magnitude", DEFAULT_BLOWUP_MAX_MAGNITUDE);
+        double maxLossW = parseBlowupThreshold(args, "blowup_max_loss_w", DEFAULT_BLOWUP_MAX_LOSS_W);
         SimulationResult result = runRaw(circuit, args);
-        return toRunResult(result);
+        return toRunResult(result, maxMag, maxLossW);
     }
 
     /** Runs the engine and returns the raw result (for CSV-style extraction). */
@@ -222,12 +228,12 @@ final class RunOptions {
         return new HeadlessSimulationEngine().runSimulation(buildConfig(circuit, args));
     }
 
-    private static RunResult toRunResult(SimulationResult result) {
+    private static RunResult toRunResult(SimulationResult result, double maxMag, double maxLossW) {
         if (!result.isSuccess()) {
             throw new IllegalStateException("Simulation failed: " + result.getErrorMessage());
         }
         java.util.List<String> warnings = new java.util.ArrayList<>(result.getWarnings());
-        warnings.addAll(detectNumericalBlowupWarnings(result));
+        warnings.addAll(detectNumericalBlowupWarnings(result, maxMag, maxLossW));
         return new RunResult(result.getTotalTimeSteps(),
                 List.of(result.getSignalNames()),
                 result.getExecutionTimeMs(),
@@ -236,14 +242,41 @@ final class RunOptions {
     }
 
     /**
+     * Parses a positive finite blowup threshold from an argument map, falling back
+     * to {@code defaultVal} when omitted or {@code null}.
+     */
+    static double parseBlowupThreshold(Map<?, ?> args, String key, double defaultVal) {
+        if (args == null || !args.containsKey(key) || args.get(key) == null) {
+            return defaultVal;
+        }
+        double val = parseFiniteDouble(args.get(key), key);
+        if (val <= 0.0) {
+            throw new IllegalArgumentException(key + " must be finite and > 0, got: " + args.get(key));
+        }
+        return val;
+    }
+
+    /**
      * Scans a finished simulation result for non-finite values, extreme signal
      * magnitudes ({@code > 1e6}), or runaway average loss power ({@code > 1 MW}).
      */
     static List<String> detectNumericalBlowupWarnings(SimulationResult result) {
+        return detectNumericalBlowupWarnings(result, DEFAULT_BLOWUP_MAX_MAGNITUDE, DEFAULT_BLOWUP_MAX_LOSS_W);
+    }
+
+    /**
+     * Scans a finished simulation result for non-finite values, signal magnitudes
+     * exceeding {@code maxMag}, or average loss power exceeding {@code maxLossW}.
+     */
+    static List<String> detectNumericalBlowupWarnings(
+            SimulationResult result, double maxMag, double maxLossW) {
         List<String> warnings = new ArrayList<>();
         if (result == null || !result.isSuccess()) {
             return warnings;
         }
+        double effMaxMag = Double.isFinite(maxMag) && maxMag > 0.0 ? maxMag : DEFAULT_BLOWUP_MAX_MAGNITUDE;
+        double effMaxLossW = Double.isFinite(maxLossW) && maxLossW > 0.0 ? maxLossW : DEFAULT_BLOWUP_MAX_LOSS_W;
+
         String[] names = result.getSignalNames();
         List<String> nonFinite = new ArrayList<>();
         List<String> blownUp = new ArrayList<>();
@@ -257,7 +290,7 @@ final class RunOptions {
                     hasNanInf = true;
                     break;
                 }
-                if (Math.abs(v) > 1e6f) {
+                if (Math.abs((double) v) > effMaxMag) {
                     hasBlowup = true;
                 }
             }
@@ -268,16 +301,20 @@ final class RunOptions {
             warnings.add("NUMERICAL_BLOWUP: Non-finite (NaN/Inf) values detected in signals: " + nonFinite);
         }
         if (!blownUp.isEmpty()) {
-            warnings.add("NUMERICAL_BLOWUP: Magnitude > 1e6 detected in signals: " + blownUp);
+            String magLabel = effMaxMag == DEFAULT_BLOWUP_MAX_MAGNITUDE
+                    ? "1e6" : String.format(Locale.ROOT, "%.3g", effMaxMag);
+            warnings.add("NUMERICAL_BLOWUP: Magnitude > " + magLabel + " detected in signals: " + blownUp);
         }
         double[] tArr = result.getTimeArray();
         Object energy = result.getMetadata().get("totalLossEnergy");
         if (energy instanceof Number eNum && tArr != null && tArr.length >= 2) {
             double dur = tArr[tArr.length - 1] - tArr[0];
-            if (dur > 0.0 && eNum.doubleValue() / dur > 1e6) {
+            if (dur > 0.0 && eNum.doubleValue() / dur > effMaxLossW) {
+                String lossLabel = effMaxLossW == DEFAULT_BLOWUP_MAX_LOSS_W
+                        ? "1 MW" : String.format(Locale.ROOT, "%.3g W", effMaxLossW);
                 warnings.add(String.format(Locale.ROOT,
-                        "NUMERICAL_BLOWUP: Average loss power %.3g W exceeds 1 MW (possible solver/model divergence; try smaller dt or classic_pwl).",
-                        eNum.doubleValue() / dur));
+                        "NUMERICAL_BLOWUP: Average loss power %.3g W exceeds %s (possible solver/model divergence; try smaller dt or classic_pwl).",
+                        eNum.doubleValue() / dur, lossLabel));
             }
         }
         return warnings;

@@ -92,13 +92,18 @@ public final class TestSuiteCli {
             throws Exception {
         if (args.length < 2) {
             throw new IllegalArgumentException("Usage: suite <suite.json|-> [--out <file>] "
-                    + "[--max-parallel N] [--max-points N] [--export-csv-dir <dir>] [--strict-overrides] [--quiet]");
+                    + "[--max-parallel N] [--max-points N] [--export-csv-dir <dir>] "
+                    + "[--checkpoint <file.jsonl>] [--resume] [--timeout-seconds <N>] "
+                    + "[--strict-overrides] [--quiet]");
         }
         String suiteSource = args[1];
         Path outFile = null;
         Integer maxParallel = null;
         Integer maxPoints = null;
         Path exportCsvDir = null;
+        Path checkpointPath = null;
+        boolean resume = false;
+        Double timeoutSeconds = null;
         boolean strictOverrides = false;
         boolean quiet = false;
 
@@ -109,6 +114,9 @@ public final class TestSuiteCli {
                 case "--max-parallel" -> maxParallel = parsePositiveInt(requireValue(args, ++i, "--max-parallel"), "--max-parallel");
                 case "--max-points" -> maxPoints = parsePositiveInt(requireValue(args, ++i, "--max-points"), "--max-points");
                 case "--export-csv-dir" -> exportCsvDir = resolveCwd(requireValue(args, ++i, "--export-csv-dir"));
+                case "--checkpoint" -> checkpointPath = resolveCwd(requireValue(args, ++i, "--checkpoint"));
+                case "--resume" -> resume = true;
+                case "--timeout-seconds" -> timeoutSeconds = parsePositiveDouble(requireValue(args, ++i, "--timeout-seconds"), "--timeout-seconds");
                 case "--strict-overrides" -> strictOverrides = true;
                 case "--quiet" -> quiet = true;
                 default -> throw new IllegalArgumentException("Unknown flag for 'suite': " + flag);
@@ -140,6 +148,15 @@ public final class TestSuiteCli {
         }
         if (exportCsvDir != null) {
             suiteArgs.put("export_csv_dir", exportCsvDir.toString());
+        }
+        if (checkpointPath != null) {
+            suiteArgs.put("checkpoint_path", checkpointPath.toString());
+        }
+        if (resume) {
+            suiteArgs.put("resume", true);
+        }
+        if (timeoutSeconds != null) {
+            suiteArgs.put("timeout_seconds", timeoutSeconds);
         }
         if (strictOverrides) {
             suiteArgs.put("strict_overrides", true);
@@ -257,7 +274,8 @@ public final class TestSuiteCli {
 
     private static void resolveRelativeSuitePaths(Map<String, Object> suiteArgs, Path suiteDir) {
         resolveInputPathField(suiteArgs, "circuit_path", suiteDir);
-        for (String outKey : List.of("report_markdown_path", "report_html_path", "figures_dir", "export_csv_dir")) {
+        for (String outKey : List.of("report_markdown_path", "report_html_path", "figures_dir",
+                "export_csv_dir", "checkpoint_path")) {
             resolveOutputPathField(suiteArgs, outKey, suiteDir);
         }
         if (suiteArgs.get("screening") instanceof Map<?, ?> rawScreen) {
@@ -368,12 +386,26 @@ public final class TestSuiteCli {
         }
     }
 
+    private static double parsePositiveDouble(String raw, String flag) {
+        try {
+            double val = Double.parseDouble(raw.trim());
+            if (!Double.isFinite(val) || val <= 0.0) {
+                throw new IllegalArgumentException(flag + " must be a positive number, got: " + raw);
+            }
+            return val;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(flag + " must be a positive number, got: " + raw, e);
+        }
+    }
+
     private static void printUsage(PrintStream out) {
         out.println("""
                 GeckoCIRCUITS Headless CLI (JDK 25 required)
                 Usage:
                   gecko-cli suite <suite.json|-> [--out <results.json>] [--max-parallel N]
-                                  [--max-points N] [--export-csv-dir <dir>] [--strict-overrides] [--quiet]
+                                  [--max-points N] [--export-csv-dir <dir>]
+                                  [--checkpoint <file.jsonl>] [--resume] [--timeout-seconds <N>]
+                                  [--strict-overrides] [--quiet]
                   gecko-cli call <tool_name> [<args.json|->] [--out <result.json>] [--image-out <file.png>]
                   gecko-cli inspect <circuit.ipes> [--out <result.json>]
                   gecko-cli validate <circuit.ipes> [--level lint|compile] [--out <result.json>]
