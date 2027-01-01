@@ -619,6 +619,214 @@ public class LUDecomposition implements java.io.Serializable {
    }
 
    /**
+    * Solves a flat row-major square linear system {@code A * x = b} using
+    * Ruiz (2001) iterative row/column infinity-norm equilibration followed by
+    * flat Crout/Doolittle LU factorization and up to 3 steps of double-double
+    * iterative refinement on the equilibrated system.
+    *
+    * <p>Designed for stiff Modified Nodal Analysis (MNA) matrices spanning
+    * 16+ orders of magnitude (e.g., {@code 1e-7 .. 1e9}) where unscaled partial
+    * pivoting suffers pivot-scaling loss. The input array {@code flatA} is not
+    * mutated.</p>
+    *
+    * @param flatA row-major matrix entries ({@code flatA[i * n + j] = A[i][j]}),
+    *              length must be at least {@code n * n}
+    * @param n matrix order ({@code >= 0})
+    * @param b right-hand side vector (length {@code >= n})
+    * @param x output solution vector (length {@code >= n}; must not alias {@code b})
+    * @param maxEquilIters maximum number of Ruiz equilibration iterations ({@code >= 0})
+    * @return number of Ruiz equilibration iterations performed
+    * @throws IllegalArgumentException if arguments are null, dimensions disagree,
+    *         {@code n < 0}, {@code maxEquilIters < 0}, or {@code x} aliases {@code b}
+    * @throws RuntimeException if the equilibrated matrix is singular
+    */
+   public static int solveWithRuizEquilibration (final double[] flatA, final int n,
+                                                 final double[] b, final double[] x,
+                                                 final int maxEquilIters) {
+      if (flatA == null) {
+         throw new IllegalArgumentException("Matrix data array cannot be null.");
+      }
+      if (n < 0) {
+         throw new IllegalArgumentException("Matrix dimension must be non-negative.");
+      }
+      if (maxEquilIters < 0) {
+         throw new IllegalArgumentException("maxEquilIters must be non-negative.");
+      }
+      final long required = (long) n * (long) n;
+      if (flatA.length < required) {
+         throw new IllegalArgumentException(
+               "Matrix data length " + flatA.length + " is smaller than " + n + "x" + n + ".");
+      }
+      if (b == null || x == null || b.length < n || x.length < n) {
+         throw new IllegalArgumentException("Vector dimensions must agree with matrix size.");
+      }
+      if (b == x) {
+         throw new IllegalArgumentException("Output vector x must not alias input vector b.");
+      }
+      if (n == 0) {
+         return 0;
+      }
+
+      final int total = (int) required;
+      final double[] scaledA = java.util.Arrays.copyOf(flatA, total);
+      final double[] dr = new double[n];
+      final double[] dc = new double[n];
+      java.util.Arrays.fill(dr, 1.0);
+      java.util.Arrays.fill(dc, 1.0);
+
+      final double[] rowNorm = new double[n];
+      final double[] colNorm = new double[n];
+      final double[] sr = new double[n];
+      final double[] sc = new double[n];
+      final double equilTol = 1e-6;
+
+      int iters = 0;
+      for (int iter = 0; iter < maxEquilIters; iter++) {
+         java.util.Arrays.fill(rowNorm, 0.0);
+         java.util.Arrays.fill(colNorm, 0.0);
+         for (int i = 0; i < n; i++) {
+            final int rowOffset = i * n;
+            double rMax = 0.0;
+            for (int j = 0; j < n; j++) {
+               final double absVal = Math.abs(scaledA[rowOffset + j]);
+               if (absVal > rMax) {
+                  rMax = absVal;
+               }
+               if (absVal > colNorm[j]) {
+                  colNorm[j] = absVal;
+               }
+            }
+            rowNorm[i] = rMax;
+         }
+
+         double maxDev = 0.0;
+         for (int i = 0; i < n; i++) {
+            if (rowNorm[i] > 0.0) {
+               final double dev = Math.abs(1.0 - rowNorm[i]);
+               if (dev > maxDev) {
+                  maxDev = dev;
+               }
+            }
+            if (colNorm[i] > 0.0) {
+               final double dev = Math.abs(1.0 - colNorm[i]);
+               if (dev > maxDev) {
+                  maxDev = dev;
+               }
+            }
+         }
+         if (maxDev <= equilTol) {
+            break;
+         }
+
+         for (int i = 0; i < n; i++) {
+            sr[i] = rowNorm[i] > 0.0 ? 1.0 / Math.sqrt(rowNorm[i]) : 1.0;
+            sc[i] = colNorm[i] > 0.0 ? 1.0 / Math.sqrt(colNorm[i]) : 1.0;
+            dr[i] *= sr[i];
+            dc[i] *= sc[i];
+         }
+         for (int i = 0; i < n; i++) {
+            final int rowOffset = i * n;
+            final double sri = sr[i];
+            for (int j = 0; j < n; j++) {
+               scaledA[rowOffset + j] *= sri * sc[j];
+            }
+         }
+         iters++;
+      }
+
+      final double[] bScaled = new double[n];
+      for (int i = 0; i < n; i++) {
+         bScaled[i] = dr[i] * b[i];
+      }
+
+      final LUDecomposition lu = fromFlatRowMajor(scaledA, n);
+      final double[] y = new double[n];
+      lu.solveVector(bScaled, y);
+
+      // Up to 3 steps of double-double iterative refinement on the equilibrated system
+      final int maxRefine = 3;
+      final double[] residual = new double[n];
+      final double[] correction = new double[n];
+      final double[] candidate = new double[n];
+      double bestResidual = computeResidualFlatDoubleDouble(scaledA, n, bScaled, y, residual);
+      if (bestResidual > 0.0 && Double.isFinite(bestResidual)) {
+         for (int refIter = 0; refIter < maxRefine; refIter++) {
+            lu.solveVector(residual, correction);
+            double corrNorm = 0.0;
+            double yNorm = 0.0;
+            for (int i = 0; i < n; i++) {
+               final double yi = y[i] + correction[i];
+               candidate[i] = yi;
+               final double absCorr = Math.abs(correction[i]);
+               if (absCorr > corrNorm) {
+                  corrNorm = absCorr;
+               }
+               final double absY = Math.abs(yi);
+               if (absY > yNorm) {
+                  yNorm = absY;
+               }
+            }
+            final double candidateResidual = computeResidualFlatDoubleDouble(
+                  scaledA, n, bScaled, candidate, residual);
+            if (!Double.isFinite(candidateResidual) || candidateResidual >= bestResidual) {
+               break;
+            }
+            System.arraycopy(candidate, 0, y, 0, n);
+            bestResidual = candidateResidual;
+            if (bestResidual == 0.0 || corrNorm <= 1e-16 * yNorm) {
+               break;
+            }
+         }
+      }
+
+      for (int j = 0; j < n; j++) {
+         x[j] = dc[j] * y[j];
+      }
+      return iters;
+   }
+
+   /**
+    * Computes {@code r = b - A * x} for flat row-major {@code A} using error-free
+    * double-double accumulation via {@link Math#fma} and returns {@code ||r||_inf}.
+    */
+   private static double computeResidualFlatDoubleDouble (final double[] flatA, final int n,
+                                                          final double[] b, final double[] x,
+                                                          final double[] residual) {
+      double maxNorm = 0.0;
+      for (int i = 0; i < n; i++) {
+         double sumHi = b[i];
+         double sumLo = 0.0;
+         final int rowOffset = i * n;
+         for (int j = 0; j < n; j++) {
+            final double aij = flatA[rowOffset + j];
+            final double xj = x[j];
+            if (aij == 0.0 || xj == 0.0) {
+               continue;
+            }
+            final double prodHi = -(aij * xj);
+            final double prodLo = Math.fma(-aij, xj, -prodHi);
+
+            final double s = sumHi + prodHi;
+            final double v = s - sumHi;
+            final double e = (sumHi - (s - v)) + (prodHi - v);
+
+            final double t = sumLo + e + prodLo;
+            final double newHi = s + t;
+            final double w = newHi - s;
+            sumLo = (s - (newHi - w)) + (t - w);
+            sumHi = newHi;
+         }
+         final double ri = sumHi + sumLo;
+         residual[i] = ri;
+         final double absRi = Math.abs(ri);
+         if (absRi > maxNorm || Double.isNaN(absRi)) {
+            maxNorm = absRi;
+         }
+      }
+      return maxNorm;
+   }
+
+   /**
     * Computes {@code r = b - A * x} using error-free transformations
     * (double-double accumulation via {@link Math#fma}) and returns
     * {@code ||r||_inf}.

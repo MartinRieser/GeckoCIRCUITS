@@ -836,13 +836,18 @@ public class HeadlessSimulationEngine {
                             : dt / AdaptiveStepController.DEFAULT_MIN_STEP_DIVISOR,
                     config.getMaxStepWidth() > 0 ? Math.min(config.getMaxStepWidth(), dt) : dt,
                     dt);
-            shadowSolver = MnaSolverFactory.create(
-                    AdaptiveStepController.complementaryType(settings.getSolverType()),
-                    matrixSolver instanceof SparseMatrixSolver
-                            ? MatrixSolverKind.SPARSE : MatrixSolverKind.DENSE,
-                    solverMatrixSize);
-            shadowSolver.initializeMatrices(circuitNetlist.getNodeMax(),
-                    circuitNetlist.getVoltageSourceMax(), circuitNetlist.getElementCount());
+            if (settings.getSolverType() == SolverType.SOLVER_TRBDF2) {
+                // TR-BDF2 provides a free embedded LTE estimate directly from its two stages
+                shadowSolver = null;
+            } else {
+                shadowSolver = MnaSolverFactory.create(
+                        AdaptiveStepController.complementaryType(settings.getSolverType()),
+                        matrixSolver instanceof SparseMatrixSolver
+                                ? MatrixSolverKind.SPARSE : MatrixSolverKind.DENSE,
+                        solverMatrixSize);
+                shadowSolver.initializeMatrices(circuitNetlist.getNodeMax(),
+                        circuitNetlist.getVoltageSourceMax(), circuitNetlist.getElementCount());
+            }
         } else {
             stepController = null;
             shadowSolver = null;
@@ -1488,11 +1493,14 @@ public class HeadlessSimulationEngine {
                     break;
                 }
 
-                // Adaptive error test: LTE estimate from the complementary
-                // integration method decides acceptance and the next width
-                final double errorNorm = estimateLocalTruncationError(
-                        shadowSolver, attemptDt, currentTime, preAttemptParameters,
-                        postAttemptParameters, shadowPotentialsBuffer);
+                // Adaptive error test: TR-BDF2 uses its free two-stage embedded
+                // Bank et al. (1985) divided-difference LTE estimate; one-step
+                // methods fall back to the complementary shadow solver.
+                final double errorNorm = trBdf2Solver != null
+                        ? estimateTrBdf2EmbeddedLte(trBdf2Solver)
+                        : estimateLocalTruncationError(
+                                shadowSolver, attemptDt, currentTime, preAttemptParameters,
+                                postAttemptParameters, shadowPotentialsBuffer);
                 if (LOGGER.isDebugEnabled() && currentStep < 40) {
                     LOGGER.debug("step={} t={} tryDt={} err={}", currentStep, currentTime,
                             attemptDt, errorNorm);
@@ -3782,6 +3790,32 @@ public class HeadlessSimulationEngine {
     }
 
 
+
+    /**
+     * Computes a free embedded local truncation error estimate for TR-BDF2
+     * directly from its two stage solutions (Bank et al., 1985):
+     * {@code (y_{n+1} - y_{n+gamma}) / (1 - gamma) - (y_{n+gamma} - y_n) / gamma}
+     * {@code = (h^2 / 2) * y''(t_n) + O(h^3)}.
+     *
+     * <p>Requires zero shadow-solver assembly, refactorization, or heap allocation.
+     * After Stage 2 completes (before history shift), {@code p} holds {@code y_{n+1}},
+     * {@code pALT} holds {@code y_{n+gamma}}, and {@code pALTALT} holds {@code y_n}.</p>
+     */
+    private static double estimateTrBdf2EmbeddedLte(final MatrixSolver trBdf2Solver) {
+        final double[] yNext = trBdf2Solver.getP();
+        final double[] yStage1 = trBdf2Solver.getPALT();
+        final double[] yPrev = trBdf2Solver.getPALTALT();
+        final double invGamma = 1.0 / MatrixSolver.TRBDF2_GAMMA;
+        final double invOneMinusGamma = 1.0 / MatrixSolver.TRBDF2_ONE_MINUS_GAMMA;
+        double maxError = 0.0;
+        for (int i = 0; i < yNext.length; i++) {
+            final double secDiff = (yNext[i] - yStage1[i]) * invOneMinusGamma
+                    - (yStage1[i] - yPrev[i]) * invGamma;
+            final double scale = Math.max(Math.abs(yNext[i]), LTE_ABSOLUTE_FLOOR);
+            maxError = Math.max(maxError, Math.abs(secDiff) / scale);
+        }
+        return maxError;
+    }
 
     /**
      * Preallocates a reusable element-parameter snapshot buffer matching the
