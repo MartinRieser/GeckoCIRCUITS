@@ -211,6 +211,9 @@ public class CircuitFileParser {
         parseConnections(tokenMap, model);
         parseCircuitComponents(tokenMap, model);
 
+        // Canonicalize legacy .ipes component encodings (e.g. SCOPE type 5 -> 1003)
+        LegacyIpesNormalizer.normalize(model);
+
         // Parse graph registers (or fallback synthesis)
         parseGraphRegisters(tokenMap, model);
 
