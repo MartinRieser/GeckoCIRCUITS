@@ -144,7 +144,7 @@ adversarial review template.
 
 ## 9. Current state and triage log
 
-Baseline: 230 findings, 0 new, 0 high, 51 medium, 179 low. CI ratchet runs
+Baseline: 231 findings, 0 new, 0 high, 50 medium, 181 low. CI ratchet runs
 `--fail-on medium`.
 
 - `AUD-0001` (high, `UserParameterCoreImpl.java:95`): **fixed**.
@@ -164,12 +164,14 @@ Baseline: 230 findings, 0 new, 0 high, 51 medium, 179 low. CI ratchet runs
   All 35 empty catch blocks and 5 empty except blocks were reviewed as
   intentional lenient-parsing, best-effort-cleanup, or fire-and-forget UI sync
   paths and annotated with inline `ALLOWED:` reasons; no behavior changed.
-- `AUD-0004` (low inventory, 179 findings): **accepted-risk**.
-  Reviewed: 170 `@SuppressWarnings("unchecked")` (136 test, 34 MCP main) cover
-  typed casts from untyped JSON/Map payloads; 4 `@SuppressFBWarnings` carry
-  justifications; 1 `noqa` has a reason; 4 `@ts-expect-error` explain dynamic
-  node imports. Retained in baseline (recorded in `quality/findings.json` under
-  `acceptedRisks`). The 17 previously unbaselined low findings were triaged:
+- `AUD-0004` (low inventory, 181 findings): **accepted-risk**.
+  Reviewed: 168 `@SuppressWarnings("unchecked")` (134 test, 34 MCP main) cover
+  typed casts from untyped JSON/Map payloads; 4 `@SuppressWarnings("removal")`
+  suppress expected compiler warnings on the deprecated `getDataArray()`
+  overrides/tests; 4 `@SuppressFBWarnings` carry justifications; 1 `noqa` has a
+  reason; 4 `@ts-expect-error` explain dynamic node imports. Retained in
+  baseline (recorded in `quality/findings.json` under `acceptedRisks`). The 17
+  previously unbaselined low findings were triaged:
   `scripts/check-ci.py:687` (`# type: ignore[arg-type]`) was removed via
   explicit POSIX/Windows `subprocess.Popen` calls, and the remaining 16
   (`14 @SuppressWarnings("unchecked")` in `gecko-mcp` and

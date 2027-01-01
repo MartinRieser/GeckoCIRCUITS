@@ -48,24 +48,19 @@ class WaveformAnalysisTest {
         Map<String, Object> result = WaveformAnalysis.analyse(
                 csv, "", List.of("uOUT", "iOUT"), 100, 0.0, Map.of());
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> metrics = (Map<String, Object>) result.get("metrics");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> vo = (Map<String, Object>) metrics.get("output_voltage");
+        Map<?, ?> metrics = asMap(result.get("metrics"));
+        Map<?, ?> vo = asMap(metrics.get("output_voltage"));
         assertEquals(4.0, ((Number) vo.get("steady_state_dc_volts")).doubleValue(), 0.01);
         assertEquals(6.5, ((Number) vo.get("output_power_watts")).doubleValue(), 0.02);
 
         // ac_grid analyzes the steady-state second half of the slice (indices 15..29, t in [0.15, 1.0]):
         // 0.10 s at 10 V / 2 A + 0.75 s at 2 V / 1 A -> RMS = sqrt((10+3)/0.85) = 3.9107 V, P = (2+1.5)/0.85 = 4.12 W
-        @SuppressWarnings("unchecked")
-        Map<String, Object> ac = (Map<String, Object>) metrics.get("ac_grid");
+        Map<?, ?> ac = asMap(metrics.get("ac_grid"));
         assertEquals(Math.sqrt((0.10 * 100.0 + 0.75 * 4.0) / 0.85), ((Number) ac.get("v_rms")).doubleValue(), 0.02);
         assertEquals((0.10 * 20.0 + 0.75 * 2.0) / 0.85, ((Number) ac.get("active_power_watts")).doubleValue(), 0.02);
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> stats = (Map<String, Object>) result.get("signal_statistics");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> uOutStats = (Map<String, Object>) stats.get("uOUT");
+        Map<?, ?> stats = asMap(result.get("signal_statistics"));
+        Map<?, ?> uOutStats = asMap(stats.get("uOUT"));
         assertEquals(4.0, ((Number) uOutStats.get("mean")).doubleValue(), 0.01);
         assertEquals(Math.sqrt(28.0), ((Number) uOutStats.get("rms")).doubleValue(), 0.02);
     }
@@ -93,8 +88,7 @@ class WaveformAnalysisTest {
 
         // Default run must NOT emit hardcoded PFC dynamic_load or LLC ZVS heuristics
         Map<String, Object> defaultRes = WaveformAnalysis.analyse(csv, "", null, 200, Double.NaN, Map.of());
-        @SuppressWarnings("unchecked")
-        Map<String, Object> defaultMetrics = (Map<String, Object>) defaultRes.get("metrics");
+        Map<?, ?> defaultMetrics = asMap(defaultRes.get("metrics"));
         assertFalse(defaultMetrics.containsKey("dynamic_load"),
                 "PFC load-step heuristic must not run unconditionally");
         assertFalse(defaultMetrics.containsKey("llc_resonant"),
@@ -103,16 +97,18 @@ class WaveformAnalysisTest {
         // Explicit opt-in enables the respective heuristic
         Map<String, Object> pfcRes = WaveformAnalysis.analyse(
                 csv, "", null, 200, Double.NaN, Map.of("topology", "pfc"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> pfcMetrics = (Map<String, Object>) pfcRes.get("metrics");
+        Map<?, ?> pfcMetrics = asMap(pfcRes.get("metrics"));
         assertTrue(pfcMetrics.containsKey("dynamic_load"));
         assertFalse(pfcMetrics.containsKey("llc_resonant"));
 
         Map<String, Object> llcRes = WaveformAnalysis.analyse(
                 csv, "", null, 200, Double.NaN, Map.of("topology", "llc"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> llcMetrics = (Map<String, Object>) llcRes.get("metrics");
+        Map<?, ?> llcMetrics = asMap(llcRes.get("metrics"));
         assertTrue(llcMetrics.containsKey("llc_resonant"));
         assertFalse(llcMetrics.containsKey("dynamic_load"));
+    }
+
+    private static Map<?, ?> asMap(Object value) {
+        return assertInstanceOf(Map.class, value);
     }
 }

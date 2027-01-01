@@ -17,6 +17,7 @@ import org.springframework.web.servlet.NoHandlerFoundException;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -69,9 +70,7 @@ class GlobalExceptionHandlerTest {
         assertEquals("Validation Failed", body.getTitle());
         assertEquals("Invalid request parameters", body.getDetail());
         assertEquals("Invalid request parameters", body.getProperties().get("message"));
-        @SuppressWarnings("unchecked")
-        Map<String, String> fieldErrors = (Map<String, String>) body.getProperties().get("fieldErrors");
-        assertNotNull(fieldErrors);
+        Map<?, ?> fieldErrors = assertInstanceOf(Map.class, body.getProperties().get("fieldErrors"));
         assertEquals("must be positive", fieldErrors.get("timeStep"));
     }
 

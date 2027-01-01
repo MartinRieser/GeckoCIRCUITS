@@ -407,9 +407,7 @@ class PowerMetricsCalculatorTest {
         SimulationService.ParsedCsv csvPos = new SimulationService.ParsedCsv(
                 List.of("time", "v_in", "i_in", "v_out", "i_out"),
                 Map.of("time", time, "v_in", vIn, "i_in", iInPos, "v_out", vOut, "i_out", iOut));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> sysPos = (Map<String, Object>) PowerMetricsCalculator.calculate(csvPos, args)
-                .get("system_metrics");
+        Map<?, ?> sysPos = asMap(PowerMetricsCalculator.calculate(csvPos, args).get("system_metrics"));
         assertEquals(120.0, (Double) sysPos.get("p_in_avg_w"), 1e-6);
         assertEquals(115.2, (Double) sysPos.get("p_out_avg_w"), 1e-6);
         assertEquals(96.0, (Double) sysPos.get("efficiency_percent"), 1e-2);
@@ -420,9 +418,7 @@ class PowerMetricsCalculatorTest {
         SimulationService.ParsedCsv csvNegIn = new SimulationService.ParsedCsv(
                 List.of("time", "v_in", "i_in", "v_out", "i_out"),
                 Map.of("time", time, "v_in", vIn, "i_in", iInNeg, "v_out", vOut, "i_out", iOut));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> sysNegIn = (Map<String, Object>) PowerMetricsCalculator.calculate(csvNegIn, args)
-                .get("system_metrics");
+        Map<?, ?> sysNegIn = asMap(PowerMetricsCalculator.calculate(csvNegIn, args).get("system_metrics"));
         assertEquals(-120.0, (Double) sysNegIn.get("p_in_avg_w"), 1e-6);
         assertEquals(-96.0, (Double) sysNegIn.get("efficiency_percent"), 1e-2);
         assertEquals(-1.0, (Double) sysNegIn.get("power_factor"), 1e-4);
@@ -432,9 +428,7 @@ class PowerMetricsCalculatorTest {
         SimulationService.ParsedCsv csvNegOut = new SimulationService.ParsedCsv(
                 List.of("time", "v_in", "i_in", "v_out", "i_out"),
                 Map.of("time", time, "v_in", vIn, "i_in", iInPos, "v_out", vOut, "i_out", iOutNeg));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> sysNegOut = (Map<String, Object>) PowerMetricsCalculator.calculate(csvNegOut, args)
-                .get("system_metrics");
+        Map<?, ?> sysNegOut = asMap(PowerMetricsCalculator.calculate(csvNegOut, args).get("system_metrics"));
         assertEquals(-96.0, (Double) sysNegOut.get("efficiency_percent"), 1e-2);
         assertNotNull(sysNegOut.get("efficiency_warning"), "Negative P_out must surface a warning");
 
@@ -444,9 +438,7 @@ class PowerMetricsCalculatorTest {
         SimulationService.ParsedCsv csvHigh = new SimulationService.ParsedCsv(
                 List.of("time", "v_in", "i_in", "v_out", "i_out"),
                 Map.of("time", time, "v_in", vIn, "i_in", iInPos, "v_out", vOut, "i_out", iOutHigh));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> sysHigh = (Map<String, Object>) PowerMetricsCalculator.calculate(csvHigh, args)
-                .get("system_metrics");
+        Map<?, ?> sysHigh = asMap(PowerMetricsCalculator.calculate(csvHigh, args).get("system_metrics"));
         assertEquals(120.0, (Double) sysHigh.get("efficiency_percent"), 1e-2);
         assertNotNull(sysHigh.get("efficiency_warning"), "Expected efficiency_warning for > 100.5%");
     }
@@ -487,15 +479,17 @@ class PowerMetricsCalculatorTest {
                 "v_out_signal", "v_out",
                 "i_out_signal", "i_out"));
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> vStats = (Map<String, Object>) ((Map<String, Object>) result.get("signals")).get("v_in");
+        Map<?, ?> vStats = asMap(asMap(result.get("signals")).get("v_in"));
         assertEquals(4.0, (Double) vStats.get("mean"), 0.01);
         assertEquals(Math.sqrt(28.0), (Double) vStats.get("rms"), 0.01);
 
-        @SuppressWarnings("unchecked")
-        Map<String, Object> sys = (Map<String, Object>) result.get("system_metrics");
+        Map<?, ?> sys = asMap(result.get("system_metrics"));
         assertEquals(6.5, (Double) sys.get("p_in_avg_w"), 0.01);
         assertEquals(6.175, (Double) sys.get("p_out_avg_w"), 0.02);
         assertEquals(95.0, (Double) sys.get("efficiency_percent"), 0.05);
+    }
+
+    private static Map<?, ?> asMap(Object value) {
+        return assertInstanceOf(Map.class, value);
     }
 }
