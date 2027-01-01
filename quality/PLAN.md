@@ -144,7 +144,7 @@ adversarial review template.
 
 ## 9. Current state and triage log
 
-Baseline: 214 findings, 0 new, 0 high, 51 medium, 163 low. CI ratchet runs
+Baseline: 230 findings, 0 new, 0 high, 51 medium, 179 low. CI ratchet runs
 `--fail-on medium`.
 
 - `AUD-0001` (high, `UserParameterCoreImpl.java:95`): **fixed**.
@@ -156,25 +156,32 @@ Baseline: 214 findings, 0 new, 0 high, 51 medium, 163 low. CI ratchet runs
 - `AUD-0002` (high, `DataContainerSimple.java:191`): **accepted-risk**.
   Intentional API limitation: the container stores 2D time-series data and has
   no flat `float[]` representation; no production caller uses `getDataArray()`.
-  Clarified the `AbstractDataContainer` Javadoc and exception message, and
-  marked the throw with an inline `ALLOWED:` reason.
+  Clarified the `AbstractDataContainer` Javadoc and exception message, marked
+  the throw with an inline `ALLOWED:` reason, and annotated `getDataArray()`
+  with `@Deprecated(forRemoval = true)` across `AbstractDataContainer`,
+  `DataContainerGlobal`, and `DataContainerSimple`.
 - `AUD-0003` (medium group, 40 findings): **intentional patterns documented**.
   All 35 empty catch blocks and 5 empty except blocks were reviewed as
   intentional lenient-parsing, best-effort-cleanup, or fire-and-forget UI sync
   paths and annotated with inline `ALLOWED:` reasons; no behavior changed.
-- `AUD-0004` (low inventory, 163 findings): **accepted-risk**.
-  Reviewed: 156 `@SuppressWarnings("unchecked")` (126 test, 30 MCP main) cover
+- `AUD-0004` (low inventory, 179 findings): **accepted-risk**.
+  Reviewed: 170 `@SuppressWarnings("unchecked")` (136 test, 34 MCP main) cover
   typed casts from untyped JSON/Map payloads; 4 `@SuppressFBWarnings` carry
-  justifications; 1 `noqa` has a reason; 2 `@ts-expect-error` explain dynamic
+  justifications; 1 `noqa` has a reason; 4 `@ts-expect-error` explain dynamic
   node imports. Retained in baseline (recorded in `quality/findings.json` under
-  `acceptedRisks`).
+  `acceptedRisks`). The 17 previously unbaselined low findings were triaged:
+  `scripts/check-ci.py:687` (`# type: ignore[arg-type]`) was removed via
+  explicit POSIX/Windows `subprocess.Popen` calls, and the remaining 16
+  (`14 @SuppressWarnings("unchecked")` in `gecko-mcp` and
+  `2 @ts-expect-error` dynamic node imports in `ScopeViewTab.test.tsx`) were
+  added to the baseline as accepted inventory.
 - `AUD-0005` (medium inventory, 51 findings): **accepted-risk**.
   Hardened empty-catch detection surfaced 51 pre-existing comment-only empty
   catch blocks (10 Java, 41 TS/TSX). Baselined so CI can ratchet `--fail-on medium`
   for all new empty catches without touching unrelated files in this pass.
 
-Baseline composition: 51 medium comment-only empty catches, 161 low lint
-suppressions, and 2 low TS type escapes.
+Baseline composition: 51 medium comment-only empty catches, 175 low lint
+suppressions, and 4 low TS type escapes.
 
 Docs: 0 broken/out-of-docs links and 0 not-in-nav pages; `mkdocs build --strict`
 passes. MCP compilation has 0 javac warnings after enabling `-Xlint` (dangling
