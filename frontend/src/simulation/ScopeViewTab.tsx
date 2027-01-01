@@ -1156,7 +1156,7 @@ export function ScopeViewTab({
                   try {
                     localStorage.setItem('gecko-readout-digits', String(next));
                   } catch {
-                    /* storage unavailable */
+                    // ALLOWED: localStorage may be unavailable in private or restricted browsers
                   }
                 }}
               >

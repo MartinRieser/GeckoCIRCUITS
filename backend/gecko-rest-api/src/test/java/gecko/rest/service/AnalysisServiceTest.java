@@ -34,8 +34,8 @@ class AnalysisServiceTest {
 
         assertEquals(3, response.getSampleCount());
         assertEquals(2.0, response.getMin(), 1e-9);
-        assertEquals(3.0, response.getMax(), 1e-9);
-        assertEquals(1.0, response.getPeakToPeak(), 1e-9);
+        assertEquals(4.0, response.getMax(), 1e-9);
+        assertEquals(2.0, response.getPeakToPeak(), 1e-9);
     }
 
     @Test

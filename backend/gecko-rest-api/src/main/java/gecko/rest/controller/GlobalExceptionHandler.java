@@ -140,7 +140,7 @@ public class GlobalExceptionHandler {
             try {
                 problem.setInstance(URI.create(path));
             } catch (IllegalArgumentException ignored) {
-                // Skip non-URI request description strings gracefully.
+                LOGGER.debug("Skipping non-URI problem instance '{}'", path, ignored);
             }
         }
         problem.setProperty("timestamp", Instant.now().toString());
