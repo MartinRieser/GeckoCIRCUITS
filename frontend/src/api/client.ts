@@ -118,12 +118,25 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 /**
- * Extracts a descriptive error message string from a failed HTTP response.
+ * Extracts a descriptive error message string from a failed HTTP response,
+ * supporting RFC-7807 `application/problem+json` payloads (`detail`, `errorCode`)
+ * as well as legacy `{ message }` / `{ error }` JSON responses.
  */
 async function errorMessage(response: Response): Promise<string> {
   try {
-    const body = await response.json();
-    return body.detail ?? body.message ?? body.error ?? `HTTP ${response.status}`;
+    const body = (await response.json()) as {
+      detail?: unknown;
+      message?: unknown;
+      error?: unknown;
+      errorCode?: unknown;
+    };
+    const detail = typeof body.detail === 'string' && body.detail.trim() !== '' ? body.detail : undefined;
+    const message = typeof body.message === 'string' && body.message.trim() !== '' ? body.message : undefined;
+    const fallbackError = typeof body.error === 'string' && body.error.trim() !== '' ? body.error : undefined;
+    const text = detail ?? message ?? fallbackError ?? `HTTP ${response.status}`;
+    const errorCode =
+      typeof body.errorCode === 'string' && body.errorCode.trim() !== '' ? body.errorCode.trim() : undefined;
+    return errorCode ? `${text} [${errorCode}]` : text;
   } catch {
     return `HTTP ${response.status}`;
   }
