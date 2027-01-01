@@ -1,5 +1,7 @@
 package gecko.rest.model;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
@@ -160,11 +162,25 @@ public class SimulationResponse {
     }
 
     /**
-     * Returns the unmodifiable results snapshot map without cloning signal arrays.
-     * Callers must treat returned arrays as read-only; use {@link #getResult(String)}
-     * when a mutable defensive copy is needed.
+     * Returns an unmodifiable map containing defensive clones of each signal array.
+     * Mutating any returned array will not affect the stored snapshot or concurrent readers.
      */
     public Map<String, double[]> getResults() {
+        Map<String, double[]> snapshot = this.results;
+        if (snapshot == null || snapshot.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, double[]> copy = new LinkedHashMap<>(snapshot.size());
+        snapshot.forEach((key, value) ->
+                copy.put(key, value == null ? new double[0] : Arrays.copyOf(value, value.length)));
+        return Collections.unmodifiableMap(copy);
+    }
+
+    /**
+     * Internal zero-copy read-only snapshot; callers must never mutate arrays.
+     */
+    @JsonIgnore
+    public Map<String, double[]> getResultsReadOnly() {
         return this.results;
     }
 

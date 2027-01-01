@@ -333,4 +333,51 @@ class AnalysisAndVerificationToolsTest {
         assertTrue(quad.linfErrPct() > 130.0 && quad.linfErrPct() < 150.0,
                 "Expected ~141% Linf error for 90-deg phase shift, got: " + quad.linfErrPct());
     }
+
+    @Test
+    void compareTimeAlignedDetectsLowAmplitudeSubMillivoltDifference() {
+        int n = 100;
+        double[] t = new double[n];
+        float[] zero = new float[n];
+        float[] halfMv = new float[n];
+        for (int i = 0; i < n; i++) {
+            t[i] = i * 1e-4;
+            zero[i] = 0.0f;
+            halfMv[i] = 0.0005f;
+        }
+        SimulationVerifier.ErrorMetrics err = SimulationVerifier.compareTimeAligned(t, zero, t, halfMv, 0, n);
+        assertEquals(100.0, err.l2ErrPct(), 0.5,
+                "0 V vs 0.5 mV must report ~100% L2 error, not silently return 0%");
+        assertEquals(100.0, err.linfErrPct(), 0.5,
+                "0 V vs 0.5 mV must report ~100% Linf error, not silently return 0%");
+
+        SimulationVerifier.ErrorMetrics identicalZero = SimulationVerifier.compareTimeAligned(t, zero, t, zero, 0, n);
+        assertEquals(0.0, identicalZero.l2ErrPct(), 1e-9);
+        assertEquals(0.0, identicalZero.linfErrPct(), 1e-9);
+    }
+
+    @Test
+    void fftNormalizesWindowAliasesViaEnum() {
+        int n = 4096;
+        double duration = 0.08; // 4 cycles of 50 Hz
+        double[] time = new double[n];
+        float[] signal = new float[n];
+        for (int i = 0; i < n; i++) {
+            double t = (i / (double) n) * duration;
+            time[i] = t;
+            signal[i] = (float) (10.0 * Math.sin(2.0 * Math.PI * 50.0 * t));
+        }
+
+        Map<String, Object> upperHann = FrequencyAnalysis.computeFftMetrics(
+                time, signal, "i_ac", 0.0, 2048, "HANN", null);
+        assertEquals("hann", upperHann.get("window"));
+        assertTrue(((Number) upperHann.get("thd_pct")).doubleValue() < 1.0,
+                "Expected low THD for 'HANN' window, got " + upperHann.get("thd_pct"));
+
+        Map<String, Object> hanning = FrequencyAnalysis.computeFftMetrics(
+                time, signal, "i_ac", 0.0, 2048, "hanning", null);
+        assertEquals("hann", hanning.get("window"));
+        assertEquals(((Number) upperHann.get("fundamental_peak")).doubleValue(),
+                ((Number) hanning.get("fundamental_peak")).doubleValue(), 1e-6);
+    }
 }

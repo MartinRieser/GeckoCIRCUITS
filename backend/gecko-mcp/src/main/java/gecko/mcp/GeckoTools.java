@@ -537,9 +537,12 @@ final class GeckoTools {
         return new ToolSpec("gecko_get_waveforms",
                 "Run simulation and retrieve time-series waveforms along with per-signal window "
                         + "statistics (min/max/mean/RMS/peak-to-peak) and key power electronics "
-                        + "metrics: steady-state DC voltage, ripple, power factor, and LLC ZVS "
-                        + "detection. Accepts the full run option surface (signals, parameter "
-                        + "overrides, matrix solver, adaptive stepping, thermal/magnetic domains).",
+                        + "metrics: steady-state DC voltage, ripple, and power factor. "
+                        + "Optional topology heuristics (PFC dynamic load-step windows and LLC ZVS "
+                        + "detection) are opt-in via 'topology' ('pfc'|'llc') or "
+                        + "'include_topology_heuristics': true in parameter_overrides. Accepts the "
+                        + "full run option surface (signals, parameter overrides, matrix solver, "
+                        + "adaptive stepping, thermal/magnetic domains).",
                 objectSchema(properties(
                         Map.of("circuit_path", str("Path to the .ipes file")),
                         Map.of("duration", num("Simulation duration (s); default: circuit tDURATION (fallback 20e-3)")),

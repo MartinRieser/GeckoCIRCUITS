@@ -300,8 +300,8 @@ final class SimulationVerifier {
         }
         double l2Abs = Math.sqrt(sumSqErr / cnt);
         double rmsScale = Math.sqrt(Math.max(sumSqA, sumSqB) / cnt);
-        double l2Pct = rmsScale < 1e-3 ? 0.0 : (l2Abs / rmsScale) * 100.0;
-        double linfPct = maxPeak < 1e-3 ? 0.0 : (maxAbsErr / maxPeak) * 100.0;
+        double l2Pct = (rmsScale < 1e-9 && l2Abs < 1e-9) ? 0.0 : (l2Abs / Math.max(rmsScale, 1e-9)) * 100.0;
+        double linfPct = (maxPeak < 1e-9 && maxAbsErr < 1e-9) ? 0.0 : (maxAbsErr / Math.max(maxPeak, 1e-9)) * 100.0;
         return new ErrorMetrics(l2Pct, linfPct);
     }
 

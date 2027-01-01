@@ -126,7 +126,7 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
         return ResponseEntity.ok(includeResults ? response.snapshot() : response.toSummary());
     }
@@ -150,15 +150,15 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
 
         if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
                 && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
-            return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
+            throw new ResponseStatusException(HttpStatus.TOO_EARLY, "Simulation is not yet complete: " + simulationId);
         }
 
-        return ResponseEntity.ok(response.getResults());
+        return ResponseEntity.ok(response.getResultsReadOnly());
     }
 
     /**
@@ -223,17 +223,18 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
         if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
                 && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
-            return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
+            throw new ResponseStatusException(HttpStatus.TOO_EARLY, "Simulation is not yet complete: " + simulationId);
         }
 
-        Map<String, double[]> results = response.getResults();
+        Map<String, double[]> results = response.getResultsReadOnly();
         List<String> selectedSignals = selectBinarySignals(results, signals);
         if (signals != null && !signals.isBlank() && selectedSignals.isEmpty()) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "No matching signals found for: " + signals);
         }
 
         int rawSampleCount = 0;
@@ -357,10 +358,21 @@ public class SimulationController {
             return names;
         }
         Set<String> unique = new LinkedHashSet<>();
+        List<String> unknown = new ArrayList<>();
         Arrays.stream(signalsParam.split(","))
                 .map(String::trim)
-                .filter(name -> !name.isEmpty() && results.containsKey(name))
-                .forEach(unique::add);
+                .filter(name -> !name.isEmpty())
+                .forEach(name -> {
+                    if (results.containsKey(name)) {
+                        unique.add(name);
+                    } else {
+                        unknown.add(name);
+                    }
+                });
+        if (!unique.isEmpty() && !unknown.isEmpty()) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Unknown signal(s): " + String.join(", ", unknown));
+        }
         return new ArrayList<>(unique);
     }
 

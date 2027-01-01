@@ -45,6 +45,12 @@ public class HealthController {
         if (calver.matches()) {
             int week = Integer.parseInt(calver.group(1));
             int year = Integer.parseInt(calver.group(2));
+            if (week < 1 || week > 53) {
+                throw new IllegalArgumentException("CalVer week out of range (1..53): " + week);
+            }
+            if (year < 2000 || year > 2255) {
+                throw new IllegalArgumentException("CalVer year out of range for WiX major (2000..2255): " + year);
+            }
             return (year - 2000) + "." + week + ".0";
         }
         int dash = normalized.indexOf('-');

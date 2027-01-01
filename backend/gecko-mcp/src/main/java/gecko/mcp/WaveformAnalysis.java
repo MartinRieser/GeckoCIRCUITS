@@ -239,6 +239,10 @@ final class WaveformAnalysis {
                 acGrid.put("active_power_watts", round(pActive, 2));
                 acGrid.put("apparent_power_va", round(sApparent, 2));
                 acGrid.put("power_factor", round(pf, 3));
+                double freqHz = estimateFrequencyHz(tSs, vSs);
+                if (Double.isFinite(freqHz) && freqHz > 0.0) {
+                    acGrid.put("frequency_hz", round(freqHz, 2));
+                }
                 metrics.put("ac_grid", acGrid);
             }
         } else if (parsed.containsKey("1") && parsed.containsKey("2")) {
@@ -257,6 +261,10 @@ final class WaveformAnalysis {
                     Map<String, Object> acGrid = new LinkedHashMap<>();
                     acGrid.put("v_rms", round(trapRms(tSs, vSs), 2));
                     acGrid.put("peak_voltage", round(maxOf(vSs), 2));
+                    double freqHz = estimateFrequencyHz(tSs, vSs);
+                    if (Double.isFinite(freqHz) && freqHz > 0.0) {
+                        acGrid.put("frequency_hz", round(freqHz, 2));
+                    }
                     metrics.put("ac_grid", acGrid);
                 }
             }
@@ -484,6 +492,42 @@ final class WaveformAnalysis {
             min = Math.min(min, value);
         }
         return min;
+    }
+
+    private static double estimateFrequencyHz(List<Double> time, List<Double> values) {
+        if (time == null || values == null || values.size() < 4 || time.size() < values.size()) {
+            return Double.NaN;
+        }
+        int n = values.size();
+        double mean = trapMean(time, values);
+        double firstCross = Double.NaN;
+        double lastCross = Double.NaN;
+        int crossings = 0;
+        for (int i = 1; i < n; i++) {
+            double y0 = values.get(i - 1) - mean;
+            double y1 = values.get(i) - mean;
+            if (!Double.isFinite(y0) || !Double.isFinite(y1)) {
+                continue;
+            }
+            if (y0 <= 0.0 && y1 > 0.0) {
+                double t0 = time.get(i - 1);
+                double t1 = time.get(i);
+                double dt = t1 - t0;
+                if (dt > 0.0) {
+                    double frac = (-y0) / (y1 - y0);
+                    double tCross = t0 + frac * dt;
+                    if (crossings == 0) {
+                        firstCross = tCross;
+                    }
+                    lastCross = tCross;
+                    crossings++;
+                }
+            }
+        }
+        if (crossings >= 2 && lastCross > firstCross) {
+            return (crossings - 1) / (lastCross - firstCross);
+        }
+        return Double.NaN;
     }
 
     private static double maxOf(List<Double> values) {
