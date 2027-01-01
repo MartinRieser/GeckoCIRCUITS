@@ -53,8 +53,8 @@ import gecko.core.thermal.ThermalCoupling;
 import gecko.core.thermal.ThermalNetworkSolver;
 import gecko.core.thermal.ThermalNode;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.ArrayList;
@@ -87,7 +87,7 @@ import java.util.concurrent.atomic.AtomicReference;
  */
 public class HeadlessSimulationEngine {
 
-    private static final Logger LOGGER = LogManager.getLogger(HeadlessSimulationEngine.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(HeadlessSimulationEngine.class);
 
     /**
      * Current state of the simulation engine.

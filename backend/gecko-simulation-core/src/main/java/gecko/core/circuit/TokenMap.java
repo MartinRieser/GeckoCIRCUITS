@@ -13,8 +13,8 @@
  */
 package gecko.core.circuit;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import gecko.core.datacontainer.HiLoData;
 import java.util.*;
 /**
@@ -22,7 +22,7 @@ import java.util.*;
  * @author andreas
  */
 public final class TokenMap {
-    private static final Logger LOGGER = LogManager.getLogger(TokenMap.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(TokenMap.class);
 
 
     private final Map<String, Integer> _map = new LinkedHashMap<String, Integer>();

@@ -13,8 +13,8 @@
  */
 package gecko.core.signal;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import gecko.core.datacontainer.AbstractDataContainer;
 import gecko.core.GeckoInvalidArgumentException;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -28,7 +28,7 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * <p>Used for REST API signal analysis endpoints and GeckoSCRIPT integration.
  */
 public final class CharacteristicsCalculator {
-    private static final Logger LOGGER = LogManager.getLogger(CharacteristicsCalculator.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(CharacteristicsCalculator.class);
 
 
     private static CharacteristicsCalculator _valueCache = null;

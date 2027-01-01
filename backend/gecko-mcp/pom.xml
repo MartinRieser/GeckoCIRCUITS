@@ -30,6 +30,12 @@
             <artifactId>gecko-simulation-core</artifactId>
             <version>1.0</version>
         </dependency>
+        <!-- SLF4J binding that writes to stderr so JSON-RPC stdout is never polluted -->
+        <dependency>
+            <groupId>org.slf4j</groupId>
+            <artifactId>slf4j-simple</artifactId>
+            <version>2.0.16</version>
+        </dependency>
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>

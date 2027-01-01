@@ -6,8 +6,8 @@
  */
 package gecko.core.control.calculators;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -76,7 +76,7 @@ import java.util.regex.Pattern;
  */
 public class ScriptBlockCalculator extends AbstractControlCalculatable implements InitializableAtSimulationStart {
 
-    private static final Logger LOGGER = LogManager.getLogger(ScriptBlockCalculator.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(ScriptBlockCalculator.class);
 
     /** Parameter-map key prefix for initial {@code staticVariables} overrides. */
     public static final String VAR_OVERRIDE_PREFIX = "scriptVar.";

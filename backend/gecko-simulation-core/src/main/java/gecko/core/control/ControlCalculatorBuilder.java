@@ -87,8 +87,8 @@ import gecko.core.control.calculators.ThyristorControlCalculator;
 import gecko.core.control.calculators.TimeCalculator;
 import gecko.core.control.calculators.XORCalculator;
 import gecko.core.io.CircuitModel;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -115,7 +115,7 @@ import java.util.Set;
  */
 public final class ControlCalculatorBuilder {
 
-    private static final Logger LOGGER = LogManager.getLogger(ControlCalculatorBuilder.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(ControlCalculatorBuilder.class);
 
     /** Classic signal source types ({@code ControlSourceType} in the GUI). */
     private static final int SOURCE_SINUS = 402;

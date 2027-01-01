@@ -27,8 +27,8 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.regex.Pattern;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * NativeC v2: control block (typ 88) that binds a user-built host shared
@@ -52,7 +52,7 @@ import org.apache.logging.log4j.Logger;
 public final class CLibraryCalculator extends AbstractControlCalculatable
         implements InitializableAtSimulationStart, AutoCloseable {
 
-    private static final Logger LOGGER = LogManager.getLogger(CLibraryCalculator.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(CLibraryCalculator.class);
 
     public static final int EXEC_EVERY_STEP = 0;
     public static final int EXEC_FIXED_FREQUENCY = 1;
