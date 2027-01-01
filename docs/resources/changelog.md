@@ -6,6 +6,26 @@ title: Changelog
 
 All notable changes to GeckoCIRCUITS.
 
+## v53-2026 (2027-01)
+
+### Added
+- **New Integrators & Numerical Building Blocks**: Added the L-stable second-order `SOLVER_TRBDF2` (two-stage TR-BDF2 for electrical and thermal subdomains with automatic fallback to `SOLVER_GS` for electrical machines) and variable-step BDF2 coefficients for `SOLVER_GS`. Added `ShermanMorrisonSolver`, `ZeroCrossingRefiner`, unbiased PWM step quantization, Neumaier time accumulation, `pnjlim` diode Newton damping, Ruiz equilibration, optional LU iterative refinement, and flat contiguous dense LU.
+- **Scripting, NativeC & CLI**: Compiled the `ScriptBlockCalculator` hot path to a flat bytecode VM, added helper functions, named ports, multi-task scheduling, script variable overrides, and atomic persistent-array handling. Added C++20 NativeC bridge generation, float/double pin width selection, runtime parameter overrides, relative native-library resolution from disk, loopback native file dialogs, and a strict JDK 25 standalone CLI (`gecko-cli.ps1` / `gecko-cli.sh`).
+- **REST API, MCP & Resume**: Added binary waveform download, `SimulationMetadata`, slim status/list payloads, simulation resume/continuation, and early-stop triggers. Expanded MCP with modular test-suite execution (JSONL checkpoint/resume, timeouts, blowup thresholds), headless `VisualRenderer` PNG schematic and waveform rasterization, multi-panel scope reports, PWM-event stepping, and CPU-scaled parallel sweeps.
+- **Desktop, UI & Python SDK**: Added the Tauri auto-updater and offline What's New release-notes modal, monotonic CalVer-to-SemVer mapping, code-splitting with lazy boundaries, scope signal grouping/unit badges/draggable divider/PNG waveform export, and a redesigned Script/NativeC pin editor with live pinout preview. Added `geckopy.GeckoRestClient` and GCKW binary waveform decoding.
+- **Accuracy & Quality Gates**: Added Tier-1 analytical closed-form/convergence tests, Tier-2 reference trajectories, Tier-3 energy-conservation and multi-domain oracles, `-Pbench`, and `-Pstatic-analysis`. Added `scripts/check-ci.py`, diff-hygiene checks, local pre-push hooks, and tightened the quality-audit baseline.
+
+### Changed
+- **Simulation & Frontend Performance**: Sparse LU now uses Gilbert-Peierls fill-reducing ordering, pattern reuse, and zero-allocation solve workspaces; switch LU factorization uses O(1) epoch invalidation, hot loops avoid per-step allocations, and MCP sweeps reuse parsed circuit models. The frontend fetches binary waveforms, polls slim status responses, memoizes canvas layers, and lazy-loads embedded examples only as an offline fallback.
+- **Logging & Architecture Cleanup**: Unified simulation-core logging on SLF4J (removing Log4j2), normalized legacy classic `SCOPE` type-5 `.ipes` files on load, split canvas grid/wire/component layers, and migrated properties/scope panels to CSS tokens.
+- **Desktop Packaging**: Added JDK 25 AOT/AppCDS engine cache support in `build-engine.py` and the Tauri sidecar, enabled the desktop Spring profile, and added crash-bundle panic reporting.
+
+### Fixed
+- **Solver & Analysis Correctness**: TR-BDF2 now runs both stages for thermal networks with consistent history shifts and reports the effective solver metadata after machine fallback; odd-length FFT inputs use correct packing; `CharacteristicsCalculator` integration, shape factor, and NaN guards were corrected; `Cispr16Fft` resampling/windowing and MCP `FrequencyAnalysis` Hann ENBW/phase unwrapping were hardened; MCP metrics now use trapezoidal time weighting and preserve power polarity; unconfigured devices no longer silently assume 1 mJ switching losses (`switchingLossMode` reports `unconfigured`).
+- **REST & Error Consistency**: Migrated `GlobalExceptionHandler` to RFC-7807 `ProblemDetail` and standardized simulation 404/425/400 responses; result snapshots are returned on async submit/continue and GET, and simulation results are defensively copied.
+- **SDK & UI Fixes**: Fixed `GeckoClient.start()` handshake deadlock, configurable RPC timeouts, `JAVA_HOME` Java resolution, and exported SVG path fallback; custom-only example REST responses merge built-in examples; fixed scope tooltip/cursor visibility, multi-graph axis label overlap, and multi-panel PNG title overlap.
+- **Test Stability**: Added regression coverage for the fixes above, expanded REST/MCP/core/frontend test suites, and removed unchecked test suppressions.
+
 ## v52-2026 (2026-12)
 
 ### Added

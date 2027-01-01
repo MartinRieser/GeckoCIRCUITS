@@ -27,7 +27,7 @@ Run simulations with one keystroke (`F5` or the toolbar button) and immediately 
 ## Key Features
 
 - **Multi-domain simulation** -- electrical + closed-loop thermal (`TH_AMBIENT`, `TH_PvCHIP`, `TH_MODUL`, Foster/Cauer) + magnetic (shared-core `REL_INDUCTOR` mutual-EMF coupling, `NONLIN_REL` Froelich/Tanh/Arctan/PWL saturation) + analog (`LK_OPV1` op-amp macro-model with slew-rate limit) + conducted EMI (`LK_LISN` CISPR 16-1-2 / CISPR 25 / MIL-STD-461 & CISPR-16 `dBµV` FFT) in a single environment
-- **Fast simulation engine** -- MNA-based solvers (Backward Euler, Trapezoidal, Gear-Shichman) with auto dense/sparse linear solvers, adaptive step control, and piecewise-linear + Shockley Newton-Raphson semiconductor models
+- **Fast simulation engine** -- MNA-based solvers (Backward Euler, Trapezoidal, variable-step Gear-Shichman BDF2, L-stable TR-BDF2) with auto dense/sparse linear solvers, adaptive step control, and piecewise-linear + Shockley Newton-Raphson semiconductor models
 - **Visual circuit editor** -- drag-and-drop schematic capture, live DRC diagnostics drawer, built-in multi-channel oscilloscope (FFT, statistics, power & losses), interactive MCP Setup modal, and live AI edit lock
 - **Electric machines & motor drives** -- MNA-coupled PMSM / IPMSM / BLDC / SynRM (`15`), wound-rotor EESM (`16`, `17`), 3-phase induction cage / double-cage / saturable (`18`, `20`, `21`), brushed DC & universal AC/DC motors (`14`, `51`), average-value 3-phase inverter (`54`), 5 mechanical load profiles (fan, water pump, heat-pump compressor, washing machine drum, EV traction), rotor-lock stall testing, 2D FEM flux-map import, 3-node electro-thermal presets, and pure graphical block-diagram FOC/DC control
 - **70+ control blocks** -- discrete/anti-windup PI/PID, integrators, limiters, `CTRL_PWM_3PH`, `CTRL_ADC_SENSOR`, `CTRL_ENCODER`, `CTRL_MECH_LOAD`, `CTRL_SVPWM_DUTY`, `CTRL_RAMP_LIMIT`, `CTRL_FLUX_OBSERVER`, wireless `CTRL_GOTO`/`CTRL_FROM` signal tags, lookup tables, state machines, and more
@@ -141,7 +141,7 @@ GeckoCIRCUITS uses **SLF4J** across all backend modules, unified on **Logback** 
 
 ```
 GeckoCIRCUITS
-├── Simulation Engine (MNA matrix, auto dense/sparse, adaptive step, BE/TRZ/GS)
+├── Simulation Engine (MNA matrix, auto dense/sparse, adaptive step, BE/TRZ/GS/TR-BDF2)
 ├── Circuit Components (R, L, C, diodes, MOSFETs, IGBTs, transformers, op-amps, LISN, electric machines, avg. inverter, ...)
 ├── Control Blocks (70+ calculators: PI, PID, integrator, PWM/SVPWM, flux observer, SCRIPT with loops/arrays, ...)
 ├── Thermal Domain (loss models, TH_AMBIENT, TH_PvCHIP, TH_MODUL, Foster/Cauer networks)
