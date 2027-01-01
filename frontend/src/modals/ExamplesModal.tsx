@@ -56,15 +56,26 @@ export function ExamplesModal({
   const [editingExample, setEditingExample] = useState<ManagedExample | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ManagedExample | null>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const refreshRequestIdRef = useRef(0);
 
-  // Load examples on mount or open
+  // Load examples on mount or open (requestId guards against stale responses)
   const refreshList = useCallback(async () => {
+    const reqId = ++refreshRequestIdRef.current;
     setLoading(true);
     try {
       const list = await loadAllExamples();
-      setExamplesList(list);
+      if (refreshRequestIdRef.current === reqId) {
+        setExamplesList(list);
+      }
+    } catch (err) {
+      if (refreshRequestIdRef.current === reqId) {
+        console.warn('Failed to load examples library:', err);
+        setFolderStatus('Unable to load examples library. Please try reopening.');
+      }
     } finally {
-      setLoading(false);
+      if (refreshRequestIdRef.current === reqId) {
+        setLoading(false);
+      }
     }
   }, []);
 

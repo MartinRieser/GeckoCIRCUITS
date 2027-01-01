@@ -1019,13 +1019,13 @@ public class CircuitModel {
             for (Map.Entry<String, Object> entry : this.parameters.entrySet()) {
                 copy.parameters.put(entry.getKey(), deepCopyValue(entry.getValue()));
             }
-            copy.terminalXLabels = this.terminalXLabels.clone();
-            copy.terminalYLabels = this.terminalYLabels.clone();
-            copy.rawTerminalXLabels = this.rawTerminalXLabels.clone();
-            copy.rawTerminalYLabels = this.rawTerminalYLabels.clone();
-            copy.rawParameters = this.rawParameters.clone();
-            copy.parameterStrings = this.parameterStrings.clone();
-            copy.nameOpt = this.nameOpt.clone();
+            copy.terminalXLabels = this.terminalXLabels != null ? this.terminalXLabels.clone() : null;
+            copy.terminalYLabels = this.terminalYLabels != null ? this.terminalYLabels.clone() : null;
+            copy.rawTerminalXLabels = this.rawTerminalXLabels != null ? this.rawTerminalXLabels.clone() : null;
+            copy.rawTerminalYLabels = this.rawTerminalYLabels != null ? this.rawTerminalYLabels.clone() : null;
+            copy.rawParameters = this.rawParameters != null ? this.rawParameters.clone() : null;
+            copy.parameterStrings = this.parameterStrings != null ? this.parameterStrings.clone() : null;
+            copy.nameOpt = this.nameOpt != null ? this.nameOpt.clone() : null;
             copy.uniqueObjectIdentifier = this.uniqueObjectIdentifier;
             copy.coupledReferenceID = this.coupledReferenceID;
             copy.enabledShorted = this.enabledShorted;
@@ -1076,6 +1076,13 @@ public class CircuitModel {
                 Map<Object, Object> copied = new LinkedHashMap<>(map.size());
                 for (Map.Entry<?, ?> e : map.entrySet()) {
                     copied.put(e.getKey(), deepCopyValue(e.getValue()));
+                }
+                return copied;
+            }
+            if (value instanceof java.util.Set<?> set) {
+                java.util.Set<Object> copied = new java.util.LinkedHashSet<>(set.size());
+                for (Object item : set) {
+                    copied.add(deepCopyValue(item));
                 }
                 return copied;
             }

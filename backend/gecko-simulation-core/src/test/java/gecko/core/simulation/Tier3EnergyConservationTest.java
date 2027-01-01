@@ -282,12 +282,14 @@ class Tier3EnergyConservationTest {
 
         double eLoss1 = ((Number) run1.getMetadata().getOrDefault("totalLossEnergy", 0.0)).doubleValue();
         double eLoss2 = ((Number) run2.getMetadata().getOrDefault("totalLossEnergy", 0.0)).doubleValue();
-        assertTrue(Double.isFinite(eLoss1) && eLoss1 >= 0.0, "totalLossEnergy must be finite and >= 0");
+        assertTrue(Double.isFinite(eLoss1) && eLoss1 > 0.0,
+                "totalLossEnergy must be finite and strictly positive (conduction losses), got " + eLoss1);
         assertEquals(eLoss1, eLoss2, 0.0, "totalLossEnergy must not drift between identical runs");
 
         float[] pSwBase = extractSignal(run1, "P_sw_total");
         for (float v : pSwBase) {
-            assertTrue(Float.isFinite(v) && v >= 0.0f, "P_sw_total must be finite and >= 0, got " + v);
+            assertEquals(0.0f, v, 0.0f,
+                    "Unconfigured devices must emit identically 0 W switching loss (no synthetic 1 mJ default), got " + v);
         }
 
         // Explicitly disabling switching losses must yield identically zero P_sw_total

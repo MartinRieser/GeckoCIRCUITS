@@ -12,6 +12,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -64,8 +65,7 @@ class SweepRunnerTest {
         assertEquals("COMPLETED", sweepResult.get("status"));
         assertEquals(rValues.size(), sweepResult.get("succeeded"));
 
-        @SuppressWarnings("unchecked")
-        List<Map<String, Object>> rows = (List<Map<String, Object>>) sweepResult.get("rows");
+        List<?> rows = assertInstanceOf(List.class, sweepResult.get("rows"));
         for (int i = 0; i < rValues.size(); i++) {
             double r = rValues.get(i);
             Map<String, Object> args = Map.of(
@@ -81,10 +81,9 @@ class SweepRunnerTest {
                     "Template-reused run must be bit-identical for R_LOAD=" + r);
 
             double expectedV = 24.0 * r / (2.0 + r);
-            @SuppressWarnings("unchecked")
-            Map<String, Object> metrics = (Map<String, Object>) rows.get(i).get("metrics");
-            @SuppressWarnings("unchecked")
-            Map<String, Object> vmid = (Map<String, Object>) metrics.get("vmid");
+            Map<?, ?> row = assertInstanceOf(Map.class, rows.get(i));
+            Map<?, ?> metrics = assertInstanceOf(Map.class, row.get("metrics"));
+            Map<?, ?> vmid = assertInstanceOf(Map.class, metrics.get("vmid"));
             assertEquals(expectedV, ((Number) vmid.get("dc_avg")).doubleValue(), 1e-3);
         }
 

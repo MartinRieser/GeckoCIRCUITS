@@ -105,7 +105,6 @@ class CircuitModelCopyTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     void deepCopyIsolatesAllMutableState() {
         CircuitModel template = buildPopulatedModel();
         CircuitModel copy = template.deepCopy();
@@ -156,8 +155,18 @@ class CircuitModelCopyTest {
         copyR1.getPosition()[0] = 999;
         copyR1.getExtraLines().add("extra 2");
         ((double[]) copyR1.getParameters().get("nestedArray"))[0] = -1.0;
-        ((List<String>) copyR1.getParameters().get("nestedList")).add("c");
-        ((Map<String, Object>) copyR1.getParameters().get("nestedMap")).put("k", 99);
+        List<?> origList = assertInstanceOf(List.class, template.getCircuitComponents().get(0).getParameters().get("nestedList"));
+        List<?> copyList = assertInstanceOf(List.class, copyR1.getParameters().get("nestedList"));
+        assertNotSame(origList, copyList);
+        Map<?, ?> origMap = assertInstanceOf(Map.class, template.getCircuitComponents().get(0).getParameters().get("nestedMap"));
+        Map<?, ?> copyMap = assertInstanceOf(Map.class, copyR1.getParameters().get("nestedMap"));
+        assertNotSame(origMap, copyMap);
+        List<Object> copiedList = new java.util.ArrayList<>(copyList);
+        copiedList.add("c");
+        copyR1.getParameters().put("nestedList", copiedList);
+        Map<Object, Object> copiedMap = new java.util.LinkedHashMap<>(copyMap);
+        copiedMap.put("k", 99);
+        copyR1.getParameters().put("nestedMap", copiedMap);
 
         copy.getControlComponents().clear();
         copy.getThermalComponents().clear();
@@ -190,7 +199,7 @@ class CircuitModelCopyTest {
         assertEquals(1, origR1.getExtraLines().size());
         assertEquals(1.0, ((double[]) origR1.getParameters().get("nestedArray"))[0]);
         assertEquals(List.of("a", "b"), origR1.getParameters().get("nestedList"));
-        assertEquals(7, ((Map<String, Object>) origR1.getParameters().get("nestedMap")).get("k"));
+        assertEquals(7, assertInstanceOf(Map.class, origR1.getParameters().get("nestedMap")).get("k"));
 
         assertEquals(10, template.getConnections().get(0).getPoints()[0][0]);
         assertEquals("netA", template.getConnections().get(0).getLabel());
