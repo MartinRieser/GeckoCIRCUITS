@@ -255,4 +255,38 @@ describe('computePixelColumnsInto & computePixelColumns', () => {
       computePixelColumns(time, values, 0, 99, 48),
     );
   });
+
+  it('accepts Float64Array and Float32Array typed-array inputs identically to number[]', () => {
+    const numTime = [0, 0.25, 0.5, 0.75, 1.0, 1.25, 1.5];
+    const numVals = [0, 2, -1, 4, 1, -3, 2];
+    const f64Time = Float64Array.from(numTime);
+    const f64Vals = Float64Array.from(numVals);
+    const f32Time = Float32Array.from(numTime);
+    const f32Vals = Float32Array.from(numVals);
+
+    const scratchNum = createPixelColumnScratch(5);
+    const scratchF64 = createPixelColumnScratch(5);
+    const scratchF32 = createPixelColumnScratch(5);
+
+    const cNum = computePixelColumnsInto(numTime, numVals, 0.1, 1.4, 5, scratchNum);
+    const cF64 = computePixelColumnsInto(f64Time, f64Vals, 0.1, 1.4, 5, scratchF64);
+    const cF32 = computePixelColumnsInto(f32Time, f32Vals, 0.1, 1.4, 5, scratchF32);
+
+    expect(cF64).toBe(cNum);
+    expect(cF32).toBe(cNum);
+    assertBitIdenticalColumns(
+      materializeScratch(scratchF64, 5),
+      materializeScratch(scratchNum, 5),
+    );
+    assertBitIdenticalColumns(
+      materializeScratch(scratchF32, 5),
+      materializeScratch(scratchNum, 5),
+    );
+
+    expect(computeSignalStats(f64Vals)).toEqual(computeSignalStats(numVals));
+    expect(computeSignalStats(f32Vals)).toEqual(computeSignalStats(numVals));
+    expect(buildEnvelopeSvgPath(f64Time, f64Vals, 0, numTime.length - 1, (t) => t, (v) => v)).toBe(
+      buildEnvelopeSvgPath(numTime, numVals, 0, numTime.length - 1, (t) => t, (v) => v),
+    );
+  });
 });

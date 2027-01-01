@@ -172,6 +172,25 @@ describe('computePixelColumns & CanvasTraceLayer', () => {
         />,
       );
       expect(widthWrites).toBe(writesAfterFirstRender);
+
+      // Typed-array inputs (Float64Array / Float32Array) render directly via scratch buffer
+      mockCtx.moveTo.mockClear();
+      mockCtx.lineTo.mockClear();
+      rerender(
+        <mod.CanvasTraceLayer
+          {...props}
+          time={new Float64Array([0, 1, 2])}
+          traces={[
+            {
+              ...props.traces[0],
+              values: new Float32Array([0, 6, 12]),
+            },
+          ]}
+        />,
+      );
+      expect(mockCtx.moveTo).toHaveBeenCalledTimes(1);
+      expect(mockCtx.lineTo.mock.calls.length).toBeGreaterThan(0);
+      expect(widthWrites).toBe(writesAfterFirstRender);
     } finally {
       HTMLCanvasElement.prototype.getContext = origGetContext;
       Object.defineProperty(window, 'devicePixelRatio', { value: origDpr, configurable: true });

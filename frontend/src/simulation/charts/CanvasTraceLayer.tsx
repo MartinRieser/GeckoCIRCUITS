@@ -4,7 +4,11 @@
  * so charts automatically fall back to SVG trace paths.
  */
 import { useEffect, useRef, useState } from 'react';
-import { computePixelColumns } from '../chartData';
+import {
+  computePixelColumnsInto,
+  createPixelColumnScratch,
+  type PixelColumnScratch,
+} from '../chartData';
 
 /** Trace rendering backend selection (`'auto'` uses Canvas2D when supported, else SVG). */
 export type TraceRendererMode = 'auto' | 'canvas' | 'svg';
@@ -14,9 +18,9 @@ export interface CanvasTraceSpec {
   /** Signal or reference trace identifier. */
   name: string;
   /** Sample amplitude array. */
-  values: number[];
+  values: ArrayLike<number>;
   /** Optional override time vector (e.g., for pinned reference runs). */
-  time?: number[];
+  time?: ArrayLike<number>;
   /** Lower Y-axis bound for this trace's lane. */
   minY: number;
   /** Upper Y-axis bound for this trace's lane. */
@@ -82,7 +86,7 @@ export interface CanvasTraceLayerProps {
   /** Plot height in logical pixels. */
   plotH: number;
   /** Primary simulation time vector. */
-  time: number[];
+  time: ArrayLike<number>;
   /** Visible horizontal window start time (s). */
   viewStart: number;
   /** Visible horizontal window end time (s). */
@@ -118,6 +122,7 @@ export function CanvasTraceLayer({
   rendererMode = 'auto',
 }: CanvasTraceLayerProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const scratchRef = useRef<PixelColumnScratch | null>(null);
   const active = isCanvasTraceActive(rendererMode);
   const [dpr, setDpr] = useState<number>(() =>
     typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1,
@@ -172,14 +177,21 @@ export function CanvasTraceLayer({
       ctx.restore();
     }
 
+    const safePlotW = Number.isFinite(plotW) ? plotW : 1;
+    const w = Math.max(1, Math.floor(safePlotW));
+    if (!scratchRef.current) {
+      scratchRef.current = createPixelColumnScratch(w);
+    }
+    const scratch = scratchRef.current;
+
     for (const tr of traces) {
       const trTime = tr.time && tr.time.length > 0 ? tr.time : time;
       if (!trTime.length || !tr.values.length) continue;
 
       const laneTop = tr.laneTop ?? padTop;
       const laneH = tr.laneHeight ?? plotH;
-      const cols = computePixelColumns(trTime, tr.values, viewStart, viewEnd, plotW);
-      if (cols.length === 0) continue;
+      const count = computePixelColumnsInto(trTime, tr.values, viewStart, viewEnd, w, scratch);
+      if (count === 0) continue;
 
       const spanY = tr.maxY - tr.minY || 1;
       const mapY = (v: number) => laneTop + laneH - ((v - tr.minY) / spanY) * laneH;
@@ -195,16 +207,19 @@ export function CanvasTraceLayer({
       ctx.lineJoin = 'round';
       ctx.setLineDash(tr.dashed ? [5, 4] : []);
 
+      const { minV, maxV, firstV, lastV, occupied } = scratch;
       ctx.beginPath();
-      for (let i = 0; i < cols.length; i++) {
-        const c = cols[i];
-        const px = padLeft + c.x + 0.5;
-        const yFirst = mapY(c.firstV);
-        const yMin = mapY(c.minV);
-        const yMax = mapY(c.maxV);
-        const yLast = mapY(c.lastV);
-        if (i === 0) {
+      let started = false;
+      for (let c = 0; c < w; c++) {
+        if (occupied[c] === 0) continue;
+        const px = padLeft + c + 0.5;
+        const yFirst = mapY(firstV[c]);
+        const yMin = mapY(minV[c]);
+        const yMax = mapY(maxV[c]);
+        const yLast = mapY(lastV[c]);
+        if (!started) {
           ctx.moveTo(px, yFirst);
+          started = true;
         } else {
           ctx.lineTo(px, yFirst);
         }

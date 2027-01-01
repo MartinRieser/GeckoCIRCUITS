@@ -17,7 +17,7 @@ export interface ChartData {
   signalStats: Record<string, SignalStats>;
 }
 
-export function computeSignalStats(arr: number[]): SignalStats | null {
+export function computeSignalStats(arr: ArrayLike<number>): SignalStats | null {
   if (arr.length === 0) return null;
   let min = Infinity;
   let max = -Infinity;
@@ -73,8 +73,8 @@ export function mapSimulationResults(results: Record<string, number[]> | null): 
  * narrow switching spikes and valleys in chronological order.
  */
 export function buildEnvelopeSvgPath(
-  time: number[],
-  values: number[],
+  time: ArrayLike<number>,
+  values: ArrayLike<number>,
   startIdx: number,
   endIdx: number,
   mapX: (t: number) => number,
@@ -211,7 +211,7 @@ function ensurePixelColumnScratch(scratch: PixelColumnScratch, width: number): P
  * against `[viewStart, viewEnd]`, returning `null` if the reference run does not overlap.
  */
 export function computeReferenceWindow(
-  refTime: number[],
+  refTime: ArrayLike<number>,
   viewStart: number,
   viewEnd: number,
 ): { i0: number; i1: number } | null {
@@ -255,8 +255,8 @@ export function computeReferenceWindow(
  * Output values are bit-identical to {@link computePixelColumns}.
  */
 export function computePixelColumnsInto(
-  time: number[],
-  values: number[],
+  time: ArrayLike<number>,
+  values: ArrayLike<number>,
   viewStart: number,
   viewEnd: number,
   plotWidth: number,
@@ -356,8 +356,8 @@ export function computePixelColumnsInto(
  * clamping out-of-range sample values to edge columns.
  */
 export function computePixelColumns(
-  time: number[],
-  values: number[],
+  time: ArrayLike<number>,
+  values: ArrayLike<number>,
   viewStart: number,
   viewEnd: number,
   plotWidth: number,
