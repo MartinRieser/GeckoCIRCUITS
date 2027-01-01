@@ -401,4 +401,115 @@ class LUDecompositionTest {
         assertThrows(IllegalArgumentException.class,
                 () -> lu.solveWithIterativeRefinement(new double[][]{{1.0}, {1.0}}, b, new double[2], 3));
     }
+
+    private static double[] flattenRowMajor(final double[][] a) {
+        final int n = a.length;
+        final double[] flat = new double[n * n];
+        for (int i = 0; i < n; i++) {
+            System.arraycopy(a[i], 0, flat, i * n, n);
+        }
+        return flat;
+    }
+
+    @Test
+    void testFromFlatRowMajor_exactBitParityOnRandomAndMnaLikeMatrices() {
+        // Matrix(double[][]) does not accept 0x0 arrays; verify flat 0x0 separately.
+        final LUDecomposition emptyLu = LUDecomposition.fromFlatRowMajor(new double[0], 0);
+        assertTrue(emptyLu.isNonsingular());
+        assertEquals(1.0, emptyLu.det(), 0.0);
+        assertEquals(0, emptyLu.getPivot().length);
+
+        final java.util.Random rng = new java.util.Random(12345L);
+        for (final int size : new int[]{1, 2, 5, 16, 40}) {
+            final double[][] a = new double[size][size];
+            final double[] b = new double[size];
+            final double[][] bCol = new double[size][1];
+            for (int i = 0; i < size; i++) {
+                for (int j = 0; j < size; j++) {
+                    a[i][j] = rng.nextDouble() * 6.0 - 3.0;
+                }
+                if (size >= 5 && i % 3 == 0) {
+                    // Zero diagonal entry like a voltage source constraint row
+                    a[i][i] = 0.0;
+                } else {
+                    a[i][i] += (a[i][i] >= 0.0 ? 4.0 : -4.0);
+                }
+                b[i] = rng.nextDouble() * 10.0 - 5.0;
+                bCol[i][0] = b[i];
+            }
+
+            final double[] flat = flattenRowMajor(a);
+            final LUDecomposition ref = new LUDecomposition(new Matrix(a));
+            final LUDecomposition flatLu = LUDecomposition.fromFlatRowMajor(flat, size);
+
+            assertEquals(ref.isNonsingular(), flatLu.isNonsingular());
+            assertArrayEquals(ref.getPivot(), flatLu.getPivot());
+            assertArrayEquals(ref.getDoublePivot(), flatLu.getDoublePivot(), 0.0);
+            assertEquals(Double.doubleToRawLongBits(ref.det()), Double.doubleToRawLongBits(flatLu.det()));
+
+            final double[][] refL = ref.getL().getArray();
+            final double[][] flatL = flatLu.getL().getArray();
+            final double[][] refU = ref.getU().getArray();
+            final double[][] flatU = flatLu.getU().getArray();
+            for (int i = 0; i < size; i++) {
+                assertArrayEquals(refL[i], flatL[i], 0.0);
+                assertArrayEquals(refU[i], flatU[i], 0.0);
+            }
+
+            if (size > 0 && ref.isNonsingular()) {
+                final double[] xRef = new double[size];
+                final double[] xFlat = new double[size];
+                ref.solveVector(b, xRef);
+                flatLu.solveVector(b, xFlat);
+                assertArrayEquals(xRef, xFlat, 0.0);
+
+                final Matrix mRef = ref.solve(new Matrix(bCol));
+                final Matrix mFlat = flatLu.solve(new Matrix(bCol));
+                for (int i = 0; i < size; i++) {
+                    assertEquals(mRef.get(i, 0), mFlat.get(i, 0), 0.0);
+                }
+
+                // Snapshot immutability: mutating input flat[] must not change solved results
+                java.util.Arrays.fill(flat, 999.0);
+                final double[] xAfterMutate = new double[size];
+                flatLu.solveVector(b, xAfterMutate);
+                assertArrayEquals(xRef, xAfterMutate, 0.0);
+            }
+        }
+
+        // Stiff MNA-like matrix spanning 1e-7 .. 1e8 with voltage source row/col
+        final double[][] mna = {
+                {1.0, 0.0, 0.0, 0.0},
+                {-1e8, 1e8 + 1e-3, -1e-3, 1.0},
+                {0.0, -1e-3, 1e-3 + 1e-7, 0.0},
+                {0.0, 1.0, 0.0, 0.0}
+        };
+        final double[] bMna = {0.0, 0.0, 1e-4, 12.0};
+        final LUDecomposition refMna = new LUDecomposition(new Matrix(mna));
+        final LUDecomposition flatMna = LUDecomposition.fromFlatRowMajor(flattenRowMajor(mna), 4);
+        assertEquals(refMna.isNonsingular(), flatMna.isNonsingular());
+        assertArrayEquals(refMna.getPivot(), flatMna.getPivot());
+        assertEquals(Double.doubleToRawLongBits(refMna.det()), Double.doubleToRawLongBits(flatMna.det()));
+        final double[] xRefMna = new double[4];
+        final double[] xFlatMna = new double[4];
+        refMna.solveVector(bMna, xRefMna);
+        flatMna.solveVector(bMna, xFlatMna);
+        assertArrayEquals(xRefMna, xFlatMna, 0.0);
+    }
+
+    @Test
+    void testFromFlatRowMajor_singularAndValidation() {
+        final double[][] singular = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}};
+        final LUDecomposition ref = new LUDecomposition(new Matrix(singular));
+        final LUDecomposition flat = LUDecomposition.fromFlatRowMajor(flattenRowMajor(singular), 3);
+        assertEquals(ref.isNonsingular(), flat.isNonsingular());
+        assertFalse(flat.isNonsingular());
+        assertArrayEquals(ref.getPivot(), flat.getPivot());
+        assertEquals(ref.det(), flat.det(), 0.0);
+        assertThrows(RuntimeException.class, () -> flat.solveVector(new double[3], new double[3]));
+
+        assertThrows(IllegalArgumentException.class, () -> LUDecomposition.fromFlatRowMajor(null, 2));
+        assertThrows(IllegalArgumentException.class, () -> LUDecomposition.fromFlatRowMajor(new double[4], -1));
+        assertThrows(IllegalArgumentException.class, () -> LUDecomposition.fromFlatRowMajor(new double[3], 2));
+    }
 }
