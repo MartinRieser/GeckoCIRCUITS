@@ -60,17 +60,11 @@ public final class SemiconductorLossEngine {
     /** Indexed loss signal prefix followed by the device list index in brackets. */
     public static final String PREFIX_INDEXED_LOSS = "P_loss[";
 
-    /** Default turn-on reference energy for auto-created models [J]. */
-    private static final double DEFAULT_TURN_ON_ENERGY = 1e-3;
+    /** Reference placeholder for zero-energy unconfigured switching calculators [A]. */
+    private static final double NEUTRAL_REF_CURRENT = 1.0;
 
-    /** Default turn-off reference energy for auto-created models [J]. */
-    private static final double DEFAULT_TURN_OFF_ENERGY = 1e-3;
-
-    /** Default reference current for auto-created switching energy models [A]. */
-    private static final double DEFAULT_SWITCHING_REFERENCE_CURRENT = 10.0;
-
-    /** Default reference voltage for auto-created switching energy models [V]. */
-    private static final double DEFAULT_SWITCHING_REFERENCE_VOLTAGE = 600.0;
+    /** Reference placeholder for zero-energy unconfigured switching calculators [V]. */
+    private static final double NEUTRAL_REF_VOLTAGE = 1.0;
 
     private final Map<Integer, SemiconductorDeviceLossModel> modelsByIndex = new LinkedHashMap<>();
     private final Map<String, SemiconductorDeviceLossModel> modelsByName = new LinkedHashMap<>();
@@ -87,7 +81,9 @@ public final class SemiconductorLossEngine {
 
     /**
      * Initializes the loss engine from a circuit netlist, automatically detecting
-     * all semiconductor switches and creating default loss models for each.
+     * all semiconductor switches and creating default conduction loss models for each.
+     * Switching losses default to {@code 0 W} until an explicit datasheet or
+     * scaled-energy model is registered.
      *
      * @param netlist circuit netlist containing topology and parameters
      * @return this engine for method chaining
@@ -324,10 +320,11 @@ public final class SemiconductorLossEngine {
         // via registerDeviceModel for calibrated results.
         model.configureInstantaneousProductConduction();
 
-        // Neutral default switching energies: real datasheet values should be
-        // configured per device via registerDeviceModel for accurate results
-        model.configureScaledEnergySwitching(DEFAULT_TURN_ON_ENERGY, DEFAULT_TURN_OFF_ENERGY,
-                DEFAULT_SWITCHING_REFERENCE_CURRENT, DEFAULT_SWITCHING_REFERENCE_VOLTAGE, 0.0);
+        // Do not invent synthetic switching energies (previously 1 mJ @ 10 A / 600 V)
+        // for unconfigured semiconductors. Emit 0 W switching loss until a real
+        // datasheet or scaled-energy model is explicitly configured via registerDeviceModel.
+        model.configureScaledEnergySwitching(0.0, 0.0,
+                NEUTRAL_REF_CURRENT, NEUTRAL_REF_VOLTAGE, 0.0);
 
         return model;
     }
