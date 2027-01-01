@@ -1,7 +1,7 @@
 package gecko.rest.config;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.web.server.context.WebServerInitializedEvent;
 import org.springframework.context.ApplicationListener;
 import org.springframework.stereotype.Component;
@@ -18,13 +18,13 @@ import org.springframework.stereotype.Component;
 public class EngineReadyLogger implements ApplicationListener<WebServerInitializedEvent> {
 
     public static final String READY_PREFIX = "GECKO_READY ";
-    private static final Logger LOGGER = LogManager.getLogger(EngineReadyLogger.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(EngineReadyLogger.class);
 
     @Override
     public void onApplicationEvent(WebServerInitializedEvent event) {
         String readyLine = READY_PREFIX + readyUrl(event.getWebServer().getPort());
         LOGGER.info(readyLine);
-        // stdout is piped to the shell's readiness reader; log4j console
+        // stdout is piped to the shell's readiness reader; SLF4J console
         // output is buffered, so flush explicitly
         System.out.println(readyLine);
         System.out.flush();
