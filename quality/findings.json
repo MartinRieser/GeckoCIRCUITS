@@ -163,8 +163,8 @@
       "kind": "lint_suppression_inventory",
       "severity": "low",
       "status": "accepted-risk",
-      "evidence": "156 @SuppressWarnings(\"unchecked\") (126 test, 30 MCP main), 4 @SuppressFBWarnings with justification, 1 noqa with reason, 2 ts-expect-error with explanation",
-      "notes": "All low baseline findings reviewed: unchecked suppressions cover typed casts from Map/Object JSON payloads; every other suppression includes an explicit justification. Retained in baseline as accepted inventory."
+      "evidence": "181 low baseline findings (50 medium, 181 low total): 168 @SuppressWarnings(\"unchecked\") (134 test, 34 MCP main), 4 @SuppressWarnings(\"removal\") on deprecated getDataArray(), 4 @SuppressFBWarnings with justification, 1 noqa with reason, 4 @ts-expect-error explaining dynamic node imports",
+      "notes": "All low baseline findings reviewed: unchecked suppressions cover typed casts from Map/Object JSON payloads; removal suppressions cover deprecated getDataArray() overrides/tests; every other suppression includes an explicit justification. Retained in baseline as accepted inventory (synced with quality/PLAN.md)."
     },
     {
       "id": "AUD-0014",
