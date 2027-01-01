@@ -43,12 +43,23 @@ pub fn engine_paths(resource_dir: &Path) -> Result<EnginePaths, String> {
     Ok(EnginePaths { java, jar })
 }
 
+/// Returns the sibling JDK 25 AOT cache path (`gecko-rest-api.aot`) when present
+/// alongside the engine jar.
+pub fn aot_cache_path(jar: &Path) -> Option<PathBuf> {
+    let aot = jar.with_file_name("gecko-rest-api.aot");
+    aot.is_file().then_some(aot)
+}
+
 /// Command line for the engine: desktop Spring profile, local-only, ephemeral
 /// port (printed via the `GECKO_READY` line), heap sized like the existing
-/// launchers, and the shell's PID for `ParentWatchdog`.
+/// launchers, optional JDK 25 AOT cache when `gecko-rest-api.aot` sits next to
+/// the jar, and the shell's PID for `ParentWatchdog`.
 pub fn build_java_args(jar: &Path, parent_pid: u32) -> Vec<String> {
-    vec![
-        "-Xmx2g".to_string(),
+    let mut args = vec!["-Xmx2g".to_string()];
+    if let Some(aot_cache) = aot_cache_path(jar) {
+        args.push(format!("-XX:AOTCache={}", aot_cache.to_string_lossy()));
+    }
+    args.extend([
         // C-library blocks (typ 88) bind native code via the FFM API
         "--enable-native-access=ALL-UNNAMED".to_string(),
         "-jar".to_string(),
@@ -57,7 +68,8 @@ pub fn build_java_args(jar: &Path, parent_pid: u32) -> Vec<String> {
         "--server.port=0".to_string(),
         "--server.address=127.0.0.1".to_string(),
         format!("--gecko.parent-pid={parent_pid}"),
-    ]
+    ]);
+    args
 }
 
 /// A running engine JVM; killed and reaped on drop so quitting the shell
@@ -231,6 +243,31 @@ mod tests {
                 "--gecko.parent-pid=4242".to_string(),
             ]
         );
+    }
+
+    #[test]
+    fn java_args_include_aot_cache_when_present_and_omit_when_absent() {
+        let root = tempfile_dir();
+        let jar = root.join("gecko-rest-api.jar");
+        std::fs::write(&jar, b"jar").unwrap();
+
+        let without_aot = build_java_args(&jar, 99);
+        assert!(
+            !without_aot.iter().any(|a| a.starts_with("-XX:AOTCache=")),
+            "must omit -XX:AOTCache when absent: {without_aot:?}"
+        );
+        assert!(aot_cache_path(&jar).is_none());
+
+        let aot = root.join("gecko-rest-api.aot");
+        std::fs::write(&aot, b"aot").unwrap();
+        let with_aot = build_java_args(&jar, 99);
+        let expected_flag = format!("-XX:AOTCache={}", aot.to_string_lossy());
+        assert!(
+            with_aot.contains(&expected_flag),
+            "expected {expected_flag} in {with_aot:?}"
+        );
+        assert_eq!(aot_cache_path(&jar).as_deref(), Some(aot.as_path()));
+        cleanup(&root);
     }
 
     #[test]

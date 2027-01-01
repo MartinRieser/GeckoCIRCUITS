@@ -15,6 +15,7 @@ package gecko.mcp;
 
 import gecko.core.io.CircuitFileParser;
 import gecko.core.io.CircuitModel;
+import gecko.core.signal.SpectralAnalyzer;
 import gecko.core.simulation.SimulationResult;
 
 import java.nio.file.Files;
@@ -141,7 +142,6 @@ final class FrequencyAnalysis {
         boolean downsampled = rawWindowSamples > nFft;
 
         double[] re = new double[nFft];
-        double[] im = new double[nFft];
         double mean = 0;
         int cursor = i0;
         if (downsampled) {
@@ -197,25 +197,14 @@ final class FrequencyAnalysis {
         String effectiveWindow = windowType;
         String windowWarning = null;
 
-        double winSum = 0;
-        double winSqSum = 0;
-        for (int k = 0; k < nFft; k++) {
-            double w = "hann".equals(effectiveWindow) ? 0.5 * (1.0 - Math.cos((2.0 * Math.PI * k) / nFft)) : 1.0;
-            re[k] = centered[k] * w;
-            im[k] = 0.0;
-            winSum += w;
-            winSqSum += w * w;
-        }
-        double enbw = winSum > 0.0 ? (nFft * winSqSum) / (winSum * winSum) : 1.0;
-        radix2Fft(re, im);
-
-        int half = nFft / 2;
-        double[] mag = new double[half];
-        double norm = winSum > 0 ? (2.0 / winSum) : 1.0;
+        SpectralAnalyzer.Window analyzerWindow = SpectralAnalyzer.Window.fromName(effectiveWindow);
+        SpectralAnalyzer.Spectrum spectrum = SpectralAnalyzer.analyzeReal(centered, analyzerWindow);
+        double enbw = spectrum.enbw();
+        int half = spectrum.binCount();
+        double[] mag = spectrum.magnitudePeak();
         int fundBin = 1;
         double fundMag = 0;
         for (int b = 1; b < half; b++) {
-            mag[b] = Math.hypot(re[b], im[b]) * norm;
             if (mag[b] > fundMag) {
                 fundMag = mag[b];
                 fundBin = b;
@@ -223,19 +212,16 @@ final class FrequencyAnalysis {
         }
         // A Hann window on a single-cycle window (fundBin == 1) spreads 50% of H1 into bin 2 (H2),
         // producing ~50% phantom THD on a pure sine wave. Fall back to rectangular windowing.
-        if ("hann".equals(effectiveWindow) && fundBin < 2) {
+        if (analyzerWindow == SpectralAnalyzer.Window.HANN && fundBin < 2) {
             effectiveWindow = "rect";
             windowWarning = "Window covers fewer than 2 fundamental cycles (fundBin=" + fundBin
                     + "); switched from Hann to rectangular window to avoid H1 mainlobe leakage into H2. "
                     + "Use >= 2 cycles (longer duration or smaller window_start_frac) for Hann-windowed FFT.";
-            System.arraycopy(centered, 0, re, 0, nFft);
-            java.util.Arrays.fill(im, 0.0);
-            radix2Fft(re, im);
-            norm = 2.0 / nFft;
+            spectrum = SpectralAnalyzer.analyzeReal(centered, SpectralAnalyzer.Window.RECT);
+            mag = spectrum.magnitudePeak();
             fundBin = 1;
             fundMag = 0;
             for (int b = 1; b < half; b++) {
-                mag[b] = Math.hypot(re[b], im[b]) * norm;
                 if (mag[b] > fundMag) {
                     fundMag = mag[b];
                     fundBin = b;
@@ -612,45 +598,6 @@ final class FrequencyAnalysis {
         double re = (2.0 * sumRe) / winSum;
         double im = (2.0 * sumIm) / winSum;
         return new double[]{Math.hypot(re, im), Math.atan2(im, re)};
-    }
-
-    private static void radix2Fft(double[] re, double[] im) {
-        int n = re.length;
-        for (int i = 1, j = 0; i < n; i++) {
-            int bit = n >> 1;
-            for (; (j & bit) != 0; bit >>= 1) j ^= bit;
-            j ^= bit;
-            if (i < j) {
-                double tr = re[i];
-                re[i] = re[j];
-                re[j] = tr;
-                double ti = im[i];
-                im[i] = im[j];
-                im[j] = ti;
-            }
-        }
-        for (int len = 2; len <= n; len <<= 1) {
-            double ang = (-2.0 * Math.PI) / len;
-            double wlenRe = Math.cos(ang);
-            double wlenIm = Math.sin(ang);
-            for (int i = 0; i < n; i += len) {
-                double wRe = 1.0;
-                double wIm = 0.0;
-                for (int j = 0; j < len / 2; j++) {
-                    double uRe = re[i + j];
-                    double uIm = im[i + j];
-                    double vRe = re[i + j + len / 2] * wRe - im[i + j + len / 2] * wIm;
-                    double vIm = re[i + j + len / 2] * wIm + im[i + j + len / 2] * wRe;
-                    re[i + j] = uRe + vRe;
-                    im[i + j] = uIm + vIm;
-                    re[i + j + len / 2] = uRe - vRe;
-                    im[i + j + len / 2] = uIm - vIm;
-                    double nextWRe = wRe * wlenRe - wIm * wlenIm;
-                    wIm = wRe * wlenIm + wIm * wlenRe;
-                    wRe = nextWRe;
-                }
-            }
-        }
     }
 
     private static double iecLimit(int order) {
