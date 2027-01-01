@@ -153,11 +153,12 @@ public final class MachineParameterUtils {
      * Time derivative of a nonlinear inductive residual flux using the same
      * integration stencil as the stamped {@code LK_L} base inductance:
      * backward Euler, trapezoidal (first step falls back to backward Euler), or
-     * Gear-Shichman BDF2 (first step falls back to backward Euler).
+     * BDF2 for Gear-Shichman and TR-BDF2 macro-steps (first step falls back to
+     * backward Euler).
      *
      * @param psiNow   residual flux at the current step
      * @param psiPrev  residual flux at the previous step
-     * @param psiPrev2 residual flux two steps ago (used by GS)
+     * @param psiPrev2 residual flux two steps ago (used by GS and TR-BDF2)
      * @param prevEmf  previously computed residual EMF (used by TRZ)
      * @param dt       timestep [s]
      * @param solverType active MNA solver
@@ -174,7 +175,7 @@ public final class MachineParameterUtils {
         if (solverType == SolverType.SOLVER_TRZ && hasPrevPrev) {
             return 2.0 * (psiNow - psiPrev) / dt - prevEmf;
         }
-        if (solverType == SolverType.SOLVER_GS && hasPrevPrev) {
+        if ((solverType == SolverType.SOLVER_GS || solverType == SolverType.SOLVER_TRBDF2) && hasPrevPrev) {
             return (1.5 * psiNow - 2.0 * psiPrev + 0.5 * psiPrev2) / dt;
         }
         return (psiNow - psiPrev) / dt;

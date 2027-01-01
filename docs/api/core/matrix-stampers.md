@@ -143,7 +143,8 @@ Configuration context for the simulation solver, specifying which integration me
 |--------|----------|-------------|
 | Backward Euler | `SOLVER_BE` | First-order implicit, unconditionally stable |
 | Trapezoidal | `SOLVER_TRZ` | Second-order, may exhibit numerical oscillation |
-| Gear-Shichman | `SOLVER_GS` | Multi-step, good for stiff circuits |
+| Gear-Shichman | `SOLVER_GS` | Multi-step BDF2 with variable-step ratio scaling (`r = dt_n / dt_{n-1}`), good for stiff circuits |
+| TR-BDF2 | `SOLVER_TRBDF2` | L-stable second-order Bank et al. (1985) composite method (TRZ stage `gamma = 2 - sqrt(2)` followed by BDF2 stage `1 - gamma`) |
 
 ## Related
 

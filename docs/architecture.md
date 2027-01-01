@@ -65,7 +65,7 @@ GeckoCIRCUITS/
 1. **Parser (`gecko.core.io.CircuitFileParser`)**: Reads plain UTF-8 `.ipes` circuit files (plus gzip-compressed `.ipes` archives).
 2. **Design Rule Check (`CircuitValidator`)**: Verifies ground references, short circuits, floating terminals, and control-block syntax/libraries.
 3. **Netlist & MNA Stampers (`gecko.core.circuit.netlist`, `gecko.core.circuit.matrix`)**: `IMatrixStamper` and `IStatefulStamper` implementations stamp conductances/sources into `MatrixAccumulator` and track switching transitions.
-4. **Solvers (`gecko.core.simulation.solver`)**: Backward Euler (`SOLVER_BE`), Trapezoidal (`SOLVER_TRZ`), and Gear-Shichman (`SOLVER_GS`), plus `ZeroCrossingDetector`, `SwitchLuCache` (bitmask `(switchMask, dtBits)` LU factorization cache), Anderson Acceleration (`AA(1)`) for electric machine coupling, and multi-domain coupling (`DomainCoupler`).
+4. **Solvers (`gecko.core.simulation.solver`)**: Backward Euler (`SOLVER_BE`), Trapezoidal (`SOLVER_TRZ`), variable-step Gear-Shichman BDF2 (`SOLVER_GS`, step-ratio coefficients `bdf2A0`/`bdf2A1`/`bdf2A2`), and L-stable second-order TR-BDF2 (`SOLVER_TRBDF2`, Bank et al. 1985), plus `ZeroCrossingDetector`, `SwitchLuCache` (bitmask `(switchMask, dtBits)` LU factorization cache), Anderson Acceleration (`AA(1)`) for electric machine coupling, and multi-domain coupling (`DomainCoupler`).
 5. **Control & Firmware Blocks**:
    - **74 calculator classes** under `gecko.core.control.calculators` implementing `AbstractControlCalculatable`.
    - **Script Block (`typ 61`)**: Pure-Java per-step script evaluator (`ScriptBlockCalculator`).

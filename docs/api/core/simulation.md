@@ -72,7 +72,7 @@ Immutable configuration for a headless simulation run. Built using the builder p
 | `circuitFile(path)` | `String` | Path to `.ipes` circuit file |
 | `stepWidth(dt)` | `double` | Simulation time step (seconds) |
 | `simulationDuration(t)` | `double` | Total simulation time (seconds) |
-| `solverType(type)` | `SolverType` | Solver algorithm (BE, TRZ, GS) |
+| `solverType(type)` | `SolverType` | Solver algorithm (BE, TRZ, GS, TR-BDF2) |
 | `adaptiveStepSize(flag)` | `boolean` | Enable LTE-based adaptive step-size control (mutually exclusive with `pwmEventStepping`) |
 | `pwmEventStepping(flag)` | `boolean` | Enable PWM-event-aligned variable stepping across switching edges and dwell intervals (MCP + core only; not exposed in REST/UI) |
 | `relativeTolerance(tol)` | `double` | Relative LTE tolerance for adaptive stepping (must be positive) |
@@ -181,4 +181,5 @@ Available solver algorithms for circuit simulation.
 |-------|-------------|
 | `SOLVER_BE` | Backward Euler - simple, stable, first-order |
 | `SOLVER_TRZ` | Trapezoidal - second-order, potential oscillation |
-| `SOLVER_GS` | Gear-Shichman - multi-step, good for stiff systems |
+| `SOLVER_GS` | Gear-Shichman - second-order A-stable BDF2 with variable-step ratio scaling (`r = dt_n / dt_{n-1}`) |
+| `SOLVER_TRBDF2` | TR-BDF2 - L-stable second-order composite method (TRZ sub-step `gamma = 2 - sqrt(2)` + BDF2 sub-step `1 - gamma`) |
