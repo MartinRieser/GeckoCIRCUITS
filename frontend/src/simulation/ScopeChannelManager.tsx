@@ -322,92 +322,42 @@ export function ScopeChannelManager({
       <div
         key={sig.name}
         data-testid={`scope-signal-row-${sig.name}`}
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          padding: isNested ? '5px 10px' : '6px 12px',
-          borderRadius: '5px',
-          background: isAssigned ? 'rgba(56, 189, 248, 0.08)' : 'var(--surface)',
-          border: `1px solid ${isAssigned ? 'rgba(56, 189, 248, 0.4)' : 'var(--border)'}`,
-          transition: 'all 0.15s ease',
-          gap: 8,
-        }}
+        className={`scope-cm-signal-row${isNested ? ' nested' : ''}${isAssigned ? ' assigned' : ''}`}
       >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0, flex: 1 }}>
+        <div className="scope-cm-signal-info">
           <span
+            className="scope-cm-signal-dot"
             style={{
-              width: 10,
-              height: 10,
-              borderRadius: '50%',
               backgroundColor: color,
-              display: 'inline-block',
               boxShadow: `0 0 6px ${color}80`,
-              flexShrink: 0,
             }}
           />
-          <div style={{ display: 'flex', alignItems: 'baseline', gap: 6, minWidth: 0, flexWrap: 'wrap' }}>
-            <span
-              style={{
-                fontWeight: isAssigned ? 700 : 600,
-                color: 'var(--text)',
-                fontFamily: 'monospace',
-                fontSize: '13px',
-              }}
-            >
+          <div className="scope-cm-signal-labels">
+            <span className={`scope-cm-signal-name${isAssigned ? ' assigned' : ''}`}>
               {sig.name}
             </span>
             {unit && (
-              <span
-                style={{
-                  fontSize: '10px',
-                  fontWeight: 600,
-                  background: 'var(--panel)',
-                  border: '1px solid var(--border)',
-                  color: 'var(--text-muted)',
-                  padding: '1px 5px',
-                  borderRadius: '3px',
-                }}
-              >
+              <span className="scope-cm-signal-unit">
                 {unit}
               </span>
             )}
             {sig.sourceDescription && (
-              <span
-                style={{
-                  fontSize: '11px',
-                  color: 'var(--text-muted)',
-                  whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                }}
-                title={sig.sourceDescription}
-              >
+              <span className="scope-cm-signal-desc" title={sig.sourceDescription}>
                 {sig.sourceDescription}
               </span>
             )}
           </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+        <div className="scope-cm-signal-actions">
           {isAssigned ? (
             <>
-              <span
-                style={{
-                  fontSize: '10px',
-                  fontWeight: 700,
-                  color,
-                  border: `1px solid ${color}`,
-                  padding: '2px 5px',
-                  borderRadius: '3px',
-                  background: 'var(--panel)',
-                }}
-              >
+              <span className="scope-cm-signal-ch-badge" style={{ color }}>
                 CH{channelIdx + 1}
               </span>
 
               {isMultiGraph && (
-                <div style={{ display: 'inline-flex', gap: 2 }}>
+                <div className="scope-cm-graph-pills">
                   {[1, 2, ...(displayLayout === '3-graphs' ? [3] : [])].map((g) => {
                     const isSelected = currentG === g;
                     return (
@@ -416,16 +366,7 @@ export function ScopeChannelManager({
                         type="button"
                         onClick={() => onSetSignalGraph?.(sig.name, g)}
                         title={`Assign ${sig.name} to Graph ${g}`}
-                        style={{
-                          border: isSelected ? '1px solid var(--accent, #38bdf8)' : '1px solid var(--border)',
-                          background: isSelected ? 'var(--accent, #38bdf8)' : 'transparent',
-                          color: isSelected ? '#ffffff' : 'var(--text-muted)',
-                          borderRadius: '3px',
-                          fontSize: '9px',
-                          padding: '1px 4px',
-                          cursor: 'pointer',
-                          fontWeight: isSelected ? 700 : 500,
-                        }}
+                        className={`scope-cm-graph-pill${isSelected ? ' active' : ''}`}
                       >
                         G{g}
                       </button>
@@ -436,9 +377,8 @@ export function ScopeChannelManager({
 
               <button
                 type="button"
-                className="sim-mini-btn"
+                className="sim-mini-btn scope-cm-btn-remove"
                 onClick={() => onRemoveChannel(sig.name)}
-                style={{ color: 'var(--danger, #f43f5e)', borderColor: 'rgba(244, 63, 94, 0.3)' }}
               >
                 Remove
               </button>
@@ -446,15 +386,14 @@ export function ScopeChannelManager({
           ) : (
             <>
               {isMultiGraph && (
-                <div style={{ display: 'inline-flex', gap: 2 }}>
+                <div className="scope-cm-graph-pills">
                   {[1, 2, ...(displayLayout === '3-graphs' ? [3] : [])].map((g) => (
                     <button
                       key={g}
                       type="button"
-                      className="sim-mini-btn"
+                      className="sim-mini-btn scope-cm-btn-add-graph"
                       onClick={() => handleAdd(sig.name, g)}
                       title={`Add directly to Graph ${g}`}
-                      style={{ fontSize: '10px', padding: '2px 5px' }}
                     >
                       + G{g}
                     </button>
@@ -463,9 +402,8 @@ export function ScopeChannelManager({
               )}
               <button
                 type="button"
-                className="sim-mini-btn"
+                className="sim-mini-btn scope-cm-btn-add"
                 onClick={() => handleAdd(sig.name)}
-                style={{ color: 'var(--accent, #38bdf8)', borderColor: 'rgba(56, 189, 248, 0.3)' }}
               >
                 + Add to Scope
               </button>
@@ -478,103 +416,46 @@ export function ScopeChannelManager({
 
   return (
     <div
-      className="modal-backdrop"
-      style={{
-        position: 'fixed',
-        inset: 0,
-        zIndex: 9999,
-        background: 'rgba(0, 0, 0, 0.65)',
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        backdropFilter: 'blur(3px)',
-      }}
+      className="modal-backdrop scope-cm-backdrop"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
       data-testid="scope-channel-manager-modal"
     >
-      <div
-        ref={modalRef}
-        className="modal-card"
-        style={{
-          width: '92%',
-          maxWidth: '740px',
-          maxHeight: '88vh',
-          display: 'flex',
-          flexDirection: 'column',
-          background: 'var(--panel)',
-          border: '1px solid var(--border)',
-          borderRadius: '8px',
-          boxShadow: '0 12px 36px rgba(0,0,0,0.4)',
-          overflow: 'hidden',
-        }}
-      >
+      <div ref={modalRef} className="modal-card scope-cm-card">
         {/* Modal Header */}
-        <div
-          className="modal-header"
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            padding: '14px 18px',
-            borderBottom: '1px solid var(--border)',
-            background: 'var(--panel-header, var(--panel))',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+        <div className="modal-header scope-cm-header">
+          <div className="scope-cm-header-left">
             <IconScope size={18} />
             <div>
-              <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text)' }}>
+              <div className="scope-cm-title">
                 Scope Channel Manager: {scopeName}
               </div>
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+              <div className="scope-cm-subtitle">
                 Browse and bind component currents, voltages, net potentials, and control signals directly to the oscilloscope.
               </div>
             </div>
           </div>
           <button
             type="button"
-            className="action-icon-btn"
+            className="action-icon-btn scope-cm-close-btn"
             onClick={onClose}
             title="Close (Esc)"
-            style={{ fontSize: '16px', padding: '4px 8px' }}
           >
             ✕
           </button>
         </div>
 
         {/* Modal Body */}
-        <div
-          className="modal-body"
-          style={{
-            padding: '16px 18px',
-            overflowY: 'auto',
-            display: 'flex',
-            flexDirection: 'column',
-            gap: 12,
-          }}
-        >
+        <div className="modal-body scope-cm-body">
           {/* Display Layout & Auto-Group Strip */}
-          <div
-            style={{
-              padding: '10px 14px',
-              background: 'var(--surface)',
-              borderRadius: '6px',
-              border: '1px solid var(--border)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 12,
-              flexWrap: 'wrap',
-            }}
-          >
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)' }}>
+          <div className="scope-cm-strip scope-cm-layout-strip">
+            <div className="scope-cm-inline-group">
+              <span className="scope-cm-strip-label">
                 Display Layout:
               </span>
               {onDisplayLayoutChange && (
-                <div className="segmented-control" style={{ display: 'flex' }}>
+                <div className="segmented-control scope-cm-segmented">
                   <button
                     type="button"
                     className={`segmented-btn ${displayLayout === 'overlay' ? 'active' : ''}`}
@@ -612,58 +493,53 @@ export function ScopeChannelManager({
             </div>
 
             {isMultiGraph && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <div className="scope-cm-inline-group">
                 {onAutoGroupByCategory && (
                   <button
                     type="button"
-                    className="sim-mini-btn"
+                    className="sim-mini-btn scope-cm-mini-btn-icon"
                     onClick={onAutoGroupByCategory}
                     title="Automatically organize signals: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
-                    style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: 4 }}
                   >
                     <IconAutoGroup size={12} /> Auto-Group (V / I / Ctrl)
                   </button>
                 )}
 
-                <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
-                  <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontWeight: 600 }}>
+                <div className="scope-cm-inline-tight">
+                  <span className="scope-cm-subplot-label">
                     Default Subplot:
                   </span>
-                  <div className="segmented-control" style={{ display: 'flex' }}>
+                  <div className="segmented-control scope-cm-segmented">
                     <button
                       type="button"
-                      className={`segmented-btn ${targetSubplot === 'auto' ? 'active' : ''}`}
+                      className={`segmented-btn scope-cm-subplot-btn ${targetSubplot === 'auto' ? 'active' : ''}`}
                       onClick={() => setTargetSubplot('auto')}
                       title="Auto: Voltages to Graph 1, Currents to Graph 2, Control to Graph 3"
-                      style={{ fontSize: '10px', padding: '2px 6px' }}
                     >
                       Auto
                     </button>
                     <button
                       type="button"
-                      className={`segmented-btn ${targetSubplot === 1 ? 'active' : ''}`}
+                      className={`segmented-btn scope-cm-subplot-btn ${targetSubplot === 1 ? 'active' : ''}`}
                       onClick={() => setTargetSubplot(1)}
                       title="Route added signals to Graph 1"
-                      style={{ fontSize: '10px', padding: '2px 6px' }}
                     >
                       Graph 1
                     </button>
                     <button
                       type="button"
-                      className={`segmented-btn ${targetSubplot === 2 ? 'active' : ''}`}
+                      className={`segmented-btn scope-cm-subplot-btn ${targetSubplot === 2 ? 'active' : ''}`}
                       onClick={() => setTargetSubplot(2)}
                       title="Route added signals to Graph 2"
-                      style={{ fontSize: '10px', padding: '2px 6px' }}
                     >
                       Graph 2
                     </button>
                     {displayLayout === '3-graphs' && (
                       <button
                         type="button"
-                        className={`segmented-btn ${targetSubplot === 3 ? 'active' : ''}`}
+                        className={`segmented-btn scope-cm-subplot-btn ${targetSubplot === 3 ? 'active' : ''}`}
                         onClick={() => setTargetSubplot(3)}
                         title="Route added signals to Graph 3"
-                        style={{ fontSize: '10px', padding: '2px 6px' }}
                       >
                         Graph 3
                       </button>
@@ -675,33 +551,18 @@ export function ScopeChannelManager({
           </div>
 
           {/* Active Channels Strip */}
-          <div
-            style={{
-              padding: '10px 14px',
-              background: 'var(--surface)',
-              borderRadius: '6px',
-              border: '1px solid var(--border)',
-            }}
-          >
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 8,
-              }}
-            >
-              <span style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text)' }}>
+          <div className="scope-cm-strip">
+            <div className="scope-cm-active-header">
+              <span className="scope-cm-strip-label">
                 Active Channels ({assignedChannels.length})
               </span>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div className="scope-cm-actions-row">
                 {onAutoAddProbes && (
                   <button
                     type="button"
-                    className="sim-mini-btn"
+                    className="sim-mini-btn scope-cm-mini-btn-icon"
                     onClick={onAutoAddProbes}
                     title="Automatically add all measurement probes (voltmeters, ammeters) from the circuit"
-                    style={{ fontSize: '11px', display: 'flex', alignItems: 'center', gap: 4 }}
                   >
                     <IconAutoGroup size={12} /> Auto-Add Probes
                   </button>
@@ -709,10 +570,9 @@ export function ScopeChannelManager({
                 {onClearChannels && assignedChannels.length > 0 && (
                   <button
                     type="button"
-                    className="sim-mini-btn"
+                    className="sim-mini-btn scope-cm-mini-btn-danger"
                     onClick={onClearChannels}
                     title="Remove all channels from this scope"
-                    style={{ fontSize: '11px', color: 'var(--danger, #f43f5e)' }}
                   >
                     Clear All
                   </button>
@@ -721,45 +581,31 @@ export function ScopeChannelManager({
             </div>
 
             {assignedChannels.length === 0 ? (
-              <div style={{ fontSize: '12px', color: 'var(--text-muted)', fontStyle: 'italic' }}>
+              <div className="scope-cm-empty-active">
                 No channels currently assigned. Select signals below or click "Auto-Add Probes".
               </div>
             ) : (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+              <div className="scope-cm-chips-wrap">
                 {assignedChannels.map((sig, idx) => {
                   const color = colorOf(sig);
                   const unit = signalUnitByName.get(sig) ?? inferSignalUnit(sig);
                   return (
                     <div
                       key={sig}
-                      style={{
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        padding: '3px 8px',
-                        borderRadius: '4px',
-                        background: 'var(--panel)',
-                        border: `1px solid ${color}`,
-                        fontSize: '12px',
-                      }}
+                      className="scope-cm-channel-chip"
+                      style={{ borderColor: color }}
                     >
-                      <span
-                        style={{
-                          fontSize: '10px',
-                          fontWeight: 700,
-                          color,
-                        }}
-                      >
+                      <span className="scope-cm-channel-badge" style={{ color }}>
                         CH{idx + 1}
                       </span>
-                      <strong style={{ color: 'var(--text)', fontFamily: 'monospace' }}>{sig}</strong>
+                      <strong className="scope-cm-channel-name">{sig}</strong>
                       {unit && (
-                        <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                        <span className="scope-cm-channel-unit">
                           [{unit}]
                         </span>
                       )}
                       {isMultiGraph && (
-                        <div style={{ display: 'inline-flex', gap: 2, marginLeft: 2 }}>
+                        <div className="scope-cm-graph-pills-spaced">
                           {[1, 2, ...(displayLayout === '3-graphs' ? [3] : [])].map((g) => {
                             const currentG = resolveSignalGraph(sig, displayLayout, signalGraphs);
                             const isSelected = currentG === g;
@@ -769,16 +615,7 @@ export function ScopeChannelManager({
                                 type="button"
                                 onClick={() => onSetSignalGraph?.(sig, g)}
                                 title={`Move ${sig} to Graph ${g}`}
-                                style={{
-                                  border: isSelected ? '1px solid var(--accent, #38bdf8)' : '1px solid var(--border)',
-                                  background: isSelected ? 'var(--accent, #38bdf8)' : 'transparent',
-                                  color: isSelected ? '#ffffff' : 'var(--text-muted)',
-                                  borderRadius: '3px',
-                                  fontSize: '10px',
-                                  padding: '1px 4px',
-                                  cursor: 'pointer',
-                                  fontWeight: isSelected ? 700 : 500,
-                                }}
+                                className={`scope-cm-graph-pill scope-cm-graph-pill-lg${isSelected ? ' active' : ''}`}
                               >
                                 G{g}
                               </button>
@@ -790,15 +627,7 @@ export function ScopeChannelManager({
                         type="button"
                         onClick={() => onRemoveChannel(sig)}
                         title={`Remove ${sig} from scope`}
-                        style={{
-                          background: 'none',
-                          border: 'none',
-                          color: 'var(--text-muted)',
-                          cursor: 'pointer',
-                          padding: '0 2px',
-                          fontSize: '12px',
-                          lineHeight: 1,
-                        }}
+                        className="scope-cm-chip-remove"
                       >
                         ✕
                       </button>
@@ -810,27 +639,18 @@ export function ScopeChannelManager({
           </div>
 
           {/* Search, View Mode Toggle, and Clean Filter */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="scope-cm-filter-bar">
             <input
               ref={searchInputRef}
               type="text"
-              className="prop-input"
+              className="prop-input scope-cm-search-input"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Filter signals (e.g. V(out), pwm, I(L.1))..."
-              style={{ flex: '1 1 200px' }}
             />
 
             <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: 5,
-                fontSize: '11px',
-                color: 'var(--text-muted)',
-                cursor: 'pointer',
-                userSelect: 'none',
-              }}
+              className="scope-cm-advanced-label"
               title="Include duplicate wire aliases and unrecorded Ploss/Tj/Phi signals"
             >
               <input
@@ -843,7 +663,7 @@ export function ScopeChannelManager({
             </label>
 
             {/* View Mode Toggle: Tree View vs Flat View */}
-            <div className="segmented-control" style={{ display: 'flex' }}>
+            <div className="segmented-control scope-cm-segmented">
               <button
                 type="button"
                 className={`segmented-btn ${viewMode === 'tree' ? 'active' : ''}`}
@@ -866,7 +686,7 @@ export function ScopeChannelManager({
 
             {/* Flat View Category Pills */}
             {viewMode === 'flat' && (
-              <div className="segmented-control" style={{ display: 'flex' }}>
+              <div className="segmented-control scope-cm-segmented">
                 <button
                   type="button"
                   className={`segmented-btn ${activeCategory === 'all' ? 'active' : ''}`}
@@ -900,113 +720,68 @@ export function ScopeChannelManager({
           </div>
 
           {/* Main Signal Picker Area */}
-          <div
-            style={{
-              maxHeight: '380px',
-              minHeight: '220px',
-              overflowY: 'auto',
-              border: '1px solid var(--border)',
-              borderRadius: '6px',
-              padding: '8px',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 8,
-              background: 'var(--panel)',
-            }}
-            data-testid="scope-signals-container"
-          >
+          <div className="scope-cm-signals-container" data-testid="scope-signals-container">
             {viewMode === 'tree' ? (
               // HIERARCHICAL TREE VIEW MODE
               treeData.totalSignalsCount === 0 ? (
-                <div style={{ padding: '28px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <div className="scope-cm-empty-state">
                   No circuit signals match "{searchQuery}"
                 </div>
               ) : (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                <div className="scope-cm-tree-stack">
                   {/* 1. Power Components Section */}
                   {treeData.powerGroups.length > 0 && (
-                    <div
-                      style={{
-                        border: '1px solid var(--border)',
-                        borderRadius: '6px',
-                        overflow: 'hidden',
-                        background: 'var(--surface)',
-                      }}
-                      data-testid="scope-tree-power-section"
-                    >
+                    <div className="scope-cm-tree-section" data-testid="scope-tree-power-section">
                       <div
                         onClick={() => toggleSection('power')}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          cursor: 'pointer',
-                          background: 'rgba(56, 189, 248, 0.05)',
-                          userSelect: 'none',
-                          borderBottom: collapsedSections.has('power') ? 'none' : '1px solid var(--border)',
-                        }}
+                        className={`scope-cm-section-header power${collapsedSections.has('power') ? ' collapsed' : ''}`}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <div className="scope-cm-section-title-group">
+                          <span className="scope-cm-chevron">
                             {collapsedSections.has('power') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
                           <IconLosses size={14} />
-                          <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
+                          <strong className="scope-cm-section-title">
                             Power Components
                           </strong>
                         </div>
-                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <span className="scope-cm-section-count">
                           {treeData.powerGroups.length} component{treeData.powerGroups.length > 1 ? 's' : ''} (
                           {treeData.powerGroups.reduce((acc, g) => acc + g.signals.length, 0)} signals)
                         </span>
                       </div>
 
                       {!collapsedSections.has('power') && (
-                        <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                        <div className="scope-cm-section-body scope-cm-section-body-power">
                           {treeData.powerGroups.map((group) => {
                             const isCompCollapsed = !q && collapsedComponents.has(group.componentName);
                             return (
                               <div
                                 key={group.componentName}
-                                style={{
-                                  border: '1px solid var(--border)',
-                                  borderRadius: '5px',
-                                  background: 'var(--panel)',
-                                  overflow: 'hidden',
-                                }}
+                                className="scope-cm-comp-card"
                                 onMouseEnter={() => onHighlightComponent?.(group.componentName)}
                                 onMouseLeave={() => onHighlightComponent?.(null)}
                                 data-testid={`scope-tree-comp-${group.componentName}`}
                               >
                                 <div
                                   onClick={() => toggleComponent(group.componentName)}
-                                  style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    padding: '6px 10px',
-                                    cursor: 'pointer',
-                                    background: 'var(--surface)',
-                                    userSelect: 'none',
-                                    borderBottom: isCompCollapsed ? 'none' : '1px solid var(--border)',
-                                  }}
+                                  className={`scope-cm-comp-header${isCompCollapsed ? ' collapsed' : ''}`}
                                 >
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                                    <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                                  <div className="scope-cm-section-title-group">
+                                    <span className="scope-cm-chevron-sm">
                                       {isCompCollapsed ? <IconChevronRight size={11} /> : <IconChevronDown size={11} />}
                                     </span>
-                                    <strong style={{ fontSize: '12px', color: 'var(--text)' }}>
+                                    <strong className="scope-cm-comp-name">
                                       {group.componentName}
                                     </strong>
                                   </div>
-                                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                                  <div className="scope-cm-comp-actions">
+                                    <span className="scope-cm-section-count">
                                       {group.signals.length} signal{group.signals.length > 1 ? 's' : ''}
                                     </span>
                                     <button
                                       type="button"
-                                      className="sim-mini-btn"
+                                      className="sim-mini-btn scope-cm-add-all-btn"
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         group.signals.forEach((s) => {
@@ -1016,7 +791,6 @@ export function ScopeChannelManager({
                                         });
                                       }}
                                       title={`Add all signals for ${group.componentName} to scope`}
-                                      style={{ fontSize: '10px', padding: '1px 5px' }}
                                     >
                                       + Add all
                                     </button>
@@ -1024,7 +798,7 @@ export function ScopeChannelManager({
                                 </div>
 
                                 {!isCompCollapsed && (
-                                  <div style={{ padding: '6px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                  <div className="scope-cm-comp-body">
                                     {group.signals.map((sig) => renderSignalRow(sig, true))}
                                   </div>
                                 )}
@@ -1038,44 +812,27 @@ export function ScopeChannelManager({
 
                   {/* 2. Nets & Circuit Nodes Section */}
                   {treeData.nets.length > 0 && (
-                    <div
-                      style={{
-                        border: '1px solid var(--border)',
-                        borderRadius: '6px',
-                        overflow: 'hidden',
-                        background: 'var(--surface)',
-                      }}
-                      data-testid="scope-tree-nets-section"
-                    >
+                    <div className="scope-cm-tree-section" data-testid="scope-tree-nets-section">
                       <div
                         onClick={() => toggleSection('nets')}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          cursor: 'pointer',
-                          background: 'rgba(34, 197, 94, 0.05)',
-                          userSelect: 'none',
-                          borderBottom: collapsedSections.has('nets') ? 'none' : '1px solid var(--border)',
-                        }}
+                        className={`scope-cm-section-header nets${collapsedSections.has('nets') ? ' collapsed' : ''}`}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <div className="scope-cm-section-title-group">
+                          <span className="scope-cm-chevron">
                             {collapsedSections.has('nets') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
                           <IconCurves size={14} />
-                          <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
+                          <strong className="scope-cm-section-title">
                             Nets & Circuit Nodes
                           </strong>
                         </div>
-                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <span className="scope-cm-section-count">
                           {treeData.nets.length} signal{treeData.nets.length > 1 ? 's' : ''}
                         </span>
                       </div>
 
                       {!collapsedSections.has('nets') && (
-                        <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div className="scope-cm-section-body">
                           {treeData.nets.map((sig) => (
                             <div
                               key={sig.name}
@@ -1092,44 +849,27 @@ export function ScopeChannelManager({
 
                   {/* 3. Control Signals Section */}
                   {treeData.control.length > 0 && (
-                    <div
-                      style={{
-                        border: '1px solid var(--border)',
-                        borderRadius: '6px',
-                        overflow: 'hidden',
-                        background: 'var(--surface)',
-                      }}
-                      data-testid="scope-tree-control-section"
-                    >
+                    <div className="scope-cm-tree-section" data-testid="scope-tree-control-section">
                       <div
                         onClick={() => toggleSection('control')}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          cursor: 'pointer',
-                          background: 'rgba(168, 85, 247, 0.05)',
-                          userSelect: 'none',
-                          borderBottom: collapsedSections.has('control') ? 'none' : '1px solid var(--border)',
-                        }}
+                        className={`scope-cm-section-header control${collapsedSections.has('control') ? ' collapsed' : ''}`}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <div className="scope-cm-section-title-group">
+                          <span className="scope-cm-chevron">
                             {collapsedSections.has('control') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
                           <IconSettings size={14} />
-                          <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
+                          <strong className="scope-cm-section-title">
                             Control Signals
                           </strong>
                         </div>
-                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <span className="scope-cm-section-count">
                           {treeData.control.length} signal{treeData.control.length > 1 ? 's' : ''}
                         </span>
                       </div>
 
                       {!collapsedSections.has('control') && (
-                        <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div className="scope-cm-section-body">
                           {treeData.control.map((sig) => (
                             <div
                               key={sig.name}
@@ -1146,44 +886,27 @@ export function ScopeChannelManager({
 
                   {/* 4. Thermal & Magnetic Section */}
                   {treeData.thermal.length > 0 && (
-                    <div
-                      style={{
-                        border: '1px solid var(--border)',
-                        borderRadius: '6px',
-                        overflow: 'hidden',
-                        background: 'var(--surface)',
-                      }}
-                      data-testid="scope-tree-thermal-section"
-                    >
+                    <div className="scope-cm-tree-section" data-testid="scope-tree-thermal-section">
                       <div
                         onClick={() => toggleSection('thermal_magnetic')}
-                        style={{
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'space-between',
-                          padding: '8px 12px',
-                          cursor: 'pointer',
-                          background: 'rgba(249, 115, 22, 0.05)',
-                          userSelect: 'none',
-                          borderBottom: collapsedSections.has('thermal_magnetic') ? 'none' : '1px solid var(--border)',
-                        }}
+                        className={`scope-cm-section-header thermal${collapsedSections.has('thermal_magnetic') ? ' collapsed' : ''}`}
                       >
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <div className="scope-cm-section-title-group">
+                          <span className="scope-cm-chevron">
                             {collapsedSections.has('thermal_magnetic') ? <IconChevronRight size={12} /> : <IconChevronDown size={12} />}
                           </span>
                           <IconMetrics size={14} />
-                          <strong style={{ fontSize: '13px', color: 'var(--text)' }}>
+                          <strong className="scope-cm-section-title">
                             Thermal & Magnetic
                           </strong>
                         </div>
-                        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                        <span className="scope-cm-section-count">
                           {treeData.thermal.length} signal{treeData.thermal.length > 1 ? 's' : ''}
                         </span>
                       </div>
 
                       {!collapsedSections.has('thermal_magnetic') && (
-                        <div style={{ padding: '8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                        <div className="scope-cm-section-body">
                           {treeData.thermal.map((sig) => (
                             <div
                               key={sig.name}
@@ -1202,7 +925,7 @@ export function ScopeChannelManager({
             ) : (
               // FLAT LIST VIEW MODE
               filteredFlatSignals.length === 0 ? (
-                <div style={{ padding: '24px', textAlign: 'center', color: 'var(--text-muted)' }}>
+                <div className="scope-cm-empty-state-flat">
                   No circuit signals match "{searchQuery}"
                 </div>
               ) : (
@@ -1213,19 +936,8 @@ export function ScopeChannelManager({
         </div>
 
         {/* Modal Footer */}
-        <div
-          className="modal-footer"
-          style={{
-            padding: '12px 18px',
-            borderTop: '1px solid var(--border)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 10,
-            background: 'var(--panel-header, var(--panel))',
-          }}
-        >
-          <div style={{ fontSize: '11px', color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="modal-footer scope-cm-footer">
+          <div className="scope-cm-footer-hint">
             <IconInfo size={13} />
             <span>Signals are resolved by simulation engine without needing physical meters on schematic canvas.</span>
           </div>

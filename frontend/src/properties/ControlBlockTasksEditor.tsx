@@ -86,15 +86,14 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontSize: 11, opacity: 0.75 }}>
+    <div className="cb-tasks-root">
+      <div className="cb-tasks-header">
+        <span className="cb-tasks-hint">
           Top-to-bottom order = same-tick priority
         </span>
         <button
           type="button"
-          className="script-ide-btn"
-          style={{ padding: '2px 8px', fontSize: 11 }}
+          className="script-ide-btn cb-tasks-add-btn"
           onClick={addTask}
         >
           + Add Task
@@ -102,7 +101,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
       </div>
 
       {config.tasks.length === 0 && (
-        <div style={{ fontSize: 11, opacity: 0.65, fontStyle: 'italic', padding: '6px 0' }}>
+        <div className="cb-tasks-empty">
           No custom tasks configured (runs legacy single-step mode). Click <strong>+ Add Task</strong> to define periodic or PWM-triggered tasks.
         </div>
       )}
@@ -120,31 +119,22 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
               setDragIdx(null);
             }}
             onDragEnd={() => setDragIdx(null)}
-            style={{
-              border: `1px solid ${isSelected ? 'var(--accent-primary, #38bdf8)' : 'rgba(148,163,184,0.28)'}`,
-              borderRadius: 6,
-              padding: 8,
-              background: isSelected ? 'rgba(56,189,248,0.10)' : 'var(--bg-secondary, rgba(148,163,184,0.08))',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 6,
-            }}
+            className={`cb-task-card${isSelected ? ' selected' : ''}`}
           >
             {/* Header row: priority badge, name, reorder & delete */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+            <div className="cb-task-header">
               <span
                 title="Drag to reorder task priority"
-                style={{ cursor: 'grab', fontSize: 11, opacity: 0.6, padding: '0 2px' }}
+                className="cb-task-drag-handle"
               >
                 ⋮⋮
               </span>
-              <span className="workspace-tab-badge" style={{ fontSize: 10 }}>
+              <span className="workspace-tab-badge cb-task-rank">
                 #{idx + 1}
               </span>
               <input
                 type="text"
-                className="prop-input"
-                style={{ flex: 1, fontSize: 11, padding: '2px 6px', fontFamily: 'monospace' }}
+                className="prop-input cb-task-name-input"
                 value={task.name}
                 onClick={() => onSelectTask?.(idx)}
                 onChange={(e) =>
@@ -154,8 +144,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
               />
               <button
                 type="button"
-                className="script-ide-btn"
-                style={{ padding: '1px 5px', fontSize: 10 }}
+                className="script-ide-btn cb-task-icon-btn"
                 disabled={idx === 0}
                 onClick={() => moveTask(idx, idx - 1)}
                 title="Move task earlier (higher priority)"
@@ -164,8 +153,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
               </button>
               <button
                 type="button"
-                className="script-ide-btn"
-                style={{ padding: '1px 5px', fontSize: 10 }}
+                className="script-ide-btn cb-task-icon-btn"
                 disabled={idx === config.tasks.length - 1}
                 onClick={() => moveTask(idx, idx + 1)}
                 title="Move task later (lower priority)"
@@ -174,8 +162,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
               </button>
               <button
                 type="button"
-                className="script-ide-btn"
-                style={{ padding: '1px 5px', fontSize: 10 }}
+                className="script-ide-btn cb-task-icon-btn"
                 onClick={() => removeTask(idx)}
                 title="Delete task"
               >
@@ -184,11 +171,10 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
             </div>
 
             {/* Trigger mode + pipeline delay */}
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 78px', gap: 4 }}>
+            <div className="cb-task-grid-mode">
               <select
                 aria-label={`Trigger mode for ${task.name}`}
-                className="prop-input"
-                style={{ fontSize: 11, padding: '2px 6px' }}
+                className="prop-input cb-task-input"
                 value={task.triggerMode}
                 onChange={(e) => updateTask(idx, { triggerMode: e.target.value as TriggerMode })}
               >
@@ -200,8 +186,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
               </select>
               <input
                 type="number"
-                className="prop-input"
-                style={{ fontSize: 11, padding: '2px 6px' }}
+                className="prop-input cb-task-input"
                 min={0}
                 max={64}
                 title="Shadow-register pipeline delay (ticks of this task)"
@@ -217,11 +202,10 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
 
             {/* Mode-specific trigger parameters */}
             {task.triggerMode === 'FIXED_FREQ' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+              <div className="cb-task-grid-2">
                 <input
                   type="number"
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 6px' }}
+                  className="prop-input cb-task-input"
                   min={0}
                   step="any"
                   placeholder="Freq (Hz)"
@@ -231,8 +215,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                 />
                 <input
                   type="number"
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 6px' }}
+                  className="prop-input cb-task-input"
                   min={0}
                   step="any"
                   placeholder="Phase offset (s)"
@@ -246,10 +229,9 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
             )}
 
             {task.triggerMode === 'PIN_EDGE' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 56px 56px', gap: 4 }}>
+              <div className="cb-task-grid-pin">
                 <select
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 4px' }}
+                  className="prop-input cb-task-input-compact"
                   title="Trigger input pin"
                   value={task.triggerPin}
                   onChange={(e) => updateTask(idx, { triggerPin: parseInt(e.target.value, 10) || 0 })}
@@ -261,8 +243,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                   ))}
                 </select>
                 <select
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 4px' }}
+                  className="prop-input cb-task-input-compact"
                   title="Edge polarity"
                   value={task.edgeMode}
                   onChange={(e) => updateTask(idx, { edgeMode: e.target.value as EdgeMode })}
@@ -273,8 +254,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                 </select>
                 <input
                   type="number"
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 4px' }}
+                  className="prop-input cb-task-input-compact"
                   step="any"
                   title="Threshold"
                   value={task.threshold}
@@ -282,8 +262,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                 />
                 <input
                   type="number"
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 4px' }}
+                  className="prop-input cb-task-input-compact"
                   min={1}
                   title="Divider N"
                   value={task.divider}
@@ -295,12 +274,11 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
             )}
 
             {task.triggerMode === 'SIGNAL_EDGE' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 80px 56px', gap: 4 }}>
+              <div className="cb-task-grid-sig">
                 <input
                   type="text"
                   list={`sig-list-${idx}`}
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 6px' }}
+                  className="prop-input cb-task-input"
                   placeholder="Signal / net name"
                   value={task.triggerSignal}
                   onChange={(e) => updateTask(idx, { triggerSignal: e.target.value })}
@@ -311,8 +289,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                   ))}
                 </datalist>
                 <select
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 4px' }}
+                  className="prop-input cb-task-input-compact"
                   value={task.edgeMode}
                   onChange={(e) => updateTask(idx, { edgeMode: e.target.value as EdgeMode })}
                 >
@@ -322,8 +299,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                 </select>
                 <input
                   type="number"
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 4px' }}
+                  className="prop-input cb-task-input-compact"
                   min={1}
                   title="Divider N"
                   value={task.divider}
@@ -335,11 +311,10 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
             )}
 
             {task.triggerMode === 'PWM_EVENT' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 56px', gap: 4 }}>
+              <div className="cb-task-pwm-col">
+                <div className="cb-task-grid-pwm">
                   <select
-                    className="prop-input"
-                    style={{ fontSize: 11, padding: '2px 4px' }}
+                    className="prop-input cb-task-input-compact"
                     title="Target PWM or periodic signal block"
                     value={task.pwmBlock}
                     onChange={(e) => updateTask(idx, { pwmBlock: e.target.value })}
@@ -355,8 +330,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                     )}
                   </select>
                   <select
-                    className="prop-input"
-                    style={{ fontSize: 11, padding: '2px 4px' }}
+                    className="prop-input cb-task-input-compact"
                     title="Carrier event"
                     value={task.pwmEvent}
                     onChange={(e) => updateTask(idx, { pwmEvent: e.target.value as PwmEventMode })}
@@ -368,8 +342,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                   </select>
                   <input
                     type="number"
-                    className="prop-input"
-                    style={{ fontSize: 11, padding: '2px 4px' }}
+                    className="prop-input cb-task-input-compact"
                     min={1}
                     title="Divider N"
                     value={task.divider}
@@ -381,8 +354,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                 {task.pwmEvent === 'CUSTOM_PHASE' && (
                   <input
                     type="number"
-                    className="prop-input"
-                    style={{ fontSize: 11, padding: '2px 6px' }}
+                    className="prop-input cb-task-input"
                     min={0}
                     max={1}
                     step={0.05}
@@ -399,10 +371,9 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
             )}
 
             {task.triggerMode === 'TASK_DIVIDER' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 72px', gap: 4 }}>
+              <div className="cb-task-grid-div">
                 <select
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 4px' }}
+                  className="prop-input cb-task-input-compact"
                   title="Parent task to divide"
                   value={task.parentTask}
                   onChange={(e) => updateTask(idx, { parentTask: e.target.value })}
@@ -418,8 +389,7 @@ export const ControlBlockTasksEditor: React.FC<ControlBlockTasksEditorProps> = (
                 </select>
                 <input
                   type="number"
-                  className="prop-input"
-                  style={{ fontSize: 11, padding: '2px 6px' }}
+                  className="prop-input cb-task-input"
                   min={1}
                   title="Divider M"
                   placeholder="÷M"
