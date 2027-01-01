@@ -2183,4 +2183,12 @@ circle.junction-dot.net-highlighted {
   box-shadow: 0 0 6px rgba(245, 158, 11, 0.75);
 }
 
+.schematic-probe-badge {
+  cursor: pointer;
+}
+
+.coupling-guideline-animated {
+  animation: couplingDashFlow 1s linear infinite;
+}
+
 

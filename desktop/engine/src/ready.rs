@@ -1,7 +1,7 @@
 //! Parser for the engine's readiness handshake.
 //!
 //! The engine prints `GECKO_READY <base-url>` once its web server is up.
-//! The line can carry a log4j console prefix (the engine logs to stdout
+//! The line can carry an SLF4J/Logback console prefix (the engine logs to stdout
 //! too), so the token is searched anywhere in the line.
 
 /// Marker the Java side prints (`EngineReadyLogger`).

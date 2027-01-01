@@ -2483,3 +2483,383 @@
   font-size: 11px;
   padding: 2px 4px;
 }
+
+/* ========== PropertiesPanel Token-Based Utility & Section Classes ========== */
+.prop-scope-open-btn {
+  width: 100%;
+  margin-bottom: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+.prop-preset-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.prop-preset-row-tight {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.prop-preset-row-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.prop-preset-btn {
+  font-size: 11px;
+  padding: 2px 8px;
+}
+
+.prop-section-title-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.prop-section-title-mb {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 4px;
+}
+
+.prop-label-inline {
+  margin: 0;
+}
+
+.prop-label-sm {
+  font-size: 11px;
+}
+
+.prop-field-mt-sm {
+  margin-top: 6px;
+}
+
+.prop-field-mt {
+  margin-top: 10px;
+}
+
+.prop-error-hint {
+  color: var(--danger);
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+.prop-muted-meta {
+  font-size: 11px;
+  opacity: 0.85;
+}
+
+.prop-muted-meta-mt {
+  font-size: 11px;
+  opacity: 0.85;
+  margin-top: 6px;
+}
+
+.prop-muted-meta-lh {
+  font-size: 11px;
+  opacity: 0.85;
+  line-height: 1.5;
+}
+
+.prop-code-sm {
+  font-size: 11px;
+}
+
+.prop-desc-hint-compact {
+  margin: 2px 0 0 0;
+}
+
+.prop-mb-8 {
+  margin-bottom: 8px;
+}
+
+.prop-mb-10 {
+  margin-bottom: 10px;
+}
+
+.prop-divider-top {
+  margin-bottom: 8px;
+  border-top: 1px solid var(--border);
+  padding-top: 8px;
+}
+
+.prop-inline-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.prop-flex-1 {
+  flex: 1;
+}
+
+.prop-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.prop-grid-2-mb {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.coupling-status-pill.stacked {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+
+.coupling-status-pill-mt {
+  margin-top: 8px;
+}
+
+.coupling-status-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.coupling-status-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding-left: 14px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.coupling-ref-label {
+  color: var(--wire);
+  font-weight: bold;
+}
+
+.coupling-pol-pos {
+  color: var(--danger);
+  font-weight: bold;
+}
+
+.coupling-pol-neg {
+  color: var(--color-therm);
+  font-weight: bold;
+}
+
+.coupling-pol-muted {
+  color: var(--text-muted);
+}
+
+.voltmeter-mode-toggle {
+  display: flex;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.voltmeter-mode-btn {
+  flex: 1;
+  padding: 5px 8px;
+  font-size: 11px;
+  background: transparent;
+  border: 1px solid var(--input-border);
+  color: var(--text-muted);
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: normal;
+}
+
+.voltmeter-mode-btn.active {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: bold;
+}
+
+.prop-probe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.prop-probe-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.prop-probe-badge {
+  margin-left: auto;
+  font-size: 10px;
+}
+
+.prop-auto-probes-btn {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+.scope-channel-conn-badge {
+  font-size: 9px;
+  border-radius: 3px;
+  padding: 1px 5px;
+  margin-right: 4px;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.scope-channel-conn-badge.wired {
+  color: var(--accent);
+  background: var(--input-bg);
+  border: 1px solid var(--accent-hover);
+}
+
+.scope-channel-conn-badge.virtual {
+  color: var(--purple);
+  background: var(--surface);
+  border: 1px solid var(--purple);
+}
+
+.prop-cheatsheet-btn {
+  font-size: 11px;
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 2px 6px;
+}
+
+.prop-cheatsheet-box {
+  background: var(--surface);
+  color: var(--text);
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-size: 11px;
+  margin-bottom: 10px;
+  border: 1px solid var(--input-border);
+  line-height: 1.6;
+}
+
+.prop-cheatsheet-box strong {
+  color: var(--accent);
+}
+
+.prop-cheatsheet-code-in {
+  color: var(--wire);
+  background: rgba(251, 191, 36, 0.1);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.prop-cheatsheet-code-out {
+  color: var(--color-control);
+  background: rgba(74, 222, 128, 0.1);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.prop-cheatsheet-code-time {
+  color: var(--purple);
+  background: rgba(167, 139, 250, 0.1);
+  padding: 1px 4px;
+  border-radius: 3px;
+}
+
+.prop-cheatsheet-code-math {
+  color: var(--accent);
+}
+
+.prop-cheatsheet-note {
+  color: var(--text-muted);
+  margin-top: 4px;
+  font-style: italic;
+}
+
+.prop-apply-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+
+.prop-apply-row-split {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 6px;
+}
+
+.prop-apply-row-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.prop-apply-btn {
+  font-size: 12px;
+  padding: 4px 12px;
+  background-color: var(--accent-hover);
+  color: #ffffff;
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+  font-weight: 500;
+  transition: background-color 0.2s;
+}
+
+.prop-apply-btn.saved {
+  background-color: var(--success);
+}
+
+.prop-toolbar-row {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.prop-toolbar-btn {
+  padding: 2px 6px;
+  font-size: 11px;
+}
+
+.prop-markdown-textarea {
+  min-height: 220px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  padding: 8px;
+  white-space: pre-wrap;
+}
+
+.prop-footer-hint {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.prop-attach-btn {
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 5px 8px;
+}
+
+.prop-attach-error {
+  font-size: 11px;
+  color: var(--danger);
+}

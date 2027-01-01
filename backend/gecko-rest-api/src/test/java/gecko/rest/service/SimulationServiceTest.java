@@ -32,8 +32,8 @@ class SimulationServiceTest {
 
     @BeforeAll
     static void initLoggingAndEngine() {
-        // Initialize Log4j + HeadlessSimulationEngine on the main thread before any
-        // @AfterEach shutdownNow() can interrupt ProviderUtil.lazyInit() and poison <clinit>.
+        // Initialize SLF4J/Logback + HeadlessSimulationEngine on the main thread before any
+        // @AfterEach shutdownNow() can interrupt lazy logger initialization and poison <clinit>.
         new HeadlessSimulationEngine();
     }
 

@@ -474,7 +474,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
   return (
     <div className="cb-pins-root">
       {/* Live Mini-Schematic Pinout Preview (SVG hidden in compact sidebar mode; width controls remain accessible) */}
-      <div className={`pinout-preview-card cb-pinout-card${compact ? ' compact' : ''}`}>
+      <div className={`cb-pinout-card${compact ? ' compact' : ''}`}>
         {!compact && (
           <svg
             width="100%"
