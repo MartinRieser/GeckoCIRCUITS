@@ -29,6 +29,9 @@ import gecko.core.simulation.solver.SolverConstants;
  */
 public final class CoupledInductorStamper implements IMatrixStamper {
 
+    /** TR-BDF2 stage split parameter gamma = 2 - sqrt(2). */
+    private static final double TRBDF2_GAMMA = 2.0 - Math.sqrt(2.0);
+
     private final SolverType solverType;
 
     /**
@@ -53,6 +56,7 @@ public final class CoupledInductorStamper implements IMatrixStamper {
         final double factor = switch (solverType) {
             case SOLVER_TRZ -> 2.0;
             case SOLVER_GS -> 1.5;
+            case SOLVER_TRBDF2 -> 2.0 / TRBDF2_GAMMA;
             default -> 1.0;
         };
         stampMatrixA(a, nodeX, nodeY, nodeZ, parameter, dt, factor);

@@ -279,6 +279,7 @@ public final class CircuitBuilder {
                     case "be", "backward-euler" -> 0;
                     case "trz", "trapezoidal" -> 1;
                     case "gs", "gear-shichman" -> 2;
+                    case "tr-bdf2", "trbdf2", "3" -> 3;
                     default -> 0;
                 };
 

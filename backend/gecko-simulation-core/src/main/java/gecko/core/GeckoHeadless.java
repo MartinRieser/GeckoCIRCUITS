@@ -40,7 +40,7 @@ import java.nio.file.Path;
  *   <li>--output, -o: Path to output file (CSV format)</li>
  *   <li>--dt: Simulation time step (seconds), default: 1e-6</li>
  *   <li>--duration, -d: Simulation duration (seconds), default: 20e-3</li>
- *   <li>--solver: Solver type (be, trz, gs), default: be</li>
+ *   <li>--solver: Solver type (be, trz, gs, tr-bdf2), default: be</li>
  *   <li>--quiet, -q: Suppress progress output</li>
  *   <li>--help, -h: Show help message</li>
  * </ul>
@@ -152,7 +152,7 @@ public class GeckoHeadless {
 
                 case "--solver":
                     if (i + 1 >= args.length) {
-                        printError("--solver requires a value (be, trz, gs)");
+                        printError("--solver requires a value (be, trz, gs, tr-bdf2)");
                         return false;
                     }
                     solverType = parseSolverType(args[++i]);
@@ -279,6 +279,10 @@ public class GeckoHeadless {
             case "gs":
             case "gear-shichman":
                 return SolverType.SOLVER_GS;
+            case "tr-bdf2":
+            case "trbdf2":
+            case "3":
+                return SolverType.SOLVER_TRBDF2;
             default:
                 printError("Unknown solver type: " + value + ". Using backward-euler.");
                 return SolverType.SOLVER_BE;
@@ -323,7 +327,7 @@ public class GeckoHeadless {
         LOGGER.info("  --dt <value>           Simulation time step in seconds (default: 1e-6)");
         LOGGER.info("  --duration, -d <value> Simulation duration in seconds (default: 20e-3)");
         LOGGER.info("  --solver <type>        Solver type: be (backward-euler), trz (trapezoidal),");
-        LOGGER.info("                         gs (gear-shichman). Default: be");
+        LOGGER.info("                         gs (gear-shichman), tr-bdf2 (L-stable TR-BDF2). Default: be");
         LOGGER.info("  --quiet, -q            Suppress progress output");
         LOGGER.info("  --help, -h             Show this help message");
         LOGGER.info("  --version, -v          Show version information");

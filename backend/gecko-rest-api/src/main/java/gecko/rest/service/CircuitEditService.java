@@ -1891,8 +1891,9 @@ public class CircuitEditService {
             case "be" -> SolverType.SOLVER_BE;
             case "trz", "trapezoid" -> SolverType.SOLVER_TRZ;
             case "gs", "gear" -> SolverType.SOLVER_GS;
+            case "tr-bdf2", "trbdf2", "3" -> SolverType.SOLVER_TRBDF2;
             default -> throw badRequest("Unsupported solverType: " + raw
-                    + " (expected backward-euler, trapezoidal, or gear-shichman)");
+                    + " (expected backward-euler, trapezoidal, gear-shichman, or tr-bdf2)");
         };
     }
 

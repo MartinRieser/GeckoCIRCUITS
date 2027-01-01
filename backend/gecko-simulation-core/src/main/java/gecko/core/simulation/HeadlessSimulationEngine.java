@@ -21,6 +21,7 @@ import gecko.core.io.CircuitFileParser;
 import gecko.core.io.CircuitModel;
 import gecko.core.io.ParameterOverrideApplicator;
 import gecko.core.simulation.solver.AdaptiveStepController;
+import gecko.core.simulation.solver.MatrixSolver;
 import gecko.core.simulation.solver.MnaSolver;
 import gecko.core.simulation.solver.MnaSolverFactory;
 import gecko.core.simulation.solver.NonlinearConvergenceController;
@@ -1298,6 +1299,18 @@ public class HeadlessSimulationEngine {
             final double[][] preAttemptParameters = stepController != null && circuitNetlist != null
                     && circuitNetlist.getElementCount() > 0
                     ? snapshotElementParameters(circuitNetlist) : null;
+            final MatrixSolver trBdf2Solver = (matrixSolver instanceof MatrixSolver ms
+                    && ms.getSolverType() == SolverType.SOLVER_TRBDF2) ? ms : null;
+            final double[] preTrPalt = (trBdf2Solver != null && stepController != null)
+                    ? trBdf2Solver.getPALT().clone() : null;
+            final double[] preTrPaltalt = (trBdf2Solver != null && stepController != null)
+                    ? trBdf2Solver.getPALTALT().clone() : null;
+            final double[] preTrIalt = (trBdf2Solver != null && stepController != null)
+                    ? trBdf2Solver.getIALT().clone() : null;
+            final double[] preTrIaltalt = (trBdf2Solver != null && stepController != null)
+                    ? trBdf2Solver.getIALTALT().clone() : null;
+            final double preTrPrevDt = (trBdf2Solver != null && stepController != null)
+                    ? trBdf2Solver.getPreviousDt() : -1.0;
 
             if (nrController != null) {
                 nrController.beginStep();
@@ -1309,114 +1322,141 @@ public class HeadlessSimulationEngine {
             while (!accepted) {
                 // Real MNA solver: build and solve circuit matrices
                 if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
-                    prepareSlewRateClamps(circuitNetlist, matrixSolver, attemptDt);
-                    final boolean dtChanged = attemptDt != lastMatrixADt;
-                    boolean capturedNewFactorization = false;
-                    if (!matrixACacheEnabled || matrixADirty || dtChanged) {
-                        if (luCache != null && matrixACacheEnabled) {
-                            final Object cachedFact = luCache.lookup(attemptDt);
-                            if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
-                                luCacheHits++;
-                            } else {
-                                luCacheMisses++;
-                                matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
-                                capturedNewFactorization = true;
+                    final int stageCount = trBdf2Solver != null ? 2 : 1;
+                    for (int stage = 1; stage <= stageCount; stage++) {
+                        final double stageTime;
+                        if (trBdf2Solver != null) {
+                            trBdf2Solver.setTrBdf2Stage(stage);
+                            stageTime = (stage == 1 && currentTime > 0.0)
+                                    ? currentTime - MatrixSolver.TRBDF2_ONE_MINUS_GAMMA * attemptDt
+                                    : currentTime;
+                        } else {
+                            stageTime = currentTime;
+                        }
+
+                        if (stage == 1) {
+                            prepareSlewRateClamps(circuitNetlist, matrixSolver, attemptDt);
+                            final boolean dtChanged = attemptDt != lastMatrixADt;
+                            boolean capturedNewFactorization = false;
+                            if (!matrixACacheEnabled || matrixADirty || dtChanged) {
+                                if (luCache != null && matrixACacheEnabled) {
+                                    final Object cachedFact = luCache.lookup(attemptDt);
+                                    if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
+                                        luCacheHits++;
+                                    } else {
+                                        luCacheMisses++;
+                                        matrixSolver.buildMatrixA(circuitNetlist, attemptDt, stageTime, false);
+                                        capturedNewFactorization = true;
+                                    }
+                                } else {
+                                    matrixSolver.buildMatrixA(circuitNetlist, attemptDt, stageTime, false);
+                                }
+                                matrixADirty = false;
+                                lastMatrixADt = attemptDt;
+                            }
+                            matrixSolver.buildVectorB(circuitNetlist, attemptDt, stageTime, false);
+                            matrixSolver.solve();
+                            if (capturedNewFactorization) {
+                                luCache.putLast(matrixSolver.captureFactorization());
                             }
                         } else {
-                            matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                            // TR-BDF2 Stage 2 shares the exact same Jacobian factor 2/(gamma*dt) as Stage 1
+                            matrixSolver.buildVectorB(circuitNetlist, attemptDt, stageTime, false);
+                            matrixSolver.solve();
                         }
-                        matrixADirty = false;
-                        lastMatrixADt = attemptDt;
-                    }
-                    matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
-                    matrixSolver.solve();
-                    if (capturedNewFactorization) {
-                        luCache.putLast(matrixSolver.captureFactorization());
-                    }
 
-                    // Semiconductor state machine (port of legacy
-                    // doDiodeErrorsRecalculations): flip diode/thyristor/IGBT states
-                    // until stable, re-solving the SAME time step (history is not
-                    // shifted between iterations).
-                    double stoergroesse = 1.0;
-                    boolean isNewIteration = false;
-                    int errorCounter = 0;
-                    boolean converged = false;
-                    boolean prevIterTopologyChanged = false;
-                    while (!converged) {
-                        boolean statesChanged = componentCurrentCalculator.calculateComponentCurrents(
-                                matrixSolver, circuitNetlist, stoergroesse, attemptDt, currentTime,
-                                isNewIteration, errorCounter);
-                        boolean diodesConverged = true;
-                        if (nrController != null) {
-                            if (nrController.isFallbackToPiecewiseLinear()) {
-                                // Newton gave up for this step: the piecewise-linear
-                                // machine takes the diode slots back
-                                componentCurrentCalculator.setDiodesHandledByNewtonRaphson(false);
-                            }
-                            diodesConverged = nrController.updateDiodeStamps(
-                                    matrixSolver.getP(), circuitNetlist);
-                        }
-                        boolean opAmpClampsChanged = errorCounter <= 20
-                                && updateClampedVcvsStates(circuitNetlist, matrixSolver.getP());
-                        int nonlinRelStatus = errorCounter <= 40
-                                ? updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP())
-                                : NONLIN_REL_UNCHANGED;
-                        boolean nonlinRelChanged = nonlinRelStatus != NONLIN_REL_UNCHANGED;
-                        boolean nonlinRelMatrixChanged = (nonlinRelStatus & NONLIN_REL_MATRIX_CHANGED) != 0;
-                        if (opAmpClampsChanged || nonlinRelMatrixChanged) {
-                            attemptChangedNonSwitchA = true;
-                        }
-                        final boolean currTopologyChanged = statesChanged || !diodesConverged
-                                || opAmpClampsChanged || nonlinRelChanged;
-                        boolean machinesChanged = !machineRuntimes.isEmpty() && errorCounter <= 30
-                                && updateMachineCompanionSources(circuitNetlist, matrixSolver.getP(), attemptDt, currentTime,
-                                        errorCounter, prevIterTopologyChanged || currTopologyChanged, currTopologyChanged);
-                        boolean avgInvChanged = !avgInverterRuntimes.isEmpty() && errorCounter <= 30
-                                && updateAvgInverterFeedback(circuitNetlist, matrixSolver.getP());
-                        prevIterTopologyChanged = currTopologyChanged || avgInvChanged;
-                        converged = !prevIterTopologyChanged && !machinesChanged;
-                        if (converged) {
-                            break;
-                        }
-                        isNewIteration = true;
-                        totalSubIterations++;
-                        if (++errorCounter > MAX_SEMICONDUCTOR_ITERATIONS) {
-                            throw new IllegalStateException(
-                                    "Numerical instability of switch states at t=" + currentTime);
-                        }
-                        if (errorCounter > 2) {
-                            stoergroesse *= 0.99;
-                        }
-                        if ((opAmpClampsChanged || nonlinRelMatrixChanged) && luCache != null) {
-                            luCache.clear();
-                        }
-                        // Companion voltage sources (machines / avg inverters) and RHS-only
-                        // nonlinear reluctance flux updates only affect RHS vector b.
-                        boolean subIterDirtyA = !matrixACacheEnabled || statesChanged || !diodesConverged
-                                || opAmpClampsChanged || nonlinRelMatrixChanged || nrController != null;
-                        boolean subCaptured = false;
-                        if (subIterDirtyA) {
-                            if (luCache != null && matrixACacheEnabled) {
-                                final Object cachedFact = luCache.lookup(attemptDt);
-                                if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
-                                    luCacheHits++;
-                                } else {
-                                    luCacheMisses++;
-                                    matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
-                                    subCaptured = true;
+                        // Semiconductor state machine (port of legacy
+                        // doDiodeErrorsRecalculations): flip diode/thyristor/IGBT states
+                        // until stable, re-solving the SAME time step (history is not
+                        // shifted between iterations).
+                        double stoergroesse = 1.0;
+                        boolean isNewIteration = false;
+                        int errorCounter = 0;
+                        boolean converged = false;
+                        boolean prevIterTopologyChanged = false;
+                        while (!converged) {
+                            boolean statesChanged = componentCurrentCalculator.calculateComponentCurrents(
+                                    matrixSolver, circuitNetlist, stoergroesse, attemptDt, stageTime,
+                                    isNewIteration, errorCounter);
+                            boolean diodesConverged = true;
+                            if (nrController != null) {
+                                if (nrController.isFallbackToPiecewiseLinear()) {
+                                    // Newton gave up for this step: the piecewise-linear
+                                    // machine takes the diode slots back
+                                    componentCurrentCalculator.setDiodesHandledByNewtonRaphson(false);
                                 }
-                            } else {
-                                matrixSolver.buildMatrixA(circuitNetlist, attemptDt, currentTime, false);
+                                diodesConverged = nrController.updateDiodeStamps(
+                                        matrixSolver.getP(), circuitNetlist);
                             }
-                            matrixADirty = false;
-                            lastMatrixADt = attemptDt;
+                            boolean opAmpClampsChanged = errorCounter <= 20
+                                    && updateClampedVcvsStates(circuitNetlist, matrixSolver.getP());
+                            int nonlinRelStatus = errorCounter <= 40
+                                    ? updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP())
+                                    : NONLIN_REL_UNCHANGED;
+                            boolean nonlinRelChanged = nonlinRelStatus != NONLIN_REL_UNCHANGED;
+                            boolean nonlinRelMatrixChanged = (nonlinRelStatus & NONLIN_REL_MATRIX_CHANGED) != 0;
+                            if (opAmpClampsChanged || nonlinRelMatrixChanged) {
+                                attemptChangedNonSwitchA = true;
+                            }
+                            final boolean currTopologyChanged = statesChanged || !diodesConverged
+                                    || opAmpClampsChanged || nonlinRelChanged;
+                            boolean machinesChanged = !machineRuntimes.isEmpty() && errorCounter <= 30
+                                    && updateMachineCompanionSources(circuitNetlist, matrixSolver.getP(), attemptDt, stageTime,
+                                            errorCounter, prevIterTopologyChanged || currTopologyChanged, currTopologyChanged);
+                            boolean avgInvChanged = !avgInverterRuntimes.isEmpty() && errorCounter <= 30
+                                    && updateAvgInverterFeedback(circuitNetlist, matrixSolver.getP());
+                            prevIterTopologyChanged = currTopologyChanged || avgInvChanged;
+                            converged = !prevIterTopologyChanged && !machinesChanged;
+                            if (converged) {
+                                break;
+                            }
+                            isNewIteration = true;
+                            totalSubIterations++;
+                            if (++errorCounter > MAX_SEMICONDUCTOR_ITERATIONS) {
+                                throw new IllegalStateException(
+                                        "Numerical instability of switch states at t=" + stageTime);
+                            }
+                            if (errorCounter > 2) {
+                                stoergroesse *= 0.99;
+                            }
+                            if ((opAmpClampsChanged || nonlinRelMatrixChanged) && luCache != null) {
+                                luCache.clear();
+                            }
+                            // Companion voltage sources (machines / avg inverters) and RHS-only
+                            // nonlinear reluctance flux updates only affect RHS vector b.
+                            boolean subIterDirtyA = !matrixACacheEnabled || statesChanged || !diodesConverged
+                                    || opAmpClampsChanged || nonlinRelMatrixChanged || nrController != null;
+                            boolean subCaptured = false;
+                            if (subIterDirtyA) {
+                                if (luCache != null && matrixACacheEnabled) {
+                                    final Object cachedFact = luCache.lookup(attemptDt);
+                                    if (cachedFact != null && matrixSolver.restoreFactorization(cachedFact)) {
+                                        luCacheHits++;
+                                    } else {
+                                        luCacheMisses++;
+                                        matrixSolver.buildMatrixA(circuitNetlist, attemptDt, stageTime, false);
+                                        subCaptured = true;
+                                    }
+                                } else {
+                                    matrixSolver.buildMatrixA(circuitNetlist, attemptDt, stageTime, false);
+                                }
+                                matrixADirty = false;
+                                lastMatrixADt = attemptDt;
+                            }
+                            matrixSolver.buildVectorB(circuitNetlist, attemptDt, stageTime, false);
+                            matrixSolver.solve();
+                            if (subCaptured) {
+                                luCache.putLast(matrixSolver.captureFactorization());
+                            }
                         }
-                        matrixSolver.buildVectorB(circuitNetlist, attemptDt, currentTime, false);
-                        matrixSolver.solve();
-                        if (subCaptured) {
-                            luCache.putLast(matrixSolver.captureFactorization());
+
+                        if (trBdf2Solver != null && stage == 1) {
+                            // Promote Stage 1 solution into pALT/iALT while keeping y_n/i_n in pALTALT/iALTALT
+                            trBdf2Solver.updateNodePotentials(MatrixSolver.TRBDF2_GAMMA * attemptDt, stageTime);
                         }
+                    }
+                    if (trBdf2Solver != null) {
+                        trBdf2Solver.setTrBdf2Stage(1);
                     }
                 }
 
@@ -1443,6 +1483,14 @@ public class HeadlessSimulationEngine {
                     // Clear SwitchLuCache only if a non-switch Matrix A entry (op-amp clamp or
                     // nonlinear reluctance) was modified during this rejected attempt.
                     restoreElementParameters(circuitNetlist, preAttemptParameters);
+                    if (trBdf2Solver != null) {
+                        System.arraycopy(preTrPalt, 0, trBdf2Solver.getPALT(), 0, preTrPalt.length);
+                        System.arraycopy(preTrPaltalt, 0, trBdf2Solver.getPALTALT(), 0, preTrPaltalt.length);
+                        System.arraycopy(preTrIalt, 0, trBdf2Solver.getIALT(), 0, preTrIalt.length);
+                        System.arraycopy(preTrIaltalt, 0, trBdf2Solver.getIALTALT(), 0, preTrIaltalt.length);
+                        trBdf2Solver.setPreviousDt(preTrPrevDt);
+                        trBdf2Solver.setTrBdf2Stage(1);
+                    }
                     if (attemptChangedNonSwitchA && luCache != null) {
                         luCache.clear();
                         attemptChangedNonSwitchA = false;

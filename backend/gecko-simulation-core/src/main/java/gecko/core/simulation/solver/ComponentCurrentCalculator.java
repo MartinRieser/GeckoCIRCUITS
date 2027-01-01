@@ -235,6 +235,13 @@ public class ComponentCurrentCalculator {
         final double gsL0 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_2_3 : (1.0 / gsA0);
         final double gsL1 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_4_3 : (gsA1 / gsA0);
         final double gsL2 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_1_3 : (gsA2 / gsA0);
+        final boolean trBdf2 = solverType == SolverType.SOLVER_TRBDF2;
+        final int trBdf2Stage = (trBdf2 && matrixSolver instanceof MatrixSolver ms) ? ms.getTrBdf2Stage() : 1;
+        final double trBdf2H1 = MatrixSolver.TRBDF2_GAMMA * dt;
+        final double trBdf2H2 = MatrixSolver.TRBDF2_ONE_MINUS_GAMMA * dt;
+        final double trBdf2L0 = 1.0 / MatrixSolver.TRBDF2_BDF2_A0;
+        final double trBdf2L1 = MatrixSolver.TRBDF2_BDF2_A1 / MatrixSolver.TRBDF2_BDF2_A0;
+        final double trBdf2L2 = MatrixSolver.TRBDF2_BDF2_A2 / MatrixSolver.TRBDF2_BDF2_A0;
 
         ensureElementCaches(netlist);
 
@@ -333,6 +340,11 @@ public class ComponentCurrentCalculator {
                         } else if (solverType == SolverType.SOLVER_GS) {
                             parameters[InductorParameters.INDEX_INITIAL_CURRENT] = gsL0 * dt / FAST_NULL_L * voltage +
                                     gsL1 * iALT[elementIdx] - gsL2 * iALTALT[elementIdx];
+                        } else if (trBdf2) {
+                            parameters[InductorParameters.INDEX_INITIAL_CURRENT] = trBdf2Stage == 1
+                                    ? iALT[elementIdx] + trBdf2H1 / (2 * FAST_NULL_L) * (voltage + (pALT[nodeX] - pALT[nodeY]))
+                                    : trBdf2L0 * trBdf2H2 / FAST_NULL_L * voltage
+                                            + trBdf2L1 * iALT[elementIdx] - trBdf2L2 * iALTALT[elementIdx];
                         }
                     } else {
                         if (solverType == SolverType.SOLVER_BE) {
@@ -343,6 +355,11 @@ public class ComponentCurrentCalculator {
                         } else if (solverType == SolverType.SOLVER_GS) {
                             parameters[InductorParameters.INDEX_INITIAL_CURRENT] = gsL0 * dt / inductance * voltage +
                                     gsL1 * iALT[elementIdx] - gsL2 * iALTALT[elementIdx];
+                        } else if (trBdf2) {
+                            parameters[InductorParameters.INDEX_INITIAL_CURRENT] = trBdf2Stage == 1
+                                    ? iALT[elementIdx] + trBdf2H1 / (2 * inductance) * (voltage + (pALT[nodeX] - pALT[nodeY]))
+                                    : trBdf2L0 * trBdf2H2 / inductance * voltage
+                                            + trBdf2L1 * iALT[elementIdx] - trBdf2L2 * iALTALT[elementIdx];
                         }
                     }
                 }
@@ -367,6 +384,17 @@ public class ComponentCurrentCalculator {
                     } else if (solverType == SolverType.SOLVER_GS) {
                         double twoStepsBack = pALTALT[nodeX] - pALTALT[nodeY];
                         parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] = capacitance / dt * (gsA0 * voltage - gsA1 * previousVoltage + gsA2 * twoStepsBack);
+                    } else if (trBdf2) {
+                        if (trBdf2Stage == 1) {
+                            parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] = 2 * capacitance / trBdf2H1
+                                    * (voltage - previousVoltage) - iALT[elementIdx];
+                        } else {
+                            double twoStepsBack = pALTALT[nodeX] - pALTALT[nodeY];
+                            parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] = capacitance / trBdf2H2
+                                    * (MatrixSolver.TRBDF2_BDF2_A0 * voltage
+                                            - MatrixSolver.TRBDF2_BDF2_A1 * previousVoltage
+                                            + MatrixSolver.TRBDF2_BDF2_A2 * twoStepsBack);
+                        }
                     }
                     parameters[CapacitorParameters.INDEX_COMPANION_CURRENT] = parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE];
                     parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] += nonLinearCorrectionCurrent;

@@ -88,8 +88,8 @@ public final class AdaptiveStepController {
 
     /**
      * Maps a solver type to the complementary method used for the LTE
-     * estimate: the one-step methods pair with each other, Gear-Shichman
-     * pairs with Backward Euler.
+     * estimate: Backward Euler pairs with Trapezoidal; Trapezoidal,
+     * Gear-Shichman, and TR-BDF2 pair with Backward Euler.
      *
      * @param solverType the configured integration method
      * @return the complementary integration method

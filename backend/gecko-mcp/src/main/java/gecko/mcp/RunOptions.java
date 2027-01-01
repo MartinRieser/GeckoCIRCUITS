@@ -905,6 +905,7 @@ final class RunOptions {
             case "be", "backward-euler", "0" -> SolverType.SOLVER_BE;
             case "trz", "trapezoidal", "1" -> SolverType.SOLVER_TRZ;
             case "gs", "gear-shichman", "2" -> SolverType.SOLVER_GS;
+            case "tr-bdf2", "trbdf2", "3" -> SolverType.SOLVER_TRBDF2;
             default -> throw new IllegalArgumentException("Unknown solver: " + name);
         };
     }

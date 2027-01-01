@@ -58,8 +58,26 @@ public class MatrixSolver implements MnaSolver {
     private double[] iALTALT;         // Two steps back component currents
     private double[] iALTALTALT;      // Three steps back component currents
     private double[] iCurrent;        // This step's component currents (promoted to iALT on shift)
+    /** TR-BDF2 stage split parameter gamma = 2 - sqrt(2) (Bank et al., 1985). */
+    public static final double TRBDF2_GAMMA = 2.0 - Math.sqrt(2.0);
+    /** Complementary TR-BDF2 stage fraction (1 - gamma) = sqrt(2) - 1. */
+    public static final double TRBDF2_ONE_MINUS_GAMMA = 1.0 - TRBDF2_GAMMA;
+    /** TR-BDF2 Stage 2 / Stage 1 step ratio r = (1 - gamma) / gamma = 1 / sqrt(2). */
+    public static final double TRBDF2_RATIO = TRBDF2_ONE_MINUS_GAMMA / TRBDF2_GAMMA;
+    /** Shared TR-BDF2 capacitor/coupled-inductor Jacobian factor 2 / gamma = 2 + sqrt(2). */
+    public static final double TRBDF2_CAP_FACTOR = 2.0 / TRBDF2_GAMMA;
+    /** Shared TR-BDF2 inductor Jacobian factor gamma / 2 = 1 - 1 / sqrt(2). */
+    public static final double TRBDF2_IND_FACTOR = 0.5 * TRBDF2_GAMMA;
+    /** TR-BDF2 Stage 2 BDF2 coefficient for y_{n+1}. */
+    public static final double TRBDF2_BDF2_A0 = bdf2A0(TRBDF2_RATIO);
+    /** TR-BDF2 Stage 2 BDF2 coefficient magnitude for y_{n+gamma}. */
+    public static final double TRBDF2_BDF2_A1 = bdf2A1(TRBDF2_RATIO);
+    /** TR-BDF2 Stage 2 BDF2 coefficient for y_n. */
+    public static final double TRBDF2_BDF2_A2 = bdf2A2(TRBDF2_RATIO);
+
     private SolverType solverType;
     private double prevDt = -1.0;     // Previous accepted time step for variable-step BDF2
+    private int trBdf2Stage = 1;      // Active stage for SOLVER_TRBDF2 (1 = TRZ, 2 = BDF2)
 
     // Rows pinned as island reference potentials (v = 0); b-entries must stay 0
     private int[] pinnedRows = new int[]{0};
@@ -142,6 +160,7 @@ public class MatrixSolver implements MnaSolver {
         iALTALTALT = new double[elementCount];
 
         prevDt = -1.0;
+        trBdf2Stage = 1;
         skippedElements.clear();
         cachedBNetlist = null;
         cachedBElementCount = -1;
@@ -277,6 +296,24 @@ public class MatrixSolver implements MnaSolver {
      */
     public void setPreviousDt(final double prevDt) {
         this.prevDt = prevDt;
+    }
+
+    /**
+     * Gets the active TR-BDF2 stage ({@code 1} = TRZ sub-step, {@code 2} = BDF2 sub-step).
+     *
+     * @return {@code 1} or {@code 2}
+     */
+    public int getTrBdf2Stage() {
+        return trBdf2Stage;
+    }
+
+    /**
+     * Sets the active TR-BDF2 stage ({@code 1} = TRZ sub-step, {@code 2} = BDF2 sub-step).
+     *
+     * @param stage {@code 1} or {@code 2}
+     */
+    public void setTrBdf2Stage(final int stage) {
+        this.trBdf2Stage = stage == 2 ? 2 : 1;
     }
 
     /**
@@ -503,6 +540,7 @@ public class MatrixSolver implements MnaSolver {
         double couplingFactor = switch (solverType) {
             case SOLVER_TRZ -> 2.0;
             case SOLVER_GS -> gsA0;
+            case SOLVER_TRBDF2 -> TRBDF2_CAP_FACTOR;
             default -> 1.0;
         };
         for (gecko.core.circuit.netlist.MutualCouplingRegistry.Coupling c : netlist.getAllCouplings()) {
@@ -675,6 +713,7 @@ public class MatrixSolver implements MnaSolver {
      * - SOLVER_BE (Backward Euler): First-order accurate, stable
      * - SOLVER_TRZ (Trapezoidal): Second-order accurate, oscillation-prone
      * - SOLVER_GS (Gear-Shichman): Second-order A-stable BDF2 (variable-step capable)
+     * - SOLVER_TRBDF2 (TR-BDF2): L-stable second-order Bank et al. (1985) composite method
      *
      * Extracted from LKMatrices.schreibeMatrix_B() (lines 368-595).
      *
@@ -699,6 +738,11 @@ public class MatrixSolver implements MnaSolver {
         final double gsA2 = bdf2A2(gsRatio);
         final double gsL1 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_4_3 : (gsA1 / gsA0);
         final double gsL2 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_1_3 : (gsA2 / gsA0);
+        final boolean trBdf2 = solverType == SolverType.SOLVER_TRBDF2;
+        final double trBdf2H1 = TRBDF2_GAMMA * dt;
+        final double trBdf2H2 = TRBDF2_ONE_MINUS_GAMMA * dt;
+        final double trBdf2L1 = TRBDF2_BDF2_A1 / TRBDF2_BDF2_A0;
+        final double trBdf2L2 = TRBDF2_BDF2_A2 / TRBDF2_BDF2_A0;
 
         // Iterate through pre-filtered dynamic elements and stamp b-vector contributions
         for (int activeIdx = 0; activeIdx < dynamicBElements.length; activeIdx++) {
@@ -757,6 +801,10 @@ public class MatrixSolver implements MnaSolver {
                             bContribution = -iALT[elementIdx] - dt * (pALT[nodeX] - pALT[nodeY]) / (2 * FAST_NULL_L);
                         } else if (solverType == SolverType.SOLVER_GS) {
                             bContribution = -gsL1 * iALT[elementIdx] + gsL2 * iALTALT[elementIdx];
+                        } else if (trBdf2) {
+                            bContribution = trBdf2Stage == 1
+                                    ? -iALT[elementIdx] - trBdf2H1 * (pALT[nodeX] - pALT[nodeY]) / (2 * FAST_NULL_L)
+                                    : -trBdf2L1 * iALT[elementIdx] + trBdf2L2 * iALTALT[elementIdx];
                         }
                     } else {
                         // Standard inductor history term
@@ -766,6 +814,10 @@ public class MatrixSolver implements MnaSolver {
                             bContribution = -iALT[elementIdx] - dt * (pALT[nodeX] - pALT[nodeY]) / (2 * inductance);
                         } else if (solverType == SolverType.SOLVER_GS) {
                             bContribution = -gsL1 * iALT[elementIdx] + gsL2 * iALTALT[elementIdx];
+                        } else if (trBdf2) {
+                            bContribution = trBdf2Stage == 1
+                                    ? -iALT[elementIdx] - trBdf2H1 * (pALT[nodeX] - pALT[nodeY]) / (2 * inductance)
+                                    : -trBdf2L1 * iALT[elementIdx] + trBdf2L2 * iALTALT[elementIdx];
                         }
                     }
                     bVector[nodeX] += bContribution;
@@ -783,6 +835,11 @@ public class MatrixSolver implements MnaSolver {
                         bContribution = -(pALT[nodeX] - pALT[nodeY]) - iALT[elementIdx] * (2 * inductanceInAMatrix / dt);
                     } else if (solverType == SolverType.SOLVER_GS) {
                         bContribution = (-gsA1 * iALT[elementIdx] + gsA2 * iALTALT[elementIdx]) * (inductanceInAMatrix / dt);
+                    } else if (trBdf2) {
+                        bContribution = trBdf2Stage == 1
+                                ? -(pALT[nodeX] - pALT[nodeY]) - iALT[elementIdx] * (2 * inductanceInAMatrix / trBdf2H1)
+                                : (-TRBDF2_BDF2_A1 * iALT[elementIdx] + TRBDF2_BDF2_A2 * iALTALT[elementIdx])
+                                        * (inductanceInAMatrix / trBdf2H2);
                     }
 
                     bVector[voltageSourceIdx] += bContribution;
@@ -802,6 +859,15 @@ public class MatrixSolver implements MnaSolver {
                         if (solverType == SolverType.SOLVER_GS) {
                             bVector[voltageSourceIdx] -= (gsA1 * iALT[partner]
                                     - gsA2 * iALTALT[partner]) * (c.getMutualInductance() / dt);
+                        } else if (trBdf2) {
+                            if (trBdf2Stage == 1) {
+                                bVector[voltageSourceIdx] -= (2.0 * c.getMutualInductance() / trBdf2H1)
+                                        * iALT[partner];
+                            } else {
+                                bVector[voltageSourceIdx] -= (TRBDF2_BDF2_A1 * iALT[partner]
+                                        - TRBDF2_BDF2_A2 * iALTALT[partner])
+                                        * (c.getMutualInductance() / trBdf2H2);
+                            }
                         } else {
                             double couplingFactorB = solverType == SolverType.SOLVER_TRZ ? 2.0 : 1.0;
                             bVector[voltageSourceIdx] -= couplingFactorB
@@ -827,6 +893,13 @@ public class MatrixSolver implements MnaSolver {
                         bContribution = 2 * capacitance / dt * (pALT[nodeX] - pALT[nodeY]) + iALT[elementIdx] + fac * params[CapacitorParameters.INDEX_COMPANION_CURRENT];
                     } else if (solverType == SolverType.SOLVER_GS) {
                         bContribution = capacitance / dt * (gsA1 * (pALT[nodeX] - pALT[nodeY]) - gsA2 * (pALTALT[nodeX] - pALTALT[nodeY])) + fac * params[CapacitorParameters.INDEX_COMPANION_CURRENT];
+                    } else if (trBdf2) {
+                        bContribution = trBdf2Stage == 1
+                                ? 2 * capacitance / trBdf2H1 * (pALT[nodeX] - pALT[nodeY]) + iALT[elementIdx]
+                                        + fac * params[CapacitorParameters.INDEX_COMPANION_CURRENT]
+                                : capacitance / trBdf2H2 * (TRBDF2_BDF2_A1 * (pALT[nodeX] - pALT[nodeY])
+                                        - TRBDF2_BDF2_A2 * (pALTALT[nodeX] - pALTALT[nodeY]))
+                                        + fac * params[CapacitorParameters.INDEX_COMPANION_CURRENT];
                     }
                     bVector[nodeX] += bContribution;
                     bVector[nodeY] -= bContribution;

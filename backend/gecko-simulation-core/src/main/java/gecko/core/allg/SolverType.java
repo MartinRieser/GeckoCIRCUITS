@@ -16,7 +16,8 @@ package gecko.core.allg;
 public enum SolverType {
     SOLVER_BE(0, "backward-euler"),
     SOLVER_TRZ(1, "trapezoidal"),
-    SOLVER_GS(2,"gear-shichman");
+    SOLVER_GS(2,"gear-shichman"),
+    SOLVER_TRBDF2(3, "tr-bdf2");
     
     private int _oldGeckoIndex;
     private String _displayString;
