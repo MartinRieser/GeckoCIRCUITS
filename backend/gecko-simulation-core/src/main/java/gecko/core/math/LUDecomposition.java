@@ -478,11 +478,11 @@ public class LUDecomposition implements java.io.Serializable {
       if (m != n) {
          throw new IllegalArgumentException("Matrix must be square.");
       }
-      if (b == x) {
-         throw new IllegalArgumentException("Output vector x must not alias input vector b.");
-      }
       if (b == null || x == null || b.length < m || x.length < n) {
          throw new IllegalArgumentException("Vector dimensions must agree with matrix size.");
+      }
+      if (b == x) {
+         throw new IllegalArgumentException("Output vector x must not alias input vector b.");
       }
       if (!this.isNonsingular()) {
          throw new RuntimeException("Matrix of size " + n + " is singular.");

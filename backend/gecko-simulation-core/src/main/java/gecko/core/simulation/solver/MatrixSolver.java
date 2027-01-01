@@ -176,11 +176,13 @@ public class MatrixSolver implements MnaSolver {
     }
 
     /**
-     * Creates the system-matrix storage for this solver.
+     * Creates a standalone 2D system-matrix storage array for subclasses that
+     * opt into explicit {@code double[][]} storage.
      *
-     * <p>The dense reference implementation allocates the full
-     * {@code size x size} array; a sparse subclass returns {@code null} and
-     * keeps the matrix purely in its accumulator.
+     * <p>The default dense solver uses flat row-major {@code aFlat} allocated
+     * in {@link #createMatrixAccumulator(int)} and lazily materializes a 2D
+     * view in {@link #getSystemMatrix()}; sparse subclasses override this to
+     * return {@code null} and keep the matrix purely in their accumulator.
      *
      * @param size matrix order
      * @return dense system-matrix storage, or {@code null} for sparse backends
@@ -192,9 +194,10 @@ public class MatrixSolver implements MnaSolver {
     /**
      * Creates the stamp accumulator feeding {@link #buildMatrixA}.
      *
-     * <p>The default writes through to the dense storage created by
-     * {@link #createSystemMatrixStorage(int)}; a sparse subclass overrides
-     * this to collect coordinate triplets instead.
+     * <p>The default allocates the contiguous flat row-major {@code aFlat}
+     * backing store and returns a {@link DenseMatrixAccumulator} writing into
+     * it; a sparse subclass overrides this to collect coordinate triplets
+     * instead.
      *
      * @param size matrix order
      * @return accumulator receiving the component stamps
