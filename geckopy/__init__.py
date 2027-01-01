@@ -1,7 +1,14 @@
 """geckopy - Python SDK for GeckoCIRCUITS simulation engine."""
 
 from .circuit import Circuit, ValidationReport
-from .client import GeckoClient, get_default_client
+from .client import (
+    DEFAULT_RPC_TIMEOUT,
+    GeckoClient,
+    GeckoRestClient,
+    GeckoRestError,
+    decode_gckw_frame,
+    get_default_client,
+)
 from .result import Metrics, SimulationResult, Waveforms
 
 __version__ = "1.0.0"
@@ -27,7 +34,11 @@ __all__ = [
     "Metrics",
     "Waveforms",
     "ValidationReport",
+    "DEFAULT_RPC_TIMEOUT",
     "GeckoClient",
+    "GeckoRestClient",
+    "GeckoRestError",
+    "decode_gckw_frame",
     "open",
     "create",
     "server_status",

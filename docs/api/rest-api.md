@@ -6,9 +6,9 @@ description: HTTP API for remote simulation control
 # REST API
 
 !!! success "Live in v2.16.0+"
-    The REST API is fully functional and running in production. This page documents the implemented endpoints and usage examples. Built on Spring Boot 4.1.1 with `gecko-simulation-core`, enabling headless simulation without GUI dependencies.
+    The REST API is fully functional and running in production. This page documents the implemented endpoints and usage examples. Built on Spring Boot 4.2.0 with `gecko-simulation-core`, enabling headless simulation without GUI dependencies.
 
-The REST API provides an HTTP/REST interface for controlling GeckoCIRCUITS programmatically. It is built on Spring Boot 4.1.1 and uses the `gecko-simulation-core` module for all simulation logic, enabling cloud deployment, CI/CD automation, and remote computation.
+The REST API provides an HTTP/REST interface for controlling GeckoCIRCUITS programmatically. It is built on Spring Boot 4.2.0 and uses the `gecko-simulation-core` module for all simulation logic, enabling cloud deployment, CI/CD automation, and remote computation.
 
 ## Quick Start
 
@@ -139,6 +139,26 @@ Invalid or missing API key returns **401 Unauthorized**:
   "message": "Valid X-API-Key header required"
 }
 ```
+
+### Error Responses (RFC-7807 ProblemDetail)
+
+All REST API errors (4xx/5xx) are returned by `GlobalExceptionHandler` as RFC-7807 / RFC-9457 `ProblemDetail` payloads with `Content-Type: application/problem+json`:
+
+```json
+{
+  "type": "https://geckocircuits.org/problems/bad-request",
+  "title": "Bad Request",
+  "status": 400,
+  "detail": "precision must be 'f32' or 'f64'",
+  "instance": "/gecko/api/v1/simulations/sim-123/results/binary",
+  "timestamp": "2026-06-01T12:00:00Z",
+  "errorCode": "BAD_REQUEST",
+  "message": "precision must be 'f32' or 'f64'"
+}
+```
+
+- `fieldErrors` (object mapping field name to message) is included when `@Valid` request validation fails (`errorCode: "VALIDATION_FAILED"`).
+- `message` mirrors `detail` for backwards compatibility with older clients.
 
 ### Public Endpoints
 
@@ -483,15 +503,47 @@ optional and default to the values stored in the circuit file.
 signal names resolve to netlist node labels, unresolvable signals record as zero.
 
 **Solver Types:**
-- `backward-euler` - Implicit 1st order (stable, for stiff circuits)
-- `trapezoidal` - Implicit 2nd order (balanced accuracy/stability)
-- `gear-shichman` - Variable order (best for variable dynamics)
+- `backward-euler` (`be`) - Implicit 1st order (stable, for stiff circuits)
+- `trapezoidal` (`trz`) - Implicit 2nd order (balanced accuracy/stability)
+- `gear-shichman` (`gear`, `gs`) - Variable order (best for variable dynamics)
+- `tr-bdf2` (`trbdf2`, `3`, `SOLVER_TRBDF2`) - Composite 2nd order L-stable TR-BDF2 solver
 
 **Get Simulation Status and Results**
 
 ```bash
 GET /gecko/api/v1/simulations/{simulationId}
 ```
+
+**Get Binary Waveforms (`GCKW` v1)**
+
+Retrieve simulation waveforms in compact little-endian binary format (`application/octet-stream`) with optional windowing and endpoint-preserving stride decimation:
+
+```bash
+GET /gecko/api/v1/simulations/{simulationId}/results/binary?precision=f64&maxPoints=2000
+```
+
+Query parameters:
+- `precision` — `f32` (default) or `f64`
+- `maxPoints` — optional positive integer max samples per signal (endpoint-preserving stride decimation)
+- `signals` — optional comma-separated signal names (default: all, `time` first)
+- `tStart`, `tEnd` — optional inclusive finite time window bounds in seconds
+
+Response headers: `X-Gecko-Signal-Count`, `X-Gecko-Sample-Count`, `X-Gecko-Original-Sample-Count`, `X-Gecko-Precision`.
+
+Wire layout (little-endian):
+- Bytes `0..3`: ASCII magic `"GCKW"`
+- Bytes `4..5`: `uint16` format version (`1`)
+- Byte `6`: `uint8` precision (`0 = float32`, `1 = float64`)
+- Byte `7`: `uint8` flags (bit `0` = decimated)
+- Bytes `8..11`: `uint32` `signalCount`
+- Bytes `12..15`: `uint32` `sampleCount`
+- Bytes `16..19`: `uint32` UTF-8 JSON manifest byte length `M`
+- Bytes `20..23`: `uint32` reserved (`0`)
+- Bytes `24..24+M-1`: UTF-8 JSON manifest (`signals`, `sampleCount`, `originalSampleCount`, `decimated`, `precision`)
+- Zero padding to the next 8-byte boundary
+- Column-major sample arrays: `signalCount * sampleCount` IEEE-754 `f32` or `f64` values
+
+Returns `425 Too Early` if the simulation has not yet completed or timed out.
 
 **List All Simulations**
 
@@ -885,7 +937,36 @@ Live in: **v2.19.0+**
 
 ## Usage Examples
 
-### Python Client
+### Python Client (`geckopy.GeckoRestClient`)
+
+`geckopy` ships a zero-dependency stdlib REST client with RFC-7807 `GeckoRestError` handling and native `GCKW` v1 binary waveform decoding:
+
+```python
+from geckopy import DEFAULT_RPC_TIMEOUT, GeckoRestClient, GeckoRestError
+
+client = GeckoRestClient(
+    base_url="http://localhost:8080/gecko/api/v1",
+    api_key="my-secret-key",  # optional; sent as X-API-Key
+    timeout=DEFAULT_RPC_TIMEOUT,
+)
+
+print(client.health())
+try:
+    job = client.create_simulation({
+        "circuitId": "circuit-uuid",
+        "simulationTime": 0.001,
+        "timeStep": 5e-8,
+        "solverType": "tr-bdf2",
+    })
+    sim_id = job["simulationId"]
+    waveforms = client.get_waveforms_binary(sim_id, precision="f64", max_points=2000)
+    time_s = waveforms["time"]
+    signals = waveforms["signals"]
+except GeckoRestError as err:
+    print(f"API error {err.status}: {err.title} — {err.detail} ({err.problem_type})")
+```
+
+### Python Client (requests)
 
 ```python
 import requests
@@ -947,8 +1028,21 @@ curl -X POST http://localhost:8080/gecko/api/v1/simulations \
 | `circuitFile` | string | Server-local .ipes file path (requires simulationTime/timeStep) |
 | `simulationTime` | number | Total simulation time (seconds); defaults to circuit value when using circuitId/base64Circuit |
 | `timeStep` | number | Integration time step (seconds); defaults to circuit value when using circuitId/base64Circuit |
-| `solverType` | enum | backward-euler, trapezoidal, gear-shichman |
+| `solverType` | enum | backward-euler, trapezoidal, gear-shichman, tr-bdf2 (`SOLVER_TRBDF2`) |
 | `parameters` | map | Parameter overrides |
+
+### SimulationMetadata
+
+Reproducibility and solver provenance metadata attached to simulation responses (all fields nullable/optional):
+
+| Field | Type | Description |
+|-------|------|-------------|
+| `circuitHash` | string | Content hash of the simulated circuit |
+| `engineVersion` | string | GeckoCIRCUITS simulation engine version |
+| `jdkVersion` | string | JVM / JDK version executing the simulation |
+| `solverType` | string | Solver used (`backward-euler`, `trapezoidal`, `gear-shichman`, `tr-bdf2`) |
+| `dt` | number | Integration time step (seconds) |
+| `tEnd` | number | Simulation end time (seconds) |
 
 ### ProgressDetails
 
