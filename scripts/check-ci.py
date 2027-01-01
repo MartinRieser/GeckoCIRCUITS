@@ -676,15 +676,23 @@ def execute_plan(
 
             target_url = f"http://127.0.0.1:{example_port}"
             print(f"    Starting temporary REST server on {target_url}: {' '.join(server_cmd)}", flush=True)
-            popen_kwargs: dict[str, object] = {
-                "cwd": REPO_ROOT,
-                "stdout": subprocess.DEVNULL,
-                "stderr": subprocess.DEVNULL,
-                "text": True,
-            }
             if os.name != "nt":
-                popen_kwargs["start_new_session"] = True
-            proc = subprocess.Popen(server_cmd, **popen_kwargs)  # type: ignore[arg-type]
+                proc = subprocess.Popen(
+                    server_cmd,
+                    cwd=REPO_ROOT,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                    start_new_session=True,
+                )
+            else:
+                proc = subprocess.Popen(
+                    server_cmd,
+                    cwd=REPO_ROOT,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    text=True,
+                )
             try:
                 _wait_for_catalog(target_url, proc, timeout_s=60)
                 res = _run_cmd([sys.executable, "scripts/verify-examples.py", "--base-url", target_url])

@@ -267,6 +267,10 @@ public final class DataContainerGlobal extends AbstractDataContainer implements 
         return _data.hashCode();
     }
 
+    /**
+     * @deprecated Use {@link #getValue(int, int)} or {@link #getTimeSeries(int)} instead.
+     */
+    @Deprecated(forRemoval = true)
     @Override
     public float[] getDataArray() {
         if (_data == null) {

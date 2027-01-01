@@ -25,44 +25,41 @@ import java.util.List;
  *
  * <p>Two-port LK/THERMAL components place their input terminal
  * {@link #TERMINAL_DISTANCE} units against the flow direction and their output
- * terminal {@link #TERMINAL_DISTANCE} units along it, mirroring the classic
- * Swing editor (compare {@code AbstractTwoPortLKreisBlock} and
- * {@code TerminalRelativePosition} in gecko-gui). Single-terminal CONTROL
- * blocks carry their terminal only on the active side: constant and signal
- * source have one output, gate and scope have one input (compare
- * {@code RegelBlock} / {@code ControlTyp} in gecko-gui). Both the legacy
- * CONTROL type numbers (3-6) and the web catalog range
- * ({@link CircuitTypCore#CTRL_SCOPE} etc.) are recognized.</p>
+ * terminal {@link #TERMINAL_DISTANCE} units along it, following the legacy
+ * {@code .ipes} two-port convention. Single-terminal CONTROL blocks carry their
+ * terminal only on the active side: constant and signal source have one output,
+ * gate and scope have one input. Both the legacy CONTROL type numbers (3-6) and
+ * the web catalog range ({@link CircuitTypCore#CTRL_SCOPE} etc.) are recognized.</p>
  *
  * <p>The web frontend keeps an equivalent TypeScript implementation in
  * {@code frontend/src/model/geometry.ts}; the two must stay in sync.</p>
  */
 public final class ComponentTerminals {
 
-    /** Orientation codes as serialized in .ipes files ({@code ComponentDirection} in gecko-gui). */
+    /** Orientation code as serialized in .ipes files: terminals point south then north. */
     public static final int SOUTH_NORTH = 501;
-    /** Orientation code: terminals point west then east ({@code ComponentDirection} in gecko-gui). */
+    /** Orientation code as serialized in .ipes files: terminals point west then east. */
     public static final int WEST_EAST = 502;
-    /** Orientation code: terminals point north then south ({@code ComponentDirection} in gecko-gui). */
+    /** Orientation code as serialized in .ipes files: terminals point north then south. */
     public static final int NORTH_SOUTH = 503;
-    /** Orientation code: terminals point east then west ({@code ComponentDirection} in gecko-gui). */
+    /** Orientation code as serialized in .ipes files: terminals point east then west. */
     public static final int EAST_WEST = 504;
 
     /** Distance of a two-port terminal from the component center, in grid units. */
     public static final int TERMINAL_DISTANCE = 2;
 
-    // Legacy CONTROL block types of the classic editor (ControlTyp in gecko-gui)
-    /** Classic control block type: voltmeter probe. */
+    // Legacy CONTROL block type codes as serialized in .ipes files
+    /** Legacy control block type: voltmeter probe. */
     public static final int CONTROL_VOLTMETER = 1;
-    /** Classic control block type: ammeter probe. */
+    /** Legacy control block type: ammeter probe. */
     public static final int CONTROL_AMMETER = 2;
-    /** Classic control block type: constant value output. */
+    /** Legacy control block type: constant value output. */
     public static final int CONTROL_CONSTANT = 3;
-    /** Classic control block type: signal source. */
+    /** Legacy control block type: signal source. */
     public static final int CONTROL_SIGNAL_SOURCE = 4;
-    /** Classic control block type: oscilloscope / scope. */
+    /** Legacy control block type: oscilloscope / scope. */
     public static final int CONTROL_SCOPE = 5;
-    /** Classic control block type: gate input. */
+    /** Legacy control block type: gate input. */
     public static final int CONTROL_GATE = 6;
 
     private ComponentTerminals() {
@@ -83,10 +80,10 @@ public final class ComponentTerminals {
 
     /**
      * Flow vector of CONTROL blocks, which orient their terminals differently
-     * from LK two-ports: the classic editor maps the block-relative terminal
-     * coordinates through {@code TerminalRelativePosition.getPointFromDirection},
-     * so e.g. NORTH_SOUTH places the output terminal at {@code (x+2, y)} —
-     * horizontal flow, the default drawing direction of control blocks.
+     * from LK two-ports: the {@code .ipes} control-block convention maps
+     * block-relative terminal coordinates so that e.g. {@link #NORTH_SOUTH}
+     * places the output terminal at {@code (x+2, y)} — horizontal flow, the
+     * default drawing direction of control blocks.
      */
     public static int[] controlFlowVector(int orientation) {
         return switch (orientation) {

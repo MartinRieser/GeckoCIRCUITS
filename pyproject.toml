@@ -12,7 +12,7 @@ requires-python = ">=3.9"
 dependencies = []
 
 [project.optional-dependencies]
-analysis = ["pandas>=1.5.0", "numpy>=1.20.0"]
+analysis = ["pandas>=1.5.0"]
 
 [tool.setuptools.packages.find]
 include = ["geckopy*"]
