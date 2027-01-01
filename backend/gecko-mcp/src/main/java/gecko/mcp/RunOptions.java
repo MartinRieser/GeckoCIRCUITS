@@ -96,6 +96,11 @@ final class RunOptions {
      * the {@code .ipes} file from disk for override canonicalization and default timing.
      */
     static SimulationConfig buildConfig(Path circuit, Map<String, Object> args, CircuitModel cachedModel) {
+        return buildConfigInternal(circuit, args, cachedModel, false);
+    }
+
+    private static SimulationConfig buildConfigInternal(
+            Path circuit, Map<String, Object> args, CircuitModel cachedModel, boolean attachModel) {
         CircuitModel model = cachedModel;
         if (model == null && circuit != null && Files.isRegularFile(circuit)) {
             boolean missingDuration = !hasFinitePositive(args, "duration")
@@ -124,6 +129,9 @@ final class RunOptions {
                 .stepWidth(optionalDouble(effectiveArgs, "dt", defaultDt))
                 .simulationDuration(optionalDouble(effectiveArgs, "duration",
                         optionalDouble(effectiveArgs, "simulation_time", defaultDuration)));
+        if (attachModel && cachedModel != null) {
+            builder.circuitModel(cachedModel);
+        }
         applyOptions(builder, effectiveArgs);
         return builder.build();
     }
@@ -236,6 +244,25 @@ final class RunOptions {
     /** Runs the engine and returns the raw result (for CSV-style extraction). */
     static SimulationResult runRaw(Path circuit, Map<String, Object> args) {
         return runRaw(circuit, args, null);
+    }
+
+    /**
+     * Runs the engine using a deep copy of {@code templateModel}, avoiding repeated
+     * {@code .ipes} parsing across parallel sweep points while keeping zero shared
+     * mutable state between runs.
+     */
+    static SimulationResult runRaw(CircuitModel templateModel, Path circuit, Map<String, Object> args) {
+        if (Thread.currentThread().isInterrupted()) {
+            return SimulationResult.builder()
+                    .status(SimulationResult.Status.CANCELLED)
+                    .totalTimeSteps(0)
+                    .simulatedTime(0.0)
+                    .executionTimeMs(0L)
+                    .build();
+        }
+        CircuitModel isolatedCopy = templateModel != null ? templateModel.deepCopy() : null;
+        SimulationConfig config = buildConfigInternal(circuit, args, isolatedCopy, isolatedCopy != null);
+        return new HeadlessSimulationEngine().runSimulation(config);
     }
 
     /**

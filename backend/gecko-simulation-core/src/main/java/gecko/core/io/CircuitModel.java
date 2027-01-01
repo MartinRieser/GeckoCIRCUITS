@@ -417,6 +417,71 @@ public class CircuitModel {
         return simulationDuration > 0 && timeStep > 0 && timeStep < simulationDuration;
     }
 
+    /**
+     * Creates an exhaustive deep copy of this circuit model so that independent
+     * simulation runs (including parallel virtual threads) share no mutable state.
+     *
+     * @return a new {@link CircuitModel} with deep-copied components, connections,
+     *         arrays, lists, and metadata maps
+     */
+    public CircuitModel deepCopy() {
+        CircuitModel copy = new CircuitModel();
+        copy.simulationDuration = this.simulationDuration;
+        copy.timeStep = this.timeStep;
+        copy.preSimulationTime = this.preSimulationTime;
+        copy.preSimulationTimeStep = this.preSimulationTimeStep;
+        copy.pauseTime = this.pauseTime;
+        copy.solverType = this.solverType;
+
+        copy.filePath = this.filePath;
+        copy.nativeLibraryDir = this.nativeLibraryDir;
+        copy.fileVersion = this.fileVersion;
+        copy.uniqueFileId = this.uniqueFileId;
+        copy.creationDate = this.creationDate;
+        copy.path = this.path;
+
+        copy.displayPixels = this.displayPixels;
+        copy.fontSize = this.fontSize;
+        copy.fontType = this.fontType;
+        copy.windowWidth = this.windowWidth;
+        copy.windowHeight = this.windowHeight;
+        copy.worksheetSize = this.worksheetSize;
+
+        for (ComponentData c : this.circuitComponents) {
+            copy.circuitComponents.add(c.deepCopy());
+        }
+        for (ComponentData c : this.controlComponents) {
+            copy.controlComponents.add(c.deepCopy());
+        }
+        for (ComponentData c : this.thermalComponents) {
+            copy.thermalComponents.add(c.deepCopy());
+        }
+        for (ComponentData c : this.specialComponents) {
+            copy.specialComponents.add(c.deepCopy());
+        }
+        for (ConnectionData conn : this.connections) {
+            copy.connections.add(conn.deepCopy());
+        }
+
+        copy.optimizerParameters.putAll(this.optimizerParameters);
+        copy.optimizerNames = new ArrayList<>(this.optimizerNames);
+        copy.optimizerValues = new ArrayList<>(this.optimizerValues);
+
+        copy.dataContainerSignals = this.dataContainerSignals.clone();
+
+        // GraphRegisterData is an immutable record with immutable collections.
+        copy.graphRegisters.addAll(this.graphRegisters);
+
+        copy.scripterCode = this.scripterCode;
+        copy.scripterImports = this.scripterImports;
+        copy.scripterDeclarations = this.scripterDeclarations;
+        copy.scripterExtraFiles = this.scripterExtraFiles;
+        copy.fileManagerBlock = this.fileManagerBlock;
+
+        copy.extraTokens.putAll(this.extraTokens);
+        return copy;
+    }
+
     @Override
     public String toString() {
         return "CircuitModel{" +
@@ -943,6 +1008,80 @@ public class CircuitModel {
             }
         }
 
+        /**
+         * Creates a deep copy of this component with independent copies of all
+         * mutable arrays, lists, and parameter maps.
+         *
+         * @return an isolated deep copy of this {@link ComponentData}
+         */
+        public ComponentData deepCopy() {
+            ComponentData copy = new ComponentData(this.type, this.name, this.position[0], this.position[1], this.orientation);
+            for (Map.Entry<String, Object> entry : this.parameters.entrySet()) {
+                copy.parameters.put(entry.getKey(), deepCopyValue(entry.getValue()));
+            }
+            copy.terminalXLabels = this.terminalXLabels.clone();
+            copy.terminalYLabels = this.terminalYLabels.clone();
+            copy.rawTerminalXLabels = this.rawTerminalXLabels.clone();
+            copy.rawTerminalYLabels = this.rawTerminalYLabels.clone();
+            copy.rawParameters = this.rawParameters.clone();
+            copy.parameterStrings = this.parameterStrings.clone();
+            copy.nameOpt = this.nameOpt.clone();
+            copy.uniqueObjectIdentifier = this.uniqueObjectIdentifier;
+            copy.coupledReferenceID = this.coupledReferenceID;
+            copy.enabledShorted = this.enabledShorted;
+            copy.parentSheetIdentifier = this.parentSheetIdentifier;
+            copy.family = this.family;
+            copy.extraLines.addAll(this.extraLines);
+            return copy;
+        }
+
+        private static Object deepCopyValue(Object value) {
+            if (value == null || value instanceof Number || value instanceof String
+                    || value instanceof Boolean || value instanceof Enum<?>) {
+                return value;
+            }
+            if (value instanceof double[] arr) {
+                return arr.clone();
+            }
+            if (value instanceof float[] arr) {
+                return arr.clone();
+            }
+            if (value instanceof int[] arr) {
+                return arr.clone();
+            }
+            if (value instanceof long[] arr) {
+                return arr.clone();
+            }
+            if (value instanceof boolean[] arr) {
+                return arr.clone();
+            }
+            if (value instanceof String[] arr) {
+                return arr.clone();
+            }
+            if (value instanceof Object[] arr) {
+                Object[] cloned = arr.clone();
+                for (int i = 0; i < cloned.length; i++) {
+                    cloned[i] = deepCopyValue(cloned[i]);
+                }
+                return cloned;
+            }
+            if (value instanceof List<?> list) {
+                List<Object> copied = new ArrayList<>(list.size());
+                for (Object item : list) {
+                    copied.add(deepCopyValue(item));
+                }
+                return copied;
+            }
+            if (value instanceof Map<?, ?> map) {
+                Map<Object, Object> copied = new LinkedHashMap<>(map.size());
+                for (Map.Entry<?, ?> e : map.entrySet()) {
+                    copied.put(e.getKey(), deepCopyValue(e.getValue()));
+                }
+                return copied;
+            }
+            return value;
+        }
+
         @Override
         public String toString() {
             return "ComponentData{type=" + type + ", name='" + name + "', family='" + family + "'}";
@@ -1051,6 +1190,26 @@ public class CircuitModel {
 
         public void setConnectorType(int connectorType) {
             this.connectorType = connectorType;
+        }
+
+        /**
+         * Creates a deep copy of this connection, including a row-by-row clone
+         * of the polyline {@code points} matrix.
+         *
+         * @return an isolated deep copy of this {@link ConnectionData}
+         */
+        public ConnectionData deepCopy() {
+            int[][] copiedPoints = new int[this.points.length][];
+            for (int i = 0; i < this.points.length; i++) {
+                copiedPoints[i] = this.points[i] != null ? this.points[i].clone() : null;
+            }
+            ConnectionData copy = new ConnectionData(this.type, copiedPoints);
+            copy.label = this.label;
+            copy.uniqueObjectIdentifier = this.uniqueObjectIdentifier;
+            copy.enabledShorted = this.enabledShorted;
+            copy.parentSheetIdentifier = this.parentSheetIdentifier;
+            copy.connectorType = this.connectorType;
+            return copy;
         }
 
         @Override
