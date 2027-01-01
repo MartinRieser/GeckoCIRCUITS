@@ -187,4 +187,150 @@ class SparseLUTest {
         assertEquals(2, matrix.getRowIndices()[2]);
         assertTrue(matrix.toDense()[2][1] == 1.0);
     }
+
+    /** Computes relative residual ||A*x - b||_2 / ||b||_2 directly from CSC storage. */
+    private static double relativeResidual(final SparseMatrix matrix, final double[] x, final double[] b) {
+        final int n = matrix.getSize();
+        final int[] colPtr = matrix.getColumnPointers();
+        final int[] rowIdx = matrix.getRowIndices();
+        final double[] vals = matrix.getValues();
+        final double[] ax = new double[n];
+        for (int col = 0; col < n; col++) {
+            final double xCol = x[col];
+            for (int e = colPtr[col]; e < colPtr[col + 1]; e++) {
+                ax[rowIdx[e]] += vals[e] * xCol;
+            }
+        }
+        double errSq = 0.0;
+        double bSq = 0.0;
+        for (int i = 0; i < n; i++) {
+            final double diff = ax[i] - b[i];
+            errSq += diff * diff;
+            bSq += b[i] * b[i];
+        }
+        return Math.sqrt(errSq) / Math.max(1.0, Math.sqrt(bSq));
+    }
+
+    /** Builds a sparse circuit-like MNA matrix with forced pivoting blocks. */
+    private static SparseMatrix circuitLikeMatrix(final int n, final long seed) {
+        final Random rng = new Random(seed);
+        final TripletMatrixAccumulator triplets = new TripletMatrixAccumulator(n);
+        for (int i = 0; i < n; i++) {
+            final double g = 1.0 + rng.nextDouble() * 10.0;
+            if (i % 5 == 0 && i + 1 < n) {
+                // Voltage-source-like zero diagonal block forcing partial pivoting
+                triplets.add(i, i + 1, 1.0);
+                triplets.add(i + 1, i, 1.0);
+                triplets.add(i + 1, i + 1, g);
+            } else if (i % 5 != 1) {
+                triplets.add(i, i, g + 2.0);
+            }
+            if (i + 1 < n) {
+                triplets.add(i, i + 1, -0.5);
+                triplets.add(i + 1, i, -0.5);
+            }
+            if (i + 2 < n && (i % 4 == 0)) {
+                final double c = 0.2 + rng.nextDouble() * 0.3;
+                triplets.add(i, i + 2, -c);
+                triplets.add(i + 2, i, -c);
+            }
+        }
+        return SparseMatrix.fromTriplets(n, triplets);
+    }
+
+    @Test
+    void circuitLikeSparseSystems_residualBelow1e10ForSizes50_200_500() {
+        for (final int n : new int[]{50, 200, 500}) {
+            final SparseMatrix matrix = circuitLikeMatrix(n, 100L + n);
+            final double[] b = new double[n];
+            for (int i = 0; i < n; i++) {
+                b[i] = 1.0 + (i % 7) * 0.5;
+            }
+            final double[] x = solveSparse(matrix, b);
+            final double residual = relativeResidual(matrix, x, b);
+            assertTrue(residual < 1e-10,
+                    "Expected residual < 1e-10 for N=" + n + ", got " + residual);
+        }
+    }
+
+    @Test
+    void relativePivotCheck_detectsLinearlyDependentAndRoundoffSingularMatrices() {
+        // Linearly dependent rows (row 2 = row 1 - row 0)
+        final TripletMatrixAccumulator dep = new TripletMatrixAccumulator(3);
+        dep.add(0, 0, 1.0);
+        dep.add(0, 1, 1.0);
+        dep.add(1, 0, 1.0);
+        dep.add(1, 1, 2.0);
+        dep.add(1, 2, 1.0);
+        dep.add(2, 1, 1.0);
+        dep.add(2, 2, 1.0);
+        assertThrows(RuntimeException.class, () -> SparseLU.factorize(SparseMatrix.fromTriplets(3, dep)));
+
+        // Roundoff-collapsed pivot (relative residual 1e-16 < 1e-15)
+        final TripletMatrixAccumulator near = new TripletMatrixAccumulator(2);
+        near.add(0, 0, 1.0);
+        near.add(0, 1, 2.0);
+        near.add(1, 0, 1.0);
+        near.add(1, 1, 2.0 + 1e-16);
+        assertThrows(RuntimeException.class, () -> SparseLU.factorize(SparseMatrix.fromTriplets(2, near)));
+
+        // Scaled roundoff-collapsed pivot (1e8 scale)
+        final TripletMatrixAccumulator scaledNear = new TripletMatrixAccumulator(2);
+        scaledNear.add(0, 0, 1e8);
+        scaledNear.add(0, 1, 2e8);
+        scaledNear.add(1, 0, 1e8);
+        scaledNear.add(1, 1, 2e8 + 1e-8);
+        assertThrows(RuntimeException.class, () -> SparseLU.factorize(SparseMatrix.fromTriplets(2, scaledNear)));
+    }
+
+    @Test
+    void illConditionedStiffMnaMatrices_spanning1eNeg7To1e9_factorizeAndSolveAccurately() {
+        // Decoupled stiff blocks: G_on = 1e9, G_off = 1e-7
+        final TripletMatrixAccumulator diagStiff = new TripletMatrixAccumulator(4);
+        diagStiff.add(0, 0, 1e9);
+        diagStiff.add(0, 1, -1e9);
+        diagStiff.add(1, 0, -1e9);
+        diagStiff.add(1, 1, 1e9 + 1.0);
+        diagStiff.add(2, 2, 1e-7);
+        diagStiff.add(2, 3, -1e-7);
+        diagStiff.add(3, 2, -1e-7);
+        diagStiff.add(3, 3, 2e-7);
+        final SparseMatrix diagMatrix = SparseMatrix.fromTriplets(4, diagStiff);
+        final double[] b = {1e3, 2.0, 1e-7, 3e-7};
+        final double[] x = solveSparse(diagMatrix, b);
+        assertTrue(relativeResidual(diagMatrix, x, b) < 1e-10);
+        // Adding rows 0 & 1 gives x1 = 1002; adding rows 2 & 3 gives 1e-7*x3 = 4e-7 -> x3 = 4
+        assertEquals(1002.0, x[1], 1e-6);
+        assertEquals(4.0, x[3], 1e-9);
+
+        // Upper-triangular matrix with huge entry above diagonal and tiny valid pivot
+        final TripletMatrixAccumulator upperStiff = new TripletMatrixAccumulator(2);
+        upperStiff.add(0, 0, 1.0);
+        upperStiff.add(0, 1, 1e9);
+        upperStiff.add(1, 1, 1e-7);
+        final SparseMatrix upperMatrix = SparseMatrix.fromTriplets(2, upperStiff);
+        final double[] bUpper = {1e9 + 1.0, 1e-7};
+        final double[] xUpper = solveSparse(upperMatrix, bUpper);
+        assertEquals(1.0, xUpper[0], 1e-6);
+        assertEquals(1.0, xUpper[1], 1e-12);
+    }
+
+    @Test
+    void longChain_iterativeReachHandlesDeepDependencies() {
+        final int n = 400;
+        final TripletMatrixAccumulator triplets = new TripletMatrixAccumulator(n);
+        for (int i = 0; i < n; i++) {
+            triplets.add(i, i, 2.0);
+            if (i + 1 < n) {
+                triplets.add(i + 1, i, -1.0);
+            }
+        }
+        // Reverse coupling from last row to first forces deep reachability chain
+        triplets.add(0, n - 1, -0.5);
+        final SparseMatrix matrix = SparseMatrix.fromTriplets(n, triplets);
+        final double[] b = new double[n];
+        b[0] = 1.0;
+        final double[] x = solveSparse(matrix, b);
+        assertTrue(relativeResidual(matrix, x, b) < 1e-10);
+    }
 }

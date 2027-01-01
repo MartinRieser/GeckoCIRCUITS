@@ -16,74 +16,77 @@ package gecko.core.simulation.solver.sparse;
 /**
  * Sparse LU factorization with partial pivoting for square CSC matrices.
  *
- * <p>Left-looking (IKJ) elimination: column k of U and L is computed by
- * propagating the scattered A(:,k) through the previously finished L columns,
- * then a partial pivot selects the largest-magnitude candidate among the
- * remaining rows. Row interchanges are bookkept as
- * {@code PA = L U} with L unit lower triangular (implicit unit diagonal):
- * <ul>
- *   <li>the permutation {@code rowOfPermutedRow} maps a permuted equation
- *       position to its original row, and</li>
- *   <li>every swap exchanges the row labels k/ip in all stored L and U
- *       columns, exactly like the row interchange of a dense LU panel.</li>
- * </ul>
+ * <p>Left-looking Gilbert-Peierls algorithm: for each column {@code k}, an
+ * iterative DFS over previously finished {@code L} columns computes the exact
+ * topological reachability set of rows that can become non-zero, then values
+ * are propagated strictly over those columns. Row interchanges are tracked
+ * purely through the bijective permutation arrays {@code rowOfPos} and
+ * {@code posOfRow}, so stored {@code L} and {@code U} columns hold immutable
+ * <em>original</em> row indices and pivoting swaps take O(1) time without
+ * scanning any stored column or marker array.
  *
- * <p>Factorization cost is O(N²) loop overhead plus work proportional to the
- * filled-in non-zeros, versus O(N³) for the dense factorization - the win the
- * sparse MNA path is built for. No fill-reducing column ordering is applied;
- * circuit MNA matrices are narrow-banded enough that plain partial pivoting
- * keeps fill moderate while remaining simple and exact.
+ * <p>Factorization satisfies {@code PA = L U} with {@code L} unit lower
+ * triangular (implicit unit diagonal) and {@code U} diagonal pivots cached in
+ * {@code diag[]} for O(1) lookup during back substitution.
  *
  * <p>Solves: forward substitution {@code L y = P b}, back substitution
  * {@code U x = y}. Pivoting permutes the equations only, so the solution is
- * already in original unknown coordinates.
+ * already in original unknown coordinates. Instances are immutable and safe
+ * for concurrent reuse across threads.
  *
  * @see SparseMatrix
  */
 public final class SparseLU {
 
-    /** Initial capacity per stored L/U column. */
-    private static final int INITIAL_COLUMN_CAPACITY = 4;
+    /**
+     * Relative pivot cancellation threshold compared against the largest
+     * magnitude term accumulated into the active candidate rows
+     * ({@code posOfRow[r] >= k}). Detects true linear dependence and
+     * roundoff-collapsed pivots without falsely rejecting stiff MNA matrices
+     * spanning {@code 1e-7..1e9}.
+     */
+    private static final double SINGULARITY_RELATIVE_TOLERANCE = 1e-15;
+
+    /** Shared empty arrays avoiding per-column allocations for empty L/U columns. */
+    private static final int[] EMPTY_INTS = new int[0];
+    private static final double[] EMPTY_DOUBLES = new double[0];
 
     private final int size;
 
-    /** L columns below the diagonal (unit diagonal implicit). */
+    /** L columns below the diagonal (unit diagonal implicit), indexed by original row. */
     private final int[][] lowerRows;
     private final double[][] lowerValues;
 
-    /** U columns including the diagonal pivot. */
+    /** U columns strictly above the diagonal, indexed by original row. */
     private final int[][] upperRows;
     private final double[][] upperValues;
 
-    /** Entry counts per stored column. */
-    private final int[] lowerCount;
-    private final int[] upperCount;
+    /** Cached diagonal pivots of U: {@code diag[k] = U(k, k)}. */
+    private final double[] diag;
 
-    /** rowOfPermutedRow[permutedPosition] = original row (equation order). */
-    private final int[] rowOfPermutedRow;
+    /** {@code rowOfPos[permutedPosition] = originalRow} (pivot equation order). */
+    private final int[] rowOfPos;
 
     private SparseLU(final int size, final int[][] lowerRows, final double[][] lowerValues,
                      final int[][] upperRows, final double[][] upperValues,
-                     final int[] lowerCount, final int[] upperCount,
-                     final int[] rowOfPermutedRow) {
+                     final double[] diag, final int[] rowOfPos) {
         this.size = size;
         this.lowerRows = lowerRows;
         this.lowerValues = lowerValues;
         this.upperRows = upperRows;
         this.upperValues = upperValues;
-        this.lowerCount = lowerCount;
-        this.upperCount = upperCount;
-        this.rowOfPermutedRow = rowOfPermutedRow;
+        this.diag = diag;
+        this.rowOfPos = rowOfPos;
     }
 
     /**
      * Factorizes the given CSC matrix with partial pivoting.
      *
      * @param matrix CSC matrix to factorize
-     * @return LU factorization supporting repeated solves
+     * @return immutable LU factorization supporting repeated solves
      *
      * @throws RuntimeException if the matrix is singular (a pivot column has
-     *                          no non-zero candidate)
+     *                          no pivot above the scale-aware cancellation threshold)
      */
     public static SparseLU factorize(final SparseMatrix matrix) {
         final int n = matrix.getSize();
@@ -91,143 +94,214 @@ public final class SparseLU {
         final int[] rowIndices = matrix.getRowIndices();
         final double[] values = matrix.getValues();
 
-        final Column[] lower = new Column[n];
-        final Column[] upper = new Column[n];
+        final int[][] lowerRows = new int[n][];
+        final double[][] lowerValues = new double[n][];
+        final int[][] upperRows = new int[n][];
+        final double[][] upperValues = new double[n][];
+        final double[] diag = new double[n];
 
-        // Dense work vector for the column being eliminated, indexed by
-        // permuted row position
-        final double[] work = new double[n];
-        final boolean[] marked = new boolean[n];
-        final int[] markedRows = new int[n];
-
-        final int[] permutedRowOfRow = new int[n];
-        final int[] rowOfPermutedRow = new int[n];
+        // Bijection between elimination position p and original row index r
+        final int[] rowOfPos = new int[n];
+        final int[] posOfRow = new int[n];
         for (int i = 0; i < n; i++) {
-            permutedRowOfRow[i] = i;
-            rowOfPermutedRow[i] = i;
+            rowOfPos[i] = i;
+            posOfRow[i] = i;
         }
 
+        // Work arrays indexed by original row index r
+        final double[] work = new double[n];
+        final boolean[] marked = new boolean[n];
+        final int[] stack = new int[n];
+        final int[] dfsNode = new int[n];
+        final int[] dfsEdge = new int[n];
+
         for (int k = 0; k < n; k++) {
-            // Scatter A(:,k) into the work vector (original rows -> permuted)
-            int markedCount = 0;
+            int top = n;
+            double pivotRowScale = 0.0;
+
+            // Scatter A(:, k) and build topological reachability over finished L columns
             for (int i = columnPointers[k]; i < columnPointers[k + 1]; i++) {
-                final int permuted = permutedRowOfRow[rowIndices[i]];
-                if (!marked[permuted]) {
-                    marked[permuted] = true;
-                    markedRows[markedCount++] = permuted;
+                final double val = values[i];
+                if (val == 0.0) {
+                    continue;
                 }
-                work[permuted] += values[i];
+                final int r = rowIndices[i];
+                work[r] += val;
+                if (posOfRow[r] >= k) {
+                    final double absVal = Math.abs(val);
+                    if (absVal > pivotRowScale) {
+                        pivotRowScale = absVal;
+                    }
+                    final double absWork = Math.abs(work[r]);
+                    if (absWork > pivotRowScale) {
+                        pivotRowScale = absWork;
+                    }
+                }
+                if (!marked[r]) {
+                    top = reachIterative(r, k, posOfRow, lowerRows, marked,
+                            stack, top, dfsNode, dfsEdge);
+                }
             }
 
-            // Left-looking update: propagate through finished L columns
-            for (int i = 0; i < k; i++) {
-                final double uIk = work[i];
+            // Left-looking update strictly along reachable columns in topological order
+            for (int t = top; t < n; t++) {
+                final int r = stack[t];
+                final int col = posOfRow[r];
+                if (col >= k) {
+                    continue;
+                }
+                final double uIk = work[r];
                 if (uIk == 0.0) {
                     continue;
                 }
-                final Column lowerColumn = lower[i];
-                for (int e = 0; e < lowerColumn.count; e++) {
-                    final int j = lowerColumn.rows[e];
-                    if (!marked[j]) {
-                        marked[j] = true;
-                        markedRows[markedCount++] = j;
+                final int[] lRows = lowerRows[col];
+                final double[] lVals = lowerValues[col];
+                final int lLen = lRows.length;
+                for (int e = 0; e < lLen; e++) {
+                    final int target = lRows[e];
+                    final double term = lVals[e] * uIk;
+                    final double updated = work[target] - term;
+                    work[target] = updated;
+                    if (posOfRow[target] >= k) {
+                        final double absTerm = Math.abs(term);
+                        if (absTerm > pivotRowScale) {
+                            pivotRowScale = absTerm;
+                        }
+                        final double absUpdated = Math.abs(updated);
+                        if (absUpdated > pivotRowScale) {
+                            pivotRowScale = absUpdated;
+                        }
                     }
-                    work[j] -= lowerColumn.values[e] * uIk;
                 }
             }
 
-            // Partial pivot: largest candidate among rows k..n-1
-            int pivotPosition = -1;
+            // Partial pivot among reachable rows at elimination position >= k
+            int pivotRow = -1;
             double pivotMagnitude = 0.0;
-            for (int position = k; position < n; position++) {
-                final double magnitude = Math.abs(work[position]);
-                if (magnitude > pivotMagnitude) {
-                    pivotMagnitude = magnitude;
-                    pivotPosition = position;
+            for (int t = top; t < n; t++) {
+                final int r = stack[t];
+                if (posOfRow[r] >= k) {
+                    final double magnitude = Math.abs(work[r]);
+                    if (magnitude > pivotRowScale) {
+                        pivotRowScale = magnitude;
+                    }
+                    if (magnitude > pivotMagnitude) {
+                        pivotMagnitude = magnitude;
+                        pivotRow = r;
+                    }
                 }
             }
-            if (pivotPosition < 0 || pivotMagnitude == 0.0) {
+            final double threshold = Math.max(Double.MIN_NORMAL,
+                    pivotRowScale * SINGULARITY_RELATIVE_TOLERANCE);
+            if (pivotRow < 0 || !(pivotMagnitude > threshold)) {
                 throw new RuntimeException(
-                        "Matrix is singular: no non-zero pivot in column " + k);
+                        "Matrix is singular: no pivot above relative threshold in column " + k);
             }
 
-            // Row interchange k <-> pivotPosition: perm maps, work values,
-            // marked flags, and the row labels of all stored L/U entries
-            if (pivotPosition != k) {
-                swapRows(k, pivotPosition, work, marked, markedRows,
-                         permutedRowOfRow, rowOfPermutedRow, lower, upper);
+            // O(1) row interchange: only update the permutation bijection
+            final int pivotPos = posOfRow[pivotRow];
+            if (pivotPos != k) {
+                final int oldRowAtK = rowOfPos[k];
+                rowOfPos[k] = pivotRow;
+                rowOfPos[pivotPos] = oldRowAtK;
+                posOfRow[pivotRow] = k;
+                posOfRow[oldRowAtK] = pivotPos;
             }
 
-            final double pivot = work[k];
+            final double pivot = work[pivotRow];
+            diag[k] = pivot;
 
-            // Store U column k (rows 0..k) and L column k (rows k+1..n-1)
-            final Column uColumn = new Column();
-            for (int position = 0; position <= k; position++) {
-                if (work[position] != 0.0) {
-                    uColumn.add(position, work[position]);
+            // Count exact U (pos < k) and L (pos > k) entries for column k
+            int uLen = 0;
+            int lLen = 0;
+            for (int t = top; t < n; t++) {
+                final int r = stack[t];
+                final double w = work[r];
+                if (w != 0.0 && r != pivotRow) {
+                    if (posOfRow[r] < k) {
+                        uLen++;
+                    } else {
+                        lLen++;
+                    }
                 }
-                work[position] = 0.0;
-                marked[position] = false;
             }
-            upper[k] = uColumn;
 
-            final Column lColumn = new Column();
-            for (int position = k + 1; position < n; position++) {
-                if (work[position] != 0.0) {
-                    lColumn.add(position, work[position] / pivot);
+            final int[] uR = (uLen == 0) ? EMPTY_INTS : new int[uLen];
+            final double[] uV = (uLen == 0) ? EMPTY_DOUBLES : new double[uLen];
+            final int[] lR = (lLen == 0) ? EMPTY_INTS : new int[lLen];
+            final double[] lV = (lLen == 0) ? EMPTY_DOUBLES : new double[lLen];
+            int uIdx = 0;
+            int lIdx = 0;
+            for (int t = top; t < n; t++) {
+                final int r = stack[t];
+                final double w = work[r];
+                work[r] = 0.0;
+                marked[r] = false;
+                if (w != 0.0 && r != pivotRow) {
+                    if (posOfRow[r] < k) {
+                        uR[uIdx] = r;
+                        uV[uIdx] = w;
+                        uIdx++;
+                    } else {
+                        lR[lIdx] = r;
+                        lV[lIdx] = w / pivot;
+                        lIdx++;
+                    }
                 }
-                work[position] = 0.0;
-                marked[position] = false;
             }
-            lower[k] = lColumn;
+            upperRows[k] = uR;
+            upperValues[k] = uV;
+            lowerRows[k] = lR;
+            lowerValues[k] = lV;
         }
 
-        return new SparseLU(n, extractRows(lower), extractValues(lower), extractRows(upper),
-                extractValues(upper), extractCounts(lower), extractCounts(upper),
-                rowOfPermutedRow);
+        return new SparseLU(n, lowerRows, lowerValues, upperRows, upperValues, diag, rowOfPos);
     }
 
     /**
-     * Swaps two permuted rows during pivoting: work values, marked flags,
-     * permutation bookkeeping, and the row labels of all stored L/U columns.
+     * Iterative post-order DFS computing the topological reachability set of
+     * {@code startRow} through finished {@code L} columns ({@code posOfRow < k}).
+     * Avoids recursion so arbitrarily long circuit chains cannot overflow the stack.
      */
-    private static void swapRows(final int positionA, final int positionB, final double[] work,
-                                 final boolean[] marked, final int[] markedRows,
-                                 final int[] permutedRowOfRow, final int[] rowOfPermutedRow,
-                                 final Column[] lower, final Column[] upper) {
-        double value = work[positionA];
-        work[positionA] = work[positionB];
-        work[positionB] = value;
+    private static int reachIterative(final int startRow, final int k, final int[] posOfRow,
+                                      final int[][] lowerRows, final boolean[] marked,
+                                      final int[] stack, int top,
+                                      final int[] dfsNode, final int[] dfsEdge) {
+        int head = 0;
+        marked[startRow] = true;
+        dfsNode[0] = startRow;
+        dfsEdge[0] = 0;
 
-        boolean flag = marked[positionA];
-        marked[positionA] = marked[positionB];
-        marked[positionB] = flag;
-
-        for (int m = 0; m < markedRows.length; m++) {
-            if (markedRows[m] == positionA) {
-                markedRows[m] = positionB;
-            } else if (markedRows[m] == positionB) {
-                markedRows[m] = positionA;
+        while (head >= 0) {
+            final int cur = dfsNode[head];
+            final int curCol = posOfRow[cur];
+            if (curCol >= k) {
+                stack[--top] = cur;
+                head--;
+                continue;
+            }
+            final int[] lRows = lowerRows[curCol];
+            final int lLen = lRows.length;
+            int edge = dfsEdge[head];
+            boolean pushed = false;
+            while (edge < lLen) {
+                final int next = lRows[edge++];
+                if (!marked[next]) {
+                    marked[next] = true;
+                    dfsEdge[head] = edge;
+                    head++;
+                    dfsNode[head] = next;
+                    dfsEdge[head] = 0;
+                    pushed = true;
+                    break;
+                }
+            }
+            if (!pushed) {
+                stack[--top] = cur;
+                head--;
             }
         }
-
-        final int originalA = rowOfPermutedRow[positionA];
-        final int originalB = rowOfPermutedRow[positionB];
-        rowOfPermutedRow[positionA] = originalB;
-        rowOfPermutedRow[positionB] = originalA;
-        permutedRowOfRow[originalA] = positionB;
-        permutedRowOfRow[originalB] = positionA;
-
-        for (Column column : lower) {
-            if (column != null) {
-                column.swapRowLabels(positionA, positionB);
-            }
-        }
-        for (Column column : upper) {
-            if (column != null) {
-                column.swapRowLabels(positionA, positionB);
-            }
-        }
+        return top;
     }
 
     /**
@@ -237,114 +311,34 @@ public final class SparseLU {
      * @param out destination vector receiving x (indexed by original row)
      */
     public void solve(final double[] b, final double[] out) {
-        // Forward substitution L y = P b, column-oriented (scatter): the
-        // finished y[k] updates all rows below it through L column k
+        // Forward substitution L y = P b with y indexed by original row
         final double[] y = new double[size];
+        System.arraycopy(b, 0, y, 0, size);
         for (int k = 0; k < size; k++) {
-            y[k] = b[rowOfPermutedRow[k]];
-        }
-        for (int k = 0; k < size; k++) {
-            final double yk = y[k];
+            final int pivotRow = rowOfPos[k];
+            final double yk = y[pivotRow];
             if (yk == 0.0) {
                 continue;
             }
             final int[] rows = lowerRows[k];
             final double[] vals = lowerValues[k];
-            for (int e = 0; e < lowerCount[k]; e++) {
+            for (int e = 0; e < rows.length; e++) {
                 y[rows[e]] -= vals[e] * yk;
             }
         }
 
-        // Back substitution U x = y, column-oriented: the finished x[k]
-        // updates all rows above it through U column k (diagonal excluded)
-        final double[] solution = new double[size];
+        // Back substitution U x = y using O(1) cached diagonal pivots
         for (int k = size - 1; k >= 0; k--) {
-            final double xk = y[k] / diagonal(k);
-            solution[k] = xk;
+            final int pivotRow = rowOfPos[k];
+            final double xk = y[pivotRow] / diag[k];
+            out[k] = xk;
+            if (xk == 0.0) {
+                continue;
+            }
             final int[] rows = upperRows[k];
             final double[] vals = upperValues[k];
-            for (int e = 0; e < upperCount[k]; e++) {
-                final int row = rows[e];
-                if (row != k) {
-                    y[row] -= vals[e] * xk;
-                }
-            }
-        }
-
-        // Row pivoting permutes the equations, not the unknowns: solving
-        // (PA) x = (Pb) yields x already in original node/unknown coordinates
-        System.arraycopy(solution, 0, out, 0, size);
-    }
-
-    /**
-     * Gets the diagonal (pivot) entry of U at the given column.
-     *
-     * <p>Row labels in a stored column may be unsorted after pivot row
-     * interchanges, so the diagonal is located by a linear scan.
-     *
-     * @param column column index
-     * @return pivot value
-     */
-    private double diagonal(final int column) {
-        final int[] rows = upperRows[column];
-        for (int e = 0; e < upperCount[column]; e++) {
-            if (rows[e] == column) {
-                return upperValues[column][e];
-            }
-        }
-        throw new RuntimeException("Matrix is singular: zero pivot at column " + column);
-    }
-
-    private static int[][] extractRows(final Column[] columns) {
-        final int[][] out = new int[columns.length][];
-        for (int i = 0; i < columns.length; i++) {
-            out[i] = columns[i].rows;
-        }
-        return out;
-    }
-
-    private static double[][] extractValues(final Column[] columns) {
-        final double[][] out = new double[columns.length][];
-        for (int i = 0; i < columns.length; i++) {
-            out[i] = columns[i].values;
-        }
-        return out;
-    }
-
-    private static int[] extractCounts(final Column[] columns) {
-        final int[] out = new int[columns.length];
-        for (int i = 0; i < columns.length; i++) {
-            out[i] = columns[i].count;
-        }
-        return out;
-    }
-
-    /**
-     * Growable primitive column store for one L or U column.
-     */
-    private static final class Column {
-        private int[] rows = new int[INITIAL_COLUMN_CAPACITY];
-        private double[] values = new double[INITIAL_COLUMN_CAPACITY];
-        private int count;
-
-        private void add(final int row, final double value) {
-            if (count == rows.length) {
-                final int newCapacity = rows.length * 2;
-                rows = java.util.Arrays.copyOf(rows, newCapacity);
-                values = java.util.Arrays.copyOf(values, newCapacity);
-            }
-            rows[count] = row;
-            values[count] = value;
-            count++;
-        }
-
-        private void swapRowLabels(final int positionA, final int positionB) {
-            for (int e = 0; e < count; e++) {
-                if (rows[e] == positionA) {
-                    rows[e] = positionB;
-                } else if (rows[e] == positionB) {
-                    rows[e] = positionA;
-                }
+            for (int e = 0; e < rows.length; e++) {
+                y[rows[e]] -= vals[e] * xk;
             }
         }
     }
