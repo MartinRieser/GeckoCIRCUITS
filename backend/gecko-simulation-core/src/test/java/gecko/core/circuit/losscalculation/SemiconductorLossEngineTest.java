@@ -266,5 +266,58 @@ class SemiconductorLossEngineTest {
         assertNotNull(result.getMetadata().get("totalLossEnergy"));
         double totalLossEnergy = (double) result.getMetadata().get("totalLossEnergy");
         assertTrue(totalLossEnergy >= 0.0);
+        // Unconfigured devices must emit 0 W switching losses (no invented 1 mJ default).
+        double totalSwitchingLoss = ((Number) result.getMetadata().get("totalSwitchingLoss")).doubleValue();
+        assertEquals(0.0, totalSwitchingLoss, 1e-12,
+                "Unconfigured semiconductors must not fabricate default switching losses");
+    }
+
+    @Test
+    @DisplayName("Unconfigured devices emit 0 W switching loss while explicit switching configs stay active")
+    void unconfiguredDevicesEmitZeroSwitchingLoss() {
+        CircuitTypCore[] types = {CircuitTypCore.LK_MOSFET};
+        int[] nodeX = {0};
+        int[] nodeY = {1};
+        int[] vsNr = {-1};
+        double[][] parameters = new double[1][15];
+        parameters[0][DiodeParameters.INDEX_R_ON] = 0.05;
+        parameters[0][DiodeParameters.INDEX_R_OFF] = 1e6;
+        parameters[0][DiodeParameters.INDEX_CURRENT_RESISTANCE] = 1e6; // OFF
+        parameters[0][DiodeParameters.INDEX_CURRENT] = 0.0;
+        parameters[0][DiodeParameters.INDEX_VOLTAGE] = 400.0;
+
+        CircuitNetlist netlist = new CircuitNetlist();
+        netlist.initNetlist(types, nodeX, nodeY, vsNr, parameters, 2, 0, 1);
+
+        SemiconductorLossEngine engine = new SemiconductorLossEngine().initializeFromNetlist(netlist);
+        engine.calculateStep(netlist, null, 1e-6, 0.0);
+
+        // Turn ON at 10 A after blocking 400 V (mutate netlist's normalized parameter array)
+        double[] liveParams = netlist.getParameters(0);
+        liveParams[DiodeParameters.INDEX_CURRENT_RESISTANCE] = 0.05;
+        liveParams[DiodeParameters.INDEX_CURRENT] = 10.0;
+        liveParams[DiodeParameters.INDEX_VOLTAGE] = 0.5;
+        engine.calculateStep(netlist, null, 1e-6, 1e-6);
+
+        assertEquals(0.0, engine.getTotalSwitchingLosses(), 1e-12,
+                "Auto-initialized device must have 0 W switching loss without explicit configuration");
+        assertEquals(5.0, engine.getTotalConductionLosses(), EPSILON,
+                "Conduction loss p = v * i must still be evaluated");
+
+        // Now explicitly configure scaled switching energy: E_on = 0.5 mJ at 10 A / 400 V
+        SemiconductorLossEngine configured = new SemiconductorLossEngine().initializeFromNetlist(netlist);
+        configured.getModel(0).configureScaledEnergySwitching(0.5e-3, 0.25e-3, 10.0, 400.0, 0.0);
+        liveParams[DiodeParameters.INDEX_CURRENT_RESISTANCE] = 1e6;
+        liveParams[DiodeParameters.INDEX_CURRENT] = 0.0;
+        liveParams[DiodeParameters.INDEX_VOLTAGE] = 400.0;
+        configured.calculateStep(netlist, null, 1e-6, 0.0);
+
+        liveParams[DiodeParameters.INDEX_CURRENT_RESISTANCE] = 0.05;
+        liveParams[DiodeParameters.INDEX_CURRENT] = 10.0;
+        liveParams[DiodeParameters.INDEX_VOLTAGE] = 0.5;
+        configured.calculateStep(netlist, null, 1e-6, 1e-6);
+
+        assertEquals(500.0, configured.getTotalSwitchingLosses(), 1e-6,
+                "Explicitly configured E_on=0.5mJ over dt=1us must yield 500 W switching pulse");
     }
 }

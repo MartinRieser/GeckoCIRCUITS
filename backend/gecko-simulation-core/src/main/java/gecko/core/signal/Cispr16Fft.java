@@ -34,33 +34,39 @@ public final class Cispr16Fft {
     private static final double BLACKMAN_A1 = 0.5;
     private static final double BLACKMAN_A2 = 0.08;
     private static final double TWO_PI = Math.PI * 2;
-    private final static double COEFF_1 = 0.5;
+    private static final double COEFF_1 = 0.5;
+    private static final double UNIFORM_DT_REL_TOL = 1e-6;
+    private static final double BLACKMAN_INV_EPS = 1e-12;
     public double baseFrequency;
 
     public Cispr16Fft(final DataContainerSimple data, final boolean useBlackman) {
-        doResampling(data);
+        final double[] zvDouble = doResampling(data);
         data.deleteDataReference();
         // Note: System.gc() removed - explicit GC calls are discouraged as the JVM manages memory automatically
-        rescaleAmplitudeToRMS(_zvResampled);
+
+        if (zvDouble.length == 0) {
+            _zvResampled = new float[0];
+            _magnitudes = new float[0];
+            return;
+        }
+
+        rescaleAmplitudeToRMS(zvDouble);
 
         if (useBlackman) {
-            blackmanFiltering(_zvResampled);
+            blackmanFiltering(zvDouble);
         }
 
-        realft(_zvResampled, 1);
-        normalizeFFTArray(_zvResampled);
+        realft(zvDouble, 1);
+        normalizeFFTArray(zvDouble);
 
-        double maxValue = -1e30;
-        for (int i = 0; i < _zvResampled.length/ 2 - 1; i++) {
-            double abs = Math.sqrt(_zvResampled[2 * i] * _zvResampled[2 * i] + _zvResampled[2 * i + 1] * _zvResampled[2 * i + 1]);
-            if (abs > maxValue) {
-                maxValue = abs;
-            }
+        _zvResampled = new float[zvDouble.length];
+        for (int i = 0; i < zvDouble.length; i++) {
+            _zvResampled[i] = (float) zvDouble[i];
         }
 
-        _magnitudes = new float[_zvResampled.length/2];
-        for(int i = 0; i < _zvResampled.length/2; i++) {
-            _magnitudes[i] = getMagnitude(i);
+        _magnitudes = new float[zvDouble.length / 2];
+        for (int i = 0; i < _magnitudes.length; i++) {
+            _magnitudes[i] = (float) Math.hypot(zvDouble[2 * i], zvDouble[2 * i + 1]);
         }
     }
 
@@ -68,48 +74,118 @@ public final class Cispr16Fft {
      * Extracts the latest power-of-two sample window supported by the input
      * container because the built-in FFT requires {@code 2^N} samples.
      *
+     * <p>Guards against trailing zero-time entries and linearly resamples onto
+     * a uniform {@code 2^N} grid whenever the input timestamps are non-uniform.
+     *
      * @param data input container holding the time-series waveform in row 0
+     * @return double-precision resampled window of length {@code _resampledN}, or empty array
      */
-    private void doResampling(final AbstractDataContainer data) {
-
-        _resampledN = 1;
-        while (_resampledN < data.getMaximumTimeIndex(0) / 2) {
-            _resampledN *= 2;
+    private double[] doResampling(final AbstractDataContainer data) {
+        final int maxIndex = data.getMaximumTimeIndex(0);
+        if (maxIndex < 1) {
+            _resampledN = 0;
+            _maximumNN = 0;
+            baseFrequency = 0.0;
+            return new double[0];
         }
-        _maximumNN = _resampledN;
 
-
-        _zvResampled = new float[_resampledN];
+        // Skip trailing uninitialized / zero-time entries with a strict lower bound.
         int endShift = 0;
-
-        while (data.getTimeValue(data.getMaximumTimeIndex(0) - endShift, 0) == 0) {
+        while (endShift <= maxIndex && data.getTimeValue(maxIndex - endShift, 0) == 0.0) {
             endShift++;
         }
-
-        for (int i = 1; i <= _resampledN; i++) {
-            final int index = data.getMaximumTimeIndex(0) - i - endShift;
-            _zvResampled[_resampledN - i] += data.getValue(0, index);
+        final int lastValidIndex = maxIndex - endShift;
+        if (lastValidIndex < 1) {
+            _resampledN = 0;
+            _maximumNN = 0;
+            baseFrequency = 0.0;
+            return new double[0];
         }
 
-        double lastTime = data.getTimeValue(data.getMaximumTimeIndex(0), 0);
-        int resampledStartIndex = data.getMaximumTimeIndex(0) - _resampledN;
-        double resampledStart = data.getTimeValue(resampledStartIndex, 0);
-        baseFrequency = 1.0 / (lastTime - resampledStart);
+        _resampledN = 1;
+        while (_resampledN < lastValidIndex / 2 && _resampledN * 2 <= lastValidIndex + 1) {
+            _resampledN *= 2;
+        }
+        if (_resampledN < 2) {
+            _resampledN = (lastValidIndex + 1 >= 2) ? 2 : 0;
+        }
+        _maximumNN = _resampledN;
+        if (_resampledN == 0) {
+            baseFrequency = 0.0;
+            return new double[0];
+        }
+
+        final int startIndex = Math.max(0, lastValidIndex - _resampledN);
+        final double resampledStart = data.getTimeValue(startIndex, 0);
+        final double lastTime = data.getTimeValue(lastValidIndex, 0);
+        final double span = lastTime - resampledStart;
+        if (!(span > 0.0) || !Double.isFinite(span)) {
+            _resampledN = 0;
+            _maximumNN = 0;
+            baseFrequency = 0.0;
+            return new double[0];
+        }
+
+        baseFrequency = 1.0 / span;
+        final double[] out = new double[_resampledN];
+        final int rawIntervals = lastValidIndex - startIndex;
+
+        boolean uniform = (rawIntervals == _resampledN);
+        if (uniform) {
+            final double expectedDt = span / _resampledN;
+            final double tol = UNIFORM_DT_REL_TOL * expectedDt;
+            for (int i = startIndex; i < lastValidIndex; i++) {
+                final double dt = data.getTimeValue(i + 1, 0) - data.getTimeValue(i, 0);
+                if (Math.abs(dt - expectedDt) > tol) {
+                    uniform = false;
+                    break;
+                }
+            }
+        }
+
+        if (uniform) {
+            for (int i = 0; i < _resampledN; i++) {
+                out[i] = data.getValue(0, startIndex + i);
+            }
+        } else {
+            // Linearly interpolate onto a uniform 2^N grid [resampledStart, lastTime).
+            final double targetDt = span / _resampledN;
+            int cursor = startIndex;
+            for (int i = 0; i < _resampledN; i++) {
+                final double tTarget = resampledStart + i * targetDt;
+                while (cursor < lastValidIndex - 1 && data.getTimeValue(cursor + 1, 0) < tTarget) {
+                    cursor++;
+                }
+                final double t0 = data.getTimeValue(cursor, 0);
+                final double t1 = data.getTimeValue(cursor + 1, 0);
+                final double v0 = data.getValue(0, cursor);
+                final double v1 = data.getValue(0, cursor + 1);
+                final double dt = t1 - t0;
+                if (dt > 0.0) {
+                    final double alpha = Math.max(0.0, Math.min(1.0, (tTarget - t0) / dt));
+                    out[i] = v0 + (v1 - v0) * alpha;
+                } else {
+                    out[i] = v0;
+                }
+            }
+        }
+
+        return out;
     }
     public static final double BLACKMAN_NORM = 2.38;
 
-    private static void blackmanFiltering(final float[] data) {
+    private static void blackmanFiltering(final double[] data) {
         assert data.length % 2 == 0 : "Error: data array must be even length!";
-        final int NNN = data.length -1;
-
-        final double const1 = 2 * Math.PI / NNN;
-
-        // the blackman curve is symmetric... speed it up by calculation only half the values.
-        for (int ii = 0; ii < NNN / 2+1; ii++) {
-            double factor = calculateBlackmanFactor(const1, ii);
-            data[ii] = (float) (data[ii] * factor);
-            data[NNN - ii] = (float) (data[NNN - ii] * factor);
+        final int n = data.length;
+        // Periodic Blackman window: w[k] uses 2*pi*k/N (not N-1) for DFT periodicity.
+        final double const1 = TWO_PI / n;
+        data[0] *= calculateBlackmanFactor(const1, 0);
+        for (int ii = 1; ii < n / 2; ii++) {
+            final double factor = calculateBlackmanFactor(const1, ii);
+            data[ii] *= factor;
+            data[n - ii] *= factor;
         }
+        data[n / 2] *= calculateBlackmanFactor(const1, n / 2);
     }
 
     static double calculateBlackmanFactor(final double constValue, final int index) {
@@ -124,14 +200,44 @@ public final class Cispr16Fft {
 
     public static void inverseBlackman(final float[] data) {
         assert data.length % 2 == 0 : "Error: data array must be even length!";
-        final int NNN = data.length -1;
-        final double const1 = 2 * Math.PI / NNN;
+        final int n = data.length;
+        final double const1 = TWO_PI / n;
+        final double f0 = calculateBlackmanFactor(const1, 0);
+        data[0] = Math.abs(f0) > BLACKMAN_INV_EPS ? (float) (data[0] / f0) : 0.0f;
+        for (int ii = 1; ii < n / 2; ii++) {
+            final double factor = calculateBlackmanFactor(const1, ii);
+            if (Math.abs(factor) > BLACKMAN_INV_EPS) {
+                data[ii] = (float) (data[ii] / factor);
+                data[n - ii] = (float) (data[n - ii] / factor);
+            } else {
+                data[ii] = 0.0f;
+                data[n - ii] = 0.0f;
+            }
+        }
+        final double fHalf = calculateBlackmanFactor(const1, n / 2);
+        data[n / 2] = Math.abs(fHalf) > BLACKMAN_INV_EPS ? (float) (data[n / 2] / fHalf) : 0.0f;
+    }
 
-        // the blackman curve is symmetric... speed it up by calculation only half the values.
-        for (int ii = 0; ii < NNN/2+1; ii++) {
-            final double factor = 1.0 / calculateBlackmanFactor(const1, ii);
-            data[ii] = (float) (data[ii] * factor);
-            data[NNN - ii] = (float) (data[NNN - ii] * factor);
+    private static void realft(final double[] data, final int isign) {
+        try {
+            if (isign > 0) {
+                FFTLibrary.calculateForwardFFT(data);
+            } else {
+                FFTLibrary.calculateInverseFFT(data);
+            }
+            return;
+        } catch (NoClassDefFoundError error) {
+            LOGGER.error("Could not find JTransforms class library!\n"
+                    + "Continue with built-in FFT algorithm.", error);
+        }
+
+        final float[] fallback = new float[data.length];
+        for (int i = 0; i < data.length; i++) {
+            fallback[i] = (float) data[i];
+        }
+        realft(fallback, isign);
+        for (int i = 0; i < data.length; i++) {
+            data[i] = fallback[i];
         }
     }
 
@@ -168,7 +274,7 @@ public final class Cispr16Fft {
         double coeff2, h1r, h1i, h2r, h2i;
         double wrValue, wiValue, wpr, wpi, wtemp, theta;
 
-        theta = Math.PI / (float) (nnn >> 1);
+        theta = Math.PI / (double) (nnn >> 1);
         if (isign == 1) {
             coeff2 = -0.5;
             ffour1(data, nnn >> 1, 1);
@@ -260,24 +366,18 @@ public final class Cispr16Fft {
         }
     }
 
-    private static void normalizeFFTArray(float[] data) {
+    private static void normalizeFFTArray(final double[] data) {
         final int dataSize = data.length;
-        final float normalizeFactor = (float) (2.0 / dataSize);
-        for(int i = 0; i < dataSize; i++) {
+        final double normalizeFactor = 2.0 / dataSize;
+        for (int i = 0; i < dataSize; i++) {
             data[i] *= normalizeFactor;
         }
     }
 
-    private void rescaleAmplitudeToRMS(final float[] real) {
-        final float sqrt2 = (float) Math.sqrt(2);
+    private static void rescaleAmplitudeToRMS(final double[] real) {
+        final double sqrt2 = Math.sqrt(2.0);
         for (int i = 0; i < real.length; i++) {
             real[i] /= sqrt2;
         }
-    }
-
-    private float getMagnitude(final int frequencyIndex) {
-        final double imag = _zvResampled[2 * frequencyIndex + 1];
-        final double real = _zvResampled[2 * frequencyIndex];
-        return (float) Math.sqrt(real * real + imag * imag);
     }
 }

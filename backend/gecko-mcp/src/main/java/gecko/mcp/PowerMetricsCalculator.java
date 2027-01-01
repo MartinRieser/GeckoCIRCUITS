@@ -25,8 +25,11 @@ public final class PowerMetricsCalculator {
     }
 
     /**
-     * Legacy 8-parameter overload maintaining full backward compatibility.
+     * Legacy 8-parameter overload retained temporarily for backward compatibility.
+     *
+     * @deprecated Use {@link #calculate(SimulationService.ParsedCsv, Map)} instead.
      */
+    @Deprecated(forRemoval = true)
     public static Map<String, Object> calculate(
             SimulationService.ParsedCsv csv,
             double startTime,
@@ -81,7 +84,7 @@ public final class PowerMetricsCalculator {
             }
         }
         int startIndex = 0;
-        if (startTime > 0) {
+        if (startTime >= 0.0) {
             for (int i = 0; i < time.size(); i++) {
                 if (time.get(i) >= startTime) {
                     startIndex = i;
@@ -110,21 +113,17 @@ public final class PowerMetricsCalculator {
             List<Double> data = columns.get(sigName);
             if (data == null || data.size() < time.size()) continue;
 
-            double sum = 0.0;
-            double sumSq = 0.0;
             double min = Double.POSITIVE_INFINITY;
             double max = Double.NEGATIVE_INFINITY;
 
             for (int i = startIndex; i < time.size(); i++) {
                 double val = data.get(i);
-                sum += val;
-                sumSq += val * val;
                 if (val < min) min = val;
                 if (val > max) max = val;
             }
 
-            double mean = sum / count;
-            double rms = Math.sqrt(sumSq / count);
+            double mean = trapMean(time, data, startIndex, time.size());
+            double rms = trapRms(time, data, startIndex, time.size());
             double pkPk = max - min;
             boolean isAcSignal = rms > 1e-9
                     && (Math.abs(mean) < 0.05 * rms
@@ -210,16 +209,13 @@ public final class PowerMetricsCalculator {
         }
 
         Map<String, Object> systemMetrics = new LinkedHashMap<>();
+        double pOutAvg = Double.NaN;
 
         if (vOutSignal != null && iOutSignal != null
                 && columns.containsKey(vOutSignal) && columns.containsKey(iOutSignal)) {
             List<Double> vOut = columns.get(vOutSignal);
             List<Double> iOut = columns.get(iOutSignal);
-            double sumPout = 0.0;
-            for (int i = startIndex; i < time.size(); i++) {
-                sumPout += vOut.get(i) * iOut.get(i);
-            }
-            double pOutAvg = sumPout / count;
+            pOutAvg = trapMeanProduct(time, vOut, iOut, startIndex, time.size());
             systemMetrics.put("v_out_signal", vOutSignal);
             systemMetrics.put("i_out_signal", iOutSignal);
             systemMetrics.put("p_out_avg_w", round(pOutAvg, 2));
@@ -230,28 +226,17 @@ public final class PowerMetricsCalculator {
                 && columns.containsKey(vInSignal) && columns.containsKey(iInSignal)) {
             List<Double> vIn = columns.get(vInSignal);
             List<Double> iIn = columns.get(iInSignal);
-            double sumPin = 0.0;
-            double sumVinSq = 0.0;
-            double sumIinSq = 0.0;
 
-            for (int i = startIndex; i < time.size(); i++) {
-                double v = vIn.get(i);
-                double current = iIn.get(i);
-                sumPin += v * current;
-                sumVinSq += v * v;
-                sumIinSq += current * current;
-            }
-
-            double pInAvg = sumPin / count;
-            double vInRms = Math.sqrt(sumVinSq / count);
-            double iInRms = Math.sqrt(sumIinSq / count);
+            double pInAvg = trapMeanProduct(time, vIn, iIn, startIndex, time.size());
+            double vInRms = trapRms(time, vIn, startIndex, time.size());
+            double iInRms = trapRms(time, iIn, startIndex, time.size());
 
             if (isThreePhase) {
                 pInAvg *= 3.0; // Total 3-phase power from 1-phase reference
             }
 
             double sIn = isThreePhase ? (3.0 * vInRms * iInRms) : (vInRms * iInRms);
-            double pf = sIn > 1e-6 ? Math.abs(pInAvg / sIn) : 0.0;
+            double pf = sIn > 1e-6 ? pInAvg / sIn : 0.0;
 
             systemMetrics.put("v_in_signal", vInSignal);
             systemMetrics.put("i_in_signal", iInSignal);
@@ -261,17 +246,19 @@ public final class PowerMetricsCalculator {
             systemMetrics.put("s_in_va", round(sIn, 2));
             systemMetrics.put("power_factor", round(pf, 4));
 
-            if (systemMetrics.containsKey("p_out_avg_w")) {
-                double pOut = (double) systemMetrics.get("p_out_avg_w");
-                // Voltage-source branch currents follow passive sign convention (negative when delivering power)
-                double pInDelivered = pInAvg < -1e-6 ? -pInAvg : pInAvg;
-                if (pInDelivered > 1e-6) {
-                    double eff = Math.abs(pOut) / pInDelivered * 100.0;
-                    systemMetrics.put("efficiency_percent", round(eff, 2));
-                    if (eff > 100.5 || eff < 0.0) {
-                        systemMetrics.put("efficiency_warning",
-                                "Efficiency outside [0%, 100.5%] indicates transient stored-energy discharge or non-steady-state window; increase duration or move start_time later.");
-                    }
+            if (Double.isFinite(pOutAvg) && Math.abs(pInAvg) > 1e-6) {
+                // Compute efficiency directly from unrounded signed powers so polarity
+                // mismatches are surfaced rather than masked by abs() or sign flipping.
+                double eff = (pOutAvg / pInAvg) * 100.0;
+                systemMetrics.put("efficiency_percent", round(eff, 2));
+                if (pInAvg < 0.0 || pOutAvg < 0.0) {
+                    systemMetrics.put("efficiency_warning",
+                            "Negative average input or output power detected (p_in_avg_w="
+                                    + round(pInAvg, 2) + ", p_out_avg_w=" + round(pOutAvg, 2)
+                                    + "); verify current probe polarity / passive sign convention.");
+                } else if (eff > 100.5 || eff < 0.0) {
+                    systemMetrics.put("efficiency_warning",
+                            "Efficiency outside [0%, 100.5%] indicates transient stored-energy discharge or non-steady-state window; increase duration or move start_time later.");
                 }
             }
         }
@@ -316,16 +303,14 @@ public final class PowerMetricsCalculator {
             List<Double> data = columns.get(sig);
             if (data == null || data.size() < time.size()) continue;
 
-            double sum = 0.0;
             double min = Double.POSITIVE_INFINITY;
             double max = Double.NEGATIVE_INFINITY;
             for (int i = startIndex; i < time.size(); i++) {
                 double val = data.get(i);
-                sum += val;
                 if (val < min) min = val;
                 if (val > max) max = val;
             }
-            double steadyStateTemp = sum / count;
+            double steadyStateTemp = trapMean(time, data, startIndex, time.size());
             double ripplePkPk = max - min;
             double tempRise = steadyStateTemp - ambientTemp;
 
@@ -431,19 +416,17 @@ public final class PowerMetricsCalculator {
                 List<Double> data = columns.get(sig);
                 if (data == null || data.size() < time.size()) continue;
 
-                double sum = 0.0;
                 double maxAbs = 0.0;
                 double min = Double.POSITIVE_INFINITY;
                 double max = Double.NEGATIVE_INFINITY;
                 for (int i = startIndex; i < time.size(); i++) {
                     double val = data.get(i);
-                    sum += val;
                     if (Math.abs(val) > maxAbs) maxAbs = Math.abs(val);
                     if (val < min) min = val;
                     if (val > max) max = val;
                 }
                 double excursion = max - min;
-                double mean = sum / count;
+                double mean = trapMean(time, data, startIndex, time.size());
 
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("peak_flux_wb", round(maxAbs, 6));
@@ -479,21 +462,17 @@ public final class PowerMetricsCalculator {
                 List<Double> data = columns.get(sig);
                 if (data == null || data.size() < time.size()) continue;
 
-                double sum = 0.0;
-                double sumSq = 0.0;
                 double maxAbs = 0.0;
                 double min = Double.POSITIVE_INFINITY;
                 double max = Double.NEGATIVE_INFINITY;
                 for (int i = startIndex; i < time.size(); i++) {
                     double val = data.get(i);
-                    sum += val;
-                    sumSq += val * val;
                     if (Math.abs(val) > maxAbs) maxAbs = Math.abs(val);
                     if (val < min) min = val;
                     if (val > max) max = val;
                 }
-                double mean = sum / count;
-                double rms = Math.sqrt(sumSq / count);
+                double mean = trapMean(time, data, startIndex, time.size());
+                double rms = trapRms(time, data, startIndex, time.size());
                 double ripple = max - min;
                 double ripplePct = Math.abs(mean) > 1e-6 ? ripple / Math.abs(mean) * 100.0 : 0.0;
 
@@ -585,16 +564,14 @@ public final class PowerMetricsCalculator {
                 List<Double> data = columns.get(sig);
                 if (data == null || data.size() < time.size()) continue;
 
-                double sum = 0.0;
                 double min = Double.POSITIVE_INFINITY;
                 double max = Double.NEGATIVE_INFINITY;
                 for (int i = startIndex; i < time.size(); i++) {
                     double val = data.get(i);
-                    sum += val;
                     if (val < min) min = val;
                     if (val > max) max = val;
                 }
-                double meanSpeed = sum / count;
+                double meanSpeed = trapMean(time, data, startIndex, time.size());
                 double ripple = max - min;
                 double ripplePct = Math.abs(meanSpeed) > 1e-6 ? ripple / Math.abs(meanSpeed) * 100.0 : 0.0;
                 double rpm = meanSpeed * 60.0 / (2.0 * Math.PI);
@@ -630,18 +607,16 @@ public final class PowerMetricsCalculator {
                 List<Double> data = columns.get(sig);
                 if (data == null || data.size() < time.size()) continue;
 
-                double sum = 0.0;
                 double maxAbs = 0.0;
                 double min = Double.POSITIVE_INFINITY;
                 double max = Double.NEGATIVE_INFINITY;
                 for (int i = startIndex; i < time.size(); i++) {
                     double val = data.get(i);
-                    sum += val;
                     if (Math.abs(val) > maxAbs) maxAbs = Math.abs(val);
                     if (val < min) min = val;
                     if (val > max) max = val;
                 }
-                double meanTorque = sum / count;
+                double meanTorque = trapMean(time, data, startIndex, time.size());
                 double ripple = max - min;
                 double ripplePct = Math.abs(meanTorque) > 1e-6 ? ripple / Math.abs(meanTorque) * 100.0 : 0.0;
 
@@ -667,11 +642,7 @@ public final class PowerMetricsCalculator {
             List<Double> speedData = columns.get(primarySpeed);
             List<Double> torqueData = columns.get(primaryTorque);
             if (speedData != null && torqueData != null) {
-                double sumP = 0.0;
-                for (int i = startIndex; i < time.size(); i++) {
-                    sumP += speedData.get(i) * torqueData.get(i);
-                }
-                double avgMechPower = sumP / count;
+                double avgMechPower = trapMeanProduct(time, speedData, torqueData, startIndex, time.size());
                 Map<String, Object> powerMap = new LinkedHashMap<>();
                 powerMap.put("speed_signal", primarySpeed);
                 powerMap.put("torque_signal", primaryTorque);
@@ -753,6 +724,91 @@ public final class PowerMetricsCalculator {
             }
         }
         return null;
+    }
+
+    // ========================================================================
+    // Trapezoidal Time-Weighted Integration Helpers
+    // ========================================================================
+
+    private static double trapMean(List<Double> time, List<Double> values, int startIndex, int endExclusive) {
+        int end = Math.min(endExclusive, Math.min(time.size(), values.size()));
+        if (end <= startIndex) {
+            return 0.0;
+        }
+        double integral = 0.0;
+        double duration = 0.0;
+        for (int i = startIndex; i < end - 1; i++) {
+            double dt = time.get(i + 1) - time.get(i);
+            if (dt > 0.0) {
+                integral += 0.5 * (values.get(i) + values.get(i + 1)) * dt;
+                duration += dt;
+            }
+        }
+        if (duration > 0.0) {
+            return integral / duration;
+        }
+        double sum = 0.0;
+        for (int i = startIndex; i < end; i++) {
+            sum += values.get(i);
+        }
+        return sum / (end - startIndex);
+    }
+
+    private static double trapRms(List<Double> time, List<Double> values, int startIndex, int endExclusive) {
+        int end = Math.min(endExclusive, Math.min(time.size(), values.size()));
+        if (end <= startIndex) {
+            return 0.0;
+        }
+        double integral = 0.0;
+        double duration = 0.0;
+        for (int i = startIndex; i < end - 1; i++) {
+            double dt = time.get(i + 1) - time.get(i);
+            if (dt > 0.0) {
+                double y0 = values.get(i);
+                double y1 = values.get(i + 1);
+                integral += 0.5 * (y0 * y0 + y1 * y1) * dt;
+                duration += dt;
+            }
+        }
+        if (duration > 0.0) {
+            return Math.sqrt(Math.max(0.0, integral / duration));
+        }
+        double sumSq = 0.0;
+        for (int i = startIndex; i < end; i++) {
+            double y = values.get(i);
+            sumSq += y * y;
+        }
+        return Math.sqrt(Math.max(0.0, sumSq / (end - startIndex)));
+    }
+
+    private static double trapMeanProduct(
+            List<Double> time,
+            List<Double> a,
+            List<Double> b,
+            int startIndex,
+            int endExclusive
+    ) {
+        int end = Math.min(endExclusive, Math.min(time.size(), Math.min(a.size(), b.size())));
+        if (end <= startIndex) {
+            return 0.0;
+        }
+        double integral = 0.0;
+        double duration = 0.0;
+        for (int i = startIndex; i < end - 1; i++) {
+            double dt = time.get(i + 1) - time.get(i);
+            if (dt > 0.0) {
+                integral += 0.5 * (a.get(i) * b.get(i) + a.get(i + 1) * b.get(i + 1)) * dt;
+                duration += dt;
+            }
+        }
+        if (duration > 0.0) {
+            return integral / duration;
+        }
+        double sum = 0.0;
+        for (int i = startIndex; i < end; i++) {
+            sum += a.get(i) * b.get(i);
+        }
+        return sum / (end - startIndex);
     }
 
     // ========================================================================

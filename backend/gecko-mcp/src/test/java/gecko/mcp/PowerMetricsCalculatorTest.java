@@ -46,8 +46,13 @@ class PowerMetricsCalculatorTest {
         SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
                 List.of("time", "uIN", "iIN", "uOUT", "iOUT"), columns);
 
-        Map<String, Object> result = PowerMetricsCalculator.calculate(
-                csv, 0.05, null, "uIN", "iIN", "uOUT", "iOUT", false);
+        Map<String, Object> result = PowerMetricsCalculator.calculate(csv, Map.of(
+                "start_time", 0.05,
+                "v_in_signal", "uIN",
+                "i_in_signal", "iIN",
+                "v_out_signal", "uOUT",
+                "i_out_signal", "iOUT",
+                "is_three_phase", false));
 
         assertNotNull(result);
         assertEquals(500, result.get("sample_count"));
@@ -88,14 +93,20 @@ class PowerMetricsCalculatorTest {
         SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
                 List.of("time", "uIN", "iIN"), columns);
 
-        Map<String, Object> singlePhase = PowerMetricsCalculator.calculate(
-                csv, 0.0, null, "uIN", "iIN", null, null, false);
+        Map<String, Object> singlePhase = PowerMetricsCalculator.calculate(csv, Map.of(
+                "start_time", 0.0,
+                "v_in_signal", "uIN",
+                "i_in_signal", "iIN",
+                "is_three_phase", false));
         @SuppressWarnings("unchecked")
         Map<String, Object> sys1 = (Map<String, Object>) singlePhase.get("system_metrics");
         assertEquals(2300.0, (Double) sys1.get("p_in_avg_w"), 1.0);
 
-        Map<String, Object> threePhase = PowerMetricsCalculator.calculate(
-                csv, 0.0, null, "uIN", "iIN", null, null, true);
+        Map<String, Object> threePhase = PowerMetricsCalculator.calculate(csv, Map.of(
+                "start_time", 0.0,
+                "v_in_signal", "uIN",
+                "i_in_signal", "iIN",
+                "is_three_phase", true));
         @SuppressWarnings("unchecked")
         Map<String, Object> sys3 = (Map<String, Object>) threePhase.get("system_metrics");
         assertEquals(6900.0, (Double) sys3.get("p_in_avg_w"), 1.0, "3-phase should be 3x 2300W = 6900W");
@@ -366,40 +377,125 @@ class PowerMetricsCalculatorTest {
     }
 
     @Test
-    void computesEfficiencyUnderSourcePassiveSignConventionAndWarnsWhenOutOfRange() {
+    void preservesPowerPolarityWithoutSilentSignFlippingAndWarnsWhenOutOfRange() {
         int points = 100;
         List<Double> time = new ArrayList<>(points);
         List<Double> vIn = new ArrayList<>(points);
-        List<Double> iIn = new ArrayList<>(points);
+        List<Double> iInPos = new ArrayList<>(points);
+        List<Double> iInNeg = new ArrayList<>(points);
         List<Double> vOut = new ArrayList<>(points);
         List<Double> iOut = new ArrayList<>(points);
+        List<Double> iOutNeg = new ArrayList<>(points);
         for (int i = 0; i < points; i++) {
             time.add(i * 1e-4);
             vIn.add(48.0);
-            iIn.add(-2.5); // passive sign convention: source delivers 120 W
+            iInPos.add(2.5);   // +120 W input
+            iInNeg.add(-2.5);  // -120 W input (polarity mismatch / passive sign)
             vOut.add(24.0);
-            iOut.add(4.8); // 115.2 W output -> 96.0% efficiency
+            iOut.add(4.8);     // +115.2 W output -> 96.0% efficiency
+            iOutNeg.add(-4.8); // -115.2 W output (reversed probe)
         }
-        SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
+        Map<String, Object> args = Map.of(
+                "start_time", 0.0,
+                "v_in_signal", "v_in",
+                "i_in_signal", "i_in",
+                "v_out_signal", "v_out",
+                "i_out_signal", "i_out",
+                "is_three_phase", false);
+
+        // Positive P_in and P_out -> exact 96.0% efficiency, no warning
+        SimulationService.ParsedCsv csvPos = new SimulationService.ParsedCsv(
                 List.of("time", "v_in", "i_in", "v_out", "i_out"),
-                Map.of("time", time, "v_in", vIn, "i_in", iIn, "v_out", vOut, "i_out", iOut));
-        Map<String, Object> result = PowerMetricsCalculator.calculate(
-                csv, 0.0, null, "v_in", "i_in", "v_out", "i_out", false);
+                Map.of("time", time, "v_in", vIn, "i_in", iInPos, "v_out", vOut, "i_out", iOut));
         @SuppressWarnings("unchecked")
-        Map<String, Object> sys = (Map<String, Object>) result.get("system_metrics");
-        assertEquals(96.0, (Double) sys.get("efficiency_percent"), 0.1);
-        assertNull(sys.get("efficiency_warning"));
+        Map<String, Object> sysPos = (Map<String, Object>) PowerMetricsCalculator.calculate(csvPos, args)
+                .get("system_metrics");
+        assertEquals(120.0, (Double) sysPos.get("p_in_avg_w"), 1e-6);
+        assertEquals(115.2, (Double) sysPos.get("p_out_avg_w"), 1e-6);
+        assertEquals(96.0, (Double) sysPos.get("efficiency_percent"), 1e-2);
+        assertEquals(1.0, (Double) sysPos.get("power_factor"), 1e-4);
+        assertNull(sysPos.get("efficiency_warning"));
+
+        // Negative P_in must NOT be silently flipped positive
+        SimulationService.ParsedCsv csvNegIn = new SimulationService.ParsedCsv(
+                List.of("time", "v_in", "i_in", "v_out", "i_out"),
+                Map.of("time", time, "v_in", vIn, "i_in", iInNeg, "v_out", vOut, "i_out", iOut));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sysNegIn = (Map<String, Object>) PowerMetricsCalculator.calculate(csvNegIn, args)
+                .get("system_metrics");
+        assertEquals(-120.0, (Double) sysNegIn.get("p_in_avg_w"), 1e-6);
+        assertEquals(-96.0, (Double) sysNegIn.get("efficiency_percent"), 1e-2);
+        assertEquals(-1.0, (Double) sysNegIn.get("power_factor"), 1e-4);
+        assertNotNull(sysNegIn.get("efficiency_warning"), "Negative P_in must surface a warning");
+
+        // Negative P_out must NOT be masked by Math.abs
+        SimulationService.ParsedCsv csvNegOut = new SimulationService.ParsedCsv(
+                List.of("time", "v_in", "i_in", "v_out", "i_out"),
+                Map.of("time", time, "v_in", vIn, "i_in", iInPos, "v_out", vOut, "i_out", iOutNeg));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sysNegOut = (Map<String, Object>) PowerMetricsCalculator.calculate(csvNegOut, args)
+                .get("system_metrics");
+        assertEquals(-96.0, (Double) sysNegOut.get("efficiency_percent"), 1e-2);
+        assertNotNull(sysNegOut.get("efficiency_warning"), "Negative P_out must surface a warning");
 
         // Transient efficiency > 100.5% should emit efficiency_warning
         List<Double> iOutHigh = new ArrayList<>(points);
         for (int i = 0; i < points; i++) iOutHigh.add(6.0); // 144 W / 120 W = 120%
         SimulationService.ParsedCsv csvHigh = new SimulationService.ParsedCsv(
                 List.of("time", "v_in", "i_in", "v_out", "i_out"),
-                Map.of("time", time, "v_in", vIn, "i_in", iIn, "v_out", vOut, "i_out", iOutHigh));
-        Map<String, Object> resHigh = PowerMetricsCalculator.calculate(
-                csvHigh, 0.0, null, "v_in", "i_in", "v_out", "i_out", false);
+                Map.of("time", time, "v_in", vIn, "i_in", iInPos, "v_out", vOut, "i_out", iOutHigh));
         @SuppressWarnings("unchecked")
-        Map<String, Object> sysHigh = (Map<String, Object>) resHigh.get("system_metrics");
+        Map<String, Object> sysHigh = (Map<String, Object>) PowerMetricsCalculator.calculate(csvHigh, args)
+                .get("system_metrics");
+        assertEquals(120.0, (Double) sysHigh.get("efficiency_percent"), 1e-2);
         assertNotNull(sysHigh.get("efficiency_warning"), "Expected efficiency_warning for > 100.5%");
+    }
+
+    @Test
+    void variableStepTimeWeightedIntegralsAndUnroundedEfficiency() {
+        // [0.0, 0.25]: many samples at V=10 V, I=2 A (P=20 W)
+        // [0.25, 1.0]: few samples at V=2 V, I=1 A (P=2 W)
+        // True time-weighted mean V = 0.25*10 + 0.75*2 = 4.0 V
+        // True time-weighted RMS  V = sqrt(0.25*100 + 0.75*4) = sqrt(28) = 5.2915 V
+        // True time-weighted Pin    = 0.25*20 + 0.75*2 = 6.5 W
+        List<Double> t = new ArrayList<>();
+        List<Double> vIn = new ArrayList<>();
+        List<Double> iIn = new ArrayList<>();
+        List<Double> vOut = new ArrayList<>();
+        List<Double> iOut = new ArrayList<>();
+        for (int i = 0; i <= 25; i++) {
+            t.add(i * 0.01);
+            vIn.add(10.0);
+            iIn.add(2.0);
+            vOut.add(10.0);
+            iOut.add(1.9);
+        }
+        for (double ts : new double[]{0.250001, 0.5, 0.75, 1.0}) {
+            t.add(ts);
+            vIn.add(2.0);
+            iIn.add(1.0);
+            vOut.add(2.0);
+            iOut.add(0.95);
+        }
+        SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
+                List.of("time", "v_in", "i_in", "v_out", "i_out"),
+                Map.of("time", t, "v_in", vIn, "i_in", iIn, "v_out", vOut, "i_out", iOut));
+        Map<String, Object> result = PowerMetricsCalculator.calculate(csv, Map.of(
+                "start_time", 0.0,
+                "v_in_signal", "v_in",
+                "i_in_signal", "i_in",
+                "v_out_signal", "v_out",
+                "i_out_signal", "i_out"));
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> vStats = (Map<String, Object>) ((Map<String, Object>) result.get("signals")).get("v_in");
+        assertEquals(4.0, (Double) vStats.get("mean"), 0.01);
+        assertEquals(Math.sqrt(28.0), (Double) vStats.get("rms"), 0.01);
+
+        @SuppressWarnings("unchecked")
+        Map<String, Object> sys = (Map<String, Object>) result.get("system_metrics");
+        assertEquals(6.5, (Double) sys.get("p_in_avg_w"), 0.01);
+        assertEquals(6.175, (Double) sys.get("p_out_avg_w"), 0.02);
+        assertEquals(95.0, (Double) sys.get("efficiency_percent"), 0.05);
     }
 }
