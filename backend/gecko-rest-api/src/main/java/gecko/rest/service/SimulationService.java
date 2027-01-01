@@ -1187,7 +1187,7 @@ public class SimulationService {
             Object targetMeta = result.getMetadata().get("targetDuration");
             double resolvedTarget = targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime();
             response.setTargetTime(resolvedTarget);
-            refreshMetadata(response, null, null, resolvedTarget);
+            refreshMetadata(response, effectiveSolverTypeName(result, null), null, resolvedTarget);
             response.setCanContinue(true);
             response.setEndTime(Instant.now());
             response.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
@@ -1220,7 +1220,7 @@ public class SimulationService {
             Object targetMeta = result.getMetadata().get("targetDuration");
             double resolvedTarget = targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime();
             response.setTargetTime(resolvedTarget);
-            refreshMetadata(response, null, null, resolvedTarget);
+            refreshMetadata(response, effectiveSolverTypeName(result, null), null, resolvedTarget);
             response.setCanContinue(true);
             response.setEndTime(Instant.now());
             response.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
@@ -1276,6 +1276,25 @@ public class SimulationService {
                 request.getTimeStep(),
                 request.getSimulationTime()
         );
+    }
+
+    /**
+     * Resolves the effective solver reported by the engine result metadata
+     * (for example when TR-BDF2 was pinned to GS for electrical machines) back
+     * to the canonical enum name used by {@link SimulationResponse.SimulationMetadata}.
+     */
+    private static String effectiveSolverTypeName(SimulationResult result, String fallback) {
+        if (result != null && result.getMetadata() != null) {
+            Object solver = result.getMetadata().get("solver");
+            if (solver instanceof String text && !text.isBlank()) {
+                for (SolverType type : SolverType.values()) {
+                    if (type.name().equalsIgnoreCase(text) || type.toString().equalsIgnoreCase(text)) {
+                        return type.name();
+                    }
+                }
+            }
+        }
+        return fallback;
     }
 
     private void refreshMetadata(SimulationResponse response, String solverType, Double dt, Double tEnd) {

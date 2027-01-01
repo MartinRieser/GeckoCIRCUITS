@@ -516,6 +516,7 @@ GET /gecko/api/v1/simulations/{simulationId}?includeResults=true
 
 Query parameter:
 - `includeResults` (boolean, default `true` on `GET /simulations/{id}`) — include waveform/measurement results payload when available.
+- When `includeResults=false` (and by default for `GET /simulations`), each entry is a `SimulationSummary` with `simulationId`, `status`, `startTime`, `endTime`, `errorMessage`, `progressDetails`, `warnings`, `canContinue`, `simulatedTime`, `targetTime`, `executionTimeMs`, `metadata`, `signalNames`, and `sampleCount` (no `results` arrays).
 
 **Get Binary Waveforms (`GCKW` v1)**
 
@@ -1046,7 +1047,7 @@ Reproducibility and solver provenance metadata attached to simulation responses 
 | `circuitHash` | string | Content hash of the simulated circuit |
 | `engineVersion` | string | GeckoCIRCUITS simulation engine version |
 | `jdkVersion` | string | JVM / JDK version executing the simulation |
-| `solverType` | string | Solver used (`backward-euler`, `trapezoidal`, `gear-shichman`, `tr-bdf2`) |
+| `solverType` | string | Effective solver enum name (`SOLVER_BE`, `SOLVER_TRZ`, `SOLVER_GS`, `SOLVER_TRBDF2`); reflects automatic fallback, e.g. `SOLVER_GS` when TR-BDF2 is requested for a circuit with electrical machines |
 | `dt` | number | Integration time step (seconds) |
 | `tEnd` | number | Simulation end time (seconds) |
 

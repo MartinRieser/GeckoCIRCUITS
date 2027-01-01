@@ -476,7 +476,7 @@ public final class ThermalNetworkSolver {
             matrixSolver.buildVectorB(netlist, dt, time, false);
             matrixSolver.solve();
             currentCalculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, dt, time, false);
-            matrixSolver.updateNodePotentials(MatrixSolver.TRBDF2_ONE_MINUS_GAMMA * dt, time);
+            matrixSolver.updateNodePotentials(dt, time);
             matrixSolver.setTrBdf2Stage(1);
             return;
         }

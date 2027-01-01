@@ -271,7 +271,7 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 - `end_time` (seconds): supported on `gecko_get_waveforms`, `gecko_measure_metrics`, and `gecko_fft_analysis` to bound the analysis window (`start_time` must be non-negative and strictly less than `end_time`).
 - `settling_time` (seconds): supported on `gecko_bode_sweep` to discard initial turn-on/DC-bias transients before single-bin DFT extraction (detrended and Hann-windowed over whole cycles).
 - `include_svg` (boolean): supported on `gecko_create_circuit` to return the rendered schematic SVG inline.
-- Opt-in topology heuristics: pass `topology` (e.g. PFC/LLC) or `include_topology_heuristics: true` in `param_overrides` to enable PFC/LLC heuristic metrics; AC grid analysis reports the measured fundamental frequency in `ac_grid.frequency_hz`.
+- Opt-in topology heuristics: pass `topology` (e.g. PFC/LLC) or `include_topology_heuristics: true` in `parameter_overrides` to enable PFC/LLC heuristic metrics; AC grid analysis reports the measured fundamental frequency in `ac_grid.frequency_hz`.
 - Parameter aliases in `gecko_create_circuit`: `phase` → `phase_deg` on AC sources, `resistance` → `r_th` on `TH_RTH`, `capacitance` → `c_th` on `TH_CTH`. Explicit `u_forward: 0.0` is preserved on `DIODE`, `THYRISTOR`, and `IGBT`. `SCRIPT` / `JAVA_BLOCK` entries may be placed in either `control.script_blocks` or `control.blocks`.
 
 ### Semiconductor Loss Channels (`P_cond_*` vs `P_sw_*`)

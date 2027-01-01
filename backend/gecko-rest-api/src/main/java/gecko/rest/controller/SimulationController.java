@@ -422,17 +422,18 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
 
         if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
                 && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
-            return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
+            throw new ResponseStatusException(HttpStatus.TOO_EARLY, "Simulation is not yet complete: " + simulationId);
         }
 
         double[] data = simulationService.getSignalData(simulationId, signalName);
         if (data == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND,
+                    "Signal not found: " + signalName + " in simulation " + simulationId);
         }
 
         Map<String, Object> result = new HashMap<>();
@@ -459,7 +460,7 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
 
         Map<String, Object> result = new HashMap<>();
@@ -493,7 +494,7 @@ public class SimulationController {
 
         SseEmitter emitter = simulationService.registerProgressStream(simulationId, timeoutMs);
         if (emitter == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
         return ResponseEntity.ok(emitter);
     }
@@ -553,7 +554,7 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
 
         // Only allow cancellation of pending/running simulations or explicit release of timed-out sessions
@@ -586,7 +587,7 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.pauseSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
         return ResponseEntity.ok(response);
     }
@@ -611,7 +612,7 @@ public class SimulationController {
 
         SimulationResponse response = simulationService.resumeSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
         return ResponseEntity.ok(response);
     }
@@ -671,7 +672,7 @@ public class SimulationController {
         SimulationResponse response = simulationService.continueSimulation(
                 simulationId, additionalTime, timeoutSec, breakpoints);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
         return ResponseEntity.ok(response);
     }
@@ -777,17 +778,18 @@ public class SimulationController {
             @Parameter(description = "Export format") @RequestParam(defaultValue = "csv") String format) {
 
         if (!"csv".equalsIgnoreCase(format)) {
-            return ResponseEntity.badRequest().build();
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "Unsupported export format '" + format + "'; expected 'csv'");
         }
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Simulation not found: " + simulationId);
         }
 
         if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
                 && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
-            return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
+            throw new ResponseStatusException(HttpStatus.TOO_EARLY, "Simulation is not yet complete: " + simulationId);
         }
 
         // Generate CSV
@@ -875,7 +877,7 @@ public class SimulationController {
     public ResponseEntity<BatchJobStatus> getBatchStatus(@PathVariable String batchId) {
         BatchJobStatus status = simulationService.getBatchStatus(batchId);
         if (status == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found: " + batchId);
         }
         return ResponseEntity.ok(status);
     }
@@ -893,7 +895,7 @@ public class SimulationController {
     public ResponseEntity<Void> cancelBatch(@PathVariable String batchId) {
         BatchSimulationResponse batch = simulationService.getBatch(batchId);
         if (batch == null) {
-            return ResponseEntity.notFound().build();
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Batch not found: " + batchId);
         }
         simulationService.cancelBatch(batchId);
         return ResponseEntity.noContent().build();

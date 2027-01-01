@@ -594,6 +594,29 @@ class SimulationControllerTest {
     }
 
     @Test
+    void getSignalDataAndProgress_notFoundAndTooEarly_returnProblemDetail() throws Exception {
+        when(simulationService.getSimulation("missing-id")).thenReturn(null);
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/{signal}", "missing-id", "V_out"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+        mockMvc.perform(get("/api/v1/simulations/{id}/progress", "missing-id"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+
+        testResponse.setStatus(SimulationResponse.SimulationStatus.RUNNING);
+        when(simulationService.getSimulation(testSimulationId)).thenReturn(testResponse);
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/{signal}", testSimulationId, "V_out"))
+                .andExpect(status().isTooEarly())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("TOO_EARLY"));
+
+        testResponse.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/{signal}", testSimulationId, "no_such_signal"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON));
+    }
+
+    @Test
     void malformedParametersAndJson_returnProblemDetailBadRequest() throws Exception {
         mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
                         .param("maxPoints", "abc"))

@@ -408,6 +408,28 @@ class SimulationServiceTest {
     }
 
     @Test
+    void applySuccessfulResult_refreshesMetadataToEffectiveEngineSolver() {
+        SimulationResponse response = new SimulationResponse("solver-fallback");
+        response.setStatus(SimulationStatus.RUNNING);
+        response.setMetadata(new SimulationResponse.SimulationMetadata(
+                "hash-1", "52-2026", "25.0.4", "SOLVER_TRBDF2", 1e-6, 0.02));
+
+        SimulationResult result = SimulationResult.builder()
+                .metadata("solver", "gear-shichman")
+                .metadata("targetDuration", 0.02)
+                .build();
+
+        assertTrue(simulationService.applySuccessfulResult(response, result));
+        SimulationResponse.SimulationMetadata meta = response.getMetadata();
+        assertNotNull(meta);
+        assertEquals("SOLVER_GS", meta.solverType(),
+                "Metadata must report the effective solver after TR-BDF2 machine fallback");
+        assertEquals("hash-1", meta.circuitHash());
+        assertEquals(1e-6, meta.dt(), 1e-18);
+        assertEquals(0.02, meta.tEnd(), 1e-12);
+    }
+
+    @Test
     void markCancelled_setsCancellationReasonForBlankFailedState() {
         SimulationResponse response = new SimulationResponse("cancelled-race");
         response.setStatus(SimulationStatus.FAILED);
