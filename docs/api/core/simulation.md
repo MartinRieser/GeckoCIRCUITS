@@ -170,6 +170,8 @@ if (!events.isEmpty()) {
 
 - **`SwitchLuCache`**: Package-private switch-topology LU factorization cache used by `HeadlessSimulationEngine`. For circuits with `<= 64` binary piecewise-linear switches/diodes (`rOn`/`rOff` matching exact IEEE-754 bits), it packs topology state into a single `long` bitmask paired with `dtBits` in a zero-allocation open-addressed linear-probing table with LRU eviction. Keying by `(switchMask, dtBits)` preserves factorizations across variable-timestep transitions (`pwmEventStepping`, `adaptiveStepSize`). Circuits with `> 64` switches or intermediate resistances fall back transparently to an exact `long[]` `SwitchStateKey` `LinkedHashMap`.
 - **Anderson Acceleration (`AA(1)`)**: Used in the electric machine fixed-point coupling loop inside `HeadlessSimulationEngine` to eliminate linear saliency contraction modes and speed up convergence.
+- **`MatrixSolver` Conditioning Fallback**: Automatically applies Ruiz equilibration and iterative refinement fallback when solving ill-conditioned linear systems.
+- **Standalone Utilities (experimental/building-block)**: `ShermanMorrisonSolver` and `ZeroCrossingRefiner` are provided as standalone building-block utilities and are not wired into the default `HeadlessSimulationEngine` stepping loop.
 
 ---
 
@@ -182,4 +184,4 @@ Available solver algorithms for circuit simulation.
 | `SOLVER_BE` | Backward Euler - simple, stable, first-order |
 | `SOLVER_TRZ` | Trapezoidal - second-order, potential oscillation |
 | `SOLVER_GS` | Gear-Shichman - second-order A-stable BDF2 with variable-step ratio scaling (`r = dt_n / dt_{n-1}`) |
-| `SOLVER_TRBDF2` | TR-BDF2 - L-stable second-order composite method (TRZ sub-step `gamma = 2 - sqrt(2)` + BDF2 sub-step `1 - gamma`) |
+| `SOLVER_TRBDF2` | TR-BDF2 - L-stable second-order composite method (TRZ sub-step `gamma = 2 - sqrt(2)` + BDF2 sub-step `1 - gamma`). Runs 2-stage TR-BDF2 for electrical + thermal subdomains and automatically falls back to `SOLVER_GS` with a warning for circuits with electrical machines. |

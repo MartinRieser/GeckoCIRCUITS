@@ -1,7 +1,7 @@
 # GeckoCIRCUITS Quality Audit Plan
 
 Status: active
-Last updated: 2026-12-25
+Last updated: 2027-01-01
 
 ## 1. Objective
 
@@ -189,8 +189,7 @@ Baseline: 231 findings, 0 new, 0 high, 50 medium, 181 low. CI ratchet runs
   catch blocks (10 Java, 41 TS/TSX). Baselined so CI can ratchet `--fail-on medium`
   for all new empty catches without touching unrelated files in this pass.
 
-Baseline composition: 51 medium comment-only empty catches, 175 low lint
-suppressions, and 4 low TS type escapes.
+Baseline composition: 231 total: 50 medium, 181 low.
 
 Docs: 0 broken/out-of-docs links and 0 not-in-nav pages; `mkdocs build --strict`
 passes. MCP compilation has 0 javac warnings after enabling `-Xlint` (dangling

@@ -191,7 +191,7 @@ class GeckoClient:
                 self.proc.stdin.flush()
                 return resp.get("result", {})
             except Exception:
-                self.close()
+                self._close_unlocked()
                 raise
 
     def _alloc_id(self) -> int:
@@ -306,20 +306,24 @@ class GeckoClient:
                 return text
         return res
 
+    def _close_unlocked(self) -> None:
+        """Terminates the backend subprocess; caller must hold ``self._lock``."""
+        if self.proc is not None:
+            try:
+                self.proc.terminate()
+                self.proc.wait(timeout=1.5)
+            except Exception:
+                try:
+                    self.proc.kill()
+                except Exception:  # ALLOWED: best-effort process kill during shutdown
+                    pass
+            self.proc = None
+            self._stdout_queue = None
+
     def close(self):
         """Terminates the backend subprocess cleanly."""
         with self._lock:
-            if self.proc is not None:
-                try:
-                    self.proc.terminate()
-                    self.proc.wait(timeout=1.5)
-                except Exception:
-                    try:
-                        self.proc.kill()
-                    except Exception:  # ALLOWED: best-effort process kill during shutdown
-                        pass
-                self.proc = None
-                self._stdout_queue = None
+            self._close_unlocked()
 
     def __enter__(self) -> GeckoClient:
         self.start()

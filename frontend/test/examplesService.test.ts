@@ -90,4 +90,127 @@ describe('examplesService', () => {
     all = await loadAllExamples();
     expect(all.some((e) => e.id === 'to_be_deleted')).toBe(false);
   });
+
+  it('does not load lazy built-in bundle when REST returns built-ins and custom examples', async () => {
+    vi.resetModules();
+    const examplesModuleFactory = vi.fn(() => ({
+      EXAMPLES: [
+        {
+          id: 'buck',
+          name: 'Built-in Buck',
+          category: 'DC-DC',
+          description: 'Fallback',
+          content: 'BUILTIN',
+        },
+      ],
+    }));
+    vi.doMock('../src/model/examples', examplesModuleFactory);
+    const freshClient = await import('../src/api/client');
+    vi.spyOn(freshClient, 'listExamplesApi').mockResolvedValue([
+      {
+        id: 'remote_builtin',
+        name: 'Remote Built-in',
+        category: 'DC-DC',
+        description: 'From backend',
+        content: 'tDURATION 0.01\n',
+        custom: false,
+      },
+      {
+        id: 'remote_custom',
+        name: 'Remote Custom',
+        category: 'Custom',
+        description: 'User example',
+        content: 'tDURATION 0.02\n',
+        custom: true,
+      },
+    ]);
+
+    const { loadAllExamples: loadFresh } = await import('../src/model/examplesService');
+    const list = await loadFresh();
+
+    expect(examplesModuleFactory).not.toHaveBeenCalled();
+    expect(list.map((e) => e.id)).toEqual(['remote_builtin', 'remote_custom']);
+    vi.doUnmock('../src/model/examples');
+  });
+
+  it('merges lazy built-ins when REST returns only custom examples and lets custom override matching IDs', async () => {
+    vi.resetModules();
+    const examplesModuleFactory = vi.fn(() => ({
+      EXAMPLES: [
+        {
+          id: 'buck',
+          name: 'Built-in Buck',
+          category: 'DC-DC',
+          description: 'Original built-in',
+          content: 'BUILTIN_BUCK',
+        },
+        {
+          id: 'boost',
+          name: 'Built-in Boost',
+          category: 'DC-DC',
+          description: 'Original boost',
+          content: 'BUILTIN_BOOST',
+        },
+      ],
+    }));
+    vi.doMock('../src/model/examples', examplesModuleFactory);
+    const freshClient = await import('../src/api/client');
+    vi.spyOn(freshClient, 'listExamplesApi').mockResolvedValue([
+      {
+        id: 'buck',
+        name: 'Custom Buck Override',
+        category: 'Custom',
+        description: 'Overridden',
+        content: 'CUSTOM_BUCK',
+        custom: true,
+      },
+      {
+        id: 'user_only',
+        name: 'User Only',
+        category: 'Custom',
+        description: 'Only in REST',
+        content: 'USER_ONLY',
+        custom: true,
+      },
+    ]);
+
+    const { loadAllExamples: loadFresh } = await import('../src/model/examplesService');
+    const list = await loadFresh();
+
+    expect(examplesModuleFactory).toHaveBeenCalledTimes(1);
+    expect(list.find((e) => e.id === 'boost')?.name).toBe('Built-in Boost');
+    expect(list.find((e) => e.id === 'buck')).toMatchObject({
+      name: 'Custom Buck Override',
+      content: 'CUSTOM_BUCK',
+      custom: true,
+    });
+    expect(list.find((e) => e.id === 'user_only')?.custom).toBe(true);
+    vi.doUnmock('../src/model/examples');
+  });
+
+  it('loads lazy built-ins when REST fails', async () => {
+    vi.resetModules();
+    const examplesModuleFactory = vi.fn(() => ({
+      EXAMPLES: [
+        {
+          id: 'buck',
+          name: 'Built-in Buck',
+          category: 'DC-DC',
+          description: 'Fallback',
+          content: 'BUILTIN_BUCK',
+        },
+      ],
+    }));
+    vi.doMock('../src/model/examples', examplesModuleFactory);
+    const freshClient = await import('../src/api/client');
+    vi.spyOn(freshClient, 'listExamplesApi').mockRejectedValue(new Error('Offline'));
+
+    const { loadAllExamples: loadFresh } = await import('../src/model/examplesService');
+    const list = await loadFresh();
+
+    expect(examplesModuleFactory).toHaveBeenCalledTimes(1);
+    expect(list).toHaveLength(1);
+    expect(list[0]).toMatchObject({ id: 'buck', custom: false });
+    vi.doUnmock('../src/model/examples');
+  });
 });

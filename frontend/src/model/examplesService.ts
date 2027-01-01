@@ -84,39 +84,44 @@ export function getCachedExamples(): ManagedExample[] {
 
 /**
  * Loads all available circuit examples from the backend REST API, falling back
- * to a dynamic import of embedded `examples.ts` only when the endpoint is
- * unreachable or returns no examples.
+ * to a dynamic import of embedded `examples.ts` when the endpoint is
+ * unreachable, returns no examples, or returns only custom examples.
  */
 export async function loadAllExamples(): Promise<ManagedExample[]> {
   const map = new Map<string, ManagedExample>();
 
   // 1. Try fetching from backend REST API first
-  let loadedRemote = false;
+  let remoteExamples: ExampleDto[] = [];
+  let hasRemoteBuiltIns = false;
   try {
     const remote = await listExamplesApi();
     if (Array.isArray(remote) && remote.length > 0) {
-      for (const dto of remote as ExampleDto[]) {
-        map.set(dto.id, {
-          id: dto.id,
-          name: dto.name,
-          category: dto.category,
-          description: dto.description,
-          content: dto.content || '',
-          custom: dto.custom ?? false,
-        });
-      }
-      loadedRemote = true;
+      remoteExamples = remote as ExampleDto[];
+      hasRemoteBuiltIns = remoteExamples.some((dto) => !dto.custom);
     }
   } catch {
     // Backend offline / unavailable, fall through to lazy built-in fallback
   }
 
-  // 2. Fallback to embedded built-in examples only when REST returned nothing / failed
-  if (!loadedRemote) {
+  // 2. Load embedded built-in examples whenever REST returned no built-ins
+  // (offline, empty list, or custom-only list)
+  if (!hasRemoteBuiltIns) {
     const builtInExamples = await getBuiltInExamples();
     for (const ex of builtInExamples) {
       map.set(ex.id, { ...ex, custom: false });
     }
+  }
+
+  // 3. Overlay remote examples so remote entries override matching built-in IDs
+  for (const dto of remoteExamples) {
+    map.set(dto.id, {
+      id: dto.id,
+      name: dto.name,
+      category: dto.category,
+      description: dto.description,
+      content: dto.content || '',
+      custom: dto.custom ?? false,
+    });
   }
 
   // 3. Also merge any local-only custom examples

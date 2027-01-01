@@ -169,6 +169,64 @@ class GeckoClientTimeoutTest(unittest.TestCase):
         finally:
             client.close()
 
+    def test_start_handshake_error_does_not_deadlock(self):
+        import subprocess
+        import time
+        from unittest.mock import patch
+
+        script = (
+            "import json, sys; "
+            "req = json.loads(sys.stdin.readline()); "
+            "sys.stdout.write(json.dumps({'jsonrpc': '2.0', 'id': req['id'], "
+            "'error': {'code': -32000, 'message': 'init boom'}}) + '\\n'); "
+            "sys.stdout.flush(); "
+            "time.sleep(5)"
+        )
+        real_popen = subprocess.Popen
+        spawned: list[subprocess.Popen] = []
+
+        def fake_popen(_cmd, **kwargs):
+            proc = real_popen([sys.executable, "-c", "import time; " + script], **kwargs)
+            spawned.append(proc)
+            return proc
+
+        client = GeckoClient(timeout=2.0)
+        with patch("geckopy.client.subprocess.Popen", side_effect=fake_popen):
+            start = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, "Backend initialization failed"):
+                client.start()
+            elapsed = time.monotonic() - start
+
+        self.assertLess(elapsed, 2.0, "start() should fail promptly instead of deadlocking")
+        self.assertIsNone(client.proc)
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].poll(), "Subprocess should have exited after start() failure")
+
+    def test_start_eof_does_not_deadlock(self):
+        import subprocess
+        import time
+        from unittest.mock import patch
+
+        real_popen = subprocess.Popen
+        spawned: list[subprocess.Popen] = []
+
+        def fake_popen(_cmd, **kwargs):
+            proc = real_popen([sys.executable, "-c", "import sys; sys.stdout.close()"], **kwargs)
+            spawned.append(proc)
+            return proc
+
+        client = GeckoClient(timeout=2.0)
+        with patch("geckopy.client.subprocess.Popen", side_effect=fake_popen):
+            start = time.monotonic()
+            with self.assertRaisesRegex(RuntimeError, "EOF while communicating"):
+                client.start()
+            elapsed = time.monotonic() - start
+
+        self.assertLess(elapsed, 2.0, "start() should fail promptly on EOF instead of deadlocking")
+        self.assertIsNone(client.proc)
+        self.assertEqual(len(spawned), 1)
+        self.assertIsNotNone(spawned[0].poll(), "Subprocess should have exited after EOF")
+
 
 class GeckoClientJavaResolutionTest(unittest.TestCase):
     """Unit tests verifying JAVA_HOME preference when resolving the Java binary."""

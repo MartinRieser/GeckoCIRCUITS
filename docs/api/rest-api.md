@@ -142,7 +142,7 @@ Invalid or missing API key returns **401 Unauthorized**:
 
 ### Error Responses (RFC-7807 ProblemDetail)
 
-All REST API errors (4xx/5xx) are returned by `GlobalExceptionHandler` as RFC-7807 / RFC-9457 `ProblemDetail` payloads with `Content-Type: application/problem+json`:
+Exception-driven REST API 4xx/5xx responses (including `@Valid` validation failures, malformed parameters, 404/425 simulation lookups, and unhandled 500s) are returned by `GlobalExceptionHandler` as RFC-7807 / RFC-9457 `ProblemDetail` payloads with `Content-Type: application/problem+json`:
 
 ```json
 {
@@ -166,7 +166,7 @@ The following endpoints do not require API authentication:
 
 | Path | Description |
 |------|-------------|
-| `/gecko/api/health` | Health check |
+| `/gecko/api/health` | Health check (returns `status`, `version`, `semver`, `buildTag`) |
 | `/gecko/swagger-ui/**` | Swagger UI |
 | `/gecko/api-docs/**` | OpenAPI specification |
 | `/gecko/ws/**` | WebSocket endpoint |
@@ -505,14 +505,17 @@ signal names resolve to netlist node labels, unresolvable signals record as zero
 **Solver Types:**
 - `backward-euler` (`be`) - Implicit 1st order (stable, for stiff circuits)
 - `trapezoidal` (`trz`) - Implicit 2nd order (balanced accuracy/stability)
-- `gear-shichman` (`gear`, `gs`) - Variable order (best for variable dynamics)
-- `tr-bdf2` (`trbdf2`, `3`, `SOLVER_TRBDF2`) - Composite 2nd order L-stable TR-BDF2 solver
+- `gear-shichman` (`gear`, `gs`) - Fixed 2nd-order BDF2 with variable-step ratios
+- `tr-bdf2` (`trbdf2`, `3`, `SOLVER_TRBDF2`) - Composite 2nd order L-stable TR-BDF2 solver (2-stage TR-BDF2 for electrical + thermal subdomains; automatic fallback to `SOLVER_GS` with warning for circuits with electrical machines)
 
 **Get Simulation Status and Results**
 
 ```bash
-GET /gecko/api/v1/simulations/{simulationId}
+GET /gecko/api/v1/simulations/{simulationId}?includeResults=true
 ```
+
+Query parameter:
+- `includeResults` (boolean, default `true` on `GET /simulations/{id}`) — include waveform/measurement results payload when available.
 
 **Get Binary Waveforms (`GCKW` v1)**
 
@@ -543,13 +546,16 @@ Wire layout (little-endian):
 - Zero padding to the next 8-byte boundary
 - Column-major sample arrays: `signalCount * sampleCount` IEEE-754 `f32` or `f64` values
 
-Returns `425 Too Early` if the simulation has not yet completed or timed out.
+Returns `425 Too Early` while the simulation is still pending or running (`COMPLETED` and `TIMED_OUT` both serve available waveforms).
 
 **List All Simulations**
 
 ```bash
-GET /gecko/api/v1/simulations
+GET /gecko/api/v1/simulations?includeResults=false
 ```
+
+Query parameter:
+- `includeResults` (boolean, default `false`) — when `false`, returns lightweight `SimulationSummary` entries without waveform payloads; set `includeResults=true` to include full results.
 
 **Cancel Simulation**
 

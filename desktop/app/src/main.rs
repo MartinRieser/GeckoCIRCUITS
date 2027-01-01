@@ -117,6 +117,9 @@ fn write_crash_report(
     Ok(report_path)
 }
 
+/// Installs a panic hook that writes a crash report (including log tails) to
+/// `PANIC_LOG_DIR`. Panics occurring before `PANIC_LOG_DIR` is initialized
+/// write crash reports to `std::env::temp_dir()`.
 fn install_panic_hook() {
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
