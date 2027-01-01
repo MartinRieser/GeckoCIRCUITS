@@ -194,10 +194,11 @@ final class FrequencyAnalysis {
         for (int k = 0; k < nFft; k++) {
             centered[k] = re[k] - mean;
         }
-        String effectiveWindow = windowType;
+        SpectralAnalyzer.Window analyzerWindow = SpectralAnalyzer.Window.fromName(windowType);
+        String effectiveWindow = analyzerWindow == SpectralAnalyzer.Window.HANN ? "hann"
+                : (analyzerWindow == SpectralAnalyzer.Window.BLACKMAN ? "blackman" : "rect");
         String windowWarning = null;
 
-        SpectralAnalyzer.Window analyzerWindow = SpectralAnalyzer.Window.fromName(effectiveWindow);
         SpectralAnalyzer.Spectrum spectrum = SpectralAnalyzer.analyzeReal(centered, analyzerWindow);
         double enbw = spectrum.enbw();
         int half = spectrum.binCount();
@@ -213,6 +214,7 @@ final class FrequencyAnalysis {
         // A Hann window on a single-cycle window (fundBin == 1) spreads 50% of H1 into bin 2 (H2),
         // producing ~50% phantom THD on a pure sine wave. Fall back to rectangular windowing.
         if (analyzerWindow == SpectralAnalyzer.Window.HANN && fundBin < 2) {
+            analyzerWindow = SpectralAnalyzer.Window.RECT;
             effectiveWindow = "rect";
             windowWarning = "Window covers fewer than 2 fundamental cycles (fundBin=" + fundBin
                     + "); switched from Hann to rectangular window to avoid H1 mainlobe leakage into H2. "
@@ -241,7 +243,7 @@ final class FrequencyAnalysis {
             int centerBin = fundBin * h;
             if (centerBin >= half) break;
             double hMag = mag[centerBin];
-            if ("hann".equals(effectiveWindow) && hannRadius > 0) {
+            if (analyzerWindow == SpectralAnalyzer.Window.HANN && hannRadius > 0) {
                 int lo = Math.max(1, centerBin - hannRadius);
                 int hi = Math.min(half - 1, centerBin + hannRadius);
                 if (hi > lo) {

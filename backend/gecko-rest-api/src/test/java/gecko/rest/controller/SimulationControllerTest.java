@@ -592,4 +592,77 @@ class SimulationControllerTest {
                 .andExpect(jsonPath("$.message").value("An unexpected error occurred"))
                 .andExpect(content().string(not(containsString(internalMessage))));
     }
+
+    @Test
+    void malformedParametersAndJson_returnProblemDetailBadRequest() throws Exception {
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("maxPoints", "abc"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_PARAMETER"))
+                .andExpect(jsonPath("$.detail").value(containsString("maxPoints")))
+                .andExpect(jsonPath("$.detail").value(containsString("abc")));
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("tStart", "foo"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("INVALID_PARAMETER"))
+                .andExpect(jsonPath("$.detail").value(containsString("tStart")))
+                .andExpect(jsonPath("$.detail").value(containsString("foo")));
+
+        mockMvc.perform(post("/api/v1/simulations")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{not valid json"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("MALFORMED_REQUEST_BODY"));
+    }
+
+    @Test
+    void getSimulationResultsBinary_mixedValidAndUnknownSignals_returnsBadRequest() throws Exception {
+        testResponse.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
+        testResponse.addResult("time", new double[]{0.0, 1.0});
+        testResponse.addResult("V_out", new double[]{5.0, 5.0});
+        when(simulationService.getSimulation(testSimulationId)).thenReturn(testResponse);
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("signals", "time,unknown_sig"))
+                .andExpect(status().isBadRequest())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value(containsString("unknown_sig")));
+    }
+
+    @Test
+    void notFoundAndTooEarly_returnProblemDetailBodies() throws Exception {
+        when(simulationService.getSimulation("missing-id")).thenReturn(null);
+
+        mockMvc.perform(get("/api/v1/simulations/{id}", "missing-id"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results", "missing-id"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", "missing-id"))
+                .andExpect(status().isNotFound())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("NOT_FOUND"));
+
+        testResponse.setStatus(SimulationResponse.SimulationStatus.RUNNING);
+        when(simulationService.getSimulation(testSimulationId)).thenReturn(testResponse);
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results", testSimulationId))
+                .andExpect(status().isTooEarly())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("TOO_EARLY"));
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId))
+                .andExpect(status().isTooEarly())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.errorCode").value("TOO_EARLY"));
+    }
 }

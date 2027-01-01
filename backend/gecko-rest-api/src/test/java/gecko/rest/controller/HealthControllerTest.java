@@ -55,6 +55,18 @@ class HealthControllerTest {
     }
 
     @Test
+    void computeSemver_rejectsOutOfRangeCalverWeekOrYear() {
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> HealthController.computeSemver("0-2026"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> HealthController.computeSemver("54-2026"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> HealthController.computeSemver("10-1999"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> HealthController.computeSemver("10-2256"));
+    }
+
+    @Test
     void docs_returnsDocumentationLinks() throws Exception {
         mockMvc.perform(get("/api/docs")
                         .accept(MediaType.APPLICATION_JSON))

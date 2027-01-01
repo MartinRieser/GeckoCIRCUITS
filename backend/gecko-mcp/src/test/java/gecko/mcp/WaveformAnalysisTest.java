@@ -108,6 +108,47 @@ class WaveformAnalysisTest {
         assertFalse(llcMetrics.containsKey("dynamic_load"));
     }
 
+    @Test
+    void acGridMeasuresActualFundamentalFrequency60Hz() {
+        int n = 2000;
+        double duration = 0.2; // 12 cycles of 60 Hz
+        List<Double> t = new ArrayList<>(n);
+        List<Double> vIn = new ArrayList<>(n);
+        List<Double> iIn = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            double ti = (i / (double) n) * duration;
+            t.add(ti);
+            vIn.add(120.0 * Math.sqrt(2.0) * Math.sin(2.0 * Math.PI * 60.0 * ti));
+            iIn.add(5.0 * Math.sqrt(2.0) * Math.sin(2.0 * Math.PI * 60.0 * ti));
+        }
+
+        Map<String, List<Double>> cols = new LinkedHashMap<>();
+        cols.put("time", t);
+        cols.put("v_grid", vIn);
+        cols.put("i_in", iIn);
+        SimulationService.ParsedCsv csv = new SimulationService.ParsedCsv(
+                List.of("time", "v_grid", "i_in"), cols);
+
+        Map<String, Object> result = WaveformAnalysis.analyse(csv, "", null, 500, Double.NaN, Map.of());
+        Map<?, ?> metrics = asMap(result.get("metrics"));
+        Map<?, ?> acGrid = asMap(metrics.get("ac_grid"));
+        assertTrue(acGrid.containsKey("frequency_hz"), "ac_grid must include measured frequency_hz");
+        assertEquals(60.0, ((Number) acGrid.get("frequency_hz")).doubleValue(), 0.5);
+
+        // Also verify node-pair ("1"/"2") ac_grid branch
+        List<Double> zero = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) zero.add(0.0);
+        Map<String, List<Double>> diffCols = new LinkedHashMap<>();
+        diffCols.put("time", t);
+        diffCols.put("1", vIn);
+        diffCols.put("2", zero);
+        SimulationService.ParsedCsv diffCsv = new SimulationService.ParsedCsv(
+                List.of("time", "1", "2"), diffCols);
+        Map<String, Object> diffRes = WaveformAnalysis.analyse(diffCsv, "", null, 500, Double.NaN, Map.of());
+        Map<?, ?> diffAcGrid = asMap(asMap(diffRes.get("metrics")).get("ac_grid"));
+        assertEquals(60.0, ((Number) diffAcGrid.get("frequency_hz")).doubleValue(), 0.5);
+    }
+
     private static Map<?, ?> asMap(Object value) {
         return assertInstanceOf(Map.class, value);
     }

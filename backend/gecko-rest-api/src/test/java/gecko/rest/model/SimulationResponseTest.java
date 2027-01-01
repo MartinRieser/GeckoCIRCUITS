@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 class SimulationResponseTest {
 
     @Test
-    void getResults_reusesImmutableSnapshotWithoutCloning() {
+    void getResultsReadOnly_reusesImmutableSnapshotWithoutCloning() {
         SimulationResponse response = new SimulationResponse("sim-1");
         double[] input = new double[]{0.0, 1.0};
         response.addResult("time", input);
@@ -20,11 +20,24 @@ class SimulationResponseTest {
         // Mutating caller input after addResult must not affect stored snapshot
         input[0] = 42.0;
 
-        Map<String, double[]> firstRead = response.getResults();
-        Map<String, double[]> secondRead = response.getResults();
+        Map<String, double[]> firstRead = response.getResultsReadOnly();
+        Map<String, double[]> secondRead = response.getResultsReadOnly();
         assertEquals(0.0, firstRead.get("time")[0], 1e-12);
         assertSame(firstRead.get("time"), secondRead.get("time"));
-        assertSame(firstRead, response.snapshot().getResults());
+        assertSame(firstRead, response.snapshot().getResultsReadOnly());
+    }
+
+    @Test
+    void getResults_defensivelyClonesArraysSoMutationDoesNotCorruptSnapshot() {
+        SimulationResponse response = new SimulationResponse("sim-def");
+        response.addResult("V_out", new double[]{12.0, 12.1});
+
+        Map<String, double[]> copy = response.getResults();
+        copy.get("V_out")[0] = 999.0;
+
+        assertEquals(12.0, response.getResults().get("V_out")[0], 1e-12);
+        assertEquals(12.0, response.getResultsReadOnly().get("V_out")[0], 1e-12);
+        assertEquals(12.0, response.getResult("V_out")[0], 1e-12);
     }
 
     @Test
