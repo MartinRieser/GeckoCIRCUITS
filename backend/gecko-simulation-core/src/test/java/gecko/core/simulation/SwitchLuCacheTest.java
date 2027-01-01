@@ -366,6 +366,39 @@ class SwitchLuCacheTest {
         assertEquals(0, cache.size());
     }
 
+    @Test
+    void epochInvalidationZeroStaleLookupsAndWraparoundReset() throws Exception {
+        final CircuitNetlist nl = createSwitchNetlist(4, CircuitTypCore.LK_S);
+        final SwitchLuCache cache = new SwitchLuCache(nl, range(4), 16);
+
+        // Repeated clear() bumps epoch without stale hits
+        for (int round = 0; round < 5; round++) {
+            assertNull(cache.lookup(1e-6));
+            final Object v = "round-" + round;
+            cache.putLast(v);
+            assertSame(v, cache.lookup(1e-6));
+            cache.clear();
+            assertEquals(0, cache.size());
+            assertNull(cache.lookup(1e-6));
+        }
+
+        // Simulate Integer.MAX_VALUE epoch wraparound
+        final var epochField = SwitchLuCache.class.getDeclaredField("currentEpoch");
+        epochField.setAccessible(true);
+        epochField.setInt(cache, Integer.MAX_VALUE);
+
+        assertNull(cache.lookup(2e-6));
+        cache.putLast("before-wrap");
+        assertEquals("before-wrap", cache.lookup(2e-6));
+        cache.clear();
+        assertEquals(0, cache.size());
+        assertEquals(1, epochField.getInt(cache));
+        assertNull(cache.lookup(2e-6));
+
+        cache.putLast("after-wrap");
+        assertEquals("after-wrap", cache.lookup(2e-6));
+    }
+
     private static CircuitModel buildSixSwitchInverterRlCircuit() {
         final CircuitModel m = new CircuitModel();
         // DC bus 300 V
