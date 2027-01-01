@@ -1,7 +1,7 @@
 /* Tutorial sweep for the headless engine: classifies every .ipes under a root
  * directory as CLEAN / SINGULAR / NONFINITE. Compile like the other parity
  * tools (see docs/architecture/CONTROL_PARITY_PLAN.md W5):
- *   javac -cp <gecko-simulation-core-classes+log4j> TutorialSweep.java
+ *   javac -cp <gecko-simulation-core-classes+slf4j-api+slf4j-simple> TutorialSweep.java
  *   java  -cp .:<same> TutorialSweep <repo>/resources/tutorials
  */
 import gecko.core.io.CircuitModel;
