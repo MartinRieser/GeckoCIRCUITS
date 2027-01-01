@@ -306,7 +306,7 @@ export function SimulationPropertiesPanel({
       {/* Header */}
       <div className="properties-header-bar">
         <span className="properties-title">Simulation Settings</span>
-        <div className="properties-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="properties-header-actions properties-header-actions-row">
           {status && (
             <span className={`sim-status-badge ${status.toLowerCase()}`}>
               {status}
@@ -327,15 +327,14 @@ export function SimulationPropertiesPanel({
 
       <div className="properties-body">
         {/* Run Controls Box */}
-        <div className="prop-section" style={{ marginBottom: 12 }}>
-          <div className="sim-run-actions-vertical" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <div className="prop-section sim-run-section">
+          <div className="sim-run-actions-vertical">
             {!isRunning && !isPaused && (
               <button
                 type="button"
-                className="sim-btn run"
+                className="sim-btn run sim-btn-run-primary"
                 onClick={handleRun}
                 disabled={!circuitId}
-                style={{ width: '100%', justifyContent: 'center', padding: '9px 12px', fontSize: '13px' }}
                 title="Run circuit simulation"
               >
                 <IconPlay size={12} /> Run Simulation
@@ -352,9 +351,8 @@ export function SimulationPropertiesPanel({
                 </ul>
                 <button
                   type="button"
-                  className="sim-btn run"
+                  className="sim-btn run sim-btn-run-anyway"
                   onClick={handleRun}
-                  style={{ width: '100%', justifyContent: 'center', padding: '7px 12px', fontSize: '12px' }}
                   title="Ignore the warnings above and start the simulation"
                 >
                   Run Anyway
@@ -377,9 +375,8 @@ export function SimulationPropertiesPanel({
                   <button
                     type="button"
                     data-testid="insp-resume-timeout-btn"
-                    className="sim-btn toolbar-resume-btn"
+                    className="sim-btn toolbar-resume-btn sim-btn-resume-timeout"
                     onClick={() => onContinueSimulation(undefined, effectiveTimeoutSec)}
-                    style={{ width: '100%', justifyContent: 'center', marginTop: 6 }}
                     title={`Resume remaining simulation time up to ${formatEngineeringValue(targetTime!, 's')}`}
                   >
                     <IconPlay size={11} /> Resume to {formatEngineeringValue(targetTime!, 's')}
@@ -389,29 +386,27 @@ export function SimulationPropertiesPanel({
             )}
 
             {isResumable && onContinueSimulation && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+              <div className="sim-continue-group">
                 {simulatedTime != null && (
-                  <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                  <div className="sim-continue-time-note">
                     Simulated up to: <strong>{formatEngineeringValue(simulatedTime, 's')}</strong>
                   </div>
                 )}
-                <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <div className="sim-continue-row">
                   <input
                     id="insp-continue-time"
                     aria-label="Additional continuation time in seconds"
-                    className="prop-input"
+                    className="prop-input sim-continue-input"
                     value={continueTimeStr}
                     onChange={(e) => setContinueTimeStr(e.target.value)}
                     placeholder={effTEnd}
-                    style={{ width: 78 }}
                     title="Additional duration to simulate (e.g. 50m, 0.2). Unlimited repeats."
                   />
                   <button
                     type="button"
                     data-testid="insp-continue-btn"
-                    className="sim-btn resume"
+                    className="sim-btn resume sim-btn-flex-center"
                     onClick={() => onContinueSimulation(effectiveContinueTime, effectiveTimeoutSec)}
-                    style={{ flex: 1, justifyContent: 'center' }}
                     title={`Continue simulation from retained state by +${formatEngineeringValue(effectiveContinueTime, 's')} (no limit on repeats)`}
                   >
                     <IconPlay size={11} /> Continue (+{formatEngineeringValue(effectiveContinueTime, 's')})
@@ -421,13 +416,12 @@ export function SimulationPropertiesPanel({
             )}
 
             {isRunning && (
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div className="sim-action-pair">
                 {onPauseSimulation && (
                   <button
                     type="button"
-                    className="sim-btn pause"
+                    className="sim-btn pause sim-btn-flex-center"
                     onClick={onPauseSimulation}
-                    style={{ flex: 1, justifyContent: 'center' }}
                     title="Pause simulation"
                   >
                     <IconPause size={12} /> Pause
@@ -436,9 +430,8 @@ export function SimulationPropertiesPanel({
                 {onCancelSimulation && (
                   <button
                     type="button"
-                    className="sim-btn cancel"
+                    className="sim-btn cancel sim-btn-flex-center"
                     onClick={onCancelSimulation}
-                    style={{ flex: 1, justifyContent: 'center' }}
                     title="Cancel simulation"
                   >
                     <IconStop size={11} /> Cancel
@@ -448,13 +441,12 @@ export function SimulationPropertiesPanel({
             )}
 
             {isPaused && (
-              <div style={{ display: 'flex', gap: 6 }}>
+              <div className="sim-action-pair">
                 {onResumeSimulation && (
                   <button
                     type="button"
-                    className="sim-btn resume"
+                    className="sim-btn resume sim-btn-flex-center"
                     onClick={onResumeSimulation}
-                    style={{ flex: 1, justifyContent: 'center' }}
                     title="Resume simulation"
                   >
                     <IconPlay size={12} /> Resume
@@ -463,9 +455,8 @@ export function SimulationPropertiesPanel({
                 {onCancelSimulation && (
                   <button
                     type="button"
-                    className="sim-btn cancel"
+                    className="sim-btn cancel sim-btn-flex-center"
                     onClick={onCancelSimulation}
-                    style={{ flex: 1, justifyContent: 'center' }}
                     title="Cancel simulation"
                   >
                     <IconStop size={11} /> Cancel
@@ -475,7 +466,7 @@ export function SimulationPropertiesPanel({
             )}
 
             {isRunning && (
-              <div className="sim-progress-track" style={{ marginTop: 4 }}>
+              <div className="sim-progress-track sim-progress-track-spaced">
                 <div
                   className="sim-progress-bar"
                   style={{ width: `${Math.max(5, Math.min(100, progress * 100))}%` }}
@@ -484,20 +475,20 @@ export function SimulationPropertiesPanel({
             )}
 
             {errorMessage && (
-              <div className="sim-error-banner" style={{ marginTop: 6, fontSize: '11px' }}>
+              <div className="sim-error-banner sim-error-banner-inline">
                 <span className="error-icon">✕</span>
                 <span className="error-text">{errorMessage}</span>
               </div>
             )}
 
             {!isRunning && engineWarnings && engineWarnings.length > 0 && (
-              <div className="sim-warnings" style={{ marginTop: 6 }}>
-                <div style={{ fontWeight: 600, marginBottom: 4 }}>
+              <div className="sim-warnings sim-warnings-inline">
+                <div className="sim-warnings-inline-title">
                   <IconWarning size={12} /> Simulation ran, but:
                 </div>
-                <ul style={{ margin: '0 0 0 16px', padding: 0 }}>
+                <ul className="sim-warnings-inline-list">
                   {engineWarnings.map((w, i) => (
-                    <li key={i} style={{ fontSize: '11px' }}>{w}</li>
+                    <li key={i} className="sim-warnings-inline-item">{w}</li>
                   ))}
                 </ul>
               </div>
@@ -646,15 +637,15 @@ export function SimulationPropertiesPanel({
               />
             </div>
 
-            <div className="prop-field" style={{ marginTop: 4 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '11px', color: 'var(--text-muted)' }}>
+            <div className="prop-field sim-steps-field">
+              <div className="sim-steps-row">
                 <span>Estimated Steps:</span>
-                <strong style={{ color: isHeavyRun ? 'var(--wire)' : 'var(--text)' }}>
+                <strong className={`sim-steps-value${isHeavyRun ? ' heavy' : ''}`}>
                   {estSteps.toLocaleString()}
                 </strong>
               </div>
               {isHeavyRun && (
-                <div style={{ fontSize: '10px', color: 'var(--wire)', marginTop: 2 }}>
+                <div className="sim-steps-warning">
                   <IconWarning size={11} /> ≥ {STEP_WARNING_THRESHOLD.toLocaleString()} steps may take noticeable runtime depending on circuit complexity.
                 </div>
               )}
@@ -705,7 +696,7 @@ export function SimulationPropertiesPanel({
         <div className="prop-section">
           <div className="prop-section-title">Scope Instrument</div>
           {/* Scope Dropdown */}
-          <div style={{ marginBottom: 8 }}>
+          <div className="sim-scope-select-wrap">
             <select
               id="insp-scope-select"
               className="prop-select"
@@ -776,7 +767,7 @@ export function SimulationPropertiesPanel({
               </button>
             </div>
 
-            <div className="sim-btn-row" style={{ marginTop: 6 }}>
+            <div className="sim-btn-row sim-btn-row-spaced">
               <div className="sim-btn-group-2">
                 <button
                   type="button"
@@ -816,14 +807,13 @@ export function SimulationPropertiesPanel({
             </div>
 
             {/* Vertical & Channels */}
-            <div className="sim-sub-heading" style={{ marginTop: 12 }}>Vertical (Scale & Channels)</div>
-            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+            <div className="sim-sub-heading sim-sub-heading-spaced">Vertical (Scale & Channels)</div>
+            <div className="sim-control-row">
               <button
                 type="button"
-                className={`sim-toggle-btn ${scope.yScaleMode === 'fixed' ? 'active' : ''}`}
+                className={`sim-toggle-btn sim-btn-flex ${scope.yScaleMode === 'fixed' ? 'active' : ''}`}
                 onClick={() => scope.setYScaleMode((prev) => (prev === 'fixed' ? 'auto' : 'fixed'))}
                 title={scope.yScaleMode === 'fixed' ? 'Locked: Zooming time preserves voltage scale' : 'Auto: Rescales voltage to fit visible points'}
-                style={{ flex: 1 }}
               >
                 ↕ Scale: {scope.yScaleMode === 'fixed' ? 'Fixed' : 'Auto'}
               </button>
@@ -853,11 +843,11 @@ export function SimulationPropertiesPanel({
               })}
             </div>
 
-            <div className="sim-sub-heading" style={{ marginTop: 12 }}>Cursors & Measurement</div>
-            <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+            <div className="sim-sub-heading sim-sub-heading-spaced">Cursors & Measurement</div>
+            <div className="sim-control-row">
               <button
                 type="button"
-                className={`sim-toggle-btn ${scope.cursorsEnabled ? 'active' : ''}`}
+                className={`sim-toggle-btn sim-btn-flex ${scope.cursorsEnabled ? 'active' : ''}`}
                 onClick={() => {
                   if (scope.cursorsEnabled) {
                     scope.clearCursors();
@@ -865,7 +855,6 @@ export function SimulationPropertiesPanel({
                     scope.setCursorPreset();
                   }
                 }}
-                style={{ flex: 1 }}
               >
                 <IconCursors size={12} /> Cursors: {scope.cursorsEnabled ? 'ON' : 'OFF'}
               </button>
@@ -873,21 +862,19 @@ export function SimulationPropertiesPanel({
 
             {scope.cursorsEnabled && (
               <div className="sim-cursor-controls-box">
-                <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
+                <div className="sim-cursor-btn-row">
                   <button
                     type="button"
-                    className={`sim-mini-btn ${scope.activeCursor === 'A' ? 'active' : ''}`}
+                    className={`sim-mini-btn sim-btn-flex ${scope.activeCursor === 'A' ? 'active' : ''}`}
                     onClick={() => scope.setActiveCursor('A')}
-                    style={{ flex: 1 }}
                     title="Select Cursor A"
                   >
                     [A]
                   </button>
                   <button
                     type="button"
-                    className={`sim-mini-btn ${scope.activeCursor === 'B' ? 'active' : ''}`}
+                    className={`sim-mini-btn sim-btn-flex ${scope.activeCursor === 'B' ? 'active' : ''}`}
                     onClick={() => scope.setActiveCursor('B')}
-                    style={{ flex: 1 }}
                     title="Select Cursor B"
                   >
                     [B]
@@ -970,7 +957,7 @@ export function SimulationPropertiesPanel({
                               const unit = inferSignalUnit(ch.name);
                               return (
                                 <tr key={ch.name}>
-                                  <td style={{ color: ch.color, fontWeight: 600 }}>
+                                  <td className="sim-cursor-ch-cell" style={{ color: ch.color }}>
                                     <span
                                       className="sim-ch-led-mini"
                                       style={{ backgroundColor: ch.color }}
@@ -997,7 +984,7 @@ export function SimulationPropertiesPanel({
             )}
 
             {/* Detailed Analysis Tools */}
-            <div className="sim-sub-heading" style={{ marginTop: 12 }}>Detailed Analysis</div>
+            <div className="sim-sub-heading sim-sub-heading-spaced">Detailed Analysis</div>
             <div className="sim-tools-row">
               <button
                 type="button"
@@ -1031,14 +1018,13 @@ export function SimulationPropertiesPanel({
         {results && signalNames.length > 0 && (
           <div className="prop-section">
             <div className="prop-section-title">Signals & Export</div>
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: 8 }}>
+            <div className="sim-export-summary">
               {signalNames.length} signals recorded ({Object.keys(signalStats).length} computed)
             </div>
             <button
               type="button"
-              className="sim-btn export"
+              className="sim-btn export sim-btn-full-center"
               onClick={handleExportCsv}
-              style={{ width: '100%', justifyContent: 'center' }}
               title="Export waveform data to CSV"
             >
               Export CSV File

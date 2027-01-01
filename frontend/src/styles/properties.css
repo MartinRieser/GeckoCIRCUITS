@@ -1738,3 +1738,336 @@
   border-top: none;
   padding-top: 0;
 }
+
+/* ==========================================================================
+   Shared Layout & Utility Classes for ScopePropertiesPanel & SimulationPropertiesPanel
+   ========================================================================== */
+.properties-header-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.scope-header-register {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 1;
+  min-width: 0;
+}
+
+.scope-header-register-label {
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.scope-header-register-input {
+  font-weight: 600;
+  font-size: 12px;
+  padding: 2px 6px;
+  flex: 1;
+  min-width: 60px;
+}
+
+.scope-header-legacy {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scope-matrix-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.scope-section-title-flush {
+  margin: 0;
+}
+
+.scope-auto-group-btn {
+  font-size: 10px;
+  padding: 1px 6px;
+}
+
+.scope-signal-filters {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.scope-signal-search {
+  font-size: 11px;
+  padding: 3px 8px;
+}
+
+.scope-signal-filter-pills {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.scope-signal-filter-pill {
+  flex: 1;
+  font-size: 10px;
+  padding: 2px 4px;
+  text-align: center;
+}
+
+.scope-signal-toggles-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.scope-signal-toggle-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.scope-signals-scroll-list {
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 2px;
+}
+
+.scope-signals-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  font-style: italic;
+  padding: 8px 0;
+}
+
+.scope-channels-empty {
+  font-size: 11px;
+  color: var(--text-muted);
+  padding: 6px 0;
+  font-style: italic;
+}
+
+.scope-subheading-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 12px;
+}
+
+.scope-subheading-row-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+}
+
+.scope-subheading-flush {
+  margin: 0;
+}
+
+.scope-channel-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+}
+
+.scope-channel-badge-flex {
+  flex: 1;
+  justify-content: flex-start;
+}
+
+.scope-channel-index {
+  font-size: 10px;
+  opacity: 0.8;
+  margin-right: 4px;
+}
+
+.scope-channel-remove-btn {
+  font-size: 11px;
+  padding: 2px 6px;
+  color: var(--text-muted);
+}
+
+.scope-channel-add-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.scope-channel-add-select {
+  flex: 1;
+  font-size: 11px;
+  padding: 3px 6px;
+}
+
+.scope-auto-probes-btn {
+  white-space: nowrap;
+  font-size: 11px;
+}
+
+.sim-sub-heading-spaced {
+  margin-top: 12px;
+}
+
+.sim-btn-row-spaced {
+  margin-top: 6px;
+}
+
+.sim-control-row {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.sim-cursor-btn-row {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+
+.sim-btn-flex {
+  flex: 1;
+}
+
+.sim-btn-flex-center {
+  flex: 1;
+  justify-content: center;
+}
+
+.sim-btn-full-center {
+  width: 100%;
+  justify-content: center;
+}
+
+.sim-btn-run-primary {
+  width: 100%;
+  justify-content: center;
+  padding: 9px 12px;
+  font-size: 13px;
+}
+
+.sim-btn-run-anyway {
+  width: 100%;
+  justify-content: center;
+  padding: 7px 12px;
+  font-size: 12px;
+}
+
+.sim-btn-resume-timeout {
+  width: 100%;
+  justify-content: center;
+  margin-top: 6px;
+}
+
+.sim-cursor-ch-cell {
+  font-weight: 600;
+}
+
+.sim-export-summary {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 8px;
+}
+
+.sim-run-section {
+  margin-bottom: 12px;
+}
+
+.sim-run-actions-vertical {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sim-continue-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.sim-continue-time-note {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.sim-continue-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.sim-continue-input {
+  width: 78px;
+}
+
+.sim-action-pair {
+  display: flex;
+  gap: 6px;
+}
+
+.sim-progress-track-spaced {
+  margin-top: 4px;
+}
+
+.sim-error-banner-inline {
+  margin-top: 6px;
+  font-size: 11px;
+}
+
+.sim-warnings-inline {
+  margin-top: 6px;
+}
+
+.sim-warnings-inline-title {
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.sim-warnings-inline-list {
+  margin: 0 0 0 16px;
+  padding: 0;
+}
+
+.sim-warnings-inline-item {
+  font-size: 11px;
+}
+
+.sim-steps-field {
+  margin-top: 4px;
+}
+
+.sim-steps-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.sim-steps-value {
+  color: var(--text);
+}
+
+.sim-steps-value.heavy {
+  color: var(--wire);
+}
+
+.sim-steps-warning {
+  font-size: 10px;
+  color: var(--wire);
+  margin-top: 2px;
+}
+
+.sim-scope-select-wrap {
+  margin-bottom: 8px;
+}
