@@ -11,14 +11,36 @@ import math
 import os
 import queue
 import shutil
+import struct
 import subprocess
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from pathlib import Path
 from typing import Any, Dict, Optional
 
 DEFAULT_RPC_TIMEOUT: float = 60.0
 _UNSET: Any = object()
+_GCKW_MAGIC = b"GCKW"
+_GCKW_VERSION = 1
+_GCKW_FIXED_HEADER_BYTES = 24
+_GCKW_PRECISION_F32 = 0
+_GCKW_PRECISION_F64 = 1
+_GCKW_FLAG_DECIMATED = 1
+
+
+def _validate_timeout(timeout: Optional[float]) -> Optional[float]:
+    """Validates that ``timeout`` is ``None`` or a finite number strictly > 0."""
+    if timeout is not None and (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError(f"timeout must be a finite number > 0 or None, got {timeout!r}")
+    return timeout
 
 
 def _resolve_java_home_executable() -> Optional[Path]:
@@ -66,9 +88,7 @@ class GeckoClient:
             timeout: Default per-RPC timeout in seconds. Pass ``None`` to wait
                 indefinitely (not recommended for automated pipelines).
         """
-        if timeout is not None and timeout <= 0:
-            raise ValueError(f"timeout must be > 0 or None, got {timeout!r}")
-        self.timeout: Optional[float] = timeout
+        self.timeout: Optional[float] = _validate_timeout(timeout)
         self.repo_root = find_repo_root()
         
         # Determine Java binary
@@ -195,14 +215,9 @@ class GeckoClient:
         assert self.proc.stdin is not None
         assert self.proc.stdout is not None
 
-        effective_timeout: Optional[float] = self.timeout if timeout is _UNSET else timeout
-        if effective_timeout is not None and (
-            isinstance(effective_timeout, bool)
-            or not isinstance(effective_timeout, (int, float))
-            or not math.isfinite(effective_timeout)
-            or effective_timeout <= 0
-        ):
-            raise ValueError(f"timeout must be a finite number > 0 or None, got {effective_timeout!r}")
+        effective_timeout: Optional[float] = _validate_timeout(
+            self.timeout if timeout is _UNSET else timeout
+        )
 
         if self._stdout_queue is None:
             self._stdout_queue = self._start_stdout_reader(self.proc)
@@ -334,3 +349,294 @@ def _cleanup_default_client():
     if _DEFAULT_CLIENT is not None:
         _DEFAULT_CLIENT.close()
         _DEFAULT_CLIENT = None
+
+
+class GeckoRestError(RuntimeError):
+    """HTTP error raised by :class:`GeckoRestClient`.
+
+    Parses RFC-7807 / RFC-9457 ``application/problem+json`` bodies when present.
+    """
+
+    def __init__(
+        self,
+        status: int,
+        title: str,
+        detail: str,
+        problem_type: Optional[str] = None,
+        raw: Any = None,
+    ):
+        self.status = int(status)
+        self.title = title
+        self.detail = detail
+        self.problem_type = problem_type
+        self.raw = raw
+        msg = f"HTTP {self.status}"
+        if title:
+            msg += f" {title}"
+        if detail and detail != title:
+            msg += f": {detail}"
+        super().__init__(msg)
+
+
+def decode_gckw_frame(data: bytes) -> dict[str, Any]:
+    """Decodes a ``GCKW`` v1 little-endian binary waveform frame.
+
+    Wire format (little-endian):
+      - Bytes 0..3: ASCII magic ``"GCKW"``
+      - Bytes 4..5: uint16 format version (``1``)
+      - Byte 6: uint8 precision (``0`` = float32, ``1`` = float64)
+      - Byte 7: uint8 flags (bit 0 = endpoint-preserving stride decimated)
+      - Bytes 8..11: uint32 ``signalCount``
+      - Bytes 12..15: uint32 ``sampleCount`` (samples per column)
+      - Bytes 16..19: uint32 UTF-8 JSON metadata byte length ``M``
+      - Bytes 20..23: uint32 reserved (``0``)
+      - Bytes 24..24+M-1: UTF-8 JSON manifest
+      - Zero padding to the next 8-byte boundary
+      - Column-major sample arrays: ``signalCount * sampleCount`` values of f32/f64
+
+    Returns:
+        Dictionary with ``time``, ``signals``, ``precision``, ``decimated``,
+        ``version``, ``signal_count``, ``sample_count``,
+        ``original_sample_count``, and ``manifest``.
+
+    Raises:
+        ValueError: If magic, version, precision, manifest, or payload length is invalid.
+    """
+    if len(data) < _GCKW_FIXED_HEADER_BYTES:
+        raise ValueError(
+            f"GCKW frame too short: expected at least {_GCKW_FIXED_HEADER_BYTES} bytes, got {len(data)}"
+        )
+    if data[:4] != _GCKW_MAGIC:
+        raise ValueError(f"Invalid GCKW magic bytes: {data[:4]!r}")
+
+    version, precision_code, flags, signal_count, sample_count, meta_len, _reserved = struct.unpack_from(
+        "<HBBIIII", data, 4
+    )
+    if version != _GCKW_VERSION:
+        raise ValueError(f"Unsupported GCKW format version: {version}")
+
+    if precision_code == _GCKW_PRECISION_F64:
+        precision = "f64"
+        bytes_per_sample = 8
+        fmt_char = "d"
+    elif precision_code == _GCKW_PRECISION_F32:
+        precision = "f32"
+        bytes_per_sample = 4
+        fmt_char = "f"
+    else:
+        raise ValueError(f"Unsupported GCKW precision code: {precision_code}")
+
+    unpadded_end = _GCKW_FIXED_HEADER_BYTES + meta_len
+    if len(data) < unpadded_end:
+        raise ValueError(
+            f"GCKW frame truncated in manifest: expected at least {unpadded_end} bytes, got {len(data)}"
+        )
+
+    try:
+        manifest_text = data[_GCKW_FIXED_HEADER_BYTES:unpadded_end].decode("utf-8")
+        manifest = json.loads(manifest_text)
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"Invalid GCKW JSON manifest: {exc}") from exc
+
+    if not isinstance(manifest, dict):
+        raise ValueError("GCKW JSON manifest must be an object")
+
+    signal_names = manifest.get("signals")
+    if not isinstance(signal_names, list) or len(signal_names) != signal_count:
+        raise ValueError(
+            f"GCKW manifest signal count mismatch: header has {signal_count}, manifest has {signal_names!r}"
+        )
+
+    padding = (8 - (unpadded_end % 8)) % 8
+    payload_offset = unpadded_end + padding
+    expected_payload_bytes = signal_count * sample_count * bytes_per_sample
+    expected_total = payload_offset + expected_payload_bytes
+    if len(data) < expected_total:
+        raise ValueError(
+            f"GCKW frame truncated in sample payload: expected {expected_total} bytes, got {len(data)}"
+        )
+
+    signals: dict[str, list[float]] = {}
+    offset = payload_offset
+    column_bytes = sample_count * bytes_per_sample
+    for name in signal_names:
+        if sample_count > 0:
+            values = list(struct.unpack_from(f"<{sample_count}{fmt_char}", data, offset))
+        else:
+            values = []
+        signals[str(name)] = values
+        offset += column_bytes
+
+    return {
+        "version": version,
+        "precision": precision,
+        "decimated": bool(flags & _GCKW_FLAG_DECIMATED),
+        "signal_count": signal_count,
+        "sample_count": sample_count,
+        "original_sample_count": manifest.get("originalSampleCount", sample_count),
+        "manifest": manifest,
+        "time": signals.get("time", []),
+        "signals": signals,
+    }
+
+
+def _parse_rest_error(exc: urllib.error.HTTPError) -> GeckoRestError:
+    """Converts a ``urllib.error.HTTPError`` into a :class:`GeckoRestError`."""
+    status = exc.code
+    raw_bytes = b""
+    try:
+        raw_bytes = exc.read()
+    except OSError:  # ALLOWED: fall back to HTTP reason phrase if error stream is unreadable
+        raw_bytes = b""
+
+    raw_text = raw_bytes.decode("utf-8", errors="replace") if raw_bytes else ""
+    content_type = (exc.headers.get("Content-Type") or "").lower() if exc.headers else ""
+    fallback_title = str(exc.reason or f"HTTP {status}")
+
+    if raw_text and ("problem+json" in content_type or "json" in content_type or raw_text.lstrip().startswith("{")):
+        try:
+            body = json.loads(raw_text)
+        except json.JSONDecodeError:
+            return GeckoRestError(status=status, title=fallback_title, detail=raw_text, raw=raw_text)
+        if isinstance(body, dict):
+            title = str(body.get("title") or body.get("error") or fallback_title)
+            detail = str(body.get("detail") or body.get("message") or title)
+            problem_type_val = body.get("type")
+            problem_type = str(problem_type_val) if problem_type_val is not None else None
+            return GeckoRestError(
+                status=status,
+                title=title,
+                detail=detail,
+                problem_type=problem_type,
+                raw=body,
+            )
+        return GeckoRestError(status=status, title=fallback_title, detail=raw_text, raw=body)
+
+    detail = raw_text.strip() or fallback_title
+    return GeckoRestError(status=status, title=fallback_title, detail=detail, raw=raw_text or None)
+
+
+class GeckoRestClient:
+    """Stdlib-only HTTP REST client for ``gecko-rest-api``."""
+
+    def __init__(
+        self,
+        base_url: str = "http://localhost:8080/gecko/api/v1",
+        api_key: Optional[str] = None,
+        timeout: Optional[float] = DEFAULT_RPC_TIMEOUT,
+    ):
+        """Initializes a GeckoRestClient.
+
+        Args:
+            base_url: Base API URL (default ``http://localhost:8080/gecko/api/v1``).
+            api_key: Optional API key sent as ``X-API-Key``.
+            timeout: Per-request timeout in seconds (finite ``> 0`` or ``None``).
+        """
+        self.base_url: str = base_url.rstrip("/")
+        self.api_key: Optional[str] = api_key
+        self.timeout: Optional[float] = _validate_timeout(timeout)
+
+    def _headers(self, accept: str = "application/json", content_type: Optional[str] = None) -> dict[str, str]:
+        headers = {"Accept": accept}
+        if content_type is not None:
+            headers["Content-Type"] = content_type
+        if self.api_key:
+            headers["X-API-Key"] = self.api_key
+        return headers
+
+    def _health_url(self) -> str:
+        if self.base_url.endswith("/v1"):
+            return f"{self.base_url[:-3]}/health"
+        return f"{self.base_url}/health"
+
+    def _request_bytes(
+        self,
+        method: str,
+        url: str,
+        payload: Optional[dict[str, Any]] = None,
+        accept: str = "application/json",
+    ) -> bytes:
+        body: Optional[bytes] = None
+        content_type: Optional[str] = None
+        if payload is not None:
+            body = json.dumps(payload).encode("utf-8")
+            content_type = "application/json"
+
+        req = urllib.request.Request(
+            url,
+            data=body,
+            headers=self._headers(accept=accept, content_type=content_type),
+            method=method,
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as resp:
+                return resp.read()
+        except urllib.error.HTTPError as exc:
+            raise _parse_rest_error(exc) from exc
+
+    def _request_json(
+        self,
+        method: str,
+        url: str,
+        payload: Optional[dict[str, Any]] = None,
+    ) -> Any:
+        raw = self._request_bytes(method, url, payload=payload, accept="application/json")
+        if not raw:
+            return None
+        return json.loads(raw.decode("utf-8"))
+
+    def health(self) -> dict[str, Any]:
+        """Checks the REST API health endpoint (``GET /gecko/api/health``)."""
+        return self._request_json("GET", self._health_url())
+
+    def list_simulations(self, include_results: Optional[bool] = None) -> Any:
+        """Lists simulations (``GET /simulations``)."""
+        url = f"{self.base_url}/simulations"
+        if include_results is not None:
+            query = urllib.parse.urlencode({"includeResults": str(include_results).lower()})
+            url = f"{url}?{query}"
+        return self._request_json("GET", url)
+
+    def create_simulation(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Submits a simulation job (``POST /simulations``)."""
+        return self._request_json("POST", f"{self.base_url}/simulations", payload=payload)
+
+    def get_simulation(self, sim_id: str, include_results: Optional[bool] = None) -> dict[str, Any]:
+        """Gets simulation status/results (``GET /simulations/{sim_id}``)."""
+        encoded_id = urllib.parse.quote(sim_id, safe="")
+        url = f"{self.base_url}/simulations/{encoded_id}"
+        if include_results is not None:
+            query = urllib.parse.urlencode({"includeResults": str(include_results).lower()})
+            url = f"{url}?{query}"
+        return self._request_json("GET", url)
+
+    def get_waveforms_binary(
+        self,
+        sim_id: str,
+        precision: str = "f64",
+        max_points: Optional[int] = None,
+        signals: Optional[list[str]] = None,
+        t_start: Optional[float] = None,
+        t_end: Optional[float] = None,
+    ) -> dict[str, Any]:
+        """Fetches and decodes GCKW v1 binary waveforms (``GET /simulations/{sim_id}/results/binary``)."""
+        normalized_precision = precision.strip().lower()
+        if normalized_precision not in ("f32", "f64"):
+            raise ValueError(f"precision must be 'f32' or 'f64', got {precision!r}")
+        params: dict[str, Any] = {"precision": normalized_precision}
+        if max_points is not None:
+            if isinstance(max_points, bool) or not isinstance(max_points, int) or max_points <= 0:
+                raise ValueError(f"max_points must be a positive integer, got {max_points!r}")
+            params["maxPoints"] = max_points
+        if signals:
+            params["signals"] = ",".join(signals)
+        if t_start is not None:
+            params["tStart"] = t_start
+        if t_end is not None:
+            params["tEnd"] = t_end
+
+        encoded_id = urllib.parse.quote(sim_id, safe="")
+        query = urllib.parse.urlencode(params)
+        url = f"{self.base_url}/simulations/{encoded_id}/results/binary?{query}"
+        data = self._request_bytes("GET", url, accept="application/octet-stream")
+        return decode_gckw_frame(data)

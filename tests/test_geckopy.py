@@ -1,10 +1,15 @@
 """Unit and integration tests for geckopy Python SDK."""
 
+import json
 import os
+import struct
 import sys
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 # Ensure repository root is on sys.path
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -12,7 +17,14 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import geckopy
-from geckopy import Circuit, GeckoClient
+from geckopy import (
+    DEFAULT_RPC_TIMEOUT,
+    Circuit,
+    GeckoClient,
+    GeckoRestClient,
+    GeckoRestError,
+    decode_gckw_frame,
+)
 
 
 class GeckopyTest(unittest.TestCase):
@@ -259,6 +271,189 @@ class CircuitExportSvgTest(unittest.TestCase):
             ckt = self._make_circuit(tmp_path, {})
             self.assertEqual(ckt.export_svg(), "")
             self.assertEqual(ckt.export_svg(output_path=tmp_path / "missing.svg"), "")
+
+
+def _encode_gckw_v1(
+    signals: dict[str, list[float]],
+    precision: str = "f64",
+    decimated: bool = False,
+    original_sample_count: int | None = None,
+) -> bytes:
+    """Test helper matching SimulationController.getSimulationResultsBinary byte-for-byte."""
+    is_f64 = precision == "f64"
+    names = list(signals.keys())
+    sample_count = len(signals[names[0]]) if names else 0
+    manifest = {
+        "signals": names,
+        "sampleCount": sample_count,
+        "originalSampleCount": original_sample_count if original_sample_count is not None else sample_count,
+        "decimated": decimated,
+        "precision": precision,
+    }
+    meta_bytes = json.dumps(manifest).encode("utf-8")
+    unpadded_end = 24 + len(meta_bytes)
+    padding = (8 - (unpadded_end % 8)) % 8
+    header = struct.pack(
+        "<4sHBBIIII",
+        b"GCKW",
+        1,
+        1 if is_f64 else 0,
+        1 if decimated else 0,
+        len(names),
+        sample_count,
+        len(meta_bytes),
+        0,
+    )
+    fmt = f"<{sample_count}{'d' if is_f64 else 'f'}"
+    payload = b"".join(struct.pack(fmt, *signals[name]) for name in names)
+    return header + meta_bytes + (b"\x00" * padding) + payload
+
+
+class GeckoRestClientTest(unittest.TestCase):
+    """Unit tests for GeckoRestClient, GeckoRestError, and GCKW v1 decoding."""
+
+    def setUp(self):
+        self.received_headers: list[dict[str, str]] = []
+        self.received_requests: list[tuple[str, str, str]] = []
+        parent = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, format, *args):  # noqa: A002
+                return
+
+            def _send_json(self, code: int, body: object, content_type: str = "application/json"):
+                raw = json.dumps(body).encode("utf-8")
+                self.send_response(code)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def do_GET(self):
+                parsed = urlparse(self.path)
+                parent.received_headers.append({k.lower(): v for k, v in self.headers.items()})
+                parent.received_requests.append(("GET", parsed.path, parsed.query))
+
+                if parsed.path == "/gecko/api/health":
+                    self._send_json(200, {"status": "UP", "version": "52-2026"})
+                elif parsed.path == "/gecko/api/v1/simulations":
+                    self._send_json(200, [{"simulationId": "sim-1", "status": "COMPLETED"}])
+                elif parsed.path == "/gecko/api/v1/simulations/sim-1":
+                    self._send_json(
+                        200,
+                        {"simulationId": "sim-1", "status": "COMPLETED", "metadata": {"solverType": "tr-bdf2"}},
+                    )
+                elif parsed.path == "/gecko/api/v1/simulations/sim-missing":
+                    self._send_json(
+                        404,
+                        {
+                            "type": "https://geckocircuits.org/problems/not-found",
+                            "title": "Not Found",
+                            "status": 404,
+                            "detail": "Simulation sim-missing does not exist",
+                            "errorCode": "NOT_FOUND",
+                            "message": "Simulation sim-missing does not exist",
+                        },
+                        content_type="application/problem+json",
+                    )
+                elif parsed.path == "/gecko/api/v1/simulations/sim-1/results/binary":
+                    qs = parse_qs(parsed.query)
+                    precision = qs.get("precision", ["f32"])[0]
+                    frame = _encode_gckw_v1(
+                        {"time": [0.0, 1e-6, 2e-6], "v_out": [0.0, 5.25, 10.5]},
+                        precision=precision,
+                        decimated="maxPoints" in qs,
+                        original_sample_count=100 if "maxPoints" in qs else 3,
+                    )
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/octet-stream")
+                    self.send_header("Content-Length", str(len(frame)))
+                    self.end_headers()
+                    self.wfile.write(frame)
+                else:
+                    self._send_json(404, {"title": "Not Found", "detail": parsed.path}, "application/problem+json")
+
+            def do_POST(self):
+                length = int(self.headers.get("Content-Length", "0"))
+                raw = self.rfile.read(length).decode("utf-8") if length else "{}"
+                parent.received_headers.append({k.lower(): v for k, v in self.headers.items()})
+                parent.received_requests.append(("POST", self.path, raw))
+                if self.path == "/gecko/api/v1/simulations":
+                    self._send_json(202, {"simulationId": "sim-1", "status": "PENDING"})
+                else:
+                    self._send_json(404, {"title": "Not Found", "detail": self.path}, "application/problem+json")
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        port = self.server.server_address[1]
+        self.base_url = f"http://127.0.0.1:{port}/gecko/api/v1"
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(timeout=2.0)
+
+    def test_health_list_create_get_and_api_key(self):
+        client = GeckoRestClient(base_url=self.base_url, api_key="secret-xyz", timeout=5.0)
+        self.assertEqual(client.health()["status"], "UP")
+        self.assertEqual(client.list_simulations()[0]["simulationId"], "sim-1")
+        created = client.create_simulation({"circuitId": "c-1", "solverType": "tr-bdf2"})
+        self.assertEqual(created["simulationId"], "sim-1")
+        fetched = client.get_simulation("sim-1")
+        self.assertEqual(fetched["metadata"]["solverType"], "tr-bdf2")
+        for hdrs in self.received_headers:
+            self.assertEqual(hdrs.get("x-api-key"), "secret-xyz")
+
+    def test_timeout_validation(self):
+        for bad in (0, -1, True, float("nan"), float("inf")):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    GeckoRestClient(timeout=bad)
+                with self.assertRaises(ValueError):
+                    GeckoClient(timeout=bad)
+        self.assertEqual(GeckoRestClient().timeout, DEFAULT_RPC_TIMEOUT)
+
+    def test_rfc7807_error_parsing(self):
+        client = GeckoRestClient(base_url=self.base_url)
+        with self.assertRaises(GeckoRestError) as ctx:
+            client.get_simulation("sim-missing")
+        err = ctx.exception
+        self.assertEqual(err.status, 404)
+        self.assertEqual(err.title, "Not Found")
+        self.assertEqual(err.detail, "Simulation sim-missing does not exist")
+        self.assertEqual(err.problem_type, "https://geckocircuits.org/problems/not-found")
+        self.assertIsInstance(err.raw, dict)
+        self.assertEqual(err.raw.get("errorCode"), "NOT_FOUND")
+
+    def test_gckw_binary_decoding_f64_and_f32(self):
+        client = GeckoRestClient(base_url=self.base_url)
+        wf64 = client.get_waveforms_binary("sim-1", precision="f64", max_points=3)
+        self.assertEqual(wf64["precision"], "f64")
+        self.assertTrue(wf64["decimated"])
+        self.assertEqual(wf64["original_sample_count"], 100)
+        self.assertAlmostEqual(wf64["time"][1], 1e-6, places=15)
+        self.assertAlmostEqual(wf64["signals"]["v_out"][2], 10.5, places=12)
+
+        wf32 = client.get_waveforms_binary("sim-1", precision="f32")
+        self.assertEqual(wf32["precision"], "f32")
+        self.assertFalse(wf32["decimated"])
+        self.assertAlmostEqual(wf32["signals"]["v_out"][1], 5.25, places=6)
+
+    def test_decode_gckw_rejects_malformed_frames(self):
+        valid = _encode_gckw_v1({"time": [0.0, 1.0], "v_out": [2.0, 3.0]}, precision="f64")
+        with self.assertRaises(ValueError):
+            decode_gckw_frame(b"BAD!" + valid[4:])
+        with self.assertRaises(ValueError):
+            decode_gckw_frame(valid[:10])
+        with self.assertRaises(ValueError):
+            decode_gckw_frame(valid[:-4])
+        bad_version = b"GCKW" + struct.pack("<H", 2) + valid[6:]
+        with self.assertRaises(ValueError):
+            decode_gckw_frame(bad_version)
+        bad_precision = valid[:6] + b"\x09" + valid[7:]
+        with self.assertRaises(ValueError):
+            decode_gckw_frame(bad_precision)
 
 
 if __name__ == "__main__":

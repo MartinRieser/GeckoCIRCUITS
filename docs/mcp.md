@@ -301,6 +301,15 @@ Result: `status`, `total_steps`, `signal_names`, `execution_time_ms`, `metadata`
 
 See the `gecko://reference/script-blocks` resource — it is the authoritative manual for the `ScriptBlockCalculator` language (input/output arrays `xIN[]`/`yOUT[]`, simulation variables `t`/`dt`, persistent `static_variables`, `for`/`while`/`break`/`continue` loops with a 10,000-iteration safety cap, 1D arrays `double[] a = {...};` / `new double[N]` with `.length`, math functions, and divide-guard/windup safety rules).
 
+## Python SDK (`geckopy`) & REST Transport
+
+The `geckopy` package provides two transports sharing strict finite `> 0` timeout validation defaulting to `DEFAULT_RPC_TIMEOUT = 60.0`:
+
+- **`GeckoClient`** — manages `gecko-mcp.jar` over JSON-RPC 2.0 `stdio` (used by `geckopy.Circuit`, `server_status()`, `reload_server()`).
+- **`GeckoRestClient`** — zero-dependency stdlib HTTP client for `gecko-rest-api` (`health()`, `list_simulations()`, `create_simulation()`, `get_simulation()`, `get_waveforms_binary()` with native `GCKW` v1 decoding via `decode_gckw_frame()`). HTTP 4xx/5xx responses (including RFC-7807 `application/problem+json`) raise `GeckoRestError`.
+
+Both the MCP engine and REST API support the composite L-stable **`SOLVER_TRBDF2`** solver (alias `tr-bdf2` / `trbdf2` / `3`) alongside Backward Euler, Trapezoidal, and Gear-Shichman.
+
 ## Security & Concurrency
 
 - The server is a plain stdio process: it only touches files under the resolved workspace root (`GECKO_HOME` environment variable or the current working directory).
