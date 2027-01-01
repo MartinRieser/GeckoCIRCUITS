@@ -61,6 +61,8 @@ final class SwitchLuCache {
     private final long[] dtKeys;
     private final Object[] values;
     private final long[] accessStamp;
+    private final int[] entryEpoch;
+    private int currentEpoch = 1;
     private int bitmaskSize;
     private long accessTick;
 
@@ -115,6 +117,7 @@ final class SwitchLuCache {
             this.dtKeys = new long[cap];
             this.values = new Object[cap];
             this.accessStamp = new long[cap];
+            this.entryEpoch = new int[cap];
             refreshBinaryResistanceBits();
         } else {
             this.tableMask = 0;
@@ -122,6 +125,7 @@ final class SwitchLuCache {
             this.dtKeys = null;
             this.values = null;
             this.accessStamp = null;
+            this.entryEpoch = null;
         }
     }
 
@@ -177,14 +181,21 @@ final class SwitchLuCache {
     }
 
     /**
-     * Invalidates all cached factorizations and refreshes the expected binary
-     * {@code rOn}/{@code rOff} IEEE-754 bit patterns for the next cache epoch.
+     * Invalidates all cached factorizations in O(1) time via epoch bumping and refreshes
+     * the expected binary {@code rOn}/{@code rOff} IEEE-754 bit patterns for the next
+     * cache epoch. Performs a full array reset only on {@link Integer#MAX_VALUE} wraparound.
      */
     void clear() {
         if (bitmaskEligible) {
             if (bitmaskSize > 0) {
-                Arrays.fill(values, null);
                 bitmaskSize = 0;
+                if (currentEpoch == Integer.MAX_VALUE) {
+                    Arrays.fill(entryEpoch, 0);
+                    Arrays.fill(values, null);
+                    currentEpoch = 1;
+                } else {
+                    currentEpoch++;
+                }
             }
             refreshBinaryResistanceBits();
         }
@@ -215,14 +226,14 @@ final class SwitchLuCache {
 
     private Object getBitmask(final long mask, final long dtBits) {
         int slot = hashSlot(mask, dtBits);
+        final int epoch = currentEpoch;
         while (true) {
-            final Object v = values[slot];
-            if (v == null) {
+            if (entryEpoch[slot] != epoch) {
                 return null;
             }
             if (keys[slot] == mask && dtKeys[slot] == dtBits) {
                 accessStamp[slot] = ++accessTick;
-                return v;
+                return values[slot];
             }
             slot = (slot + 1) & tableMask;
         }
@@ -230,9 +241,9 @@ final class SwitchLuCache {
 
     private void putBitmask(final long mask, final long dtBits, final Object factorization) {
         int slot = hashSlot(mask, dtBits);
+        final int epoch = currentEpoch;
         while (true) {
-            final Object v = values[slot];
-            if (v == null) {
+            if (entryEpoch[slot] != epoch) {
                 break;
             }
             if (keys[slot] == mask && dtKeys[slot] == dtBits) {
@@ -251,7 +262,7 @@ final class SwitchLuCache {
                 evictLeastRecentlyUsed();
             }
             slot = hashSlot(mask, dtBits);
-            while (values[slot] != null) {
+            while (entryEpoch[slot] == epoch) {
                 slot = (slot + 1) & tableMask;
             }
         }
@@ -259,14 +270,16 @@ final class SwitchLuCache {
         dtKeys[slot] = dtBits;
         values[slot] = factorization;
         accessStamp[slot] = ++accessTick;
+        entryEpoch[slot] = epoch;
         bitmaskSize++;
     }
 
     private void evictLeastRecentlyUsed() {
+        final int epoch = currentEpoch;
         int lruSlot = -1;
         long minStamp = Long.MAX_VALUE;
         for (int i = 0; i < values.length; i++) {
-            if (values[i] != null && accessStamp[i] < minStamp) {
+            if (entryEpoch[i] == epoch && accessStamp[i] < minStamp) {
                 minStamp = accessStamp[i];
                 lruSlot = i;
             }
@@ -277,13 +290,14 @@ final class SwitchLuCache {
         // Knuth Algorithm R backward-shift deletion (no tombstones)
         int hole = lruSlot;
         int curr = (hole + 1) & tableMask;
-        while (values[curr] != null) {
+        while (entryEpoch[curr] == epoch) {
             final int home = hashSlot(keys[curr], dtKeys[curr]);
             if (((curr - home) & tableMask) >= ((curr - hole) & tableMask)) {
                 keys[hole] = keys[curr];
                 dtKeys[hole] = dtKeys[curr];
                 values[hole] = values[curr];
                 accessStamp[hole] = accessStamp[curr];
+                entryEpoch[hole] = epoch;
                 hole = curr;
             }
             curr = (curr + 1) & tableMask;
@@ -292,6 +306,7 @@ final class SwitchLuCache {
         keys[hole] = 0L;
         dtKeys[hole] = 0L;
         accessStamp[hole] = 0L;
+        entryEpoch[hole] = 0;
         bitmaskSize--;
     }
 

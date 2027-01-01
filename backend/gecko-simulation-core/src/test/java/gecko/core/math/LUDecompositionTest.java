@@ -512,4 +512,136 @@ class LUDecompositionTest {
         assertThrows(IllegalArgumentException.class, () -> LUDecomposition.fromFlatRowMajor(new double[4], -1));
         assertThrows(IllegalArgumentException.class, () -> LUDecomposition.fromFlatRowMajor(new double[3], 2));
     }
+
+    @Test
+    void testSolveWithRuizEquilibration_stiff16DecadeMnaMatrix() {
+        // Stiff MNA-like 5x5 matrix spanning 1e-7 .. 1e9 (16 decades) with a
+        // voltage-source constraint row/column and poorly scaled rows.
+        // Right-hand side b = A * xTrue is computed with exact rounding so the
+        // residual measures solver accuracy directly.
+        final double[][] a = {
+                {1.0,    0.0,         0.0,          0.0,         0.0},
+                {-1e9,   1e9 + 1e-3,  -1e-3,        0.0,         1.0},
+                {0.0,    -1e-3,       1e-3 + 1e-7,  -1e-7,       0.0},
+                {0.0,    0.0,         -1e-7,        1e-7 + 1e-4, 0.0},
+                {0.0,    1.0,         0.0,          0.0,         0.0}
+        };
+        final double[] xTrue = {0.0, 48.0, 47.9952, 0.047952, -4.8e-3};
+        final int n = 5;
+        final double[] b = new double[n];
+        for (int i = 0; i < n; i++) {
+            double s = 0.0;
+            for (int j = 0; j < n; j++) {
+                s += a[i][j] * xTrue[j];
+            }
+            b[i] = s;
+        }
+        final double[] flatA = flattenRowMajor(a);
+        final double[] flatCopy = flatA.clone();
+
+        final LUDecomposition directLu = LUDecomposition.fromFlatRowMajor(flatA, n);
+        final double[] xDirect = new double[n];
+        directLu.solveVector(b, xDirect);
+        final double resDirect = exactResidualInfNorm(a, b, xDirect);
+
+        final double[] xRuiz = new double[n];
+        final int equilIters = LUDecomposition.solveWithRuizEquilibration(flatA, n, b, xRuiz, 20);
+        final double resRuiz = exactResidualInfNorm(a, b, xRuiz);
+
+        double bInf = 0.0;
+        for (double bi : b) {
+            bInf = Math.max(bInf, Math.abs(bi));
+        }
+        final double relResRuiz = resRuiz / Math.max(1.0, bInf);
+        assertArrayEquals(flatCopy, flatA, 0.0, "solveWithRuizEquilibration must not mutate flatA");
+        assertTrue(equilIters >= 1, "Expected Ruiz equilibration to perform scaling iterations");
+        assertTrue(resRuiz <= resDirect,
+                "Expected Ruiz residual (" + resRuiz + ") <= direct residual (" + resDirect + ")");
+        assertTrue(relResRuiz < 1e-15,
+                "Expected relative equilibrated residual < 1e-15, got " + relResRuiz);
+        // Note: in row 1, 1e9 * 48 = 4.8e10 has ULP ~7.6e-6 so double b[1] itself
+        // shifts x[4] by ~2e-5; verify Ruiz matches the rounded-RHS system tightly.
+        for (int i = 0; i < 4; i++) {
+            final double scale = Math.max(1.0, Math.abs(xTrue[i]));
+            assertEquals(xTrue[i], xRuiz[i], 1e-11 * scale,
+                    "Mismatch at x[" + i + "]");
+        }
+        assertEquals(xTrue[4], xRuiz[4], 1e-4, "Mismatch at x[4]");
+    }
+
+    @Test
+    void testSolveWithRuizEquilibration_improvesResidualOnSevereRowScaling() {
+        // Row scaling spanning 1e-7 .. 1e9 (16 decades) with an ill-conditioned
+        // core block where unscaled LU loses accuracy but Ruiz restores precision.
+        final int n = 4;
+        final double[] rowScales = {1e9, 1.0, 1e-4, 1e-7};
+        final double[][] base = {
+                {1.0, 1.0, 1.0, 1.0},
+                {1.0, 2.0, 3.0, 4.0},
+                {1.0, 3.0, 6.0, 10.0},
+                {1.0, 4.0, 10.0, 20.0}
+        };
+        final double[][] a = new double[n][n];
+        final double[] xTrue = {1.0, -2.0, 3.0, -4.0};
+        final double[] b = new double[n];
+        for (int i = 0; i < n; i++) {
+            double s = 0.0;
+            for (int j = 0; j < n; j++) {
+                a[i][j] = base[i][j] * rowScales[i];
+                s += a[i][j] * xTrue[j];
+            }
+            b[i] = s;
+        }
+        final double[] flatA = flattenRowMajor(a);
+
+        final LUDecomposition directLu = LUDecomposition.fromFlatRowMajor(flatA, n);
+        final double[] xDirect = new double[n];
+        directLu.solveVector(b, xDirect);
+        final double resDirect = exactResidualInfNorm(a, b, xDirect);
+
+        final double[] xRuiz = new double[n];
+        final int equilIters = LUDecomposition.solveWithRuizEquilibration(flatA, n, b, xRuiz, 20);
+        final double resRuiz = exactResidualInfNorm(a, b, xRuiz);
+
+        assertTrue(equilIters >= 1);
+        assertTrue(resRuiz <= resDirect,
+                "Expected Ruiz residual (" + resRuiz + ") <= direct residual (" + resDirect + ")");
+        for (int i = 0; i < n; i++) {
+            assertEquals(xTrue[i], xRuiz[i], 1e-12, "Mismatch at x[" + i + "]");
+        }
+    }
+
+    @Test
+    void testSolveWithRuizEquilibration_validatesArgumentsAndHandlesEdgeCases() {
+        assertEquals(0, LUDecomposition.solveWithRuizEquilibration(
+                new double[0], 0, new double[0], new double[0], 10));
+
+        final double[] id = {1.0, 0.0, 0.0, 1.0};
+        final double[] b = {3.0, -4.0};
+        final double[] x = new double[2];
+        assertEquals(0, LUDecomposition.solveWithRuizEquilibration(id, 2, b, x, 10));
+        assertArrayEquals(b, x, 0.0);
+
+        // maxEquilIters == 0 skips scaling but still solves
+        assertEquals(0, LUDecomposition.solveWithRuizEquilibration(id, 2, b, x, 0));
+        assertArrayEquals(b, x, 0.0);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(null, 2, b, x, 5));
+        assertThrows(IllegalArgumentException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(id, -1, b, x, 5));
+        assertThrows(IllegalArgumentException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(id, 2, b, x, -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(new double[3], 2, b, x, 5));
+        assertThrows(IllegalArgumentException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(id, 2, null, x, 5));
+        assertThrows(IllegalArgumentException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(id, 2, b, null, 5));
+        assertThrows(IllegalArgumentException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(id, 2, b, b, 5));
+        assertThrows(RuntimeException.class,
+                () -> LUDecomposition.solveWithRuizEquilibration(
+                        new double[]{1.0, 1.0, 1.0, 1.0}, 2, b, x, 10));
+    }
 }

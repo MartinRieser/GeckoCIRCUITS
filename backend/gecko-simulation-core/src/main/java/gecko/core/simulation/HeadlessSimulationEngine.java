@@ -836,13 +836,18 @@ public class HeadlessSimulationEngine {
                             : dt / AdaptiveStepController.DEFAULT_MIN_STEP_DIVISOR,
                     config.getMaxStepWidth() > 0 ? Math.min(config.getMaxStepWidth(), dt) : dt,
                     dt);
-            shadowSolver = MnaSolverFactory.create(
-                    AdaptiveStepController.complementaryType(settings.getSolverType()),
-                    matrixSolver instanceof SparseMatrixSolver
-                            ? MatrixSolverKind.SPARSE : MatrixSolverKind.DENSE,
-                    solverMatrixSize);
-            shadowSolver.initializeMatrices(circuitNetlist.getNodeMax(),
-                    circuitNetlist.getVoltageSourceMax(), circuitNetlist.getElementCount());
+            if (settings.getSolverType() == SolverType.SOLVER_TRBDF2) {
+                // TR-BDF2 provides a free embedded LTE estimate directly from its two stages
+                shadowSolver = null;
+            } else {
+                shadowSolver = MnaSolverFactory.create(
+                        AdaptiveStepController.complementaryType(settings.getSolverType()),
+                        matrixSolver instanceof SparseMatrixSolver
+                                ? MatrixSolverKind.SPARSE : MatrixSolverKind.DENSE,
+                        solverMatrixSize);
+                shadowSolver.initializeMatrices(circuitNetlist.getNodeMax(),
+                        circuitNetlist.getVoltageSourceMax(), circuitNetlist.getElementCount());
+            }
         } else {
             stepController = null;
             shadowSolver = null;
@@ -1207,6 +1212,26 @@ public class HeadlessSimulationEngine {
         long luCacheMisses = 0L;
         long totalSubIterations = s.totalSubIterations;
 
+        // Preallocated reusable snapshot buffers for adaptive step-size control
+        final boolean hasAdaptiveBuffers = stepController != null
+                && circuitNetlist != null && circuitNetlist.getElementCount() > 0;
+        final double[][] preAttemptParameters = hasAdaptiveBuffers
+                ? allocateElementParameterBuffer(circuitNetlist) : null;
+        final double[][] postAttemptParameters = hasAdaptiveBuffers
+                ? allocateElementParameterBuffer(circuitNetlist) : null;
+        final double[] shadowPotentialsBuffer = (hasAdaptiveBuffers && shadowSolver != null)
+                ? new double[matrixSolver.getMatrixSize()] : null;
+        final MatrixSolver trBdf2Solver = (matrixSolver instanceof MatrixSolver ms
+                && ms.getSolverType() == SolverType.SOLVER_TRBDF2) ? ms : null;
+        final double[] preTrPalt = (trBdf2Solver != null && hasAdaptiveBuffers)
+                ? new double[trBdf2Solver.getPALT().length] : null;
+        final double[] preTrPaltalt = (trBdf2Solver != null && hasAdaptiveBuffers)
+                ? new double[trBdf2Solver.getPALTALT().length] : null;
+        final double[] preTrIalt = (trBdf2Solver != null && hasAdaptiveBuffers)
+                ? new double[trBdf2Solver.getIALT().length] : null;
+        final double[] preTrIaltalt = (trBdf2Solver != null && hasAdaptiveBuffers)
+                ? new double[trBdf2Solver.getIALTALT().length] : null;
+
         long lastProgressTime = startTime;
 
         while (currentTime <= duration) {
@@ -1296,21 +1321,23 @@ public class HeadlessSimulationEngine {
             }
 
             // Step-start element state for adaptive rollback / shadow evaluation
-            final double[][] preAttemptParameters = stepController != null && circuitNetlist != null
-                    && circuitNetlist.getElementCount() > 0
-                    ? snapshotElementParameters(circuitNetlist) : null;
-            final MatrixSolver trBdf2Solver = (matrixSolver instanceof MatrixSolver ms
-                    && ms.getSolverType() == SolverType.SOLVER_TRBDF2) ? ms : null;
-            final double[] preTrPalt = (trBdf2Solver != null && stepController != null)
-                    ? trBdf2Solver.getPALT().clone() : null;
-            final double[] preTrPaltalt = (trBdf2Solver != null && stepController != null)
-                    ? trBdf2Solver.getPALTALT().clone() : null;
-            final double[] preTrIalt = (trBdf2Solver != null && stepController != null)
-                    ? trBdf2Solver.getIALT().clone() : null;
-            final double[] preTrIaltalt = (trBdf2Solver != null && stepController != null)
-                    ? trBdf2Solver.getIALTALT().clone() : null;
-            final double preTrPrevDt = (trBdf2Solver != null && stepController != null)
-                    ? trBdf2Solver.getPreviousDt() : -1.0;
+            if (hasAdaptiveBuffers) {
+                copyElementParameters(circuitNetlist, preAttemptParameters);
+            }
+            final double preTrPrevDt;
+            if (trBdf2Solver != null && hasAdaptiveBuffers) {
+                final double[] palt = trBdf2Solver.getPALT();
+                final double[] paltalt = trBdf2Solver.getPALTALT();
+                final double[] ialt = trBdf2Solver.getIALT();
+                final double[] ialtalt = trBdf2Solver.getIALTALT();
+                System.arraycopy(palt, 0, preTrPalt, 0, palt.length);
+                System.arraycopy(paltalt, 0, preTrPaltalt, 0, paltalt.length);
+                System.arraycopy(ialt, 0, preTrIalt, 0, ialt.length);
+                System.arraycopy(ialtalt, 0, preTrIaltalt, 0, ialtalt.length);
+                preTrPrevDt = trBdf2Solver.getPreviousDt();
+            } else {
+                preTrPrevDt = -1.0;
+            }
 
             if (nrController != null) {
                 nrController.beginStep();
@@ -1466,10 +1493,14 @@ public class HeadlessSimulationEngine {
                     break;
                 }
 
-                // Adaptive error test: LTE estimate from the complementary
-                // integration method decides acceptance and the next width
-                final double errorNorm = estimateLocalTruncationError(
-                        shadowSolver, attemptDt, currentTime, preAttemptParameters);
+                // Adaptive error test: TR-BDF2 uses its free two-stage embedded
+                // Bank et al. (1985) divided-difference LTE estimate; one-step
+                // methods fall back to the complementary shadow solver.
+                final double errorNorm = trBdf2Solver != null
+                        ? estimateTrBdf2EmbeddedLte(trBdf2Solver)
+                        : estimateLocalTruncationError(
+                                shadowSolver, attemptDt, currentTime, preAttemptParameters,
+                                postAttemptParameters, shadowPotentialsBuffer);
                 if (LOGGER.isDebugEnabled() && currentStep < 40) {
                     LOGGER.debug("step={} t={} tryDt={} err={}", currentStep, currentTime,
                             attemptDt, errorNorm);
@@ -3761,20 +3792,58 @@ public class HeadlessSimulationEngine {
 
 
     /**
-     * Deep-copies every element's parameter array (companion currents,
-     * switch states) so a rejected adaptive attempt can roll back.
+     * Computes a free embedded local truncation error estimate for TR-BDF2
+     * directly from its two stage solutions (Bank et al., 1985):
+     * {@code (y_{n+1} - y_{n+gamma}) / (1 - gamma) - (y_{n+gamma} - y_n) / gamma}
+     * {@code = (h^2 / 2) * y''(t_n) + O(h^3)}.
+     *
+     * <p>Requires zero shadow-solver assembly, refactorization, or heap allocation.
+     * After Stage 2 completes (before history shift), {@code p} holds {@code y_{n+1}},
+     * {@code pALT} holds {@code y_{n+gamma}}, and {@code pALTALT} holds {@code y_n}.</p>
      */
-    private static double[][] snapshotElementParameters(final INetList netlist) {
-        final int count = netlist.getElementCount();
-        final double[][] snapshot = new double[count][];
-        for (int i = 0; i < count; i++) {
-            snapshot[i] = netlist.getParameter(i).clone();
+    private static double estimateTrBdf2EmbeddedLte(final MatrixSolver trBdf2Solver) {
+        final double[] yNext = trBdf2Solver.getP();
+        final double[] yStage1 = trBdf2Solver.getPALT();
+        final double[] yPrev = trBdf2Solver.getPALTALT();
+        final double invGamma = 1.0 / MatrixSolver.TRBDF2_GAMMA;
+        final double invOneMinusGamma = 1.0 / MatrixSolver.TRBDF2_ONE_MINUS_GAMMA;
+        double maxError = 0.0;
+        for (int i = 0; i < yNext.length; i++) {
+            final double secDiff = (yNext[i] - yStage1[i]) * invOneMinusGamma
+                    - (yStage1[i] - yPrev[i]) * invGamma;
+            final double scale = Math.max(Math.abs(yNext[i]), LTE_ABSOLUTE_FLOOR);
+            maxError = Math.max(maxError, Math.abs(secDiff) / scale);
         }
-        return snapshot;
+        return maxError;
     }
 
     /**
-     * Restores a snapshot taken by {@link #snapshotElementParameters(INetList)}.
+     * Preallocates a reusable element-parameter snapshot buffer matching the
+     * netlist's parameter array lengths.
+     */
+    private static double[][] allocateElementParameterBuffer(final INetList netlist) {
+        final int count = netlist.getElementCount();
+        final double[][] buffer = new double[count][];
+        for (int i = 0; i < count; i++) {
+            buffer[i] = new double[netlist.getParameter(i).length];
+        }
+        return buffer;
+    }
+
+    /**
+     * Copies every element's parameter array (companion currents, switch states)
+     * into {@code target} in place without heap allocations.
+     */
+    private static void copyElementParameters(final INetList netlist,
+                                              final double[][] target) {
+        for (int i = 0; i < target.length; i++) {
+            final double[] src = netlist.getParameter(i);
+            System.arraycopy(src, 0, target[i], 0, target[i].length);
+        }
+    }
+
+    /**
+     * Restores a snapshot taken by {@link #copyElementParameters(INetList, double[][])}.
      */
     private static void restoreElementParameters(final INetList netlist,
                                                  final double[][] snapshot) {
@@ -3793,11 +3862,15 @@ public class HeadlessSimulationEngine {
      * @param attemptDt the attempted step width
      * @param time the current simulation time
      * @param preAttemptParameters element state snapshot from the step start
+     * @param postAttemptParameters reusable buffer for post-attempt element state
+     * @param shadowPotentials reusable buffer for shadow node potentials
      * @return relative mixed error norm over all node potentials and z-currents
      */
     private double estimateLocalTruncationError(final MnaSolver shadowSolver,
                                                 final double attemptDt, final double time,
-                                                final double[][] preAttemptParameters) {
+                                                final double[][] preAttemptParameters,
+                                                final double[][] postAttemptParameters,
+                                                final double[] shadowPotentials) {
         // Seed the shadow with the primary's un-shifted history vectors
         System.arraycopy(matrixSolver.getPALT(), 0, shadowSolver.getPALT(), 0, matrixSolver.getMatrixSize());
         System.arraycopy(matrixSolver.getPALTALT(), 0, shadowSolver.getPALTALT(), 0, matrixSolver.getMatrixSize());
@@ -3807,7 +3880,7 @@ public class HeadlessSimulationEngine {
         System.arraycopy(matrixSolver.getIALTALTALT(), 0, shadowSolver.getIALTALTALT(), 0, matrixSolver.getIALT().length);
 
         // Shadow state: step-start companion values + converged switch states
-        final double[][] postAttemptParameters = snapshotElementParameters(circuitNetlist);
+        copyElementParameters(circuitNetlist, postAttemptParameters);
         restoreElementParameters(circuitNetlist, preAttemptParameters);
         for (int i = 0; i < postAttemptParameters.length; i++) {
             circuitNetlist.getParameter(i)[DiodeParameters.INDEX_CURRENT_RESISTANCE]
@@ -3816,7 +3889,7 @@ public class HeadlessSimulationEngine {
         shadowSolver.buildMatrixA(circuitNetlist, attemptDt, time, false);
         shadowSolver.buildVectorB(circuitNetlist, attemptDt, time, false);
         shadowSolver.solve();
-        final double[] shadowPotentials = shadowSolver.getP().clone();
+        System.arraycopy(shadowSolver.getP(), 0, shadowPotentials, 0, shadowPotentials.length);
         restoreElementParameters(circuitNetlist, postAttemptParameters);
 
         // Relative mixed norm: per-entry error over max(|primary|, floor)
