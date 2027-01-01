@@ -57,8 +57,14 @@ public class LUDecomposition implements java.io.Serializable {
    */
    private int[] piv;
 
+   /** Relative pivot-spread threshold flagging an ill-conditioned factorization. */
+   private static final double ILL_CONDITIONED_RATIO = 1e-10;
+
    /** Cached nonsingularity flag computed during factorization. */
    private final boolean nonsingular;
+
+   /** Cached ill-conditioning flag based on diagonal pivot spread. */
+   private final boolean illConditioned;
 
 /* ------------------------
    Constructor
@@ -140,19 +146,33 @@ public class LUDecomposition implements java.io.Serializable {
       }
 
       boolean ns = (m >= n);
+      double maxPivot = 0.0;
+      double minPivot = Double.POSITIVE_INFINITY;
       for (int j = 0; ns && j < n; j++) {
-         if (LU[j][j] == 0.0) {
+         final double absPiv = Math.abs(LU[j][j]);
+         if (absPiv == 0.0) {
             ns = false;
+         } else {
+            if (absPiv > maxPivot) {
+               maxPivot = absPiv;
+            }
+            if (absPiv < minPivot) {
+               minPivot = absPiv;
+            }
          }
       }
       this.nonsingular = ns;
+      this.illConditioned = ns && n > 0
+              && (!Double.isFinite(minPivot) || !Double.isFinite(maxPivot)
+                  || minPivot < ILL_CONDITIONED_RATIO * maxPivot);
    }
 
    /**
     * Constructs a flat row-major LU decomposition for a square matrix.
     */
    private LUDecomposition (final double[] luFlat, final int n, final int[] piv,
-                            final int pivsign, final boolean nonsingular) {
+                            final int pivsign, final boolean nonsingular,
+                            final boolean illConditioned) {
       this.LU = null;
       this.luFlat = luFlat;
       this.m = n;
@@ -160,6 +180,7 @@ public class LUDecomposition implements java.io.Serializable {
       this.piv = piv;
       this.pivsign = pivsign;
       this.nonsingular = nonsingular;
+      this.illConditioned = illConditioned;
    }
 
    /**
@@ -248,13 +269,25 @@ public class LUDecomposition implements java.io.Serializable {
       }
 
       boolean ns = true;
+      double maxPivot = 0.0;
+      double minPivot = Double.POSITIVE_INFINITY;
       for (int j = 0; j < n; j++) {
-         if (lu[j * n + j] == 0.0) {
+         final double absPiv = Math.abs(lu[j * n + j]);
+         if (absPiv == 0.0) {
             ns = false;
             break;
          }
+         if (absPiv > maxPivot) {
+            maxPivot = absPiv;
+         }
+         if (absPiv < minPivot) {
+            minPivot = absPiv;
+         }
       }
-      return new LUDecomposition(lu, n, piv, pivsign, ns);
+      final boolean illCond = ns && n > 0
+              && (!Double.isFinite(minPivot) || !Double.isFinite(maxPivot)
+                  || minPivot < ILL_CONDITIONED_RATIO * maxPivot);
+      return new LUDecomposition(lu, n, piv, pivsign, ns, illCond);
    }
 
    /** Returns {@code L/U[i][j]} from either backing store. */
@@ -338,6 +371,16 @@ public class LUDecomposition implements java.io.Serializable {
 
    public boolean isNonsingular () {
       return nonsingular;
+   }
+
+   /**
+    * Returns {@code true} when the diagonal pivot spread indicates severe
+    * ill-conditioning ({@code min(|U_ii|) < 1e-10 * max(|U_ii|)} or non-finite pivot).
+    *
+    * @return {@code true} if Ruiz equilibration / iterative refinement is recommended
+    */
+   public boolean isIllConditioned () {
+      return illConditioned;
    }
 
    /** Return lower triangular factor

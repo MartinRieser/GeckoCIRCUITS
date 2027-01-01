@@ -19,7 +19,6 @@ import gecko.core.circuit.circuitcomponents.CircuitTypCore;
 import gecko.core.circuit.netlist.CircuitNetlist;
 import gecko.core.circuit.parameters.SourceParameters;
 import gecko.core.simulation.solver.ComponentCurrentCalculator;
-import gecko.core.simulation.solver.MnaSolver;
 import gecko.core.simulation.solver.MatrixSolver;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -77,7 +76,7 @@ public final class ThermalNetworkSolver {
     /** Source type of the DC heat flow and temperature sources. */
     private static final double DC_SOURCE_TYPE = SourceType.QUELLE_DC_NEW;
 
-    private final MnaSolver matrixSolver;
+    private final MatrixSolver matrixSolver;
     private final ComponentCurrentCalculator currentCalculator = new ComponentCurrentCalculator();
     private final CircuitNetlist netlist;
     private final ThermalNode junctionNode;
@@ -461,6 +460,26 @@ public final class ThermalNetworkSolver {
             throw new IllegalArgumentException("Time step must be finite and positive, got: " + dt);
         }
         initializeMatricesIfRequired();
+        if (matrixSolver.getSolverType() == SolverType.SOLVER_TRBDF2) {
+            final double stage1Time = time > 0.0
+                    ? time - MatrixSolver.TRBDF2_ONE_MINUS_GAMMA * dt
+                    : time;
+            matrixSolver.setTrBdf2Stage(1);
+            matrixSolver.buildMatrixA(netlist, dt, stage1Time, false);
+            matrixSolver.buildVectorB(netlist, dt, stage1Time, false);
+            matrixSolver.solve();
+            currentCalculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, dt, stage1Time, false);
+            matrixSolver.updateNodePotentials(MatrixSolver.TRBDF2_GAMMA * dt, stage1Time);
+
+            // Stage 2 reuses Stage 1's Jacobian factor 2 / (gamma * dt) — no matrix rebuild
+            matrixSolver.setTrBdf2Stage(2);
+            matrixSolver.buildVectorB(netlist, dt, time, false);
+            matrixSolver.solve();
+            currentCalculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, dt, time, false);
+            matrixSolver.updateNodePotentials(MatrixSolver.TRBDF2_ONE_MINUS_GAMMA * dt, time);
+            matrixSolver.setTrBdf2Stage(1);
+            return;
+        }
         matrixSolver.buildMatrixA(netlist, dt, time, false);
         matrixSolver.buildVectorB(netlist, dt, time, false);
         matrixSolver.solve();

@@ -13,8 +13,6 @@
  */
 package gecko.core.signal;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import gecko.core.datacontainer.AbstractDataContainer;
 import gecko.core.GeckoInvalidArgumentException;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
@@ -28,8 +26,6 @@ import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
  * <p>Used for REST API signal analysis endpoints and GeckoSCRIPT integration.
  */
 public final class CharacteristicsCalculator {
-    private static final Logger LOGGER = LoggerFactory.getLogger(CharacteristicsCalculator.class);
-
 
     private static CharacteristicsCalculator _valueCache = null;
     private static double _startTime;
@@ -165,35 +161,27 @@ public final class CharacteristicsCalculator {
         final int startIndex = worksheet.findTimeIndex(start, 0);
         final int endIndex = worksheet.findTimeIndex(end, 0);
 
-        final double[] bounderies = {start, end};
-
         if (startIndex > endIndex || start > end) {
             throw new RuntimeException("Lower bound > Upper bound");
         }
-        if (start < 0) {
-            bounderies[0] = worksheet.getTimeValue(startIndex, 0);
-            LOGGER.info("Changed startTime to: " + bounderies[0]);
-        }
 
         final double maxTime = worksheet.getTimeValue(maxIndex, 0);
-        if (end > maxTime && Math.abs(end - maxTime) > TIMETHRESHOLD) {
-            bounderies[1] = maxTime;
-            LOGGER.info("Changed endTime to: " + bounderies[1]);
-            LOGGER.info("Difference range: " + Math.abs(bounderies[1] - maxTime));
+        final boolean invalidLower = start < 0.0;
+        final boolean invalidUpper = end > maxTime + TIMETHRESHOLD;
+        if (invalidLower && invalidUpper) {
+            throw new IndexOutOfBoundsException("Error: Invalid bounds [start=" + start
+                    + ", end=" + end + "] for valid range [0.0, " + maxTime + " + " + TIMETHRESHOLD + "]");
+        }
+        if (invalidLower) {
+            throw new IndexOutOfBoundsException("Error: Invalid lower bound: start=" + start
+                    + " must be >= 0.0");
+        }
+        if (invalidUpper) {
+            throw new IndexOutOfBoundsException("Error: Invalid upper bound: end=" + end
+                    + " exceeds maxTime=" + maxTime + " + tolerance=" + TIMETHRESHOLD);
         }
 
-        if (start != bounderies[0] && end != bounderies[1]) {
-            throw new IndexOutOfBoundsException("Error: Invalid bounds");
-        } else {
-            if (start != bounderies[0]) {
-                throw new IndexOutOfBoundsException("Error: Invalid lower bound");
-            }
-            if (end != bounderies[1]) {
-                throw new IndexOutOfBoundsException("Error: Invalid upper bound");
-            }
-        }
-
-        return bounderies;
+        return new double[]{start, end};
     }
 
     private void calculate(final AbstractDataContainer worksheet, final int[] rows, final double start, final double end) {

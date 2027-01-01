@@ -34,17 +34,23 @@ import static org.junit.jupiter.api.Assertions.fail;
  *
  * <p>Compares {@link HeadlessSimulationEngine} waveforms against independent
  * high-accuracy reference trajectories (exact analytical ODE oracles, classical
- * RK4 integrators on the switched terminal voltage waveform, and ultra-fine-step
- * reference runs) using time-aligned L2 relative error ({@code <= 0.5%}) and
- * L&infin; relative error ({@code <= 2.0%}) across five representative circuits:
+ * RK4 integrators on the switched terminal voltage waveform, and fine-step
+ * self-convergence reference runs) using time-aligned L2 relative error
+ * ({@code <= 0.5%}) and L&infin; relative error ({@code <= 2.0%}) across five
+ * representative circuits:
  * <ol>
  *   <li>Buck converter in CCM ({@code iL(t)}, {@code vC(t)} vs RK4 ODE oracle)</li>
- *   <li>Boost converter transient &amp; steady state vs fine-step reference oracle</li>
+ *   <li>Boost converter transient &amp; steady state (fine-step convergence check
+ *       against a 4&times;-refined {@code SOLVER_TRZ} run, not an independent oracle)</li>
  *   <li>Single-phase H-bridge SPWM into RL load vs RK4 ODE on switched bridge voltage</li>
- *   <li>Diode rectifier with RC load vs fine-step reference oracle</li>
+ *   <li>Diode rectifier with RC load (fine-step convergence check against a
+ *       5&times;-refined {@code SOLVER_TRBDF2} run, not an independent oracle)</li>
  *   <li>Underdamped RLC step response ({@code SOLVER_TRBDF2} vs exact damped sinusoid:
  *       L2 {@code < 0.2%}, L&infin; {@code < 0.5%})</li>
  * </ol>
+ *
+ * <p>Note: {@code .circuitFile("tier2_*.ipes")} strings are synthetic diagnostic
+ * identifiers for the in-memory {@link CircuitModel} instances, not files on disk.
  */
 class Tier2ReferenceTrajectoryTest {
 

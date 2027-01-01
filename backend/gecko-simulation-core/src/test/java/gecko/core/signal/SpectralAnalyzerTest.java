@@ -92,6 +92,56 @@ class SpectralAnalyzerTest {
     }
 
     @Test
+    void oddLengthFftMatchesNaiveDftMagnitudeAndPhase() {
+        for (int n : new int[]{7, 301}) {
+            double[] samples = new double[n];
+            int topBin = (n - 1) / 2;
+            for (int m = 0; m < n; m++) {
+                samples[m] = 1.25
+                        + 0.7 * Math.cos(2.0 * Math.PI * 1 * m / n + 0.35)
+                        + 0.4 * Math.sin(2.0 * Math.PI * 3 * m / n - 0.55)
+                        + 0.25 * Math.cos(2.0 * Math.PI * topBin * m / n + 0.8);
+            }
+            for (SpectralAnalyzer.Window window : new SpectralAnalyzer.Window[]{
+                    SpectralAnalyzer.Window.RECT, SpectralAnalyzer.Window.HANN}) {
+                SpectralAnalyzer.Spectrum spec = SpectralAnalyzer.analyzeReal(samples, window);
+                assertEquals((n + 1) / 2, spec.binCount());
+
+                double winSum = 0.0;
+                double[] windowed = new double[n];
+                for (int m = 0; m < n; m++) {
+                    double w = window.coefficient(m, n);
+                    windowed[m] = samples[m] * w;
+                    winSum += w;
+                }
+                double dcNorm = 1.0 / winSum;
+                double acNorm = 2.0 / winSum;
+
+                for (int k = 0; k <= topBin; k++) {
+                    double dftRe = 0.0;
+                    double dftIm = 0.0;
+                    for (int m = 0; m < n; m++) {
+                        double angle = -2.0 * Math.PI * k * m / n;
+                        dftRe += windowed[m] * Math.cos(angle);
+                        dftIm += windowed[m] * Math.sin(angle);
+                    }
+                    double expectedMag = Math.hypot(dftRe, dftIm) * (k == 0 ? dcNorm : acNorm);
+                    double expectedPhase = Math.atan2(dftIm, dftRe);
+                    assertEquals(expectedMag, spec.magnitudePeak()[k], 1e-11,
+                            "Magnitude mismatch for n=" + n + " window=" + window + " bin=" + k);
+                    if (expectedMag > 1e-10) {
+                        double phaseDiff = Math.atan2(
+                                Math.sin(spec.phaseRad()[k] - expectedPhase),
+                                Math.cos(spec.phaseRad()[k] - expectedPhase));
+                        assertEquals(0.0, phaseDiff, 1e-11,
+                                "Phase mismatch for n=" + n + " window=" + window + " bin=" + k);
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
     void rejectsNullOrTooShortSignals() {
         assertThrows(IllegalArgumentException.class,
                 () -> SpectralAnalyzer.analyzeReal(null, SpectralAnalyzer.Window.RECT));

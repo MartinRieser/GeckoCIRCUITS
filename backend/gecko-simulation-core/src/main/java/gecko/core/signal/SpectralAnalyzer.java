@@ -85,15 +85,17 @@ public final class SpectralAnalyzer {
     }
 
     /**
-     * Result of a real-signal FFT covering bins {@code 0 .. fftSize/2 - 1}.
+     * Result of a real-signal FFT covering positive-frequency bins:
+     * {@code 0 .. fftSize/2 - 1} for even {@code fftSize} ({@code fftSize / 2} bins),
+     * or {@code 0 .. (fftSize - 1)/2} for odd {@code fftSize} ({@code (fftSize + 1) / 2} bins).
      *
      * @param fftSize       input sample count
      * @param window        window applied before the FFT
      * @param windowSum     sum of window coefficients (coherent gain denominator)
      * @param windowSqSum   sum of squared window coefficients
      * @param enbw          equivalent noise bandwidth in bins ({@code N * sum(w^2) / sum(w)^2})
-     * @param re            real part of each bin ({@code 0 .. fftSize/2 - 1})
-     * @param im            imaginary part of each bin ({@code 0 .. fftSize/2 - 1})
+     * @param re            real part of each returned bin
+     * @param im            imaginary part of each returned bin
      * @param magnitudePeak single-sided peak magnitude ({@code |Re[0]|/sum(w)} at DC,
      *                      {@code 2*|X[k]|/sum(w)} for {@code k >= 1})
      * @param phaseRad      phase angle {@code atan2(im[k], re[k])} in radians
@@ -110,7 +112,8 @@ public final class SpectralAnalyzer {
             double[] phaseRad) {
 
         /**
-         * Number of positive-frequency bins returned ({@code fftSize / 2}).
+         * Number of positive-frequency bins returned ({@code fftSize / 2} for even
+         * lengths, {@code (fftSize + 1) / 2} for odd lengths).
          */
         public int binCount() {
             return magnitudePeak.length;
@@ -151,11 +154,16 @@ public final class SpectralAnalyzer {
 
         FFTLibrary.calculateForwardFFT(work);
 
-        int half = n / 2;
-        double[] re = new double[half];
-        double[] im = new double[half];
-        double[] magPeak = new double[half];
-        double[] phaseRad = new double[half];
+        // JTransforms DoubleFFT_1D.realForward(double[]) packing:
+        //   even n: a[0]=Re[0], a[1]=Re[n/2], a[2k]=Re[k], a[2k+1]=Im[k] for 1<=k<n/2
+        //   odd  n: a[0]=Re[0], a[1]=Im[(n-1)/2], a[2k]=Re[k], a[2k+1]=Im[k] for 1<=k<(n-1)/2,
+        //           a[n-1]=Re[(n-1)/2]
+        boolean odd = (n & 1) != 0;
+        int binCount = odd ? (n + 1) / 2 : (n / 2);
+        double[] re = new double[binCount];
+        double[] im = new double[binCount];
+        double[] magPeak = new double[binCount];
+        double[] phaseRad = new double[binCount];
 
         double dcNorm = winSum > 0.0 ? (1.0 / winSum) : 1.0;
         double acNorm = winSum > 0.0 ? (2.0 / winSum) : 1.0;
@@ -165,11 +173,19 @@ public final class SpectralAnalyzer {
         magPeak[0] = Math.abs(re[0]) * dcNorm;
         phaseRad[0] = Math.atan2(im[0], re[0]);
 
-        for (int k = 1; k < half; k++) {
+        int packedPairsEnd = odd ? binCount - 1 : binCount;
+        for (int k = 1; k < packedPairsEnd; k++) {
             re[k] = work[2 * k];
             im[k] = work[2 * k + 1];
             magPeak[k] = Math.hypot(re[k], im[k]) * acNorm;
             phaseRad[k] = Math.atan2(im[k], re[k]);
+        }
+        if (odd && binCount > 1) {
+            int top = binCount - 1;
+            re[top] = work[2 * top];
+            im[top] = work[1];
+            magPeak[top] = Math.hypot(re[top], im[top]) * acNorm;
+            phaseRad[top] = Math.atan2(im[top], re[top]);
         }
         return new Spectrum(n, effectiveWindow, winSum, winSqSum, enbw, re, im, magPeak, phaseRad);
     }

@@ -34,6 +34,10 @@ package gecko.core.math;
  * {@link #solve(double[], double[])} perform zero heap allocations in the hot path.
  *
  * <p>This class is not thread-safe; callers must use one instance per solver thread.
+ *
+ * @apiNote Standalone experimental/building-block solver utility for low-rank
+ *          switch-update experimentation. It is not yet wired into the default
+ *          {@code MatrixSolver} MNA loop.
  */
 public final class ShermanMorrisonSolver {
 

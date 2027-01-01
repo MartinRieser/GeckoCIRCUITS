@@ -152,9 +152,15 @@ public final class MachineParameterUtils {
     /**
      * Time derivative of a nonlinear inductive residual flux using the same
      * integration stencil as the stamped {@code LK_L} base inductance:
-     * backward Euler, trapezoidal (first step falls back to backward Euler), or
-     * BDF2 for Gear-Shichman and TR-BDF2 macro-steps (first step falls back to
+     * backward Euler ({@code SOLVER_BE}), trapezoidal ({@code SOLVER_TRZ};
+     * first step falls back to backward Euler), or BDF2 for Gear-Shichman
+     * ({@code SOLVER_GS}) and TR-BDF2 macro-steps (first step falls back to
      * backward Euler).
+     *
+     * <p>For circuits containing electrical machines, {@code HeadlessSimulationEngine}
+     * automatically pins {@code SOLVER_TRBDF2} to {@code SOLVER_GS} (variable-step
+     * 2nd-order BDF2) and emits a warning so the electrical MNA solver and machine
+     * residual flux derivatives remain algebraically consistent across every step.
      *
      * @param psiNow   residual flux at the current step
      * @param psiPrev  residual flux at the previous step

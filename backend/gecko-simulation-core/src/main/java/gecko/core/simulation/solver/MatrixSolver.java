@@ -49,6 +49,7 @@ public class MatrixSolver implements MnaSolver {
     private double[] aFlat;          // Flat contiguous row-major storage for dense MNA A
     private boolean aDirtyFromFlat;  // True when aFlat has newer values than a[][]
     private boolean flatDirtyFrom2D; // True when caller obtained a[][] and may mutate it directly
+    private boolean aFlatMatchesCurrentLU; // False after restoreFactorization() skips buildMatrixA()
     private double[] bVector;         // Right-hand side vector b
     private double[] p;               // Current node potentials
     private double[] pALT;            // Previous time-step node potentials
@@ -99,6 +100,7 @@ public class MatrixSolver implements MnaSolver {
     private final java.util.List<String> skippedElements = new java.util.ArrayList<>();
 
     private static final double TWO_PI = 2.0 * Math.PI;
+    private static final int RUIZ_MAX_EQUILIBRATION_ITERS = 20;
 
     // Pre-filtered active elements for buildVectorB and cached sinusoid constants
     private INetList cachedBNetlist;
@@ -144,6 +146,7 @@ public class MatrixSolver implements MnaSolver {
         aFlat = null;
         aDirtyFromFlat = false;
         flatDirtyFrom2D = false;
+        aFlatMatchesCurrentLU = false;
         matrixAccumulator = createMatrixAccumulator(matrixSize);
         bVector = new double[matrixSize];
 
@@ -590,8 +593,8 @@ public class MatrixSolver implements MnaSolver {
             aDirtyFromFlat = true;
             flatDirtyFrom2D = false;
         }
+        aFlatMatchesCurrentLU = false;
         matrixChanged = true;
-        bCacheDirty = true;
     }
 
     private void ensureBElementCache(final INetList netlist) {
@@ -1071,8 +1074,10 @@ public class MatrixSolver implements MnaSolver {
         if (aFlat != null && !flatDirtyFrom2D) {
             // Flat contiguous row-major LU factorization copies aFlat internally
             currentLU = LUDecomposition.fromFlatRowMajor(aFlat, matrixSize);
+            aFlatMatchesCurrentLU = true;
             return;
         }
+        aFlatMatchesCurrentLU = false;
         if (matrixSolverA == null) {
             // Fallback when a caller mutated getSystemMatrix() directly
             matrixSolverA = new Matrix(a, matrixSize, matrixSize);
@@ -1083,10 +1088,28 @@ public class MatrixSolver implements MnaSolver {
 
     /**
      * Solves A x = b using the factorization from {@link #factorize()} and
-     * stores the node potentials in {@code p}.
+     * stores the node potentials in {@code p}. When the factorization flags
+     * ill-conditioning or produces a non-finite entry (and flat storage is
+     * available), automatically re-solves using Ruiz equilibration and
+     * double-double iterative refinement.
      */
     protected void substitute() {
         currentLU.solveVector(bVector, p);
+        if (aFlat != null && !flatDirtyFrom2D && aFlatMatchesCurrentLU) {
+            boolean needsEquilibration = currentLU.isIllConditioned();
+            if (!needsEquilibration) {
+                for (int i = 0; i < matrixSize; i++) {
+                    if (!Double.isFinite(p[i])) {
+                        needsEquilibration = true;
+                        break;
+                    }
+                }
+            }
+            if (needsEquilibration) {
+                LUDecomposition.solveWithRuizEquilibration(
+                        aFlat, matrixSize, bVector, p, RUIZ_MAX_EQUILIBRATION_ITERS);
+            }
+        }
     }
 
     @Override
@@ -1103,6 +1126,7 @@ public class MatrixSolver implements MnaSolver {
     public boolean restoreFactorization(final Object factorization) {
         if (factorization instanceof LUDecomposition lu) {
             this.currentLU = lu;
+            this.aFlatMatchesCurrentLU = false;
             this.matrixChanged = false;
             return true;
         }

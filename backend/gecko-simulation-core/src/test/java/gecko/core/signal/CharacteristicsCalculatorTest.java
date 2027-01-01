@@ -128,6 +128,24 @@ class CharacteristicsCalculatorTest {
     }
 
     @Test
+    void testCalculateFabric_NegativeStartThrowsIndexOutOfBounds() {
+        setConstantSignal(dataContainer, 0, 5.0, 100);
+
+        IndexOutOfBoundsException ex = assertThrows(IndexOutOfBoundsException.class,
+                () -> CharacteristicsCalculator.calculateFabric(dataContainer, -0.05, 0.5));
+        assertTrue(ex.getMessage().contains("lower bound"));
+    }
+
+    @Test
+    void testCalculateFabric_EndPastMaxTimePlusToleranceThrowsIndexOutOfBounds() {
+        setConstantSignal(dataContainer, 0, 5.0, 100); // maxTime = 0.99
+
+        IndexOutOfBoundsException ex = assertThrows(IndexOutOfBoundsException.class,
+                () -> CharacteristicsCalculator.calculateFabric(dataContainer, 0.0, 1.5));
+        assertTrue(ex.getMessage().contains("upper bound"));
+    }
+
+    @Test
     void testGetChannelCharacteristics_ValidChannel() throws GeckoInvalidArgumentException {
         setConstantSignal(dataContainer, 0, 5.0, 100);
 

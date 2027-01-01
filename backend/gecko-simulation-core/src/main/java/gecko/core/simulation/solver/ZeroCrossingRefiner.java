@@ -15,6 +15,9 @@ package gecko.core.simulation.solver;
 
 /**
  * Pure utility for sub-step zero-crossing root localization of continuous monitor signals.
+ *
+ * @apiNote Standalone experimental/building-block solver utility for sub-step
+ *          event localization. It is not yet wired into the default MNA loop.
  */
 public final class ZeroCrossingRefiner {
 

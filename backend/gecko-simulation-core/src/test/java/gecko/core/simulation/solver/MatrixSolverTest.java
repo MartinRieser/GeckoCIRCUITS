@@ -425,4 +425,87 @@ class MatrixSolverTest {
         double expected3 = 10.0 * Math.sin(2.0 * Math.PI * 100.0 * t2 - Math.toRadians(90.0)) + 1.0;
         assertEquals(expected3, s.getb()[netlist.getNodeMax() + 1], 1.0e-12);
     }
+
+    @Test
+    void testIllConditioned14DecadeMatrixTriggersEquilibration() throws Exception {
+        // 3x3 stiff MNA matrix spanning 14 orders of magnitude (1e-6 .. 1e8)
+        MatrixSolver stiffSolver = new MatrixSolver(SolverType.SOLVER_BE);
+        stiffSolver.initializeMatrices(2, 0, 2);
+
+        java.lang.reflect.Field aFlatField = MatrixSolver.class.getDeclaredField("aFlat");
+        aFlatField.setAccessible(true);
+        double[] aFlat = (double[]) aFlatField.get(stiffSolver);
+
+        double[] exactX = {1.5, -2.25, 4.0};
+        double[] rawA = {
+                1.0e8, -1.0e8,  0.0,
+               -1.0e8,  1.0e8 + 1.0e-6, -1.0e-6,
+                0.0,   -1.0e-6,  1.0e-6
+        };
+        System.arraycopy(rawA, 0, aFlat, 0, rawA.length);
+        double[] b = stiffSolver.getb();
+        for (int i = 0; i < 3; i++) {
+            double sum = 0.0;
+            for (int j = 0; j < 3; j++) {
+                sum += rawA[i * 3 + j] * exactX[j];
+            }
+            b[i] = sum;
+        }
+        stiffSolver.setMatrixChanged();
+        stiffSolver.solve();
+
+        java.lang.reflect.Field luField = MatrixSolver.class.getDeclaredField("currentLU");
+        luField.setAccessible(true);
+        gecko.core.math.LUDecomposition lu = (gecko.core.math.LUDecomposition) luField.get(stiffSolver);
+        assertTrue(lu.isIllConditioned(), "14-decade stiff matrix must flag isIllConditioned()");
+
+        double[] p = stiffSolver.getP();
+        double maxRelResidual = 0.0;
+        for (int i = 0; i < 3; i++) {
+            double ax = 0.0;
+            double rowAbs = Math.abs(b[i]);
+            for (int j = 0; j < 3; j++) {
+                ax += rawA[i * 3 + j] * p[j];
+                rowAbs += Math.abs(rawA[i * 3 + j] * p[j]);
+            }
+            maxRelResidual = Math.max(maxRelResidual, Math.abs(ax - b[i]) / Math.max(rowAbs, 1.0));
+        }
+        assertTrue(maxRelResidual < 1e-11,
+                "Expected relative residual < 1e-11 after Ruiz equilibration, got " + maxRelResidual);
+    }
+
+    @Test
+    void testBuildMatrixADoesNotInvalidateBElementCache() throws Exception {
+        MatrixSolver s = new MatrixSolver(SolverType.SOLVER_BE);
+        s.initializeMatrices(5, 1, 2);
+
+        SimpleNetList netlist = new SimpleNetList();
+        netlist.addComponent(gecko.core.circuit.circuitcomponents.CircuitTypCore.LK_R, 1, 0, new double[]{10.0, 0.0});
+        double[] vParams = new double[21];
+        vParams[gecko.core.circuit.parameters.SourceParameters.INDEX_SOURCE_TYPE] =
+                gecko.core.circuit.SourceType.QUELLE_DC_NEW;
+        vParams[gecko.core.circuit.parameters.SourceParameters.INDEX_VALUE_DC] = 5.0;
+        netlist.addComponent(gecko.core.circuit.circuitcomponents.CircuitTypCore.LK_U, 1, 0, 1, vParams);
+
+        java.lang.reflect.Field dynField = MatrixSolver.class.getDeclaredField("dynamicBElements");
+        dynField.setAccessible(true);
+
+        s.buildMatrixA(netlist, 1e-5, 0.0, false);
+        s.buildVectorB(netlist, 1e-5, 0.0, false);
+        int[] cachedAfterFirst = (int[]) dynField.get(s);
+
+        // Changing dt and rebuilding A must NOT invalidate or reallocate dynamicBElements
+        s.buildMatrixA(netlist, 2e-5, 1e-5, false);
+        s.buildVectorB(netlist, 2e-5, 1e-5, false);
+        int[] cachedAfterSecond = (int[]) dynField.get(s);
+
+        s.buildMatrixA(netlist, 5e-6, 3e-5, false);
+        s.buildVectorB(netlist, 5e-6, 3e-5, false);
+        int[] cachedAfterThird = (int[]) dynField.get(s);
+
+        assertSame(cachedAfterFirst, cachedAfterSecond,
+                "buildMatrixA with new dt must not reallocate B-element cache");
+        assertSame(cachedAfterFirst, cachedAfterThird,
+                "Repeated buildMatrixA + buildVectorB calls must reuse B-element cache");
+    }
 }
