@@ -618,4 +618,53 @@ class DataContainerSimpleTest {
         // Should return the last valid index
         assertTrue(index >= 0);
     }
+
+    @Test
+    void testAbsoluteMinMaxEmptyNanAndInfBehavior() {
+        DataContainerSimple ts = DataContainerSimple.fabricConstantDtTimeSeries(4, 16);
+        assertNull(ts.getAbsoluteMinMaxValue(0));
+
+        // Row 0: NaN first, then finite, then NaN (matches HiLoData.mergeFromValue)
+        // Row 1: finite first, then NaN, then -Inf / +Inf
+        // Row 2: only NaN
+        // Row 3: 0 then 1 (cached ZERO_ONE_DATA)
+        ts.insertValuesAtEnd(new float[]{Float.NaN, 2.0f, Float.NaN, 0.0f}, 0.0);
+        HiLoData nanOnly = ts.getAbsoluteMinMaxValue(2);
+        assertNotNull(nanOnly);
+        assertTrue(Float.isNaN(nanOnly._yLo) && Float.isNaN(nanOnly._yHi));
+
+        ts.insertValuesAtEnd(new float[]{5.0f, Float.NaN, Float.NaN, 1.0f}, 1.0);
+        HiLoData r0 = ts.getAbsoluteMinMaxValue(0);
+        assertEquals(5.0f, r0._yLo, EPSILON);
+        assertEquals(5.0f, r0._yHi, EPSILON);
+
+        HiLoData r1 = ts.getAbsoluteMinMaxValue(1);
+        assertEquals(2.0f, r1._yLo, EPSILON);
+        assertEquals(2.0f, r1._yHi, EPSILON);
+
+        ts.insertValuesAtEnd(new float[]{Float.NaN, Float.NEGATIVE_INFINITY, Float.NaN, 0.0f}, 2.0);
+        ts.insertValuesAtEnd(new float[]{1.0f, Float.POSITIVE_INFINITY, Float.NaN, 1.0f}, 3.0);
+
+        assertEquals(1.0f, ts.getAbsoluteMinMaxValue(0)._yLo, EPSILON);
+        assertEquals(5.0f, ts.getAbsoluteMinMaxValue(0)._yHi, EPSILON);
+        assertEquals(Float.NEGATIVE_INFINITY, ts.getAbsoluteMinMaxValue(1)._yLo);
+        assertEquals(Float.POSITIVE_INFINITY, ts.getAbsoluteMinMaxValue(1)._yHi);
+        assertTrue(Float.isNaN(ts.getAbsoluteMinMaxValue(2)._yLo));
+        assertSame(HiLoData.hiLoDataFabric(0.0f, 1.0f), ts.getAbsoluteMinMaxValue(3));
+        // Repeated read returns cached instance
+        assertSame(ts.getAbsoluteMinMaxValue(0), ts.getAbsoluteMinMaxValue(0));
+
+        // compactByStride(2) keeps indices 0 and 2:
+        // row 0: [NaN, NaN] -> NaN
+        // row 1: [2.0, -Inf] -> [-Inf, 2.0]
+        // row 2: [NaN, NaN] -> NaN
+        // row 3: [0.0, 0.0] -> [0.0, 0.0]
+        ts.compactByStride(2);
+        assertTrue(Float.isNaN(ts.getAbsoluteMinMaxValue(0)._yLo));
+        assertTrue(Float.isNaN(ts.getAbsoluteMinMaxValue(0)._yHi));
+        assertEquals(Float.NEGATIVE_INFINITY, ts.getAbsoluteMinMaxValue(1)._yLo);
+        assertEquals(2.0f, ts.getAbsoluteMinMaxValue(1)._yHi, EPSILON);
+        assertTrue(Float.isNaN(ts.getAbsoluteMinMaxValue(2)._yLo));
+        assertSame(HiLoData.hiLoDataFabric(0.0f, 0.0f), ts.getAbsoluteMinMaxValue(3));
+    }
 }
