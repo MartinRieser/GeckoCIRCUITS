@@ -1,5 +1,14 @@
 import { describe, it, expect } from 'vitest';
-import { mapSimulationResults, computeSignalStats, buildEnvelopeSvgPath } from '../src/simulation/chartData';
+import {
+  mapSimulationResults,
+  computeSignalStats,
+  buildEnvelopeSvgPath,
+  computePixelColumns,
+  computePixelColumnsInto,
+  createPixelColumnScratch,
+  type PixelColumnSample,
+  type PixelColumnScratch,
+} from '../src/simulation/chartData';
 
 describe('mapSimulationResults', () => {
   it('returns empty chart data for null or empty results', () => {
@@ -94,5 +103,156 @@ describe('buildEnvelopeSvgPath', () => {
     expect(path).toContain('12345 1000');
     // Chronological order preserved: negative valley (12340) appears before positive spike (12345)
     expect(path.indexOf('12340 -40')).toBeLessThan(path.indexOf('12345 1000'));
+  });
+});
+
+function materializeScratch(scratch: PixelColumnScratch, plotWidth: number): PixelColumnSample[] {
+  const w = Math.max(1, Math.floor(plotWidth));
+  const out: PixelColumnSample[] = [];
+  for (let c = 0; c < w; c++) {
+    if (scratch.occupied[c] === 1) {
+      out.push({
+        x: c,
+        minV: scratch.minV[c],
+        maxV: scratch.maxV[c],
+        firstV: scratch.firstV[c],
+        lastV: scratch.lastV[c],
+      });
+    }
+  }
+  return out;
+}
+
+function assertBitIdenticalColumns(actual: PixelColumnSample[], expected: PixelColumnSample[]): void {
+  expect(actual.length).toBe(expected.length);
+  for (let i = 0; i < expected.length; i++) {
+    expect(actual[i].x).toBe(expected[i].x);
+    expect(Object.is(actual[i].minV, expected[i].minV)).toBe(true);
+    expect(Object.is(actual[i].maxV, expected[i].maxV)).toBe(true);
+    expect(Object.is(actual[i].firstV, expected[i].firstV)).toBe(true);
+    expect(Object.is(actual[i].lastV, expected[i].lastV)).toBe(true);
+  }
+}
+
+describe('computePixelColumnsInto & computePixelColumns', () => {
+  it('matches bit-identically on constant signals including -0', () => {
+    const time = [0, 1, 2, 3, 4, 5];
+    const values = [42.25, 42.25, 42.25, 42.25, 42.25, 42.25];
+    const scratch = createPixelColumnScratch(10);
+
+    const count = computePixelColumnsInto(time, values, 0, 5, 10, scratch);
+    const fromScratch = materializeScratch(scratch, 10);
+    const fromWrapper = computePixelColumns(time, values, 0, 5, 10);
+
+    expect(count).toBe(fromWrapper.length);
+    expect(scratch.count).toBe(count);
+    assertBitIdenticalColumns(fromScratch, fromWrapper);
+    expect(fromScratch.every((c) => c.minV === 42.25 && c.maxV === 42.25)).toBe(true);
+
+    // Negative zero bit pattern preserved identically in Float64Array
+    const negZero = [0, 1, 2].map(() => -0);
+    const countNeg = computePixelColumnsInto([0, 1, 2], negZero, 0, 2, 4, scratch);
+    expect(countNeg).toBe(3);
+    assertBitIdenticalColumns(
+      materializeScratch(scratch, 4),
+      computePixelColumns([0, 1, 2], negZero, 0, 2, 4),
+    );
+    expect(Object.is(scratch.minV[0], -0)).toBe(true);
+  });
+
+  it('matches bit-identically on ramp signals and zoomed boundary interpolation', () => {
+    const n = 250;
+    const time = Array.from({ length: n }, (_, i) => i * 0.01);
+    const values = time.map((t) => t * 3.141592653589793 - 1.25);
+    const scratch = createPixelColumnScratch(64);
+
+    // Full span
+    computePixelColumnsInto(time, values, 0, (n - 1) * 0.01, 64, scratch);
+    assertBitIdenticalColumns(
+      materializeScratch(scratch, 64),
+      computePixelColumns(time, values, 0, (n - 1) * 0.01, 64),
+    );
+
+    // Interior zoomed span exercising left & right linear boundary interpolation
+    computePixelColumnsInto(time, values, 0.333, 1.777, 64, scratch);
+    const zoomedFromScratch = materializeScratch(scratch, 64);
+    const zoomedFromWrapper = computePixelColumns(time, values, 0.333, 1.777, 64);
+    assertBitIdenticalColumns(zoomedFromScratch, zoomedFromWrapper);
+    expect(zoomedFromScratch[0].x).toBe(0);
+    expect(zoomedFromScratch[zoomedFromScratch.length - 1].x).toBe(63);
+  });
+
+  it('matches bit-identically on multi-sample-per-pixel min/max envelopes', () => {
+    const n = 10_000;
+    const time = Array.from({ length: n }, (_, i) => i * 1e-6);
+    const values = time.map((_, i) => {
+      if (i === 1234) return 512.75;
+      if (i === 1237) return -333.125;
+      if (i === 5555) return 250.5;
+      return Math.sin(i * 0.13) * 10;
+    });
+    const scratch = createPixelColumnScratch(120);
+
+    const count = computePixelColumnsInto(time, values, 0, (n - 1) * 1e-6, 120, scratch);
+    const fromScratch = materializeScratch(scratch, 120);
+    const fromWrapper = computePixelColumns(time, values, 0, (n - 1) * 1e-6, 120);
+
+    expect(count).toBe(120);
+    assertBitIdenticalColumns(fromScratch, fromWrapper);
+
+    const spikeBucket = fromScratch.find((c) => c.maxV > 500);
+    expect(spikeBucket).toBeDefined();
+    expect(spikeBucket!.maxV).toBe(512.75);
+    expect(spikeBucket!.minV).toBe(-333.125);
+  });
+
+  it('skips NaN and Infinity gaps identically', () => {
+    const time = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+    const values = [1, Number.NaN, 3, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, 5, Number.NaN, Number.NaN, 9, 10];
+    const scratch = createPixelColumnScratch(5);
+
+    const count = computePixelColumnsInto(time, values, 0, 9, 5, scratch);
+    const fromScratch = materializeScratch(scratch, 5);
+    const fromWrapper = computePixelColumns(time, values, 0, 9, 5);
+
+    expect(count).toBe(fromWrapper.length);
+    assertBitIdenticalColumns(fromScratch, fromWrapper);
+    // Bucket covering t=6,7 has only NaN values so it must remain unoccupied
+    expect(fromScratch.find((c) => c.x === 3)).toBeUndefined();
+  });
+
+  it('reuses the same scratch typed-array instances across calls and grows cleanly when needed', () => {
+    const scratch = createPixelColumnScratch(16);
+    const initialMin = scratch.minV;
+    const initialMax = scratch.maxV;
+    const initialOccupied = scratch.occupied;
+
+    // First call fills all 16 columns
+    const count1 = computePixelColumnsInto([0, 1, 2, 3], [10, 20, 30, 40], 0, 3, 16, scratch);
+    expect(count1).toBe(4);
+    expect(scratch.minV).toBe(initialMin);
+    expect(scratch.maxV).toBe(initialMax);
+    expect(scratch.occupied).toBe(initialOccupied);
+
+    // Second call with smaller width & non-overlapping window resets occupied cleanly and reuses buffers
+    const count2 = computePixelColumnsInto([0, 1], [5, 6], 10, 20, 8, scratch);
+    expect(count2).toBe(0);
+    expect(scratch.count).toBe(0);
+    expect(scratch.minV).toBe(initialMin);
+    expect(scratch.occupied).toBe(initialOccupied);
+    for (let c = 0; c < 8; c++) {
+      expect(scratch.occupied[c]).toBe(0);
+    }
+
+    // Third call with wider plotWidth grows backing arrays automatically without losing exactness
+    const time = Array.from({ length: 100 }, (_, i) => i);
+    const values = time.map((i) => i * 2);
+    const count3 = computePixelColumnsInto(time, values, 0, 99, 48, scratch);
+    expect(count3).toBe(48);
+    expect(scratch.occupied.length).toBeGreaterThanOrEqual(48);
+    assertBitIdenticalColumns(
+      materializeScratch(scratch, 48),
+      computePixelColumns(time, values, 0, 99, 48),
+    );
   });
 });

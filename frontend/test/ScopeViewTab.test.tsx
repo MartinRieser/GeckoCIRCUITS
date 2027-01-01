@@ -1458,6 +1458,125 @@ describe('Oscilloscope GUI & Controls', () => {
       expect(ctrlRow?.textContent).not.toMatch(/\d\s*V/);
       expect(vRow?.textContent).toMatch(/V/);
     });
+
+    it('exposes Export PNG in toolbar and context menu and fails gracefully when no canvas is available', () => {
+      const origCreateObjUrl = window.URL.createObjectURL;
+      const origRevokeObjUrl = window.URL.revokeObjectURL;
+      window.URL.createObjectURL = vi.fn(() => 'blob:mock-png');
+      window.URL.revokeObjectURL = vi.fn();
+
+      try {
+        const { container } = render(
+          <ScopeViewTab
+            selectedScope="SCOPE.1"
+            components={dummyComponents}
+            results={dummyResults}
+            displayLayout="overlay"
+            filename="buck converter"
+          />,
+        );
+
+        // No <canvas> exists in jsdom SVG fallback
+        expect(container.querySelector('.dso-chart-container canvas')).toBeNull();
+
+        // Toolbar button exists and clicking it does not throw or trigger download
+        const toolbarBtn = screen.getByTestId('scope-export-png-btn');
+        expect(toolbarBtn).toBeDefined();
+        expect(toolbarBtn.textContent).toContain('Export PNG');
+        expect(() => fireEvent.click(toolbarBtn)).not.toThrow();
+        expect(window.URL.createObjectURL).not.toHaveBeenCalled();
+
+        // Context menu item exists and clicking it does not throw or trigger download
+        const svg = container.querySelector('.full-waveform-svg') as SVGSVGElement;
+        fireEvent.contextMenu(svg, { clientX: 200, clientY: 200 });
+        const menu = screen.getByTestId('scope-context-menu');
+        const menuItem = within(menu).getByRole('button', { name: /Export PNG/i });
+        expect(menuItem).toBeDefined();
+        expect(() => fireEvent.click(menuItem)).not.toThrow();
+        expect(window.URL.createObjectURL).not.toHaveBeenCalled();
+        expect(screen.queryByTestId('scope-context-menu')).toBeNull();
+      } finally {
+        window.URL.createObjectURL = origCreateObjUrl;
+        window.URL.revokeObjectURL = origRevokeObjUrl;
+      }
+    });
+
+    it('composites chart canvas with computed CSS token background and downloads a PNG', () => {
+      const origCreateObjUrl = window.URL.createObjectURL;
+      const origRevokeObjUrl = window.URL.revokeObjectURL;
+      const origCreateElement = document.createElement.bind(document);
+      const origGetComputedStyle = window.getComputedStyle.bind(window);
+      const origAnchorClick = HTMLAnchorElement.prototype.click;
+
+      const fillRect = vi.fn();
+      const drawImage = vi.fn();
+      const mockCtx = {
+        fillStyle: '',
+        fillRect,
+        drawImage,
+      };
+      const toBlob = vi.fn((cb: BlobCallback, type?: string) => {
+        expect(type).toBe('image/png');
+        cb(new Blob(['png'], { type: 'image/png' }));
+      });
+      const clickedDownloads: string[] = [];
+
+      window.URL.createObjectURL = vi.fn(() => 'blob:mock-png');
+      window.URL.revokeObjectURL = vi.fn();
+      HTMLAnchorElement.prototype.click = function mockClick(this: HTMLAnchorElement) {
+        clickedDownloads.push(this.download);
+      };
+      vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+        const real = origGetComputedStyle(el);
+        if (el === document.documentElement) {
+          return {
+            ...real,
+            getPropertyValue: (prop: string) => (prop === '--chart-plot-bg' ? 'rgb(11, 17, 32)' : ''),
+          } as CSSStyleDeclaration;
+        }
+        return real;
+      });
+      vi.spyOn(document, 'createElement').mockImplementation((tagName: string, options?: ElementCreationOptions) => {
+        const el = origCreateElement(tagName, options);
+        if (tagName.toLowerCase() === 'canvas') {
+          (el as HTMLCanvasElement).getContext = (() => mockCtx) as unknown as HTMLCanvasElement['getContext'];
+          (el as HTMLCanvasElement).toBlob = toBlob;
+        }
+        return el;
+      });
+
+      try {
+        const { container } = render(
+          <ScopeViewTab
+            selectedScope="SCOPE.1"
+            components={dummyComponents}
+            results={dummyResults}
+            displayLayout="overlay"
+            filename="buck converter"
+          />,
+        );
+
+        const chartContainer = container.querySelector('.dso-chart-container') as HTMLDivElement;
+        const chartCanvas = origCreateElement('canvas');
+        chartCanvas.width = 800;
+        chartCanvas.height = 400;
+        chartContainer.appendChild(chartCanvas);
+
+        fireEvent.click(screen.getByTestId('scope-export-png-btn'));
+
+        expect(mockCtx.fillStyle).toBe('rgb(11, 17, 32)');
+        expect(fillRect).toHaveBeenCalledWith(0, 0, 800, 400);
+        expect(drawImage).toHaveBeenCalledWith(chartCanvas, 0, 0, 800, 400);
+        expect(toBlob).toHaveBeenCalledTimes(1);
+        expect(window.URL.createObjectURL).toHaveBeenCalledTimes(1);
+        expect(clickedDownloads).toEqual(['buck_converter.png']);
+      } finally {
+        vi.restoreAllMocks();
+        window.URL.createObjectURL = origCreateObjUrl;
+        window.URL.revokeObjectURL = origRevokeObjUrl;
+        HTMLAnchorElement.prototype.click = origAnchorClick;
+      }
+    });
   });
 });
 
