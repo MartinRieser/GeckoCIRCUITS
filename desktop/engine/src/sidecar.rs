@@ -43,9 +43,9 @@ pub fn engine_paths(resource_dir: &Path) -> Result<EnginePaths, String> {
     Ok(EnginePaths { java, jar })
 }
 
-/// Command line for the engine: local-only, ephemeral port (printed via the
-/// `GECKO_READY` line), heap sized like the existing launchers, and the
-/// shell's PID for `ParentWatchdog`.
+/// Command line for the engine: desktop Spring profile, local-only, ephemeral
+/// port (printed via the `GECKO_READY` line), heap sized like the existing
+/// launchers, and the shell's PID for `ParentWatchdog`.
 pub fn build_java_args(jar: &Path, parent_pid: u32) -> Vec<String> {
     vec![
         "-Xmx2g".to_string(),
@@ -53,6 +53,7 @@ pub fn build_java_args(jar: &Path, parent_pid: u32) -> Vec<String> {
         "--enable-native-access=ALL-UNNAMED".to_string(),
         "-jar".to_string(),
         jar.to_string_lossy().into_owned(),
+        "--spring.profiles.active=desktop".to_string(),
         "--server.port=0".to_string(),
         "--server.address=127.0.0.1".to_string(),
         format!("--gecko.parent-pid={parent_pid}"),
@@ -215,7 +216,7 @@ mod tests {
     }
 
     #[test]
-    fn java_args_cover_port_address_heap_and_watchdog() {
+    fn java_args_cover_profile_port_address_heap_and_watchdog() {
         let args = build_java_args(Path::new("/opt/engine/gecko-rest-api.jar"), 4242);
         assert_eq!(
             args,
@@ -224,6 +225,7 @@ mod tests {
                 "--enable-native-access=ALL-UNNAMED".to_string(),
                 "-jar".to_string(),
                 "/opt/engine/gecko-rest-api.jar".to_string(),
+                "--spring.profiles.active=desktop".to_string(),
                 "--server.port=0".to_string(),
                 "--server.address=127.0.0.1".to_string(),
                 "--gecko.parent-pid=4242".to_string(),
