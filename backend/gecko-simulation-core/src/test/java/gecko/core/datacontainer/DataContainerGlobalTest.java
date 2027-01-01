@@ -409,6 +409,7 @@ class DataContainerGlobalTest {
     }
 
     @Test
+    @SuppressWarnings("removal")
     void testGetDataArray() {
         String[] signalNames = {"Signal"};
         global.init(1, signalNames, "Time");

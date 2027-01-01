@@ -548,6 +548,7 @@ class DataContainerSimpleTest {
     }
 
     @Test
+    @SuppressWarnings("removal")
     void testGetDataArrayThrows() {
         assertThrows(UnsupportedOperationException.class, () -> {
             container.getDataArray();
