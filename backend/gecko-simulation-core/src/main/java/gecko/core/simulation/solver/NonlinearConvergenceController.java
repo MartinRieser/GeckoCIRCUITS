@@ -18,8 +18,8 @@ import gecko.core.circuit.parameters.DiodeParameters;
 import gecko.core.circuit.semiconductors.ShockleyDiodeModel;
 import gecko.core.circuit.netlist.INetList;
 import java.util.Arrays;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Newton-Raphson convergence controller for the smooth Shockley diode model.
@@ -44,7 +44,7 @@ import org.apache.logging.log4j.Logger;
  */
 public final class NonlinearConvergenceController {
 
-    private static final Logger LOGGER = LogManager.getLogger(NonlinearConvergenceController.class);
+    private static final Logger LOGGER = LoggerFactory.getLogger(NonlinearConvergenceController.class);
 
     /** Junction-voltage convergence tolerance in volts. */
     public static final double VOLTAGE_TOLERANCE_V = 1e-6;

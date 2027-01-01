@@ -119,16 +119,19 @@ Requires: **JDK 25 exclusively (`[25,26)`)** + Maven 3.6+ (enforced by `maven-en
 
 ## Logging Configuration
 
-GeckoCIRCUITS uses **Logback** (Spring Boot) for the REST API server and **Apache Log4j2** for the simulation core.
+GeckoCIRCUITS uses **SLF4J** across all backend modules, unified on **Logback** (Spring Boot) in the REST API server.
+
+- **`gecko-simulation-core`** logs through the SLF4J API (`slf4j-api`) with no bundled runtime binding.
+- **`gecko-rest-api`** provides **Logback** (via Spring Boot), routing both REST API and simulation core logs through one configuration.
+- **`gecko-mcp`** bundles **SLF4J Simple** (`slf4j-simple`), which writes logs to `stderr` so JSON-RPC messages on `stdout` are never polluted.
 
 ### Output Locations
-- **Console**: Logs are written to stdout.
-- **Files**:
-  - `logs/rest-api.log` — REST API server logs (rolled daily/at 10 MB, 7 days history).
-  - `logs/gecko-core.log` — simulation core logs (rolled at 10 MB, up to 10 archives).
+- **REST API Console**: Logs are written to stdout.
+- **REST API File**: `logs/rest-api.log` — unified REST API and simulation core logs (rolled daily/at 10 MB, 7 days history).
+- **MCP Server**: Logs are written to `stderr`.
 
 ### Customizing Logs at Startup
-- **Custom log directory**: set `-Dgecko.log.dir=/path/to/logs` (core) and/or `GECKO_LOG_DIR=/path/to/logs` (REST API).
+- **Custom log directory**: set `GECKO_LOG_DIR=/path/to/logs` (REST API).
 - **REST API log level**: pass Spring Boot's `--logging.level.root` option when running the JAR directly:
   ```bash
   java -jar backend/gecko-rest-api/target/gecko-rest-api.jar --logging.level.root=ERROR
