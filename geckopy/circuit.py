@@ -172,12 +172,16 @@ class Circuit:
             "theme": theme,
             "scale": scale,
         }
+        out_p: Optional[Path] = None
         if output_path is not None:
             out_p = Path(output_path).resolve()
             args["output_path"] = str(out_p)
 
         res = self.client.call_tool("gecko_export_schematic_svg", args)
-        return str(res.get("svg", ""))
+        svg = str(res.get("svg", "") or "") if isinstance(res, dict) else ""
+        if not svg and out_p is not None and out_p.is_file():
+            svg = out_p.read_text(encoding="utf-8")
+        return svg
 
     def inspect(self) -> dict[str, Any]:
         """Returns structured circuit introspection (components, nets, settings, couplings)."""

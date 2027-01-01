@@ -210,5 +210,43 @@ class GeckoClientJavaResolutionTest(unittest.TestCase):
                 self.assertEqual(client.java_path, explicit)
 
 
+class CircuitExportSvgTest(unittest.TestCase):
+    """Unit tests for Circuit.export_svg inline and file-backed fallback."""
+
+    def _make_circuit(self, tmp_path: Path, response: object) -> Circuit:
+        from unittest.mock import MagicMock
+
+        client = MagicMock()
+        client.call_tool.return_value = response
+        return Circuit(tmp_path / "dummy.ipes", client=client)
+
+    def test_reads_output_path_when_inline_svg_omitted_or_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            svg_file = tmp_path / "out.svg"
+            svg_content = "<svg xmlns='http://www.w3.org/2000/svg'><text>µF</text></svg>"
+            svg_file.write_text(svg_content, encoding="utf-8")
+
+            for payload in ({}, {"svg": ""}, {"svg": None}):
+                with self.subTest(payload=payload):
+                    ckt = self._make_circuit(tmp_path, payload)
+                    self.assertEqual(ckt.export_svg(output_path=svg_file), svg_content)
+
+    def test_prefers_inline_svg_when_present(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            svg_file = tmp_path / "out.svg"
+            svg_file.write_text("<svg>from-file</svg>", encoding="utf-8")
+            ckt = self._make_circuit(tmp_path, {"svg": "<svg>inline</svg>"})
+            self.assertEqual(ckt.export_svg(output_path=svg_file), "<svg>inline</svg>")
+
+    def test_returns_empty_when_no_inline_svg_and_no_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            ckt = self._make_circuit(tmp_path, {})
+            self.assertEqual(ckt.export_svg(), "")
+            self.assertEqual(ckt.export_svg(output_path=tmp_path / "missing.svg"), "")
+
+
 if __name__ == "__main__":
     unittest.main()
