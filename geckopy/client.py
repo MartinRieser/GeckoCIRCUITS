@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import atexit
 import json
+import math
 import os
 import queue
 import shutil
@@ -148,26 +149,30 @@ class GeckoClient:
             self._stdout_queue = self._start_stdout_reader(self.proc)
 
             # MCP handshake
-            init_req = {
-                "jsonrpc": "2.0",
-                "id": self._alloc_id(),
-                "method": "initialize",
-                "params": {
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": {"name": "geckopy-sdk", "version": "1.0"},
-                },
-            }
-            resp = self._raw_send_receive(init_req)
-            if "error" in resp:
-                raise RuntimeError(f"Backend initialization failed: {resp['error']}")
+            try:
+                init_req = {
+                    "jsonrpc": "2.0",
+                    "id": self._alloc_id(),
+                    "method": "initialize",
+                    "params": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {},
+                        "clientInfo": {"name": "geckopy-sdk", "version": "1.0"},
+                    },
+                }
+                resp = self._raw_send_receive(init_req)
+                if "error" in resp:
+                    raise RuntimeError(f"Backend initialization failed: {resp['error']}")
 
-            notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-            data = json.dumps(notif).encode("utf-8") + b"\n"
-            assert self.proc.stdin is not None
-            self.proc.stdin.write(data)
-            self.proc.stdin.flush()
-            return resp.get("result", {})
+                notif = {"jsonrpc": "2.0", "method": "notifications/initialized"}
+                data = json.dumps(notif).encode("utf-8") + b"\n"
+                assert self.proc.stdin is not None
+                self.proc.stdin.write(data)
+                self.proc.stdin.flush()
+                return resp.get("result", {})
+            except Exception:
+                self.close()
+                raise
 
     def _alloc_id(self) -> int:
         i = self._next_id
@@ -191,8 +196,13 @@ class GeckoClient:
         assert self.proc.stdout is not None
 
         effective_timeout: Optional[float] = self.timeout if timeout is _UNSET else timeout
-        if effective_timeout is not None and effective_timeout <= 0:
-            raise ValueError(f"timeout must be > 0 or None, got {effective_timeout!r}")
+        if effective_timeout is not None and (
+            isinstance(effective_timeout, bool)
+            or not isinstance(effective_timeout, (int, float))
+            or not math.isfinite(effective_timeout)
+            or effective_timeout <= 0
+        ):
+            raise ValueError(f"timeout must be a finite number > 0 or None, got {effective_timeout!r}")
 
         if self._stdout_queue is None:
             self._stdout_queue = self._start_stdout_reader(self.proc)
@@ -234,8 +244,8 @@ class GeckoClient:
                 except Exception:  # ALLOWED: non-JSON stdout lines are logged as skipped below
                     pass
                 else:
-                    # Skip stale responses from previously timed-out requests.
-                    if expected_id is not None and "id" in msg and msg["id"] != expected_id:
+                    # Skip notifications (no id) and stale responses from timed-out requests.
+                    if expected_id is not None and ("id" not in msg or msg["id"] != expected_id):
                         self.stderr_lines.append(f"[STDOUT_STALE_ID] {text}")
                         continue
                     return msg

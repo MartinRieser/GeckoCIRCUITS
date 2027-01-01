@@ -722,7 +722,10 @@ export function ScopeViewTab({
       if (typeof outCanvas.toBlob === 'function') {
         const baseName = (filename || 'gecko-scope').replace(/\s+/g, '_');
         outCanvas.toBlob((blob) => {
-          if (!blob) return;
+          if (!blob) {
+            console.warn('Scope PNG export produced an empty image blob.');
+            return;
+          }
           const url = URL.createObjectURL(blob);
           const anchor = document.createElement('a');
           anchor.href = url;
@@ -731,8 +734,8 @@ export function ScopeViewTab({
           setTimeout(() => URL.revokeObjectURL(url), 1000);
         }, 'image/png');
       }
-    } catch {
-      // Gracefully ignore canvas export failures (e.g. unsupported 2D context or tainted canvas)
+    } catch (err) {
+      console.warn('Scope PNG export failed:', err);
     }
   }, [chartContainerRef, filename]);
 

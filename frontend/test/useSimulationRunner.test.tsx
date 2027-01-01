@@ -104,7 +104,7 @@ describe('useSimulationRunner recovery & canContinue defaults', () => {
       sampleCount: 2,
       originalSampleCount: 2,
       decimated: false,
-      precision: 'f32',
+      precision: 'f64',
       data: {
         time: new Float32Array([0, 1]),
         v: new Float32Array([0, 5]),
@@ -124,7 +124,7 @@ describe('useSimulationRunner recovery & canContinue defaults', () => {
     });
 
     expect(api.getSimulation).toHaveBeenCalledWith('sim-bin-1', { includeResults: false });
-    expect(api.getSimulationResultsBinary).toHaveBeenCalledWith('sim-bin-1', { precision: 'f32' });
+    expect(api.getSimulationResultsBinary).toHaveBeenCalledWith('sim-bin-1', { precision: 'f64' });
     expect(api.getSimulationResults).not.toHaveBeenCalled();
     expect(result.current.simState.results).toEqual({ time: [0, 1], v: [0, 5] });
   });

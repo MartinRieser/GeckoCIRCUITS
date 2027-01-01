@@ -178,8 +178,12 @@ class Circuit:
             args["output_path"] = str(out_p)
 
         res = self.client.call_tool("gecko_export_schematic_svg", args)
-        svg = str(res.get("svg", "") or "") if isinstance(res, dict) else ""
-        if not svg and out_p is not None and out_p.is_file():
+        if not isinstance(res, dict):
+            return ""
+        svg = str(res.get("svg", "") or "")
+        reported_path = res.get("output_path")
+        has_error = bool(res.get("error")) or res.get("status") == "error"
+        if not svg and not has_error and out_p is not None and reported_path and out_p.is_file():
             svg = out_p.read_text(encoding="utf-8")
         return svg
 

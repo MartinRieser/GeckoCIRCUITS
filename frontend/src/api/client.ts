@@ -129,11 +129,20 @@ async function errorMessage(response: Response): Promise<string> {
       message?: unknown;
       error?: unknown;
       errorCode?: unknown;
+      fieldErrors?: unknown;
     };
     const detail = typeof body.detail === 'string' && body.detail.trim() !== '' ? body.detail : undefined;
     const message = typeof body.message === 'string' && body.message.trim() !== '' ? body.message : undefined;
     const fallbackError = typeof body.error === 'string' && body.error.trim() !== '' ? body.error : undefined;
-    const text = detail ?? message ?? fallbackError ?? `HTTP ${response.status}`;
+    let text = detail ?? message ?? fallbackError ?? `HTTP ${response.status}`;
+    if (body.fieldErrors && typeof body.fieldErrors === 'object' && !Array.isArray(body.fieldErrors)) {
+      const fields = Object.entries(body.fieldErrors as Record<string, unknown>)
+        .filter(([, v]) => typeof v === 'string' && v.trim() !== '')
+        .map(([k, v]) => `${k}: ${String(v)}`);
+      if (fields.length > 0) {
+        text = `${text} (${fields.join('; ')})`;
+      }
+    }
     const errorCode =
       typeof body.errorCode === 'string' && body.errorCode.trim() !== '' ? body.errorCode.trim() : undefined;
     return errorCode ? `${text} [${errorCode}]` : text;

@@ -217,7 +217,7 @@ final class SpecChecker {
     }
 
     private static int resolveStartIndex(double[] time, int length, double startTime) {
-        if (Double.isFinite(startTime) && startTime > 0.0 && time != null && time.length == length) {
+        if (Double.isFinite(startTime) && startTime >= 0.0 && time != null && time.length == length) {
             for (int i = 0; i < time.length; i++) {
                 if (time[i] >= startTime) {
                     return Math.min(i, Math.max(0, length - 2));

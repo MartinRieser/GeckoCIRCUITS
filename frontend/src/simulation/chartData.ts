@@ -263,7 +263,8 @@ export function computePixelColumnsInto(
   scratch: PixelColumnScratch,
 ): number {
   const n = Math.min(time.length, values.length);
-  const w = Math.max(1, Math.floor(plotWidth));
+  const safeWidth = Number.isFinite(plotWidth) ? plotWidth : 1;
+  const w = Math.max(1, Math.floor(safeWidth));
   const target = ensurePixelColumnScratch(scratch, w);
   target.occupied.fill(0, 0, w);
   target.count = 0;
@@ -361,7 +362,8 @@ export function computePixelColumns(
   viewEnd: number,
   plotWidth: number,
 ): PixelColumnSample[] {
-  const w = Math.max(1, Math.floor(plotWidth));
+  const safeWidth = Number.isFinite(plotWidth) ? plotWidth : 1;
+  const w = Math.max(1, Math.floor(safeWidth));
   let scratch: PixelColumnScratch;
   if (w <= MAX_SHARED_SCRATCH_WIDTH) {
     if (!sharedPixelColumnScratch) {

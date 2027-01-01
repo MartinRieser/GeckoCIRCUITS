@@ -91,8 +91,8 @@ fn write_crash_report(
     let pid = std::process::id();
     let report_path = log_dir.join(format!("crash-{secs}-{millis:03}-{pid}.log"));
     let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
+        .write(true)
+        .create_new(true)
         .open(&report_path)?;
 
     writeln!(file, "=== GeckoCIRCUITS Desktop Crash Report ===")?;

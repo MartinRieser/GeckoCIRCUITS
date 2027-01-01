@@ -186,7 +186,8 @@ public final class NonlinearConvergenceController {
                 // against the exact Shockley current at the raw solved junction voltage.
                 final double prevRd = params[DiodeParameters.INDEX_CURRENT_RESISTANCE];
                 final double prevUf = params[DiodeParameters.INDEX_FORWARD_VOLTAGE];
-                if (prevRd > 0.0 && Double.isFinite(prevRd) && Double.isFinite(prevUf)
+                final boolean conductanceClamped = prevRd <= (1.0 / MAX_CONDUCTANCE_S) * (1.0 + 1e-9);
+                if (!conductanceClamped && prevRd > 0.0 && Double.isFinite(prevRd) && Double.isFinite(prevUf)
                         && Double.isFinite(rawVoltage)) {
                     final double mnaCurrent = (rawVoltage - prevUf) / prevRd;
                     final double exactCurrent = models[k].current(rawVoltage);
@@ -196,7 +197,7 @@ public final class NonlinearConvergenceController {
                     if (!(currentResidual <= currentTol)) {
                         currentsConsistent = false;
                     }
-                } else {
+                } else if (!conductanceClamped) {
                     currentsConsistent = false;
                 }
 

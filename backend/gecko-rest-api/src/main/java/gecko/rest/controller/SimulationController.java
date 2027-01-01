@@ -253,6 +253,9 @@ public class SimulationController {
             int last = -1;
             for (int i = 0; i < limit; i++) {
                 double t = timeArr[i];
+                if (!Double.isFinite(t)) {
+                    continue;
+                }
                 if (tStart != null && t < tStart) {
                     continue;
                 }

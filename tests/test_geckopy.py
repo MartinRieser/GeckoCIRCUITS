@@ -227,10 +227,23 @@ class CircuitExportSvgTest(unittest.TestCase):
             svg_content = "<svg xmlns='http://www.w3.org/2000/svg'><text>µF</text></svg>"
             svg_file.write_text(svg_content, encoding="utf-8")
 
-            for payload in ({}, {"svg": ""}, {"svg": None}):
+            for payload in (
+                {"output_path": str(svg_file)},
+                {"svg": "", "output_path": str(svg_file)},
+                {"svg": None, "output_path": str(svg_file)},
+            ):
                 with self.subTest(payload=payload):
                     ckt = self._make_circuit(tmp_path, payload)
                     self.assertEqual(ckt.export_svg(output_path=svg_file), svg_content)
+
+            for bad_payload in (
+                {},
+                {"error": "export failed", "output_path": str(svg_file)},
+                {"status": "error", "output_path": str(svg_file)},
+            ):
+                with self.subTest(bad_payload=bad_payload):
+                    ckt = self._make_circuit(tmp_path, bad_payload)
+                    self.assertEqual(ckt.export_svg(output_path=svg_file), "")
 
     def test_prefers_inline_svg_when_present(self):
         with tempfile.TemporaryDirectory() as tmp:

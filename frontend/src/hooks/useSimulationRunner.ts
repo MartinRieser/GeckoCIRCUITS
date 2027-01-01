@@ -120,7 +120,7 @@ export function useSimulationRunner(params: {
         results = current.results;
       } else {
         try {
-          const binary = await api.getSimulationResultsBinary(simId, { precision: 'f32' });
+          const binary = await api.getSimulationResultsBinary(simId, { precision: 'f64' });
           results = {};
           for (const signal of binary.signals) {
             const col = binary.data[signal];

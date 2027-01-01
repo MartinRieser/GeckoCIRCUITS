@@ -277,6 +277,16 @@ export function isValidSimulationStatus(value: unknown): value is SimulationStat
   return typeof value === 'string' && (VALID_SIMULATION_STATUSES as readonly string[]).includes(value);
 }
 
+/** Reproducibility metadata attached to simulation responses. */
+export interface SimulationMetadata {
+  circuitHash?: string;
+  engineVersion?: string;
+  jdkVersion?: string;
+  solverType?: string;
+  dt?: number;
+  tEnd?: number;
+}
+
 /** Simulation progress and result payload returned by backend endpoints. */
 export interface SimulationResponse {
   simulationId: string;
@@ -284,6 +294,9 @@ export interface SimulationResponse {
   progress?: number;
   errorMessage?: string;
   results?: Record<string, number[]>;
+  signalNames?: string[];
+  sampleCount?: number;
+  metadata?: SimulationMetadata;
   executionTimeMs?: number;
   /** Non-fatal engine warnings (component types skipped during simulation). */
   warnings?: string[];
