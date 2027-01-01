@@ -51,8 +51,8 @@ run-gecko.bat        # Windows
 ```
 
 This is the same React application the desktop app embeds, served
-against the same simulation engine — circuits and workflows are identical. The
-`scripts/run-gecko*` scripts forward directly to the root launcher `run-gecko.bat|.sh`.
+against the same simulation engine — circuits and workflows are identical. Use
+the root launcher scripts (`run-gecko.bat`, `run-gecko.ps1`, or `run-gecko.sh`).
 
 ## Docker
 
