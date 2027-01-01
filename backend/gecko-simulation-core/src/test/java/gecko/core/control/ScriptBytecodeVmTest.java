@@ -406,35 +406,18 @@ class ScriptBytecodeVmTest {
     @Test
     void ternaryLhsPeepholeDoesNotCorruptJumpTargets() {
         String code = """
-                var cond = in0;
-                var z = in1;
-                var x = 0;
-                for (var i = 0; i < 20; i = i + 1) {
-                    x = (cond > 0 ? z : x) + 1;
+                double cond = xIN[0];
+                double z = xIN[1];
+                double x = 0.0;
+                for (int i = 0; i < 20; i++) {
+                    x = (cond > 0.0 ? z : x) + 1.0;
                 }
-                out0 = x;
+                yOUT[0] = x;
                 """;
-        ScriptBlockCalculator vm = new ScriptBlockCalculator(2, 1, code);
-        ScriptBlockCalculator ast = new ScriptBlockCalculator(2, 1, code);
-        ast.setBytecodeVmEnabled(false);
-        assertTrue(vm.isBytecodeCompiled());
-
-        double[][] cases = {
+        double[][] inputs = {
                 {1.0, 5.0},  // cond true: every iteration yields 6.0 (must not leak z onto stack)
                 {0.0, 5.0},  // cond false: increments 0 -> 20
         };
-        for (double[] inp : cases) {
-            vm.initializeAtSimulationStart(1e-6);
-            ast.initializeAtSimulationStart(1e-6);
-            vm._inputSignal[0] = new double[]{inp[0]};
-            vm._inputSignal[1] = new double[]{inp[1]};
-            ast._inputSignal[0] = new double[]{inp[0]};
-            ast._inputSignal[1] = new double[]{inp[1]};
-            vm.calculateYOUT(1e-6);
-            ast.calculateYOUT(1e-6);
-            assertEquals(Double.doubleToRawLongBits(ast._outputSignal[0][0]),
-                    Double.doubleToRawLongBits(vm._outputSignal[0][0]),
-                    "Mismatch for cond=" + inp[0]);
-        }
+        assertBitParity("ternaryLhsPeephole", 2, 1, code, "", "", inputs, 1e-6);
     }
 }
