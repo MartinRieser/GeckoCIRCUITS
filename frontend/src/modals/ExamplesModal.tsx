@@ -6,12 +6,12 @@
 import { useEffect, useMemo, useRef, useState, useCallback } from 'react';
 import {
   loadAllExamples,
+  getCachedExamples,
   deleteExample,
   updateExample,
   subscribeExamples,
   type ManagedExample,
 } from '../model/examplesService';
-import { EXAMPLES } from '../model/examples';
 import { openExamplesFolder, confirmDialogNative, isDesktop } from '../desktop';
 import { EditExampleModal } from './EditExampleModal';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -48,9 +48,8 @@ export function ExamplesModal({
   canUpdateContent = false,
   onGetActiveContent,
 }: ExamplesModalProps) {
-  const [examplesList, setExamplesList] = useState<ManagedExample[]>(() =>
-    EXAMPLES.map((e) => ({ ...e, custom: false })),
-  );
+  const [examplesList, setExamplesList] = useState<ManagedExample[]>(() => getCachedExamples());
+  const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [category, setCategory] = useState<string>('All');
   const [folderStatus, setFolderStatus] = useState<string | null>(null);
@@ -60,8 +59,13 @@ export function ExamplesModal({
 
   // Load examples on mount or open
   const refreshList = useCallback(async () => {
-    const list = await loadAllExamples();
-    setExamplesList(list);
+    setLoading(true);
+    try {
+      const list = await loadAllExamples();
+      setExamplesList(list);
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -293,7 +297,11 @@ export function ExamplesModal({
 
         {/* Examples Grid / List */}
         <div className="examples-modal-body">
-          {filtered.length === 0 ? (
+          {loading && examplesList.length === 0 ? (
+            <div className="examples-empty-state" role="status">
+              <div className="empty-title">Loading examples…</div>
+            </div>
+          ) : filtered.length === 0 ? (
             <div className="examples-empty-state">
               <span className="empty-icon"><IconSearch size={24} /></span>
               <div className="empty-title">No matching circuits found</div>
