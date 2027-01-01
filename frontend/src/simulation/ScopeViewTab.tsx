@@ -667,76 +667,197 @@ export function ScopeViewTab({
   const handleExportPng = useCallback(() => {
     const container = chartContainerRef.current;
     if (!container) return;
-    const validCanvases = Array.from(container.querySelectorAll('canvas')).filter(
-      (c) => c.width > 0 && c.height > 0,
-    );
-    if (validCanvases.length === 0) return;
 
-    try {
-      const containerRect = container.getBoundingClientRect();
-      const scale = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
-      const hasContainerBox = containerRect.width > 0 && containerRect.height > 0;
-      const outW = hasContainerBox
-        ? Math.max(1, Math.round(containerRect.width * scale))
-        : Math.max(...validCanvases.map((c) => c.width));
-      const outH = hasContainerBox
-        ? Math.max(1, Math.round(containerRect.height * scale))
-        : Math.max(...validCanvases.map((c) => c.height));
+    const parsePixelAttr = (raw: string | null): number => {
+      if (!raw || raw.includes('%')) return 0;
+      const val = parseFloat(raw);
+      return Number.isFinite(val) && val > 0 ? val : 0;
+    };
 
-      const outCanvas = document.createElement('canvas');
-      outCanvas.width = outW;
-      outCanvas.height = outH;
-      const ctx = outCanvas.getContext?.('2d');
-      if (!ctx) return;
-
-      let bgColor = '';
-      if (typeof window !== 'undefined' && typeof getComputedStyle === 'function') {
-        const rootStyle = getComputedStyle(document.documentElement);
-        bgColor =
-          rootStyle.getPropertyValue('--chart-plot-bg').trim() ||
-          rootStyle.getPropertyValue('--chart-bg').trim() ||
-          rootStyle.getPropertyValue('--bg').trim() ||
-          getComputedStyle(container).backgroundColor ||
-          '';
+    const resolveSvgDimensions = (svg: SVGSVGElement): { w: number; h: number } => {
+      const rect = svg.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return { w: rect.width, h: rect.height };
       }
-      if (bgColor && bgColor !== 'transparent') {
-        ctx.fillStyle = bgColor;
-        ctx.fillRect(0, 0, outW, outH);
+      const attrW = parsePixelAttr(svg.getAttribute('width'));
+      const attrH = parsePixelAttr(svg.getAttribute('height'));
+      if (attrW > 0 && attrH > 0) {
+        return { w: attrW, h: attrH };
       }
-
-      for (const canvas of validCanvases) {
-        const cRect = canvas.getBoundingClientRect();
-        if (hasContainerBox && cRect.width > 0 && cRect.height > 0) {
-          ctx.drawImage(
-            canvas,
-            Math.round((cRect.left - containerRect.left) * scale),
-            Math.round((cRect.top - containerRect.top) * scale),
-            Math.round(cRect.width * scale),
-            Math.round(cRect.height * scale),
-          );
-        } else {
-          ctx.drawImage(canvas, 0, 0, outW, outH);
+      const vb = svg.viewBox?.baseVal;
+      if (vb && vb.width > 0 && vb.height > 0) {
+        return { w: vb.width, h: vb.height };
+      }
+      const vbAttr = svg.getAttribute('viewBox');
+      if (vbAttr) {
+        const parts = vbAttr.trim().split(/[\s,]+/).map(Number);
+        if (parts.length === 4 && parts[2]! > 0 && parts[3]! > 0) {
+          return { w: parts[2]!, h: parts[3]! };
         }
       }
+      return { w: 0, h: 0 };
+    };
 
-      if (typeof outCanvas.toBlob === 'function') {
-        const baseName = (filename || 'gecko-scope').replace(/\s+/g, '_');
-        outCanvas.toBlob((blob) => {
-          if (!blob) {
-            console.warn('Scope PNG export produced an empty image blob.');
-            return;
-          }
-          const url = URL.createObjectURL(blob);
-          const anchor = document.createElement('a');
-          anchor.href = url;
-          anchor.download = `${baseName}.png`;
-          anchor.click();
-          setTimeout(() => URL.revokeObjectURL(url), 1000);
-        }, 'image/png');
+    const layers = Array.from(container.querySelectorAll('canvas, svg')).filter((el) => {
+      if (el instanceof HTMLCanvasElement) {
+        return el.width > 0 && el.height > 0;
       }
-    } catch (err) {
-      console.warn('Scope PNG export failed:', err);
+      if (el instanceof SVGSVGElement) {
+        if (el.closest('button')) return false;
+        const dim = resolveSvgDimensions(el);
+        return dim.w > 0 && dim.h > 0;
+      }
+      return false;
+    });
+    if (layers.length === 0) {
+      console.warn('Scope PNG export found no chart canvas or SVG layers to export.');
+      return;
     }
+
+    const serializeStyledSvg = (svg: SVGSVGElement, w: number, h: number): string => {
+      const clone = svg.cloneNode(true) as SVGSVGElement;
+      if (!clone.getAttribute('xmlns')) {
+        clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+      }
+      clone.setAttribute('width', String(w));
+      clone.setAttribute('height', String(h));
+
+      if (typeof window !== 'undefined' && typeof getComputedStyle === 'function') {
+        const srcNodes = [svg, ...Array.from(svg.querySelectorAll('*'))];
+        const dstNodes = [clone, ...Array.from(clone.querySelectorAll('*'))];
+        const styleProps = [
+          'fill',
+          'stroke',
+          'stroke-width',
+          'stroke-dasharray',
+          'stroke-linecap',
+          'stroke-linejoin',
+          'opacity',
+          'font-family',
+          'font-size',
+          'font-weight',
+          'text-anchor',
+          'dominant-baseline',
+        ];
+        const count = Math.min(srcNodes.length, dstNodes.length);
+        for (let i = 0; i < count; i++) {
+          const src = srcNodes[i]!;
+          const dst = dstNodes[i]!;
+          const computed = getComputedStyle(src);
+          for (const prop of styleProps) {
+            const val = computed.getPropertyValue(prop)?.trim();
+            if (val) {
+              dst.setAttribute(prop, val);
+            }
+          }
+        }
+      }
+      return new XMLSerializer().serializeToString(clone);
+    };
+
+    const loadSvgImage = (svgMarkup: string): Promise<HTMLImageElement | null> =>
+      new Promise((resolve) => {
+        if (typeof Image === 'undefined' || typeof URL.createObjectURL !== 'function') {
+          resolve(null);
+          return;
+        }
+        const svgBlob = new Blob([svgMarkup], { type: 'image/svg+xml;charset=utf-8' });
+        const svgUrl = URL.createObjectURL(svgBlob);
+        const img = new Image();
+        img.onload = () => {
+          URL.revokeObjectURL(svgUrl);
+          resolve(img);
+        };
+        img.onerror = (err) => {
+          URL.revokeObjectURL(svgUrl);
+          console.warn('Scope PNG export failed to rasterize SVG layer:', err);
+          resolve(null);
+        };
+        img.src = svgUrl;
+      });
+
+    void (async () => {
+      try {
+        const containerRect = container.getBoundingClientRect();
+        const scale = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
+        const hasContainerBox = containerRect.width > 0 && containerRect.height > 0;
+        let outW = hasContainerBox ? Math.max(1, Math.round(containerRect.width * scale)) : 0;
+        let outH = hasContainerBox ? Math.max(1, Math.round(containerRect.height * scale)) : 0;
+        if (outW === 0 || outH === 0) {
+          for (const el of layers) {
+            if (el instanceof HTMLCanvasElement) {
+              outW = Math.max(outW, el.width);
+              outH = Math.max(outH, el.height);
+            } else if (el instanceof SVGSVGElement) {
+              const dim = resolveSvgDimensions(el);
+              outW = Math.max(outW, Math.round(dim.w * scale));
+              outH = Math.max(outH, Math.round(dim.h * scale));
+            }
+          }
+        }
+        if (outW <= 0 || outH <= 0) return;
+
+        const outCanvas = document.createElement('canvas');
+        outCanvas.width = outW;
+        outCanvas.height = outH;
+        const ctx = outCanvas.getContext?.('2d');
+        if (!ctx) return;
+
+        let bgColor = '';
+        if (typeof window !== 'undefined' && typeof getComputedStyle === 'function') {
+          const rootStyle = getComputedStyle(document.documentElement);
+          bgColor =
+            rootStyle.getPropertyValue('--chart-plot-bg').trim() ||
+            rootStyle.getPropertyValue('--chart-bg').trim() ||
+            rootStyle.getPropertyValue('--bg').trim() ||
+            getComputedStyle(container).backgroundColor ||
+            '';
+        }
+        if (bgColor && bgColor !== 'transparent') {
+          ctx.fillStyle = bgColor;
+          ctx.fillRect(0, 0, outW, outH);
+        }
+
+        for (const el of layers) {
+          const elRect = el.getBoundingClientRect();
+          const hasElBox = hasContainerBox && elRect.width > 0 && elRect.height > 0;
+          const dx = hasElBox ? Math.round((elRect.left - containerRect.left) * scale) : 0;
+          const dy = hasElBox ? Math.round((elRect.top - containerRect.top) * scale) : 0;
+          const dw = hasElBox ? Math.round(elRect.width * scale) : outW;
+          const dh = hasElBox ? Math.round(elRect.height * scale) : outH;
+
+          if (el instanceof HTMLCanvasElement) {
+            ctx.drawImage(el, dx, dy, dw, dh);
+          } else if (el instanceof SVGSVGElement) {
+            const dim = resolveSvgDimensions(el);
+            if (dim.w <= 0 || dim.h <= 0) continue;
+            const markup = serializeStyledSvg(el, dim.w, dim.h);
+            const img = await loadSvgImage(markup);
+            if (img) {
+              ctx.drawImage(img, dx, dy, dw, dh);
+            }
+          }
+        }
+
+        if (typeof outCanvas.toBlob === 'function') {
+          const baseName = (filename || 'gecko-scope').replace(/\s+/g, '_');
+          outCanvas.toBlob((blob) => {
+            if (!blob) {
+              console.warn('Scope PNG export produced an empty image blob.');
+              return;
+            }
+            const url = URL.createObjectURL(blob);
+            const anchor = document.createElement('a');
+            anchor.href = url;
+            anchor.download = `${baseName}.png`;
+            anchor.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+          }, 'image/png');
+        }
+      } catch (err) {
+        console.warn('Scope PNG export failed:', err);
+      }
+    })();
   }, [chartContainerRef, filename]);
 
   const handleOpenChartContextMenu = useCallback(

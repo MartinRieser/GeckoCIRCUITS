@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, afterEach, vi } from 'vitest';
-import { render, screen, fireEvent, cleanup, renderHook, within } from '@testing-library/react';
+import { render, screen, fireEvent, cleanup, renderHook, within, waitFor } from '@testing-library/react';
 import { ScopeViewTab, sampleIndexAt, inferSignalUnit } from '../src/simulation/ScopeViewTab';
 import * as chartData from '../src/simulation/chartData';
 import {
@@ -1501,12 +1501,13 @@ describe('Oscilloscope GUI & Controls', () => {
       }
     });
 
-    it('composites chart canvas with computed CSS token background and downloads a PNG', () => {
+    it('composites chart canvas and SVG layers with computed CSS token background and downloads a PNG', async () => {
       const origCreateObjUrl = window.URL.createObjectURL;
       const origRevokeObjUrl = window.URL.revokeObjectURL;
       const origCreateElement = document.createElement.bind(document);
       const origGetComputedStyle = window.getComputedStyle.bind(window);
       const origAnchorClick = HTMLAnchorElement.prototype.click;
+      const origImage = window.Image;
 
       const fillRect = vi.fn();
       const drawImage = vi.fn();
@@ -1520,8 +1521,19 @@ describe('Oscilloscope GUI & Controls', () => {
         cb(new Blob(['png'], { type: 'image/png' }));
       });
       const clickedDownloads: string[] = [];
+      let loadedSvgImages = 0;
 
-      window.URL.createObjectURL = vi.fn(() => 'blob:mock-png');
+      class MockImage {
+        onload: (() => void) | null = null;
+        onerror: ((err: unknown) => void) | null = null;
+        set src(_value: string) {
+          loadedSvgImages++;
+          queueMicrotask(() => this.onload?.());
+        }
+      }
+
+      window.Image = MockImage as unknown as typeof Image;
+      window.URL.createObjectURL = vi.fn(() => 'blob:mock-asset');
       window.URL.revokeObjectURL = vi.fn();
       HTMLAnchorElement.prototype.click = function mockClick(this: HTMLAnchorElement) {
         clickedDownloads.push(this.download);
@@ -1560,18 +1572,94 @@ describe('Oscilloscope GUI & Controls', () => {
         const chartCanvas = origCreateElement('canvas');
         chartCanvas.width = 800;
         chartCanvas.height = 400;
-        chartContainer.appendChild(chartCanvas);
+        chartContainer.insertBefore(chartCanvas, chartContainer.firstChild);
 
         fireEvent.click(screen.getByTestId('scope-export-png-btn'));
 
+        await waitFor(() => {
+          expect(clickedDownloads).toEqual(['buck_converter.png']);
+        });
         expect(mockCtx.fillStyle).toBe('rgb(11, 17, 32)');
-        expect(fillRect).toHaveBeenCalledWith(0, 0, 800, 400);
-        expect(drawImage).toHaveBeenCalledWith(chartCanvas, 0, 0, 800, 400);
+        expect(fillRect).toHaveBeenCalledWith(0, 0, 1000, 480);
+        // Canvas trace layer + SVG axes/labels layer both drawn
+        expect(drawImage).toHaveBeenCalledWith(chartCanvas, 0, 0, 1000, 480);
+        expect(loadedSvgImages).toBeGreaterThanOrEqual(1);
+        expect(drawImage.mock.calls.length).toBeGreaterThanOrEqual(2);
         expect(toBlob).toHaveBeenCalledTimes(1);
-        expect(window.URL.createObjectURL).toHaveBeenCalledTimes(1);
-        expect(clickedDownloads).toEqual(['buck_converter.png']);
       } finally {
         vi.restoreAllMocks();
+        window.Image = origImage;
+        window.URL.createObjectURL = origCreateObjUrl;
+        window.URL.revokeObjectURL = origRevokeObjUrl;
+        HTMLAnchorElement.prototype.click = origAnchorClick;
+      }
+    });
+
+    it('exports SVG-only chart (forced-SVG mode) to PNG when no canvas is present', async () => {
+      const origCreateObjUrl = window.URL.createObjectURL;
+      const origRevokeObjUrl = window.URL.revokeObjectURL;
+      const origCreateElement = document.createElement.bind(document);
+      const origAnchorClick = HTMLAnchorElement.prototype.click;
+      const origImage = window.Image;
+
+      const drawImage = vi.fn();
+      const mockCtx = {
+        fillStyle: '',
+        fillRect: vi.fn(),
+        drawImage,
+      };
+      const toBlob = vi.fn((cb: BlobCallback) => {
+        cb(new Blob(['png'], { type: 'image/png' }));
+      });
+      const clickedDownloads: string[] = [];
+
+      class MockImage {
+        onload: (() => void) | null = null;
+        onerror: ((err: unknown) => void) | null = null;
+        set src(_value: string) {
+          queueMicrotask(() => this.onload?.());
+        }
+      }
+
+      window.Image = MockImage as unknown as typeof Image;
+      window.URL.createObjectURL = vi.fn(() => 'blob:mock-svg-png');
+      window.URL.revokeObjectURL = vi.fn();
+      HTMLAnchorElement.prototype.click = function mockClick(this: HTMLAnchorElement) {
+        clickedDownloads.push(this.download);
+      };
+      vi.spyOn(document, 'createElement').mockImplementation((tagName: string, options?: ElementCreationOptions) => {
+        const el = origCreateElement(tagName, options);
+        if (tagName.toLowerCase() === 'canvas') {
+          (el as HTMLCanvasElement).getContext = (() => mockCtx) as unknown as HTMLCanvasElement['getContext'];
+          (el as HTMLCanvasElement).toBlob = toBlob;
+        }
+        return el;
+      });
+
+      try {
+        const { container } = render(
+          <ScopeViewTab
+            selectedScope="SCOPE.1"
+            components={dummyComponents}
+            results={dummyResults}
+            displayLayout="overlay"
+            filename="svg mode"
+          />,
+        );
+
+        expect(container.querySelector('.dso-chart-container canvas')).toBeNull();
+        expect(container.querySelector('.dso-chart-container svg.full-waveform-svg')).not.toBeNull();
+
+        fireEvent.click(screen.getByTestId('scope-export-png-btn'));
+
+        await waitFor(() => {
+          expect(clickedDownloads).toEqual(['svg_mode.png']);
+        });
+        expect(drawImage).toHaveBeenCalledTimes(1);
+        expect(toBlob).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.restoreAllMocks();
+        window.Image = origImage;
         window.URL.createObjectURL = origCreateObjUrl;
         window.URL.revokeObjectURL = origRevokeObjUrl;
         HTMLAnchorElement.prototype.click = origAnchorClick;
