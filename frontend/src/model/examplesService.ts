@@ -68,19 +68,33 @@ function saveLocalCustomExamples(custom: ManagedExample[]) {
 }
 
 /**
- * Loads all available circuit examples from the backend or localStorage fallback.
+ * Returns the last cached examples list from localStorage without loading
+ * the embedded `examples.ts` fallback bundle.
+ */
+export function getCachedExamples(): ManagedExample[] {
+  try {
+    const raw = localStorage.getItem(CACHED_EXAMPLES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Loads all available circuit examples from the backend REST API, falling back
+ * to a dynamic import of embedded `examples.ts` only when the endpoint is
+ * unreachable or returns no examples.
  */
 export async function loadAllExamples(): Promise<ManagedExample[]> {
   const map = new Map<string, ManagedExample>();
-  const builtInExamples = await getBuiltInExamples();
-  for (const ex of builtInExamples) {
-    map.set(ex.id, { ...ex, custom: false });
-  }
 
-  // 1. Try fetching from backend REST API
+  // 1. Try fetching from backend REST API first
+  let loadedRemote = false;
   try {
     const remote = await listExamplesApi();
-    if (Array.isArray(remote)) {
+    if (Array.isArray(remote) && remote.length > 0) {
       for (const dto of remote as ExampleDto[]) {
         map.set(dto.id, {
           id: dto.id,
@@ -91,12 +105,21 @@ export async function loadAllExamples(): Promise<ManagedExample[]> {
           custom: dto.custom ?? false,
         });
       }
+      loadedRemote = true;
     }
   } catch {
-    // Backend offline / unavailable, fall through to local cache
+    // Backend offline / unavailable, fall through to lazy built-in fallback
   }
 
-  // 2. Also merge any local-only custom examples
+  // 2. Fallback to embedded built-in examples only when REST returned nothing / failed
+  if (!loadedRemote) {
+    const builtInExamples = await getBuiltInExamples();
+    for (const ex of builtInExamples) {
+      map.set(ex.id, { ...ex, custom: false });
+    }
+  }
+
+  // 3. Also merge any local-only custom examples
   const local = getLocalCustomExamples();
   for (const loc of local) {
     if (!map.has(loc.id)) {
