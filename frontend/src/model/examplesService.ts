@@ -124,7 +124,7 @@ export async function loadAllExamples(): Promise<ManagedExample[]> {
     });
   }
 
-  // 3. Also merge any local-only custom examples
+  // 4. Also merge any local-only custom examples
   const local = getLocalCustomExamples();
   for (const loc of local) {
     if (!map.has(loc.id)) {

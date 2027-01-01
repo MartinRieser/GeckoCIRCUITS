@@ -1807,7 +1807,7 @@ public class HeadlessSimulationEngine {
                 .totalTimeSteps(clampStep(currentStep))
                 .simulatedTime(earlyStopped ? earlyStopTime : (currentStep > 0L ? s.lastCompletedTime : 0.0))
                 .warnings(collectEngineWarnings())
-                .metadata("solver", settings.getSolverType().toString())
+                .metadata("solver", matrixSolver.getSolverType().toString())
                 .metadata("matrixSolver", matrixSolver.getClass().getSimpleName())
                 .metadata("adaptive", stepController != null)
                 .metadata("pwmEventStepping", s.pwmEventStepping)
