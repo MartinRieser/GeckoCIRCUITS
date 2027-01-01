@@ -2071,3 +2071,415 @@
 .sim-scope-select-wrap {
   margin-bottom: 8px;
 }
+
+/* ==========================================================================
+   ControlBlockPinsEditor & ControlBlockTasksEditor
+   ========================================================================== */
+.cb-pins-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cb-stepper {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cb-stepper-btn {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 18px;
+}
+
+.cb-stepper-input {
+  width: 42px;
+  padding: 1px 4px;
+  font-size: 11px;
+  text-align: center;
+  flex: none;
+}
+
+.cb-pin-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 4px;
+  background: transparent;
+}
+
+.cb-pin-row.highlighted {
+  background: var(--accent-glow);
+}
+
+.cb-pin-grid {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 5px;
+  align-items: center;
+}
+
+.cb-pin-header-grid {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  gap: 5px;
+  font-size: 9.5px;
+  opacity: 0.55;
+  padding: 0 2px;
+}
+
+.cb-pin-badge {
+  font-size: 10px;
+  text-align: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.cb-pin-badge.highlighted {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cb-pin-input {
+  font-size: 11px;
+  padding: 3px 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.cb-pin-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cb-pin-move-btn {
+  padding: 2px 4px;
+  font-size: 9.5px;
+  opacity: 0.7;
+}
+
+.cb-pin-move-btn:disabled {
+  opacity: 0.3;
+}
+
+.cb-pin-insert-btn {
+  padding: 2px 4px;
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.cb-pin-alias-btn {
+  padding: 2px 5px;
+  font-size: 10px;
+  opacity: 0.65;
+}
+
+.cb-pin-alias-btn.expanded {
+  opacity: 1;
+}
+
+.cb-pin-alias-btn.has-alias {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.cb-pin-imm-btn {
+  padding: 2px 5px;
+  font-size: 10px;
+  opacity: 0.55;
+}
+
+.cb-pin-imm-btn.active {
+  opacity: 1;
+  border-color: var(--wire);
+  color: var(--wire);
+}
+
+.cb-pin-alias-prefix {
+  font-size: 9.5px;
+  opacity: 0.65;
+  text-align: right;
+  font-family: var(--font-mono);
+}
+
+.cb-pin-alias-input {
+  font-size: 10.5px;
+  padding: 2px 6px;
+  min-width: 0;
+  width: 100%;
+}
+
+.cb-pin-alias-clear {
+  padding: 1px 5px;
+  font-size: 10px;
+}
+
+.cb-pinout-card {
+  background: var(--input-bg);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px 6px 4px;
+}
+
+.cb-pinout-card.compact {
+  padding: 4px 6px;
+}
+
+.cb-pinout-svg {
+  display: block;
+  max-height: 190px;
+}
+
+.cb-pinout-chassis {
+  fill: rgba(74, 222, 128, 0.08);
+  stroke: var(--color-control);
+}
+
+.cb-pinout-divider {
+  stroke: var(--color-control);
+  stroke-opacity: 0.4;
+}
+
+.cb-pinout-header-text {
+  fill: var(--color-control);
+  font-family: monospace;
+  font-weight: bold;
+}
+
+.cb-pinout-pin {
+  cursor: pointer;
+  outline: none;
+}
+
+.cb-pinout-highlight {
+  fill: rgba(56, 189, 248, 0.18);
+  stroke: rgba(56, 189, 248, 0.55);
+}
+
+.cb-pinout-lead {
+  stroke: var(--color-control);
+}
+
+.cb-pinout-pin.highlighted .cb-pinout-lead {
+  stroke: var(--accent);
+}
+
+.cb-pinout-dot {
+  fill: var(--color-control);
+}
+
+.cb-pinout-pin.highlighted .cb-pinout-dot {
+  fill: var(--accent);
+}
+
+.cb-pinout-index {
+  fill: var(--text-muted);
+  font-family: monospace;
+  font-weight: normal;
+}
+
+.cb-pinout-pin.highlighted .cb-pinout-index {
+  fill: var(--accent);
+  font-weight: bold;
+}
+
+.cb-pinout-label {
+  fill: var(--color-control);
+  font-family: monospace;
+}
+
+.cb-pinout-pin.highlighted .cb-pinout-label {
+  fill: var(--text);
+}
+
+.cb-width-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding-top: 4px;
+  margin-top: 2px;
+  border-top: 1px solid var(--border);
+}
+
+.cb-width-bar.compact {
+  padding-top: 0;
+  margin-top: 0;
+  border-top: none;
+}
+
+.cb-width-label {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+.cb-width-controls {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cb-width-select {
+  width: 92px;
+  padding: 1px 5px;
+  font-size: 10.5px;
+}
+
+.cb-width-autofit {
+  padding: 1px 7px;
+  font-size: 10.5px;
+}
+
+.cb-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 4px;
+}
+
+.cb-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  opacity: 0.88;
+}
+
+.cb-section-title-hint {
+  font-weight: 400;
+  opacity: 0.7;
+}
+
+.cb-pins-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* ControlBlockTasksEditor */
+.cb-tasks-root {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.cb-tasks-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.cb-tasks-hint {
+  font-size: 11px;
+  opacity: 0.75;
+}
+
+.cb-tasks-add-btn {
+  padding: 2px 8px;
+  font-size: 11px;
+}
+
+.cb-tasks-empty {
+  font-size: 11px;
+  opacity: 0.65;
+  font-style: italic;
+  padding: 6px 0;
+}
+
+.cb-task-card {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px;
+  background: var(--surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.cb-task-card.selected {
+  border-color: var(--accent);
+  background: var(--accent-glow);
+}
+
+.cb-task-header {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.cb-task-drag-handle {
+  cursor: grab;
+  font-size: 11px;
+  opacity: 0.6;
+  padding: 0 2px;
+}
+
+.cb-task-rank {
+  font-size: 10px;
+}
+
+.cb-task-name-input {
+  flex: 1;
+  font-size: 11px;
+  padding: 2px 6px;
+  font-family: var(--font-mono, monospace);
+}
+
+.cb-task-icon-btn {
+  padding: 1px 5px;
+  font-size: 10px;
+}
+
+.cb-task-grid-mode {
+  display: grid;
+  grid-template-columns: 1fr 78px;
+  gap: 4px;
+}
+
+.cb-task-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.cb-task-grid-pin {
+  display: grid;
+  grid-template-columns: 1fr 1fr 56px 56px;
+  gap: 4px;
+}
+
+.cb-task-grid-sig {
+  display: grid;
+  grid-template-columns: 1fr 80px 56px;
+  gap: 4px;
+}
+
+.cb-task-grid-pwm {
+  display: grid;
+  grid-template-columns: 1fr 1fr 56px;
+  gap: 4px;
+}
+
+.cb-task-grid-div {
+  display: grid;
+  grid-template-columns: 1fr 72px;
+  gap: 4px;
+}
+
+.cb-task-pwm-col {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.cb-task-input {
+  font-size: 11px;
+  padding: 2px 6px;
+}
+
+.cb-task-input-compact {
+  font-size: 11px;
+  padding: 2px 4px;
+}

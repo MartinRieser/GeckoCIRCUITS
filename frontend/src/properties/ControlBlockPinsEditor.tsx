@@ -123,11 +123,10 @@ const TerminalCountStepper: React.FC<TerminalCountStepperProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 3 }}>
+    <div className="cb-stepper">
       <button
         type="button"
-        className="script-ide-btn"
-        style={{ padding: '0 6px', fontSize: 11, lineHeight: '18px' }}
+        className="script-ide-btn cb-stepper-btn"
         disabled={value <= min}
         onClick={() => onCommit(Math.max(min, value - 1))}
         title={decTitle}
@@ -141,8 +140,7 @@ const TerminalCountStepper: React.FC<TerminalCountStepperProps> = ({
         type="number"
         min={min}
         max={max}
-        className="prop-input"
-        style={{ width: 42, padding: '1px 4px', fontSize: 11, textAlign: 'center', flex: 'none' }}
+        className="prop-input cb-stepper-input"
         value={draft}
         onChange={(e) => {
           const nextRaw = e.target.value;
@@ -162,8 +160,7 @@ const TerminalCountStepper: React.FC<TerminalCountStepperProps> = ({
       />
       <button
         type="button"
-        className="script-ide-btn"
-        style={{ padding: '0 6px', fontSize: 11, lineHeight: '18px' }}
+        className="script-ide-btn cb-stepper-btn"
         disabled={value >= max}
         onClick={() => onCommit(Math.min(max, value + 1))}
         title={incTitle}
@@ -232,33 +229,11 @@ const PinRow: React.FC<PinRowProps> = ({
     <div
       onMouseEnter={onActivate}
       onMouseLeave={onDeactivate}
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 3,
-        padding: '2px',
-        borderRadius: 4,
-        background: isHighlighted ? 'rgba(56, 189, 248, 0.08)' : 'transparent',
-      }}
+      className={`cb-pin-row${isHighlighted ? ' highlighted' : ''}`}
     >
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '36px minmax(0, 1fr) auto',
-          gap: 5,
-          alignItems: 'center',
-        }}
-      >
+      <div className="cb-pin-grid">
         <span
-          className="workspace-tab-badge"
-          style={{
-            fontSize: 10,
-            textAlign: 'center',
-            justifyContent: 'center',
-            cursor: 'pointer',
-            borderColor: isHighlighted ? '#38bdf8' : undefined,
-            color: isHighlighted ? '#38bdf8' : undefined,
-          }}
+          className={`workspace-tab-badge cb-pin-badge${isHighlighted ? ' highlighted' : ''}`}
           title={
             isInput
               ? isTrig
@@ -273,8 +248,7 @@ const PinRow: React.FC<PinRowProps> = ({
         <input
           ref={inputRef}
           type="text"
-          className="prop-input"
-          style={{ fontSize: 11, padding: '3px 6px', minWidth: 0, width: '100%' }}
+          className="prop-input cb-pin-input"
           placeholder={`${side}${index} (net & port name)`}
           title={`Schematic wire net label — also used as ${codePrefix}.<name> in code unless a local alias is set`}
           value={netVal}
@@ -282,13 +256,12 @@ const PinRow: React.FC<PinRowProps> = ({
           onBlur={onDeactivate}
           onChange={(e) => onChangeNet(e.target.value)}
         />
-        <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+        <div className="cb-pin-actions">
           {showReorder && (
             <>
               <button
                 type="button"
-                className="script-ide-btn"
-                style={{ padding: '2px 4px', fontSize: 9.5, opacity: index === 0 ? 0.3 : 0.7 }}
+                className="script-ide-btn cb-pin-move-btn"
                 disabled={index === 0}
                 onClick={() => onMove?.(-1)}
                 title={`Move ${side}${index} up`}
@@ -298,12 +271,7 @@ const PinRow: React.FC<PinRowProps> = ({
               </button>
               <button
                 type="button"
-                className="script-ide-btn"
-                style={{
-                  padding: '2px 4px',
-                  fontSize: 9.5,
-                  opacity: index >= totalCount - 1 ? 0.3 : 0.7,
-                }}
+                className="script-ide-btn cb-pin-move-btn"
                 disabled={index >= totalCount - 1}
                 onClick={() => onMove?.(1)}
                 title={`Move ${side}${index} down`}
@@ -316,8 +284,7 @@ const PinRow: React.FC<PinRowProps> = ({
           {onInsertToken && (
             <button
               type="button"
-              className="script-ide-btn"
-              style={{ padding: '2px 4px', fontSize: 10, opacity: 0.75 }}
+              className="script-ide-btn cb-pin-insert-btn"
               onClick={onInsertToken}
               title={`Insert ${codePrefix}.${resolvedName} into script`}
               aria-label={`Insert ${codePrefix}.${resolvedName}`}
@@ -327,14 +294,7 @@ const PinRow: React.FC<PinRowProps> = ({
           )}
           <button
             type="button"
-            className="script-ide-btn"
-            style={{
-              padding: '2px 5px',
-              fontSize: 10,
-              opacity: showAliasRow ? 1 : 0.65,
-              borderColor: hasDistinctAlias ? 'var(--accent)' : undefined,
-              color: hasDistinctAlias ? 'var(--accent)' : undefined,
-            }}
+            className={`script-ide-btn cb-pin-alias-btn${showAliasRow ? ' expanded' : ''}${hasDistinctAlias ? ' has-alias' : ''}`}
             onClick={() => onToggleAlias(showAliasRow)}
             aria-label={`Toggle local alias for ${side}${index}`}
             title={
@@ -350,16 +310,9 @@ const PinRow: React.FC<PinRowProps> = ({
           {!isInput && onToggleImmediate && (
             <button
               type="button"
-              className="script-ide-btn"
+              className={`script-ide-btn cb-pin-imm-btn${immVal ? ' active' : ''}`}
               aria-pressed={immVal}
               aria-label={`Toggle immediate output for ${side}${index}`}
-              style={{
-                padding: '2px 5px',
-                fontSize: 10,
-                opacity: immVal ? 1 : 0.55,
-                borderColor: immVal ? '#f59e0b' : undefined,
-                color: immVal ? '#f59e0b' : undefined,
-              }}
               onClick={onToggleImmediate}
               title="Immediate: bypass per-task shadow-register pipeline delay on this output"
             >
@@ -370,28 +323,13 @@ const PinRow: React.FC<PinRowProps> = ({
       </div>
 
       {showAliasRow && (
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: '36px minmax(0, 1fr) auto',
-            gap: 5,
-            alignItems: 'center',
-          }}
-        >
-          <span
-            style={{
-              fontSize: 9.5,
-              opacity: 0.65,
-              textAlign: 'right',
-              fontFamily: 'var(--font-mono)',
-            }}
-          >
+        <div className="cb-pin-grid">
+          <span className="cb-pin-alias-prefix">
             ↳ {codePrefix}.
           </span>
           <input
             type="text"
-            className="prop-input"
-            style={{ fontSize: 10.5, padding: '2px 6px', minWidth: 0, width: '100%' }}
+            className="prop-input cb-pin-alias-input"
             placeholder={netVal ? `${netVal} (same as net)` : `${codePrefix}${index}`}
             title="Local code alias overriding the net name inside this block only"
             value={rawAlias}
@@ -401,8 +339,7 @@ const PinRow: React.FC<PinRowProps> = ({
           />
           <button
             type="button"
-            className="script-ide-btn"
-            style={{ padding: '1px 5px', fontSize: 10 }}
+            className="script-ide-btn cb-pin-alias-clear"
             title="Clear alias and use schematic net name"
             onClick={onClearAlias}
           >
@@ -535,22 +472,14 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
   const previewHeaderText = truncatePreviewLabel(rawHeaderText, maxHeaderChars);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="cb-pins-root">
       {/* Live Mini-Schematic Pinout Preview (SVG hidden in compact sidebar mode; width controls remain accessible) */}
-      <div
-        className="pinout-preview-card"
-        style={{
-          background: 'rgba(15, 23, 42, 0.55)',
-          border: '1px solid var(--border)',
-          borderRadius: 6,
-          padding: compact ? '4px 6px' : '6px 6px 4px',
-        }}
-      >
+      <div className={`pinout-preview-card cb-pinout-card${compact ? ' compact' : ''}`}>
         {!compact && (
           <svg
             width="100%"
             viewBox={`0 0 ${svgW} ${svgH}`}
-            style={{ display: 'block', maxHeight: 190 }}
+            className="cb-pinout-svg"
             aria-label="Block pinout preview"
           >
           {/* Chassis */}
@@ -560,8 +489,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
             width={boxW}
             height={boxH}
             rx={4}
-            fill="rgba(74, 222, 128, 0.08)"
-            stroke="#4ade80"
+            className="cb-pinout-chassis"
             strokeWidth={1.3}
           />
           {/* Header divider */}
@@ -570,8 +498,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
             y1={boxY + headerH}
             x2={boxX + boxW}
             y2={boxY + headerH}
-            stroke="#4ade80"
-            strokeOpacity={0.4}
+            className="cb-pinout-divider"
             strokeWidth={1}
           />
           {/* Header title */}
@@ -581,9 +508,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
             textAnchor="middle"
             dominantBaseline="middle"
             fontSize={9.5}
-            fontFamily="monospace"
-            fontWeight="bold"
-            fill="#4ade80"
+            className="cb-pinout-header-text"
           >
             <title>{rawHeaderText}</title>
             {previewHeaderText}
@@ -605,7 +530,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                 role="button"
                 tabIndex={0}
                 aria-label={`Edit input pin x${idx} (${inResolved[idx]})`}
-                style={{ cursor: 'pointer', outline: 'none' }}
+                className={`cb-pinout-pin${isHighlighted ? ' highlighted' : ''}`}
                 onMouseEnter={() => setActivePin(key)}
                 onMouseLeave={() => setActivePin((cur) => (cur === key ? null : cur))}
                 onFocus={() => setActivePin(key)}
@@ -641,8 +566,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                     width={leadLen + 24 + boxW / 2 - 2}
                     height={15}
                     rx={3}
-                    fill="rgba(56, 189, 248, 0.18)"
-                    stroke="rgba(56, 189, 248, 0.55)"
+                    className="cb-pinout-highlight"
                     strokeWidth={0.8}
                   />
                 )}
@@ -651,14 +575,14 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   y1={y}
                   x2={boxX}
                   y2={y}
-                  stroke={isHighlighted ? '#38bdf8' : '#4ade80'}
+                  className="cb-pinout-lead"
                   strokeWidth={isHighlighted ? 2 : 1.3}
                 />
                 <circle
                   cx={boxX - leadLen}
                   cy={y}
                   r={isHighlighted ? 2.8 : 2}
-                  fill={isHighlighted ? '#38bdf8' : '#4ade80'}
+                  className="cb-pinout-dot"
                 />
                 <text
                   x={boxX - leadLen - 5}
@@ -666,9 +590,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   textAnchor="end"
                   dominantBaseline="middle"
                   fontSize={9}
-                  fontFamily="monospace"
-                  fontWeight={isHighlighted ? 'bold' : 'normal'}
-                  fill={isHighlighted ? '#38bdf8' : '#94a3b8'}
+                  className="cb-pinout-index"
                 >
                   {isTrig ? `>x${idx}` : `x${idx}`}
                 </text>
@@ -676,7 +598,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   <polyline
                     points={`${boxX},${y - 3.5} ${boxX + 4.5},${y} ${boxX},${y + 3.5}`}
                     fill="none"
-                    stroke={isHighlighted ? '#38bdf8' : '#4ade80'}
+                    className="cb-pinout-lead"
                     strokeWidth={1.2}
                   />
                 )}
@@ -686,8 +608,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   textAnchor="start"
                   dominantBaseline="middle"
                   fontSize={9}
-                  fontFamily="monospace"
-                  fill={isHighlighted ? '#e0f2fe' : '#86efac'}
+                  className="cb-pinout-label"
                 >
                   {resolvedLabel}
                 </text>
@@ -711,7 +632,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                 role="button"
                 tabIndex={0}
                 aria-label={`Edit output pin y${idx} (${outResolved[idx]})`}
-                style={{ cursor: 'pointer', outline: 'none' }}
+                className={`cb-pinout-pin${isHighlighted ? ' highlighted' : ''}`}
                 onMouseEnter={() => setActivePin(key)}
                 onMouseLeave={() => setActivePin((cur) => (cur === key ? null : cur))}
                 onFocus={() => setActivePin(key)}
@@ -747,8 +668,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                     width={leadLen + 24 + boxW / 2 - 2}
                     height={15}
                     rx={3}
-                    fill="rgba(56, 189, 248, 0.18)"
-                    stroke="rgba(56, 189, 248, 0.55)"
+                    className="cb-pinout-highlight"
                     strokeWidth={0.8}
                   />
                 )}
@@ -757,14 +677,14 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   y1={y}
                   x2={boxX + boxW + leadLen}
                   y2={y}
-                  stroke={isHighlighted ? '#38bdf8' : '#4ade80'}
+                  className="cb-pinout-lead"
                   strokeWidth={isHighlighted ? 2 : 1.3}
                 />
                 <circle
                   cx={boxX + boxW + leadLen}
                   cy={y}
                   r={isHighlighted ? 2.8 : 2}
-                  fill={isHighlighted ? '#38bdf8' : '#4ade80'}
+                  className="cb-pinout-dot"
                 />
                 <text
                   x={boxX + boxW + leadLen + 5}
@@ -772,9 +692,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   textAnchor="start"
                   dominantBaseline="middle"
                   fontSize={9}
-                  fontFamily="monospace"
-                  fontWeight={isHighlighted ? 'bold' : 'normal'}
-                  fill={isHighlighted ? '#38bdf8' : '#94a3b8'}
+                  className="cb-pinout-index"
                 >
                   y{idx}
                 </text>
@@ -784,8 +702,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
                   textAnchor="end"
                   dominantBaseline="middle"
                   fontSize={9}
-                  fontFamily="monospace"
-                  fill={isHighlighted ? '#e0f2fe' : '#86efac'}
+                  className="cb-pinout-label"
                 >
                   {immVal ? `⚡${display}` : display}
                 </text>
@@ -797,23 +714,12 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
         )}
 
         {/* Compact Box Width Control */}
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 6,
-            paddingTop: compact ? 0 : 4,
-            marginTop: compact ? 0 : 2,
-            borderTop: compact ? 'none' : '1px solid rgba(148, 163, 184, 0.12)',
-          }}
-        >
-          <span style={{ fontSize: 10, opacity: 0.72 }}>Schematic Width</span>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+        <div className={`cb-width-bar${compact ? ' compact' : ''}`}>
+          <span className="cb-width-label">Schematic Width</span>
+          <div className="cb-width-controls">
             <select
               aria-label="Box Half-Width"
-              className="prop-input"
-              style={{ width: 92, padding: '1px 5px', fontSize: 10.5 }}
+              className="prop-input cb-width-select"
               value={currentHalfW}
               onChange={(e) =>
                 onChangeConfig({ ...config, boxHalfWidth: parseInt(e.target.value, 10) || 0 })
@@ -825,8 +731,7 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
             </select>
             <button
               type="button"
-              className="script-ide-btn"
-              style={{ padding: '1px 7px', fontSize: 10.5 }}
+              className="script-ide-btn cb-width-autofit"
               onClick={handleAutoWidth}
               title="Compute integer grid width to fit all pin names inside the block"
             >
@@ -838,17 +743,9 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
 
       {/* Input Pins */}
       <div>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 6,
-            marginBottom: 4,
-          }}
-        >
-          <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.88 }}>
-            Inputs <span style={{ fontWeight: 400, opacity: 0.7 }}>(<code>in.&lt;name&gt;</code>)</span>
+        <div className="cb-section-header">
+          <div className="cb-section-title">
+            Inputs <span className="cb-section-title-hint">(<code>in.&lt;name&gt;</code>)</span>
           </div>
           {onInCountChange && (
             <TerminalCountStepper
@@ -867,17 +764,8 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
         </div>
 
         {inCount > 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '36px minmax(0, 1fr) auto',
-                gap: 5,
-                fontSize: 9.5,
-                opacity: 0.55,
-                padding: '0 2px',
-              }}
-            >
+          <div className="cb-pins-list">
+            <div className="cb-pin-header-grid">
               <span>Pin</span>
               <span>Port / Net Name</span>
               <span>Actions</span>
@@ -934,17 +822,9 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
 
       {/* Output Pins */}
       <div>
-        <div
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 6,
-            marginBottom: 4,
-          }}
-        >
-          <div style={{ fontSize: 11, fontWeight: 600, opacity: 0.88 }}>
-            Outputs <span style={{ fontWeight: 400, opacity: 0.7 }}>(<code>out.&lt;name&gt;</code>)</span>
+        <div className="cb-section-header">
+          <div className="cb-section-title">
+            Outputs <span className="cb-section-title-hint">(<code>out.&lt;name&gt;</code>)</span>
           </div>
           {onOutCountChange && (
             <TerminalCountStepper
@@ -962,17 +842,8 @@ export const ControlBlockPinsEditor: React.FC<ControlBlockPinsEditorProps> = ({
           )}
         </div>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: '36px minmax(0, 1fr) auto',
-              gap: 5,
-              fontSize: 9.5,
-              opacity: 0.55,
-              padding: '0 2px',
-            }}
-          >
+        <div className="cb-pins-list">
+          <div className="cb-pin-header-grid">
             <span>Pin</span>
             <span>Port / Net Name</span>
             <span>Actions</span>
