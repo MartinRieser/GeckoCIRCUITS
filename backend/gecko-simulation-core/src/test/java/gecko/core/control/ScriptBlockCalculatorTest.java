@@ -465,4 +465,63 @@ class ScriptBlockCalculatorTest {
         assertTrue(hookCalls[0] > 0);
         assertEquals(10.0, calc.snapshot().variables().get("acc"), 1e-12);
     }
+
+    @Test
+    void midScriptExceptionAfterArrayWriteDoesNotMutatePersistedArrayState() throws Exception {
+        for (boolean useBytecodeVm : new boolean[]{false, true}) {
+            String vars = "double[] buf = {1.0, 2.0};";
+            String code = """
+                    if (u1 > 0.0) {
+                        buf[0] = 999.0;
+                    }
+                    yOUT[0] = buf[0];
+                    """;
+            ScriptBlockCalculator calc = new ScriptBlockCalculator(1, 1, code, "", vars);
+            calc.setBytecodeVmEnabled(useBytecodeVm);
+            assertTrue(calc.isCompiled(), "Compile error: " + calc.getCompileError());
+            ConstantCalculator in = new ConstantCalculator(0.0);
+            calc.setInputSignal(0, in, 0);
+            calc.initializeAtSimulationStart(1e-6);
+
+            // Baseline step persists initial buf = {1.0, 2.0}
+            calc.calculateYOUT(1e-6);
+            assertEquals(1.0, calc._outputSignal[0][0], 1e-12);
+
+            // Trigger an exception inside the fast-path try block AFTER buf[0] = 999.0 runs
+            double[] savedOut0 = calc._outputSignal[0];
+            calc._outputSignal[0] = null;
+            calc._inputSignal[0][0] = 1.0;
+            calc.calculateYOUT(1e-6);
+
+            // Restore output buffer and verify persisted buf[0] was NOT mutated
+            calc._outputSignal[0] = savedOut0;
+            calc._inputSignal[0][0] = 0.0;
+            calc.calculateYOUT(1e-6);
+            assertEquals(1.0, calc._outputSignal[0][0], 1e-12,
+                    "Mid-step exception must not mutate persisted array state (bytecodeVm=" + useBytecodeVm + ")");
+        }
+    }
+
+    @Test
+    void arrayAssignmentDoesNotAliasPersistedArraySlotsAcrossSteps() throws Exception {
+        for (boolean useBytecodeVm : new boolean[]{false, true}) {
+            String vars = "double[] a = {1.0, 2.0};\ndouble[] b = {0.0, 0.0};";
+            String code = """
+                    b = a;
+                    b[0] = 99.0;
+                    yOUT[0] = a[0];
+                    """;
+            ScriptBlockCalculator calc = new ScriptBlockCalculator(0, 1, code, "", vars);
+            calc.setBytecodeVmEnabled(useBytecodeVm);
+            assertTrue(calc.isCompiled(), "Compile error: " + calc.getCompileError());
+            calc.initializeAtSimulationStart(1e-6);
+
+            calc.calculateYOUT(1e-6);
+            assertEquals(1.0, calc._outputSignal[0][0], 1e-12,
+                    "First step must preserve a[0] (bytecodeVm=" + useBytecodeVm + ")");
+            calc.calculateYOUT(1e-6);
+            assertEquals(1.0, calc._outputSignal[0][0], 1e-12,
+                    "Next step must not alias b onto a (bytecodeVm=" + useBytecodeVm + ")");
+        }
+    }
 }

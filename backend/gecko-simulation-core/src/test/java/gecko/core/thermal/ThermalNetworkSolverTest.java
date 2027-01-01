@@ -111,6 +111,20 @@ class ThermalNetworkSolverTest {
     }
 
     @Test
+    void singleStageCauer_trBdf2TransientMatchesAnalyticResponse() {
+        final ThermalNetworkSolver solver = singleStageCauerSolver(SolverType.SOLVER_TRBDF2);
+        final TransientRun run = new TransientRun(solver, FINE_STEP);
+
+        final double tau = SINGLE_STAGE_RESISTANCE * SINGLE_STAGE_CAPACITANCE;
+        for (final double sampleTime : new double[]{0.5, 1.0, 2.0, 5.0}) {
+            run.advanceTo(sampleTime);
+            final double expectedRise = SINGLE_STAGE_POWER * SINGLE_STAGE_RESISTANCE
+                    * (1.0 - Math.exp(-sampleTime / tau));
+            assertJunctionRiseMatches(solver, expectedRise);
+        }
+    }
+
+    @Test
     void singleStage_steadyStateReachesAmbientPlusPowerTimesResistance() {
         final ThermalNetworkSolver solver = singleStageCauerSolver(SolverType.SOLVER_TRZ);
         new TransientRun(solver, 1e-3).advanceTo(30.0);

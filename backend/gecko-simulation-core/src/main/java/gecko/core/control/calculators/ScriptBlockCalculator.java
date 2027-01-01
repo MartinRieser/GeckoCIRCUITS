@@ -617,6 +617,19 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         return blockName;
     }
 
+    /**
+     * Evaluates the script block for the current simulation step and updates {@code _outputSignal}.
+     *
+     * <p><b>Locking ({@code stateLock}):</b> On the fast path (no {@link ScriptDebugHook}
+     * attached), {@code stateLock} is held across loading persistent state, executing the step
+     * (bytecode VM or AST interpreter), updating outputs, and persisting state so REST watch
+     * snapshots observe a consistent step boundary. When a debug hook is attached, {@code stateLock}
+     * is held only while cloning state in and out, never while the hook may pause waiting for
+     * interactive step/resume requests. Persistent arrays are cloned on load (zero cost for
+     * scalar-only scripts) so a mid-step exception leaves persisted array state untouched.
+     *
+     * @param deltaT simulation step width in seconds
+     */
     @Override
     public void calculateYOUT(double deltaT) {
         lastDeltaT = deltaT;
@@ -779,9 +792,11 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         System.arraycopy(persistentVarValues, 0, ctx.varValues, 0, persistentVarValues.length);
         System.arraycopy(persistentVarAssigned, 0, ctx.varAssigned, 0, persistentVarAssigned.length);
         java.util.Arrays.fill(ctx.arrayDirty, false);
+        // Always clone non-null persistent arrays so a mid-step exception cannot mutate
+        // persisted state (zero cost when persistentArrays.length == 0).
         for (int i = 0; i < persistentArrays.length; i++) {
             double[] arr = persistentArrays[i];
-            ctx.arrayValues[i] = (arr != null && cloneArrays) ? arr.clone() : arr;
+            ctx.arrayValues[i] = arr != null ? arr.clone() : null;
         }
     }
 
@@ -794,7 +809,17 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
         for (int i = 0; i < persistentArrays.length; i++) {
             if (arraySlotPersistable[i] && ctx.arrayDirty[i] && ctx.arrayValues[i] != null) {
-                persistentArrays[i] = cloneArrays ? ctx.arrayValues[i].clone() : ctx.arrayValues[i];
+                double[] candidate = ctx.arrayValues[i];
+                boolean aliased = cloneArrays;
+                if (!aliased) {
+                    for (int j = 0; j < i; j++) {
+                        if (persistentArrays[j] == candidate) {
+                            aliased = true;
+                            break;
+                        }
+                    }
+                }
+                persistentArrays[i] = aliased ? candidate.clone() : candidate;
             }
         }
     }

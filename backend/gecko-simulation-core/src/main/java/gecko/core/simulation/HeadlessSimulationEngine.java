@@ -601,13 +601,27 @@ public class HeadlessSimulationEngine {
         // node labels and probe names (classic-like default logging)
         String[] signalNames = resolveSignalNames(config, circuitModel, circuitNetlist, controlCoupling);
 
+        // Resolve effective solver type: pin electrical machines from TR-BDF2 to GS (BDF2)
+        // because LK_L companion stamps and MachineParameterUtils.residualFluxDerivative
+        // are algebraically consistent with variable-step BDF2, not TR-BDF2 sub-stages.
+        SolverType effectiveSolverType = settings.getSolverType();
+        if (effectiveSolverType == SolverType.SOLVER_TRBDF2 && circuitNetlist != null
+                && hasElectricalMachines(circuitNetlist)) {
+            effectiveSolverType = SolverType.SOLVER_GS;
+            final String fallbackWarning = "SOLVER_TRBDF2_MACHINE_FALLBACK: Circuit contains electrical "
+                    + "machine(s); pinning electrical solver and machine models from SOLVER_TRBDF2 to "
+                    + "SOLVER_GS (2nd-order BDF2) for algebraic consistency.";
+            LOGGER.warn(fallbackWarning);
+            circuitNetlist.addBuildWarning(fallbackWarning);
+        }
+
         // Initialize matrix solver (dense reference or sparse backend by kind)
         final int expectedNodes = circuitNetlist != null ? circuitNetlist.getNodeMax() : signalNames.length;
         final int expectedVoltageSources = circuitNetlist != null ? circuitNetlist.getVoltageSourceMax() : 0;
-        matrixSolver = MnaSolverFactory.create(settings.getSolverType(), config.getMatrixSolverKind(),
+        matrixSolver = MnaSolverFactory.create(effectiveSolverType, config.getMatrixSolverKind(),
                 expectedNodes + expectedVoltageSources + 1);
         componentCurrentCalculator = new ComponentCurrentCalculator();
-        initialConditionSolver = new InitialConditionSolver(settings.getSolverType());
+        initialConditionSolver = new InitialConditionSolver(effectiveSolverType);
         // Shockley Newton-Raphson mode (opt-in): the controller owns the diode
         // slots; the piecewise-linear machine keeps thyristors and IGBTs
         final NonlinearConvergenceController nrController =
@@ -625,7 +639,7 @@ public class HeadlessSimulationEngine {
 
         // Electro-thermal couplings (opt-in): thermal networks, loss-to-heat
         // flow mapping and temperature feedback
-        initializeThermalDomain(config, circuitModel, settings.getSolverType());
+        initializeThermalDomain(config, circuitModel, effectiveSolverType);
 
         // Schematic TH_PvCHIP coupled loss sources (auto-wired from model metadata)
         initializeSchematicPvBindings(circuitModel);
@@ -633,10 +647,10 @@ public class HeadlessSimulationEngine {
         // Magnetic couplings (opt-in): winding-current pickup, reluctance
         // networks and differential-inductance feedback
         initializeMagneticDomain(config, circuitModel);
-        initializeSchematicMagneticBindings(circuitModel, settings.getSolverType());
+        initializeSchematicMagneticBindings(circuitModel, effectiveSolverType);
 
         // Electric machines (e.g. LK_MOTOR_PMSM): companion back-EMF / saliency / shaft runtimes
-        initializeMachineRuntimes(circuitModel, settings.getSolverType());
+        initializeMachineRuntimes(circuitModel, effectiveSolverType);
         initializeAvgInverterRuntimes();
         updateViewMotorProbes();
 
@@ -836,12 +850,12 @@ public class HeadlessSimulationEngine {
                             : dt / AdaptiveStepController.DEFAULT_MIN_STEP_DIVISOR,
                     config.getMaxStepWidth() > 0 ? Math.min(config.getMaxStepWidth(), dt) : dt,
                     dt);
-            if (settings.getSolverType() == SolverType.SOLVER_TRBDF2) {
+            if (effectiveSolverType == SolverType.SOLVER_TRBDF2) {
                 // TR-BDF2 provides a free embedded LTE estimate directly from its two stages
                 shadowSolver = null;
             } else {
                 shadowSolver = MnaSolverFactory.create(
-                        AdaptiveStepController.complementaryType(settings.getSolverType()),
+                        AdaptiveStepController.complementaryType(effectiveSolverType),
                         matrixSolver instanceof SparseMatrixSolver
                                 ? MatrixSolverKind.SPARSE : MatrixSolverKind.DENSE,
                         solverMatrixSize);
@@ -871,7 +885,7 @@ public class HeadlessSimulationEngine {
         // so files saved mid-run restart at their saved operating point like
         // the classic GUI.
         if (circuitNetlist != null && circuitNetlist.getElementCount() > 0) {
-            initialConditionSolver.setInitialConditions(matrixSolver, circuitNetlist, settings.getSolverType());
+            initialConditionSolver.setInitialConditions(matrixSolver, circuitNetlist, effectiveSolverType);
         }
 
         // Resolve optional early-stop triggers against the full circuit namespace so they
@@ -2828,6 +2842,29 @@ public class HeadlessSimulationEngine {
             this.prevEmfTarget = new double[n];
             this.prevResidual = new double[n];
         }
+    }
+
+    private static boolean isSupportedMachineType(final CircuitTypCore type) {
+        return type == CircuitTypCore.LK_MOTOR_PMSM
+                || type == CircuitTypCore.LK_MOTOR_SMSALIENT
+                || type == CircuitTypCore.LK_MOTOR_SMROUND
+                || type == CircuitTypCore.LK_MOTOR_IMA
+                || type == CircuitTypCore.LK_MOTOR_IMC
+                || type == CircuitTypCore.LK_MOTOR_IMSAT
+                || type == CircuitTypCore.LK_MOTOR
+                || type == CircuitTypCore.LK_MOTOR_PERM;
+    }
+
+    private static boolean hasElectricalMachines(final CircuitNetlist netlist) {
+        if (netlist == null || netlist.getMachineBindings().isEmpty()) {
+            return false;
+        }
+        for (final CircuitNetlist.MachineBinding binding : netlist.getMachineBindings()) {
+            if (isSupportedMachineType(binding.type())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private void initializeMachineRuntimes(final CircuitModel model,

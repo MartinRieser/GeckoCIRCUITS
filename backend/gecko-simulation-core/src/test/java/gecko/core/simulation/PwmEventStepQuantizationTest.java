@@ -65,4 +65,23 @@ class PwmEventStepQuantizationTest {
         assertEquals(5e-10, HeadlessSimulationEngine.quantizePeriodicRemainder(5e-10, minFloor, 0.0), 0.0);
         assertEquals(minFloor, HeadlessSimulationEngine.quantizePeriodicRemainder(1e-12, minFloor, 0.0), 0.0);
     }
+
+    @Test
+    void runtimeFloorClampsTinyDistancesCleanly() {
+        final double fineDt = 1e-6;
+        final double minFloor = Math.min(1e-8, fineDt * 0.01); // 1e-8
+        final double qStep = Math.min(1e-10, fineDt * 1e-3); // 1e-10
+
+        // Distances below the runtime floor clamp cleanly to minFloor
+        assertEquals(minFloor, HeadlessSimulationEngine.quantizePeriodicRemainder(1e-12, minFloor, fineDt), 0.0);
+        assertEquals(minFloor, HeadlessSimulationEngine.quantizePeriodicRemainder(0.5 * minFloor, minFloor, fineDt), 0.0);
+        assertEquals(minFloor, HeadlessSimulationEngine.quantizePeriodicRemainder(minFloor - 0.1 * qStep, minFloor, fineDt), 0.0);
+
+        // Distances above the runtime floor round to the nearest grid multiple within 0.5 * qStep
+        final double dist = minFloor + 3.4 * qStep;
+        final double quantized = HeadlessSimulationEngine.quantizePeriodicRemainder(dist, minFloor, fineDt);
+        assertTrue(quantized >= minFloor);
+        assertTrue(Math.abs(quantized - dist) <= 0.5 * qStep + 1e-24,
+                "Quantized distance must stay within half grid step of raw distance");
+    }
 }
