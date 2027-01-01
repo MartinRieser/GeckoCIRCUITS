@@ -20,9 +20,11 @@ import gecko.core.circuit.netlist.INetList;
 import gecko.core.circuit.parameters.CapacitorParameters;
 import gecko.core.circuit.parameters.DiodeParameters;
 import gecko.core.circuit.parameters.InductorParameters;
+import gecko.core.circuit.parameters.NonlinearReluctanceParameters;
 import gecko.core.circuit.parameters.ResistorParameters;
 import gecko.core.circuit.parameters.SourceParameters;
 import gecko.core.circuit.parameters.SwitchParameters;
+import gecko.core.magnetic.NonlinearReluctance;
 
 /**
  * Calculates component currents from node potentials after solving Ax=b system.
@@ -73,6 +75,92 @@ public class ComponentCurrentCalculator {
 
     /** When true, the Shockley Newton-Raphson controller owns the LK_D slots. */
     private boolean diodesHandledByNewtonRaphson;
+
+    private static final class ReluctanceCacheEntry {
+        int paramLen = -1;
+        double rm0 = Double.NaN;
+        double phiSat = Double.NaN;
+        double curveKind = Double.NaN;
+        double muRSat = Double.NaN;
+        NonlinearReluctance model;
+    }
+
+    // Per-netlist caches to avoid per-step NonlinearReluctance allocation and skip no-op terminals
+    private INetList cachedNetlist;
+    private int cachedElementCount = -1;
+    private int[] activeElementIndices = new int[0];
+    private ReluctanceCacheEntry[] reluctanceCache = new ReluctanceCacheEntry[0];
+
+    private void ensureElementCaches(final INetList netlist) {
+        final int elementCount = netlist.getElementCount();
+        if (cachedNetlist == netlist && cachedElementCount == elementCount) {
+            return;
+        }
+        cachedNetlist = netlist;
+        cachedElementCount = elementCount;
+        int[] active = new int[elementCount];
+        int count = 0;
+        boolean hasNonlinRel = false;
+        for (int i = 0; i < elementCount; i++) {
+            final CircuitTypCore type = netlist.getType(i);
+            final double[] params = netlist.getParameter(i);
+            if (isPureNoopElement(type, params)) {
+                continue;
+            }
+            active[count++] = i;
+            if (type == CircuitTypCore.NONLIN_REL) {
+                hasNonlinRel = true;
+            }
+        }
+        activeElementIndices = (count == elementCount) ? active : java.util.Arrays.copyOf(active, count);
+        reluctanceCache = hasNonlinRel ? new ReluctanceCacheEntry[elementCount] : new ReluctanceCacheEntry[0];
+    }
+
+    private static boolean isPureNoopElement(final CircuitTypCore type, final double[] parameters) {
+        if (type == null) {
+            return parameters == null || parameters.length <= 1;
+        }
+        return switch (type) {
+            case LK_TERMINAL, TH_TERMINAL, REL_TERMINAL, LK_GLOBAL_TERMINAL,
+                 TH_GLOBAL_TERMINAL, REL_GLOBAL_TERMINAL, LK_M -> parameters == null || parameters.length <= 1;
+            default -> false;
+        };
+    }
+
+    private NonlinearReluctance getOrCreateReluctanceModel(final int elementIdx, final double[] parameters) {
+        if (elementIdx >= reluctanceCache.length) {
+            reluctanceCache = java.util.Arrays.copyOf(reluctanceCache, elementIdx + 1);
+        }
+        ReluctanceCacheEntry entry = reluctanceCache[elementIdx];
+        final int len = parameters.length;
+        final double rm0 = len > NonlinearReluctanceParameters.INDEX_RM0
+                ? parameters[NonlinearReluctanceParameters.INDEX_RM0] : Double.NaN;
+        final double phiSat = len > NonlinearReluctanceParameters.INDEX_PHI_SAT
+                ? parameters[NonlinearReluctanceParameters.INDEX_PHI_SAT] : Double.NaN;
+        final double curveKind = len > NonlinearReluctanceParameters.INDEX_CURVE_KIND
+                ? parameters[NonlinearReluctanceParameters.INDEX_CURVE_KIND] : Double.NaN;
+        final double muRSat = len > NonlinearReluctanceParameters.INDEX_MU_R_SAT
+                ? parameters[NonlinearReluctanceParameters.INDEX_MU_R_SAT] : Double.NaN;
+        if (entry != null
+                && entry.paramLen == len
+                && Double.doubleToRawLongBits(entry.rm0) == Double.doubleToRawLongBits(rm0)
+                && Double.doubleToRawLongBits(entry.phiSat) == Double.doubleToRawLongBits(phiSat)
+                && Double.doubleToRawLongBits(entry.curveKind) == Double.doubleToRawLongBits(curveKind)
+                && Double.doubleToRawLongBits(entry.muRSat) == Double.doubleToRawLongBits(muRSat)) {
+            return entry.model;
+        }
+        if (entry == null) {
+            entry = new ReluctanceCacheEntry();
+            reluctanceCache[elementIdx] = entry;
+        }
+        entry.paramLen = len;
+        entry.rm0 = rm0;
+        entry.phiSat = phiSat;
+        entry.curveKind = curveKind;
+        entry.muRSat = muRSat;
+        entry.model = NonlinearReluctanceParameters.createModel(parameters);
+        return entry.model;
+    }
 
     /**
      * Hands the diode parameter slots to the Newton-Raphson controller for
@@ -139,7 +227,10 @@ public class ComponentCurrentCalculator {
         double[] iCurrent = matrixSolver.getICurrent();
         SolverType solverType = matrixSolver.getSolverType();
 
-        for (int elementIdx = 0; elementIdx < netlist.getElementCount(); elementIdx++) {
+        ensureElementCaches(netlist);
+
+        for (int activeIdx = 0; activeIdx < activeElementIndices.length; activeIdx++) {
+            final int elementIdx = activeElementIndices[activeIdx];
             CircuitTypCore componentType = netlist.getType(elementIdx);
             int nodeX = netlist.getNodeX(elementIdx);
             int nodeY = netlist.getNodeY(elementIdx);
@@ -149,19 +240,18 @@ public class ComponentCurrentCalculator {
 
                 case NONLIN_REL -> {
                     double fDrop = p[nodeX] - p[nodeY];
-                    double rm0 = (parameters.length > gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0
-                            && Double.isFinite(parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0])
-                            && parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0] > 0.0)
-                            ? parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_RM0]
-                            : gecko.core.circuit.parameters.NonlinearReluctanceParameters.DEFAULT_RM0;
-                    gecko.core.magnetic.NonlinearReluctance model =
-                            gecko.core.circuit.parameters.NonlinearReluctanceParameters.createModel(parameters);
+                    double rm0 = (parameters.length > NonlinearReluctanceParameters.INDEX_RM0
+                            && Double.isFinite(parameters[NonlinearReluctanceParameters.INDEX_RM0])
+                            && parameters[NonlinearReluctanceParameters.INDEX_RM0] > 0.0)
+                            ? parameters[NonlinearReluctanceParameters.INDEX_RM0]
+                            : NonlinearReluctanceParameters.DEFAULT_RM0;
+                    NonlinearReluctance model = getOrCreateReluctanceModel(elementIdx, parameters);
                     double flux = model != null
                             ? model.flux(fDrop)
-                            : fDrop / Math.max(rm0, gecko.core.circuit.parameters.NonlinearReluctanceParameters.MIN_RELUCTANCE);
+                            : fDrop / Math.max(rm0, NonlinearReluctanceParameters.MIN_RELUCTANCE);
                     iALT[elementIdx] = flux;
-                    if (parameters.length > gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_SAVED_FLUX) {
-                        parameters[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_SAVED_FLUX] = flux;
+                    if (parameters.length > NonlinearReluctanceParameters.INDEX_SAVED_FLUX) {
+                        parameters[NonlinearReluctanceParameters.INDEX_SAVED_FLUX] = flux;
                     }
                 }
 

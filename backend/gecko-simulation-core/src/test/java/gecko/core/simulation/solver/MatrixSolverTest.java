@@ -385,4 +385,44 @@ class MatrixSolverTest {
         assertEquals(2.0, p[0], 1.0e-10, "Solution should be 8/4 = 2 with new matrix");
         assertEquals(2.0, p[1], 1.0e-10);
     }
+
+    @Test
+    void testBuildVectorBSinusoidCacheAndPassiveSkip() {
+        MatrixSolver s = new MatrixSolver(SolverType.SOLVER_BE);
+        s.initializeMatrices(5, 1, 4);
+
+        SimpleNetList netlist = new SimpleNetList();
+        double[] sinParams = new double[21];
+        sinParams[gecko.core.circuit.parameters.SourceParameters.INDEX_SOURCE_TYPE] =
+                gecko.core.circuit.SourceType.QUELLE_SIN_NEW;
+        sinParams[gecko.core.circuit.parameters.SourceParameters.INDEX_FREQUENCY] = 50.0;
+        sinParams[gecko.core.circuit.parameters.SourceParameters.INDEX_OFFSET] = 1.0;
+        sinParams[gecko.core.circuit.parameters.SourceParameters.INDEX_PHASE_DEG] = 30.0;
+        sinParams[gecko.core.circuit.parameters.SourceParameters.INDEX_AMPLITUDE_SIN] = 10.0;
+
+        netlist.addComponent(gecko.core.circuit.circuitcomponents.CircuitTypCore.LK_R, 0, 1, new double[]{100.0, 0.0});
+        netlist.addComponent(gecko.core.circuit.circuitcomponents.CircuitTypCore.LK_TERMINAL, 0, 1, new double[0]);
+        netlist.addComponent(gecko.core.circuit.circuitcomponents.CircuitTypCore.LK_I, 1, 1, sinParams.clone()); // shorted
+        netlist.addComponent(gecko.core.circuit.circuitcomponents.CircuitTypCore.LK_U, 1, 0, 1, sinParams);
+
+        double t1 = 0.0025;
+        s.buildVectorB(netlist, 1e-4, t1, false);
+        double expected1 = 10.0 * Math.sin(2.0 * Math.PI * 50.0 * t1 - Math.toRadians(30.0)) + 1.0;
+        assertEquals(expected1, s.getb()[netlist.getNodeMax() + 1], 1.0e-12);
+        assertEquals(0.0, s.getb()[0], 1.0e-12);
+        assertEquals(0.0, s.getb()[1], 1.0e-12);
+
+        // Second step hits cached omega/phaseRad
+        double t2 = 0.005;
+        s.buildVectorB(netlist, 1e-4, t2, false);
+        double expected2 = 10.0 * Math.sin(2.0 * Math.PI * 50.0 * t2 - Math.toRadians(30.0)) + 1.0;
+        assertEquals(expected2, s.getb()[netlist.getNodeMax() + 1], 1.0e-12);
+
+        // Mutating frequency/phase invalidates cache automatically
+        sinParams[gecko.core.circuit.parameters.SourceParameters.INDEX_FREQUENCY] = 100.0;
+        sinParams[gecko.core.circuit.parameters.SourceParameters.INDEX_PHASE_DEG] = 90.0;
+        s.buildVectorB(netlist, 1e-4, t2, false);
+        double expected3 = 10.0 * Math.sin(2.0 * Math.PI * 100.0 * t2 - Math.toRadians(90.0)) + 1.0;
+        assertEquals(expected3, s.getb()[netlist.getNodeMax() + 1], 1.0e-12);
+    }
 }

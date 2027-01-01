@@ -376,4 +376,39 @@ class ComponentCurrentCalculatorTest {
         assertTrue(stepBack, "Ideal MOSFET body diode (uF=0) must trigger turn-on stepBack when V_SD > 0");
         assertEquals(0.01, mosfetParams[0], EPSILON);
     }
+
+    @Test
+    void testNonlinRelCacheInvalidatesOnParameterChange() {
+        matrixSolver.initializeMatrices(2, 0, 2);
+        matrixSolver.getP()[0] = 10.0;
+        matrixSolver.getP()[1] = 0.0;
+
+        double[] relParams = new double[14];
+        relParams[0] = 2.0;   // Rm0
+        relParams[1] = 5.0;   // Phi_sat (Froelich: Phi = (F/Rm0) / (1 + |F|/(Rm0*Phi_sat)))
+        relParams[2] = 0.0;   // FROELICH
+
+        SimpleNetList netlist = new SimpleNetList();
+        netlist.addComponent(CircuitTypCore.NONLIN_REL, 0, 1, relParams);
+        netlist.addComponent(CircuitTypCore.LK_TERMINAL, 0, 1, new double[0]);
+
+        calculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, DT, 0.0, true);
+        double firstFlux = matrixSolver.getIALT()[0];
+        assertEquals(2.5, firstFlux, 1.0e-12);
+
+        // Repeat with unchanged parameters -> identical cached result
+        calculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, DT, DT, true);
+        assertEquals(firstFlux, matrixSolver.getIALT()[0], 1.0e-12);
+
+        // Mutate Rm0 and Phi_sat -> cache must invalidate and recompute
+        relParams[0] = 1.0;
+        relParams[1] = 0.0; // linear fallback: flux = F / Rm0 = 10.0
+        calculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, DT, 2 * DT, true);
+        assertEquals(10.0, matrixSolver.getIALT()[0], 1.0e-12);
+
+        // Switch back to saturating curve
+        relParams[1] = 10.0;
+        calculator.calculateComponentCurrents(matrixSolver, netlist, 1.0, DT, 3 * DT, true);
+        assertEquals(5.0, matrixSolver.getIALT()[0], 1.0e-12);
+    }
 }
