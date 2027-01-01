@@ -40,6 +40,9 @@ public class SparseMatrixSolver extends MatrixSolver {
     /** Cached CSC sparsity pattern reused across refactorizations with identical topology. */
     private SparseMatrix cachedMatrix;
 
+    /** Cached fill-reducing column permutation paired with {@link #cachedMatrix}. */
+    private int[] cachedColPerm;
+
     /** Factorization of the current system matrix. */
     private SparseLU factorization;
 
@@ -71,6 +74,7 @@ public class SparseMatrixSolver extends MatrixSolver {
     public void initializeMatrices(final int nodeCount, final int voltageSourceCount, final int elementCount) {
         super.initializeMatrices(nodeCount, voltageSourceCount, elementCount);
         cachedMatrix = null;
+        cachedColPerm = null;
         factorization = null;
         solveWorkspace = new double[getMatrixSize()];
     }
@@ -79,8 +83,9 @@ public class SparseMatrixSolver extends MatrixSolver {
     protected void factorize() {
         if (cachedMatrix == null || !cachedMatrix.updateValuesFromTriplets(tripletAccumulator)) {
             cachedMatrix = SparseMatrix.fromTriplets(getMatrixSize(), tripletAccumulator);
+            cachedColPerm = SparseLU.computeColumnOrdering(cachedMatrix);
         }
-        factorization = SparseLU.factorize(cachedMatrix);
+        factorization = SparseLU.factorize(cachedMatrix, cachedColPerm);
     }
 
     @Override

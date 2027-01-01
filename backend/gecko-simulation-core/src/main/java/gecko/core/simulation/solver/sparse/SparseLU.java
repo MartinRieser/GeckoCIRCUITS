@@ -25,18 +25,25 @@ package gecko.core.simulation.solver.sparse;
  * <em>original</em> row indices and pivoting swaps take O(1) time without
  * scanning any stored column or marker array.
  *
- * <p>Factorization satisfies {@code PA = L U} with {@code L} unit lower
- * triangular (implicit unit diagonal) and {@code U} diagonal pivots cached in
- * {@code diag[]} for O(1) lookup during back substitution.
+ * <p>Factorization satisfies {@code P A Q = L U} with {@code L} unit lower
+ * triangular (implicit unit diagonal), {@code U} diagonal pivots cached in
+ * {@code diag[]} for O(1) lookup during back substitution, and optional
+ * fill-reducing column permutation {@code Q} computed via quotient-graph
+ * approximate minimum degree on {@code A + A^T} for {@code N >= 64}.
  *
  * <p>Solves: forward substitution {@code L y = P b}, back substitution
- * {@code U x = y}. Pivoting permutes the equations only, so the solution is
- * already in original unknown coordinates. Instances are immutable and safe
- * for concurrent reuse across threads.
+ * {@code U z = y}, and column unpermutation {@code x = Q z}. Instances are
+ * immutable and safe for concurrent reuse across threads.
  *
  * @see SparseMatrix
  */
 public final class SparseLU {
+
+    /**
+     * Matrix order at or above which {@link #computeColumnOrdering(SparseMatrix)}
+     * applies fill-reducing approximate minimum degree column ordering.
+     */
+    public static final int FILL_REDUCING_ORDER_THRESHOLD = 64;
 
     /**
      * Relative pivot cancellation threshold compared against the largest
@@ -67,9 +74,19 @@ public final class SparseLU {
     /** {@code rowOfPos[permutedPosition] = originalRow} (pivot equation order). */
     private final int[] rowOfPos;
 
+    /**
+     * Optional fill-reducing column permutation {@code colPerm[k] = originalCol}.
+     * {@code null} denotes the identity ordering.
+     */
+    private final int[] colPerm;
+
+    private final int lowerNonZeroCount;
+    private final int upperNonZeroCount;
+
     private SparseLU(final int size, final int[][] lowerRows, final double[][] lowerValues,
                      final int[][] upperRows, final double[][] upperValues,
-                     final double[] diag, final int[] rowOfPos) {
+                     final double[] diag, final int[] rowOfPos, final int[] colPerm,
+                     final int lowerNonZeroCount, final int upperNonZeroCount) {
         this.size = size;
         this.lowerRows = lowerRows;
         this.lowerValues = lowerValues;
@@ -77,10 +94,15 @@ public final class SparseLU {
         this.upperValues = upperValues;
         this.diag = diag;
         this.rowOfPos = rowOfPos;
+        this.colPerm = colPerm;
+        this.lowerNonZeroCount = lowerNonZeroCount;
+        this.upperNonZeroCount = upperNonZeroCount;
     }
 
     /**
-     * Factorizes the given CSC matrix with partial pivoting.
+     * Factorizes the given CSC matrix with partial pivoting, automatically
+     * computing a fill-reducing column ordering when
+     * {@code matrix.getSize() >=} {@link #FILL_REDUCING_ORDER_THRESHOLD}.
      *
      * @param matrix CSC matrix to factorize
      * @return immutable LU factorization supporting repeated solves
@@ -89,7 +111,27 @@ public final class SparseLU {
      *                          no pivot above the scale-aware cancellation threshold)
      */
     public static SparseLU factorize(final SparseMatrix matrix) {
+        return factorize(matrix, computeColumnOrdering(matrix));
+    }
+
+    /**
+     * Factorizes the given CSC matrix with partial pivoting using a caller-supplied
+     * column permutation {@code colPerm} ({@code colPerm[k] = originalCol}), or
+     * natural ordering when {@code colPerm == null}.
+     *
+     * <p>Use this overload with {@link #computeColumnOrdering(SparseMatrix)} to
+     * reuse a cached ordering across repeated numerical refactorizations with
+     * an unchanged sparsity pattern.
+     *
+     * @param matrix CSC matrix to factorize
+     * @param colPerm permutation of {@code [0, size)}, or {@code null} for natural order
+     * @return immutable LU factorization supporting repeated solves
+     * @throws IllegalArgumentException if {@code colPerm} is non-null and invalid
+     * @throws RuntimeException if the matrix is singular
+     */
+    public static SparseLU factorize(final SparseMatrix matrix, final int[] colPerm) {
         final int n = matrix.getSize();
+        final int[] ownedColPerm = validateAndCopyPermutation(colPerm, n);
         final int[] columnPointers = matrix.getColumnPointers();
         final int[] rowIndices = matrix.getRowIndices();
         final double[] values = matrix.getValues();
@@ -115,12 +157,16 @@ public final class SparseLU {
         final int[] dfsNode = new int[n];
         final int[] dfsEdge = new int[n];
 
+        int totalLowerNnz = 0;
+        int totalUpperNnz = 0;
+
         for (int k = 0; k < n; k++) {
+            final int origCol = (ownedColPerm != null) ? ownedColPerm[k] : k;
             int top = n;
             double pivotRowScale = 0.0;
 
-            // Scatter A(:, k) and build topological reachability over finished L columns
-            for (int i = columnPointers[k]; i < columnPointers[k + 1]; i++) {
+            // Scatter A(:, origCol) and build topological reachability over finished L columns
+            for (int i = columnPointers[origCol]; i < columnPointers[origCol + 1]; i++) {
                 final double val = values[i];
                 if (val == 0.0) {
                     continue;
@@ -253,9 +299,337 @@ public final class SparseLU {
             upperValues[k] = uV;
             lowerRows[k] = lR;
             lowerValues[k] = lV;
+            totalUpperNnz += uLen;
+            totalLowerNnz += lLen;
         }
 
-        return new SparseLU(n, lowerRows, lowerValues, upperRows, upperValues, diag, rowOfPos);
+        return new SparseLU(n, lowerRows, lowerValues, upperRows, upperValues, diag,
+                rowOfPos, ownedColPerm, totalLowerNnz, totalUpperNnz);
+    }
+
+    /**
+     * Computes a fill-reducing column ordering {@code Q} ({@code colPerm[k] = originalCol})
+     * using quotient-graph approximate minimum degree on the symmetrized pattern
+     * {@code (A + A^T) \ diag}.
+     *
+     * <p>Returns {@code null} (meaning identity/natural ordering) when
+     * {@code matrix.getSize() <} {@link #FILL_REDUCING_ORDER_THRESHOLD} or when
+     * the computed ordering is already the identity permutation.
+     *
+     * @param matrix CSC matrix whose sparsity pattern is analyzed
+     * @return permutation array of length {@code N}, or {@code null} for natural ordering
+     */
+    public static int[] computeColumnOrdering(final SparseMatrix matrix) {
+        final int n = matrix.getSize();
+        if (n < FILL_REDUCING_ORDER_THRESHOLD) {
+            return null;
+        }
+        return computeApproximateMinimumDegree(matrix);
+    }
+
+    /**
+     * Quotient-graph approximate minimum degree (AMD-style) ordering on the
+     * symmetric off-diagonal graph of {@code matrix}.
+     *
+     * <p>Uses degree buckets for O(1) insert/remove/min-degree lookup and
+     * element absorption so dense hubs (e.g. arrow matrices) are eliminated
+     * last in O(N) time and memory without materializing fill cliques.
+     */
+    static int[] computeApproximateMinimumDegree(final SparseMatrix matrix) {
+        final int n = matrix.getSize();
+        final int[] colPtr = matrix.getColumnPointers();
+        final int[] rowIdx = matrix.getRowIndices();
+
+        // Count symmetric off-diagonal degrees (with duplicates before deduplication)
+        final int[] rawDeg = new int[n];
+        for (int c = 0; c < n; c++) {
+            for (int e = colPtr[c]; e < colPtr[c + 1]; e++) {
+                final int r = rowIdx[e];
+                if (r != c) {
+                    rawDeg[r]++;
+                    rawDeg[c]++;
+                }
+            }
+        }
+
+        // Fill raw symmetric adjacency lists
+        final int[][] vars = new int[n][];
+        final int[] varLen = new int[n];
+        for (int i = 0; i < n; i++) {
+            vars[i] = (rawDeg[i] == 0) ? EMPTY_INTS : new int[rawDeg[i]];
+        }
+        for (int c = 0; c < n; c++) {
+            for (int e = colPtr[c]; e < colPtr[c + 1]; e++) {
+                final int r = rowIdx[e];
+                if (r != c) {
+                    vars[r][varLen[r]++] = c;
+                    vars[c][varLen[c]++] = r;
+                }
+            }
+        }
+
+        // Deduplicate per node in-place using a timestamp marker
+        final int[] seen = new int[n];
+        int stamp = 1;
+        for (int i = 0; i < n; i++) {
+            final int[] adj = vars[i];
+            final int len = varLen[i];
+            int write = 0;
+            for (int k = 0; k < len; k++) {
+                final int nb = adj[k];
+                if (seen[nb] != stamp) {
+                    seen[nb] = stamp;
+                    adj[write++] = nb;
+                }
+            }
+            varLen[i] = write;
+            stamp++;
+        }
+
+        // Quotient-graph elements: each eliminated node becomes an element clique
+        final int[][] elms = new int[n][];
+        final int[] elmLen = new int[n];
+        final int[][] elmVars = new int[n][];
+        final boolean[] eliminated = new boolean[n];
+        final boolean[] absorbed = new boolean[n];
+
+        // Degree buckets (doubly-linked lists indexed by degree in [0, n - 1])
+        final int[] bucketHead = new int[n];
+        java.util.Arrays.fill(bucketHead, -1);
+        final int[] bucketPrev = new int[n];
+        final int[] bucketNext = new int[n];
+        final int[] deg = new int[n];
+        int minDeg = n;
+
+        for (int i = 0; i < n; i++) {
+            final int d = Math.min(varLen[i], n - 1);
+            deg[i] = d;
+            if (d < minDeg) {
+                minDeg = d;
+            }
+            final int head = bucketHead[d];
+            bucketPrev[i] = -1;
+            bucketNext[i] = head;
+            if (head != -1) {
+                bucketPrev[head] = i;
+            }
+            bucketHead[d] = i;
+        }
+
+        final int[] perm = new int[n];
+        final int[] cliqueBuf = new int[n];
+        final int[] elmSeen = new int[n];
+        int elmStamp = 1;
+        boolean isIdentity = true;
+
+        for (int step = 0; step < n; step++) {
+            while (minDeg < n && bucketHead[minDeg] == -1) {
+                minDeg++;
+            }
+            final int p = bucketHead[minDeg];
+            // Unlink p from its degree bucket
+            final int pNext = bucketNext[p];
+            bucketHead[minDeg] = pNext;
+            if (pNext != -1) {
+                bucketPrev[pNext] = -1;
+            }
+
+            perm[step] = p;
+            if (p != step) {
+                isIdentity = false;
+            }
+            eliminated[p] = true;
+
+            // Gather unique uneliminated neighbors of p (direct + via elements)
+            stamp++;
+            if (stamp == Integer.MAX_VALUE) {
+                java.util.Arrays.fill(seen, 0);
+                stamp = 1;
+            }
+            int cliqueSize = 0;
+
+            final int[] pVars = vars[p];
+            final int pVarCount = varLen[p];
+            for (int i = 0; i < pVarCount; i++) {
+                final int u = pVars[i];
+                if (!eliminated[u] && seen[u] != stamp) {
+                    seen[u] = stamp;
+                    cliqueBuf[cliqueSize++] = u;
+                }
+            }
+
+            final int[] pElms = elms[p];
+            final int pElmCount = elmLen[p];
+            for (int i = 0; i < pElmCount; i++) {
+                final int e = pElms[i];
+                if (absorbed[e]) {
+                    continue;
+                }
+                absorbed[e] = true;
+                final int[] ev = elmVars[e];
+                for (int j = 0; j < ev.length; j++) {
+                    final int u = ev[j];
+                    if (!eliminated[u] && seen[u] != stamp) {
+                        seen[u] = stamp;
+                        cliqueBuf[cliqueSize++] = u;
+                    }
+                }
+                // Release absorbed element storage immediately
+                elmVars[e] = null;
+            }
+
+            // Free eliminated node's adjacency lists
+            vars[p] = null;
+            elms[p] = null;
+
+            if (cliqueSize == 0) {
+                continue;
+            }
+
+            final int[] clique = java.util.Arrays.copyOf(cliqueBuf, cliqueSize);
+            elmVars[p] = clique;
+
+            final int maxPossibleDeg = n - 1 - step;
+            for (int i = 0; i < cliqueSize; i++) {
+                final int u = clique[i];
+
+                // Unlink u from its current degree bucket
+                final int oldDeg = deg[u];
+                final int prev = bucketPrev[u];
+                final int next = bucketNext[u];
+                if (prev != -1) {
+                    bucketNext[prev] = next;
+                } else {
+                    bucketHead[oldDeg] = next;
+                }
+                if (next != -1) {
+                    bucketPrev[next] = prev;
+                }
+
+                // Prune eliminated or clique-absorbed direct neighbors of u
+                final int[] uVars = vars[u];
+                int uVarWrite = 0;
+                final int uVarCount = varLen[u];
+                for (int j = 0; j < uVarCount; j++) {
+                    final int w = uVars[j];
+                    if (!eliminated[w] && seen[w] != stamp) {
+                        uVars[uVarWrite++] = w;
+                    }
+                }
+                varLen[u] = uVarWrite;
+
+                // Prune absorbed elements from u and append element p
+                int[] uElms = elms[u];
+                int uElmWrite = 0;
+                final int uElmCount = elmLen[u];
+                if (uElms != null) {
+                    for (int j = 0; j < uElmCount; j++) {
+                        final int e = uElms[j];
+                        if (!absorbed[e]) {
+                            uElms[uElmWrite++] = e;
+                        }
+                    }
+                }
+                if (uElms == null) {
+                    uElms = new int[4];
+                    elms[u] = uElms;
+                } else if (uElmWrite == uElms.length) {
+                    uElms = java.util.Arrays.copyOf(uElms, uElms.length * 2);
+                    elms[u] = uElms;
+                }
+                uElms[uElmWrite++] = p;
+                elmLen[u] = uElmWrite;
+
+                // Approximate degree of u (fast upper bound clamped to remaining nodes)
+                int approxDeg = uVarWrite + (cliqueSize - 1);
+                if (uElmWrite > 1 && approxDeg < maxPossibleDeg) {
+                    elmStamp++;
+                    if (elmStamp == Integer.MAX_VALUE) {
+                        java.util.Arrays.fill(elmSeen, 0);
+                        elmStamp = 1;
+                    }
+                    // Count unique extra elements beyond p (fast linear scan)
+                    for (int j = 0; j < uElmWrite - 1 && approxDeg < maxPossibleDeg; j++) {
+                        final int e = uElms[j];
+                        if (elmSeen[e] == elmStamp) {
+                            continue;
+                        }
+                        elmSeen[e] = elmStamp;
+                        final int[] ev = elmVars[e];
+                        if (ev != null) {
+                            approxDeg += ev.length - 1;
+                        }
+                    }
+                }
+                if (approxDeg > maxPossibleDeg) {
+                    approxDeg = maxPossibleDeg;
+                }
+                deg[u] = approxDeg;
+                if (approxDeg < minDeg) {
+                    minDeg = approxDeg;
+                }
+
+                // Re-insert u into its updated degree bucket
+                final int head = bucketHead[approxDeg];
+                bucketPrev[u] = -1;
+                bucketNext[u] = head;
+                if (head != -1) {
+                    bucketPrev[head] = u;
+                }
+                bucketHead[approxDeg] = u;
+            }
+        }
+
+        return isIdentity ? null : perm;
+    }
+
+    /** Validates and copies a column permutation, returning {@code null} for natural order. */
+    private static int[] validateAndCopyPermutation(final int[] colPerm, final int n) {
+        if (colPerm == null) {
+            return null;
+        }
+        if (colPerm.length != n) {
+            throw new IllegalArgumentException(
+                    "Column permutation length " + colPerm.length + " does not match matrix size " + n);
+        }
+        final boolean[] used = new boolean[n];
+        final int[] copy = new int[n];
+        boolean isIdentity = true;
+        for (int i = 0; i < n; i++) {
+            final int c = colPerm[i];
+            if (c < 0 || c >= n || used[c]) {
+                throw new IllegalArgumentException("Column permutation is not a valid permutation of [0, " + n + ").");
+            }
+            used[c] = true;
+            copy[i] = c;
+            if (c != i) {
+                isIdentity = false;
+            }
+        }
+        return isIdentity ? null : copy;
+    }
+
+    /** Returns the number of stored strictly lower-triangular entries in L. */
+    public int getLowerNonZeroCount() {
+        return lowerNonZeroCount;
+    }
+
+    /** Returns the number of stored strictly upper-triangular entries in U. */
+    public int getUpperNonZeroCount() {
+        return upperNonZeroCount;
+    }
+
+    /** Returns total stored non-zeros in L and U including the unit/cached diagonals. */
+    public int getFactorNonZeroCount() {
+        return lowerNonZeroCount + upperNonZeroCount + size;
+    }
+
+    /**
+     * Returns a copy of the column permutation ({@code colPerm[k] = originalCol}),
+     * or {@code null} when natural ordering was used.
+     */
+    public int[] getColumnPermutation() {
+        return (colPerm == null) ? null : colPerm.clone();
     }
 
     /**
@@ -357,18 +731,34 @@ public final class SparseLU {
             }
         }
 
-        // Back substitution U x = y using O(1) cached diagonal pivots
-        for (int k = size - 1; k >= 0; k--) {
-            final int pivotRow = rowOfPos[k];
-            final double xk = workspace[pivotRow] / diag[k];
-            out[k] = xk;
-            if (xk == 0.0) {
-                continue;
+        // Back substitution U z = y using O(1) cached diagonal pivots, then x = Q z
+        if (colPerm == null) {
+            for (int k = size - 1; k >= 0; k--) {
+                final int pivotRow = rowOfPos[k];
+                final double xk = workspace[pivotRow] / diag[k];
+                out[k] = xk;
+                if (xk == 0.0) {
+                    continue;
+                }
+                final int[] rows = upperRows[k];
+                final double[] vals = upperValues[k];
+                for (int e = 0; e < rows.length; e++) {
+                    workspace[rows[e]] -= vals[e] * xk;
+                }
             }
-            final int[] rows = upperRows[k];
-            final double[] vals = upperValues[k];
-            for (int e = 0; e < rows.length; e++) {
-                workspace[rows[e]] -= vals[e] * xk;
+        } else {
+            for (int k = size - 1; k >= 0; k--) {
+                final int pivotRow = rowOfPos[k];
+                final double xk = workspace[pivotRow] / diag[k];
+                out[colPerm[k]] = xk;
+                if (xk == 0.0) {
+                    continue;
+                }
+                final int[] rows = upperRows[k];
+                final double[] vals = upperValues[k];
+                for (int e = 0; e < rows.length; e++) {
+                    workspace[rows[e]] -= vals[e] * xk;
+                }
             }
         }
     }

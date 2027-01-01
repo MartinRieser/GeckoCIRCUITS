@@ -434,4 +434,154 @@ class SparseLUTest {
         assertThrows(IllegalArgumentException.class,
                 () -> lu.solveInto(b, actual, new double[RANDOM_SYSTEM_SIZE - 1]));
     }
+
+    /** Builds a 2D k x k resistive mesh/grid matrix of order n (with k*k <= n). */
+    private static SparseMatrix meshMatrix(final int n) {
+        final int cols = (int) Math.ceil(Math.sqrt(n));
+        final TripletMatrixAccumulator triplets = new TripletMatrixAccumulator(n);
+        for (int i = 0; i < n; i++) {
+            final int r = i / cols;
+            final int c = i % cols;
+            double diag = 1.0;
+            if (r > 0) {
+                triplets.add(i, i - cols, -1.0);
+                diag += 1.0;
+            }
+            if (r + 1 < (n + cols - 1) / cols && i + cols < n) {
+                triplets.add(i, i + cols, -1.0);
+                diag += 1.0;
+            }
+            if (c > 0) {
+                triplets.add(i, i - 1, -1.0);
+                diag += 1.0;
+            }
+            if (c + 1 < cols && i + 1 < n) {
+                triplets.add(i, i + 1, -1.0);
+                diag += 1.0;
+            }
+            triplets.add(i, i, diag);
+        }
+        return SparseMatrix.fromTriplets(n, triplets);
+    }
+
+    /** Builds an arrow matrix with dense row 0 and column 0 (worst case for natural LU). */
+    private static SparseMatrix arrowMatrix(final int n) {
+        final TripletMatrixAccumulator triplets = new TripletMatrixAccumulator(n);
+        triplets.add(0, 0, n + 10.0);
+        for (int i = 1; i < n; i++) {
+            triplets.add(i, i, 4.0);
+            triplets.add(0, i, 0.5);
+            triplets.add(i, 0, 0.5);
+        }
+        return SparseMatrix.fromTriplets(n, triplets);
+    }
+
+    @Test
+    void fillReducingOrdering_reducesFillInAndMeetsResidualOnCircuitMeshAndArrowMatrices() {
+        for (final int n : new int[]{100, 300, 500}) {
+            final double[] b = new double[n];
+            for (int i = 0; i < n; i++) {
+                b[i] = 1.0 + (i % 11) * 0.25;
+            }
+            final double[] x = new double[n];
+
+            // Arrow matrix: worst case for natural ordering O(N^2) -> O(N) with AMD
+            final SparseMatrix arrow = arrowMatrix(n);
+            final long t0 = System.nanoTime();
+            final SparseLU arrowNat = SparseLU.factorize(arrow, null);
+            final long tNat = System.nanoTime() - t0;
+            arrowNat.solve(b, x);
+            assertTrue(relativeResidual(arrow, x, b) < 1e-10,
+                    "Arrow natural residual >= 1e-10 for N=" + n);
+
+            final long t1 = System.nanoTime();
+            final int[] arrowPerm = SparseLU.computeColumnOrdering(arrow);
+            final SparseLU arrowOrd = SparseLU.factorize(arrow, arrowPerm);
+            final long tOrd = System.nanoTime() - t1;
+            arrowOrd.solve(b, x);
+            final double arrowRes = relativeResidual(arrow, x, b);
+            assertTrue(arrowRes < 1e-10, "Arrow ordered residual=" + arrowRes + " for N=" + n);
+            assertTrue(arrowOrd.getFactorNonZeroCount() < arrowNat.getFactorNonZeroCount(),
+                    "Expected AMD ordering to cut fill-in on arrow N=" + n);
+            System.out.printf("BENCH arrow N=%d natural_nnz=%d ordered_nnz=%d nat_ms=%.3f ord_ms=%.3f res=%.2e%n",
+                    n, arrowNat.getFactorNonZeroCount(), arrowOrd.getFactorNonZeroCount(),
+                    tNat / 1e6, tOrd / 1e6, arrowRes);
+
+            // 2D Mesh matrix
+            final SparseMatrix mesh = meshMatrix(n);
+            final long m0 = System.nanoTime();
+            final SparseLU meshNat = SparseLU.factorize(mesh, null);
+            final long mNat = System.nanoTime() - m0;
+            meshNat.solve(b, x);
+            assertTrue(relativeResidual(mesh, x, b) < 1e-10,
+                    "Mesh natural residual >= 1e-10 for N=" + n);
+
+            final long m1 = System.nanoTime();
+            final int[] meshPerm = SparseLU.computeColumnOrdering(mesh);
+            final SparseLU meshOrd = SparseLU.factorize(mesh, meshPerm);
+            final long mOrd = System.nanoTime() - m1;
+            meshOrd.solve(b, x);
+            final double meshRes = relativeResidual(mesh, x, b);
+            assertTrue(meshRes < 1e-10, "Mesh ordered residual=" + meshRes + " for N=" + n);
+            assertTrue(meshOrd.getFactorNonZeroCount() <= meshNat.getFactorNonZeroCount(),
+                    "Expected AMD ordering not to increase fill-in on mesh N=" + n);
+            System.out.printf("BENCH mesh N=%d natural_nnz=%d ordered_nnz=%d nat_ms=%.3f ord_ms=%.3f res=%.2e%n",
+                    n, meshNat.getFactorNonZeroCount(), meshOrd.getFactorNonZeroCount(),
+                    mNat / 1e6, mOrd / 1e6, meshRes);
+
+            // Circuit-like MNA matrix with forced pivoting blocks
+            final SparseMatrix circuit = circuitLikeMatrix(n, 200L + n);
+            final long c0 = System.nanoTime();
+            final SparseLU circuitNat = SparseLU.factorize(circuit, null);
+            final long cNat = System.nanoTime() - c0;
+            final long c1 = System.nanoTime();
+            final int[] circuitPerm = SparseLU.computeColumnOrdering(circuit);
+            final SparseLU circuitOrd = SparseLU.factorize(circuit, circuitPerm);
+            final long cOrd = System.nanoTime() - c1;
+            circuitOrd.solve(b, x);
+            final double circuitRes = relativeResidual(circuit, x, b);
+            assertTrue(circuitRes < 1e-10, "Circuit ordered residual=" + circuitRes + " for N=" + n);
+            System.out.printf("BENCH circuit N=%d natural_nnz=%d ordered_nnz=%d nat_ms=%.3f ord_ms=%.3f res=%.2e%n",
+                    n, circuitNat.getFactorNonZeroCount(), circuitOrd.getFactorNonZeroCount(),
+                    cNat / 1e6, cOrd / 1e6, circuitRes);
+        }
+    }
+
+    @Test
+    void columnOrdering_validatesPermutationAndMatchesNaturalBelowThreshold() {
+        final SparseMatrix small = randomDominantSystem(12L);
+        assertEquals(null, SparseLU.computeColumnOrdering(small),
+                "Matrices below FILL_REDUCING_ORDER_THRESHOLD use natural ordering");
+
+        final int n = small.getSize();
+        assertThrows(IllegalArgumentException.class,
+                () -> SparseLU.factorize(small, new int[n - 1]));
+        final int[] dup = new int[n];
+        assertThrows(IllegalArgumentException.class,
+                () -> SparseLU.factorize(small, dup));
+        final int[] oob = new int[n];
+        for (int i = 0; i < n; i++) {
+            oob[i] = i;
+        }
+        oob[0] = n;
+        assertThrows(IllegalArgumentException.class,
+                () -> SparseLU.factorize(small, oob));
+
+        // Explicit non-trivial reverse permutation reproduces the same solution
+        final int[] rev = new int[n];
+        for (int i = 0; i < n; i++) {
+            rev[i] = n - 1 - i;
+        }
+        final double[] b = new double[n];
+        for (int i = 0; i < n; i++) {
+            b[i] = i + 1.0;
+        }
+        final double[] xNat = new double[n];
+        final double[] xRev = new double[n];
+        SparseLU.factorize(small, null).solve(b, xNat);
+        final SparseLU revLu = SparseLU.factorize(small, rev);
+        revLu.solve(b, xRev);
+        assertArrayEquals(xNat, xRev, SOLUTION_TOLERANCE);
+        assertArrayEquals(rev, revLu.getColumnPermutation());
+    }
 }
