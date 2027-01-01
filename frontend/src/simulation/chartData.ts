@@ -164,6 +164,49 @@ export interface PixelColumnSample {
 }
 
 /**
+ * Reusable typed-array scratch buffer for allocation-free pixel-column
+ * decimation in Canvas2D hot paths.
+ */
+export interface PixelColumnScratch {
+  minV: Float64Array;
+  maxV: Float64Array;
+  firstV: Float64Array;
+  lastV: Float64Array;
+  occupied: Uint8Array;
+  count: number;
+}
+
+const MAX_SHARED_SCRATCH_WIDTH = 4096;
+let sharedPixelColumnScratch: PixelColumnScratch | null = null;
+
+/**
+ * Allocates a {@link PixelColumnScratch} sized for at least `width` pixel columns.
+ */
+export function createPixelColumnScratch(width: number): PixelColumnScratch {
+  const cap = Math.max(1, Math.floor(width));
+  return {
+    minV: new Float64Array(cap),
+    maxV: new Float64Array(cap),
+    firstV: new Float64Array(cap),
+    lastV: new Float64Array(cap),
+    occupied: new Uint8Array(cap),
+    count: 0,
+  };
+}
+
+function ensurePixelColumnScratch(scratch: PixelColumnScratch, width: number): PixelColumnScratch {
+  const cap = Math.max(1, Math.floor(width));
+  if (scratch.occupied.length < cap) {
+    scratch.minV = new Float64Array(cap);
+    scratch.maxV = new Float64Array(cap);
+    scratch.firstV = new Float64Array(cap);
+    scratch.lastV = new Float64Array(cap);
+    scratch.occupied = new Uint8Array(cap);
+  }
+  return scratch;
+}
+
+/**
  * Computes the overlapping `[i0, i1]` sample index window for a reference time vector
  * against `[viewStart, viewEnd]`, returning `null` if the reference run does not overlap.
  */
@@ -200,25 +243,34 @@ export function computeReferenceWindow(
 }
 
 /**
- * Single-pass O(N) min/max pixel-column decimation for high-speed Canvas2D
- * waveform rendering across `[viewStart, viewEnd]`.
+ * Single-pass O(N) min/max pixel-column decimation written directly into a
+ * reusable {@link PixelColumnScratch} typed-array buffer without per-column
+ * object allocations.
  *
- * Returns `[]` when `[time[0], time[n - 1]]` does not overlap `[viewStart, viewEnd]`,
- * and linearly interpolates boundary crossings at `viewStart` / `viewEnd` instead of
- * clamping out-of-range sample values to edge columns.
+ * Returns the number of populated columns (stored at indices `0 <= c < w` where
+ * `w = Math.max(1, Math.floor(plotWidth))` and `scratch.occupied[c] === 1`).
+ * Also records that count on `scratch.count`.
+ *
+ * Grows `scratch` backing arrays automatically when `w` exceeds their length.
+ * Output values are bit-identical to {@link computePixelColumns}.
  */
-export function computePixelColumns(
+export function computePixelColumnsInto(
   time: number[],
   values: number[],
   viewStart: number,
   viewEnd: number,
   plotWidth: number,
-): PixelColumnSample[] {
+  scratch: PixelColumnScratch,
+): number {
   const n = Math.min(time.length, values.length);
   const w = Math.max(1, Math.floor(plotWidth));
+  const target = ensurePixelColumnScratch(scratch, w);
+  target.occupied.fill(0, 0, w);
+  target.count = 0;
+
   const span = viewEnd - viewStart;
-  if (n === 0 || !Number.isFinite(span) || span <= 0) return [];
-  if (time[n - 1] < viewStart || time[0] > viewEnd) return [];
+  if (n === 0 || !Number.isFinite(span) || span <= 0) return 0;
+  if (time[n - 1] < viewStart || time[0] > viewEnd) return 0;
 
   // First sample >= viewStart
   let lo = 0;
@@ -240,16 +292,21 @@ export function computePixelColumns(
   }
   const lastIn = lo;
 
-  const buckets: (PixelColumnSample | undefined)[] = new Array(w);
+  const { minV, maxV, firstV, lastV, occupied } = target;
+  let count = 0;
   const addToBucket = (col: number, v: number) => {
     if (!Number.isFinite(v)) return;
-    const existing = buckets[col];
-    if (!existing) {
-      buckets[col] = { x: col, minV: v, maxV: v, firstV: v, lastV: v };
+    if (occupied[col] === 0) {
+      occupied[col] = 1;
+      minV[col] = v;
+      maxV[col] = v;
+      firstV[col] = v;
+      lastV[col] = v;
+      count++;
     } else {
-      if (v < existing.minV) existing.minV = v;
-      if (v > existing.maxV) existing.maxV = v;
-      existing.lastV = v;
+      if (v < minV[col]) minV[col] = v;
+      if (v > maxV[col]) maxV[col] = v;
+      lastV[col] = v;
     }
   };
 
@@ -285,10 +342,52 @@ export function computePixelColumns(
     }
   }
 
-  const out: PixelColumnSample[] = [];
+  target.count = count;
+  return count;
+}
+
+/**
+ * Single-pass O(N) min/max pixel-column decimation for high-speed Canvas2D
+ * waveform rendering across `[viewStart, viewEnd]`.
+ *
+ * Returns `[]` when `[time[0], time[n - 1]]` does not overlap `[viewStart, viewEnd]`,
+ * and linearly interpolates boundary crossings at `viewStart` / `viewEnd` instead of
+ * clamping out-of-range sample values to edge columns.
+ */
+export function computePixelColumns(
+  time: number[],
+  values: number[],
+  viewStart: number,
+  viewEnd: number,
+  plotWidth: number,
+): PixelColumnSample[] {
+  const w = Math.max(1, Math.floor(plotWidth));
+  let scratch: PixelColumnScratch;
+  if (w <= MAX_SHARED_SCRATCH_WIDTH) {
+    if (!sharedPixelColumnScratch) {
+      sharedPixelColumnScratch = createPixelColumnScratch(w);
+    }
+    scratch = sharedPixelColumnScratch;
+  } else {
+    scratch = createPixelColumnScratch(w);
+  }
+
+  const count = computePixelColumnsInto(time, values, viewStart, viewEnd, w, scratch);
+  if (count === 0) return [];
+
+  const out: PixelColumnSample[] = new Array(count);
+  const { minV, maxV, firstV, lastV, occupied } = scratch;
+  let k = 0;
   for (let c = 0; c < w; c++) {
-    const item = buckets[c];
-    if (item) out.push(item);
+    if (occupied[c] === 1) {
+      out[k++] = {
+        x: c,
+        minV: minV[c],
+        maxV: maxV[c],
+        firstV: firstV[c],
+        lastV: lastV[c],
+      };
+    }
   }
   return out;
 }
