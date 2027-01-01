@@ -28,7 +28,9 @@ class HealthControllerTest {
                 .andExpect(status().isOk())
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.status").value("UP"))
-                .andExpect(jsonPath("$.version").exists());
+                .andExpect(jsonPath("$.version").exists())
+                .andExpect(jsonPath("$.semver").exists())
+                .andExpect(jsonPath("$.buildTag").exists());
     }
 
     @Test
@@ -39,7 +41,17 @@ class HealthControllerTest {
                 .andExpect(content().contentType(MediaType.APPLICATION_JSON))
                 .andExpect(jsonPath("$.name").value("GeckoCIRCUITS REST API"))
                 .andExpect(jsonPath("$.version").exists())
+                .andExpect(jsonPath("$.semver").exists())
+                .andExpect(jsonPath("$.buildTag").exists())
                 .andExpect(jsonPath("$.status").value("running"));
+    }
+
+    @Test
+    void versionHelpers_mapCalverAndSemverConsistently() {
+        org.junit.jupiter.api.Assertions.assertEquals("26.52.0", HealthController.computeSemver("52-2026"));
+        org.junit.jupiter.api.Assertions.assertEquals("v52-2026", HealthController.computeBuildTag("52-2026"));
+        org.junit.jupiter.api.Assertions.assertEquals("3.1.0", HealthController.computeSemver("v3.1.0-rc.1"));
+        org.junit.jupiter.api.Assertions.assertEquals("v3.1.0-rc.1", HealthController.computeBuildTag("v3.1.0-rc.1"));
     }
 
     @Test

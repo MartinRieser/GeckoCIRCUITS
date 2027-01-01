@@ -125,5 +125,38 @@ class GeckopyTest(unittest.TestCase):
             self.assertTrue(res.is_success)
 
 
+class GeckoClientTimeoutTest(unittest.TestCase):
+    """Unit tests verifying RPC timeout enforcement without requiring a Java backend."""
+
+    def test_invalid_timeout_rejected(self):
+        with self.assertRaises(ValueError):
+            GeckoClient(timeout=0)
+        with self.assertRaises(ValueError):
+            GeckoClient(timeout=-1.5)
+
+    def test_hung_backend_raises_timeout_error(self):
+        import subprocess
+        import time
+
+        client = GeckoClient(timeout=0.2)
+        # Spawn a silent process that keeps stdout open without responding
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(5)"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            bufsize=0,
+        )
+        client.proc = proc
+        try:
+            start = time.monotonic()
+            with self.assertRaises(TimeoutError):
+                client._raw_send_receive({"jsonrpc": "2.0", "id": 1, "method": "ping"})
+            elapsed = time.monotonic() - start
+            self.assertLess(elapsed, 2.0, "Timeout should fire promptly instead of hanging")
+        finally:
+            client.close()
+
+
 if __name__ == "__main__":
     unittest.main()

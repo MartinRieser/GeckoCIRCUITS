@@ -16,6 +16,7 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -23,6 +24,12 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -83,6 +90,9 @@ public class SimulationService {
     private WebSocketProgressService webSocketProgressService;
 
     private final CircuitFileService circuitFileService;
+
+    @Value("${app.version:unknown}")
+    private String engineVersion = "unknown";
 
     @Autowired
     public SimulationService(CircuitFileService circuitFileService) {
@@ -237,6 +247,7 @@ public class SimulationService {
         SimulationResponse response = new SimulationResponse(simulationId);
         response.setStatus(SimulationResponse.SimulationStatus.PENDING);
         response.setStartTime(Instant.now());
+        response.setMetadata(buildInitialMetadata(request));
 
         simulationStore.put(simulationId, response);
         SimulationResponse submittedSnapshot = response.snapshot();
@@ -269,6 +280,7 @@ public class SimulationService {
             // Validate solver settings and guard only against arithmetic overflow.
             double stepWidth = config.getSolverSettings().getStepWidth();
             double duration = config.getSolverSettings().getSimulationDuration();
+            refreshMetadata(response, config.getSolverSettings().getSolverType().name(), stepWidth, duration);
             if (!Double.isFinite(stepWidth) || !Double.isFinite(duration) || stepWidth <= 0 || duration <= 0) {
                 applyFailureResult(response, "Invalid solver settings: dt and duration must be finite and > 0");
                 completeProgressStreams(simulationId, false);
@@ -1172,7 +1184,9 @@ public class SimulationService {
             response.setWarnings(result.getWarnings());
             response.setSimulatedTime(result.getSimulatedTime());
             Object targetMeta = result.getMetadata().get("targetDuration");
-            response.setTargetTime(targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime());
+            double resolvedTarget = targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime();
+            response.setTargetTime(resolvedTarget);
+            refreshMetadata(response, null, null, resolvedTarget);
             response.setCanContinue(true);
             response.setEndTime(Instant.now());
             response.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
@@ -1203,7 +1217,9 @@ public class SimulationService {
             response.setWarnings(warnings);
             response.setSimulatedTime(result.getSimulatedTime());
             Object targetMeta = result.getMetadata().get("targetDuration");
-            response.setTargetTime(targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime());
+            double resolvedTarget = targetMeta instanceof Number n ? n.doubleValue() : result.getSimulatedTime();
+            response.setTargetTime(resolvedTarget);
+            refreshMetadata(response, null, null, resolvedTarget);
             response.setCanContinue(true);
             response.setEndTime(Instant.now());
             response.setStatus(SimulationResponse.SimulationStatus.TIMED_OUT);
@@ -1245,6 +1261,76 @@ public class SimulationService {
 
     private static boolean isBlank(String value) {
         return value == null || value.trim().isEmpty();
+    }
+
+    private SimulationResponse.SimulationMetadata buildInitialMetadata(SimulationRequest request) {
+        String circuitHash = computeCircuitHash(request);
+        String jdkVersion = System.getProperty("java.version");
+        String solverType = parseSolverType(request.getSolverType()).name();
+        return new SimulationResponse.SimulationMetadata(
+                circuitHash,
+                engineVersion != null ? engineVersion : "unknown",
+                jdkVersion,
+                solverType,
+                request.getTimeStep(),
+                request.getSimulationTime()
+        );
+    }
+
+    private void refreshMetadata(SimulationResponse response, String solverType, Double dt, Double tEnd) {
+        SimulationResponse.SimulationMetadata existing = response.getMetadata();
+        if (existing == null) {
+            response.setMetadata(new SimulationResponse.SimulationMetadata(
+                    null,
+                    engineVersion != null ? engineVersion : "unknown",
+                    System.getProperty("java.version"),
+                    solverType,
+                    dt,
+                    tEnd
+            ));
+            return;
+        }
+        response.setMetadata(new SimulationResponse.SimulationMetadata(
+                existing.circuitHash(),
+                existing.engineVersion(),
+                existing.jdkVersion(),
+                solverType != null ? solverType : existing.solverType(),
+                dt != null ? dt : existing.dt(),
+                tEnd != null ? tEnd : existing.tEnd()
+        ));
+    }
+
+    private String computeCircuitHash(SimulationRequest request) {
+        try {
+            if (!isBlank(request.getCircuitId())) {
+                String raw = circuitFileService.getRawCircuit(request.getCircuitId());
+                if (raw != null && !raw.isEmpty()) {
+                    return sha256Hex(raw.getBytes(StandardCharsets.UTF_8));
+                }
+            }
+            if (!isBlank(request.getBase64Circuit())) {
+                byte[] decoded = Base64.getDecoder().decode(request.getBase64Circuit());
+                return sha256Hex(decoded);
+            }
+            if (!isBlank(request.getCircuitFile())) {
+                Path path = Path.of(request.getCircuitFile());
+                if (Files.isRegularFile(path)) {
+                    return sha256Hex(Files.readAllBytes(path));
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            logger.debug("Skipping circuit hash computation: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    private static String sha256Hex(byte[] bytes) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            return HexFormat.of().formatHex(digest.digest(bytes));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable in JDK", e);
+        }
     }
 
     /**

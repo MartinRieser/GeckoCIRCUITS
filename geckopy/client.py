@@ -8,11 +8,16 @@ from __future__ import annotations
 import atexit
 import json
 import os
+import queue
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Any, Dict, Optional
+
+DEFAULT_RPC_TIMEOUT: float = 60.0
+_UNSET: Any = object()
 
 
 def find_repo_root() -> Path:
@@ -34,7 +39,23 @@ def find_repo_root() -> Path:
 class GeckoClient:
     """Headless GeckoCIRCUITS client communicating with the backend over JSON-RPC 2.0."""
 
-    def __init__(self, jar_path: Optional[Path | str] = None, java_path: Optional[Path | str] = None):
+    def __init__(
+        self,
+        jar_path: Optional[Path | str] = None,
+        java_path: Optional[Path | str] = None,
+        timeout: Optional[float] = DEFAULT_RPC_TIMEOUT,
+    ):
+        """Initializes a GeckoClient.
+
+        Args:
+            jar_path: Optional explicit path to gecko-mcp.jar.
+            java_path: Optional explicit path to the Java executable.
+            timeout: Default per-RPC timeout in seconds. Pass ``None`` to wait
+                indefinitely (not recommended for automated pipelines).
+        """
+        if timeout is not None and timeout <= 0:
+            raise ValueError(f"timeout must be > 0 or None, got {timeout!r}")
+        self.timeout: Optional[float] = timeout
         self.repo_root = find_repo_root()
         
         # Determine Java binary
@@ -65,9 +86,24 @@ class GeckoClient:
                 self.jar_path = desktop_jar
 
         self.proc: Optional[subprocess.Popen] = None
+        self._stdout_queue: Optional[queue.Queue[Optional[bytes]]] = None
         self._next_id = 1
         self._lock = threading.Lock()
         self.stderr_lines: list[str] = []
+
+    def _start_stdout_reader(self, proc: subprocess.Popen) -> queue.Queue[Optional[bytes]]:
+        q: queue.Queue[Optional[bytes]] = queue.Queue()
+
+        def read_stdout():
+            assert proc.stdout is not None
+            try:
+                for line in iter(proc.stdout.readline, b""):
+                    q.put(line)
+            finally:
+                q.put(None)
+
+        threading.Thread(target=read_stdout, daemon=True).start()
+        return q
 
     def start(self) -> dict:
         """Starts the backend subprocess and completes the MCP handshake."""
@@ -93,6 +129,7 @@ class GeckoClient:
                     self.stderr_lines.append(text)
 
             threading.Thread(target=read_stderr, daemon=True).start()
+            self._stdout_queue = self._start_stdout_reader(self.proc)
 
             # MCP handshake
             init_req = {
@@ -121,29 +158,79 @@ class GeckoClient:
         self._next_id += 1
         return i
 
-    def _raw_send_receive(self, req: dict[str, Any]) -> dict[str, Any]:
+    def _raw_send_receive(self, req: dict[str, Any], timeout: Any = _UNSET) -> dict[str, Any]:
+        """Writes one JSON-RPC request and waits for its matching response.
+
+        Args:
+            req: JSON-RPC 2.0 request object.
+            timeout: Optional per-call timeout override in seconds. Omit to use
+                ``self.timeout``; pass ``None`` to wait indefinitely.
+
+        Raises:
+            TimeoutError: If the backend does not reply before the deadline.
+            RuntimeError: If EOF is reached on backend stdout.
+        """
         assert self.proc is not None
         assert self.proc.stdin is not None
         assert self.proc.stdout is not None
+
+        effective_timeout: Optional[float] = self.timeout if timeout is _UNSET else timeout
+        if effective_timeout is not None and effective_timeout <= 0:
+            raise ValueError(f"timeout must be > 0 or None, got {effective_timeout!r}")
+
+        if self._stdout_queue is None:
+            self._stdout_queue = self._start_stdout_reader(self.proc)
+        stdout_q = self._stdout_queue
+
         data = json.dumps(req).encode("utf-8") + b"\n"
         self.proc.stdin.write(data)
         self.proc.stdin.flush()
 
+        deadline = (time.monotonic() + effective_timeout) if effective_timeout is not None else None
+        expected_id = req.get("id")
+
         while True:
-            line = self.proc.stdout.readline()
-            if not line:
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError(
+                        f"Timed out after {effective_timeout}s waiting for gecko-mcp response "
+                        f"(id={expected_id}, method={req.get('method')})"
+                    )
+                try:
+                    line = stdout_q.get(timeout=remaining)
+                except queue.Empty as exc:
+                    raise TimeoutError(
+                        f"Timed out after {effective_timeout}s waiting for gecko-mcp response "
+                        f"(id={expected_id}, method={req.get('method')})"
+                    ) from exc
+            else:
+                line = stdout_q.get()
+
+            if line is None:
                 raise RuntimeError("EOF while communicating with gecko-mcp backend")
             text = line.decode("utf-8", errors="replace").strip()
             if not text:
                 continue
             if text.startswith("{"):
                 try:
-                    return json.loads(text)
+                    msg = json.loads(text)
                 except Exception:  # ALLOWED: non-JSON stdout lines are logged as skipped below
                     pass
+                else:
+                    # Skip stale responses from previously timed-out requests.
+                    if expected_id is not None and "id" in msg and msg["id"] != expected_id:
+                        self.stderr_lines.append(f"[STDOUT_STALE_ID] {text}")
+                        continue
+                    return msg
             self.stderr_lines.append(f"[STDOUT_SKIP] {text}")
 
-    def call_tool(self, name: str, arguments: Optional[dict[str, Any]] = None) -> Any:
+    def call_tool(
+        self,
+        name: str,
+        arguments: Optional[dict[str, Any]] = None,
+        timeout: Any = _UNSET,
+    ) -> Any:
         """Invokes an MCP tool by name and parses the JSON response."""
         if self.proc is None or self.proc.poll() is not None:
             self.start()
@@ -158,7 +245,7 @@ class GeckoClient:
                     "arguments": arguments or {},
                 },
             }
-            resp = self._raw_send_receive(req)
+            resp = self._raw_send_receive(req, timeout=timeout)
 
         if "error" in resp:
             raise RuntimeError(f"Tool '{name}' RPC error: {resp['error']}")
@@ -191,6 +278,7 @@ class GeckoClient:
                     except Exception:  # ALLOWED: best-effort process kill during shutdown
                         pass
                 self.proc = None
+                self._stdout_queue = None
 
     def __enter__(self) -> GeckoClient:
         self.start()

@@ -752,6 +752,27 @@ class SimulationServiceTest {
         assertNotNull(cancelled.getResult("uOut"));
     }
 
+    @Test
+    void submitSimulation_populatesSimulationMetadataWithCircuitHash() {
+        SimulationRequest request = new SimulationRequest();
+        request.setBase64Circuit(java.util.Base64.getEncoder()
+                .encodeToString("synthetic-circuit".getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        request.setSimulationTime(0.01);
+        request.setTimeStep(1e-6);
+        request.setSolverType("trapezoidal");
+
+        SimulationResponse submitted = simulationService.submitSimulation(request);
+        SimulationResponse.SimulationMetadata meta = submitted.getMetadata();
+        assertNotNull(meta);
+        assertNotNull(meta.circuitHash());
+        assertEquals(64, meta.circuitHash().length());
+        assertNotNull(meta.engineVersion());
+        assertEquals(System.getProperty("java.version"), meta.jdkVersion());
+        assertEquals("SOLVER_TRZ", meta.solverType());
+        assertEquals(1e-6, meta.dt(), 1e-18);
+        assertEquals(0.01, meta.tEnd(), 1e-12);
+    }
+
     private static CircuitModel buildRcModel() {
         CircuitModel model = new CircuitModel();
         CircuitModel.ComponentData u = new CircuitModel.ComponentData(4, "U", 20, 14, 503);

@@ -522,19 +522,197 @@ export function submitSimulation(req: SimulationRequest): Promise<SimulationResp
  * Queries current status and execution metrics of an active or completed simulation.
  *
  * @param simulationId Simulation run ID
+ * @param options Optional flags; set `includeResults: false` to omit waveform arrays during polling
  */
-export function getSimulation(simulationId: string): Promise<SimulationResponse> {
-  return request(`/simulations/${simulationId}`);
+export function getSimulation(
+  simulationId: string,
+  options?: { includeResults?: boolean },
+): Promise<SimulationResponse> {
+  const query = options?.includeResults === false ? '?includeResults=false' : '';
+  return request(`/simulations/${simulationId}${query}`);
 }
 
 /**
- * Retrieves calculated signal waveforms for a completed simulation.
+ * Retrieves calculated signal waveforms for a completed simulation (JSON format).
  *
  * @param simulationId Simulation run ID
  * @returns Signal dictionary mapping signal name to array of numeric sample values
  */
 export function getSimulationResults(simulationId: string): Promise<Record<string, number[]>> {
   return request(`/simulations/${simulationId}/results`);
+}
+
+/** Options for fetching binary GCKW v1 waveforms. */
+export interface BinaryWaveformOptions {
+  signals?: string[];
+  tStart?: number;
+  tEnd?: number;
+  maxPoints?: number;
+  precision?: 'f32' | 'f64';
+}
+
+/** Decoded GCKW v1 little-endian binary waveform payload. */
+export interface BinaryWaveformResult {
+  signals: string[];
+  sampleCount: number;
+  originalSampleCount: number;
+  decimated: boolean;
+  precision: 'f32' | 'f64';
+  data: Record<string, Float32Array | Float64Array>;
+}
+
+const GCKW_FIXED_HEADER_BYTES = 24;
+const GCKW_FORMAT_VERSION = 1;
+const GCKW_FLAG_DECIMATED = 1;
+const HOST_IS_LITTLE_ENDIAN =
+  new Uint16Array(new Uint8Array([1, 0]).buffer)[0] === 1;
+
+/**
+ * Decodes a GCKW v1 little-endian binary waveform payload into typed arrays.
+ * Payload columns start on an 8-byte boundary, enabling zero-copy Float32Array /
+ * Float64Array views on little-endian hosts.
+ */
+export function decodeBinaryWaveforms(buffer: ArrayBuffer): BinaryWaveformResult {
+  if (buffer.byteLength < GCKW_FIXED_HEADER_BYTES) {
+    throw new Error(`Invalid GCKW binary payload: truncated header (${buffer.byteLength} bytes)`);
+  }
+  const view = new DataView(buffer);
+  const magic = String.fromCharCode(
+    view.getUint8(0),
+    view.getUint8(1),
+    view.getUint8(2),
+    view.getUint8(3),
+  );
+  if (magic !== 'GCKW') {
+    throw new Error(`Invalid GCKW binary payload: unexpected magic "${magic}"`);
+  }
+  const version = view.getUint16(4, true);
+  if (version !== GCKW_FORMAT_VERSION) {
+    throw new Error(`Unsupported GCKW binary format version: ${version}`);
+  }
+  const precisionByte = view.getUint8(6);
+  if (precisionByte !== 0 && precisionByte !== 1) {
+    throw new Error(`Unsupported GCKW precision code: ${precisionByte}`);
+  }
+  const isF64 = precisionByte === 1;
+  const precision: 'f32' | 'f64' = isF64 ? 'f64' : 'f32';
+  const flags = view.getUint8(7);
+  const decimated = (flags & GCKW_FLAG_DECIMATED) !== 0;
+  const signalCount = view.getUint32(8, true);
+  const sampleCount = view.getUint32(12, true);
+  const metaLen = view.getUint32(16, true);
+  // bytes 20..23 reserved
+
+  const metaEnd = GCKW_FIXED_HEADER_BYTES + metaLen;
+  if (metaEnd > buffer.byteLength) {
+    throw new Error('Invalid GCKW binary payload: truncated metadata block');
+  }
+  const metaJson = new TextDecoder().decode(new Uint8Array(buffer, GCKW_FIXED_HEADER_BYTES, metaLen));
+  const manifest = JSON.parse(metaJson) as {
+    signals?: string[];
+    originalSampleCount?: number;
+  };
+  const signals = Array.isArray(manifest.signals) ? manifest.signals : [];
+  if (signals.length !== signalCount) {
+    throw new Error(`GCKW signal count mismatch: header=${signalCount}, manifest=${signals.length}`);
+  }
+
+  const padding = (8 - (metaEnd % 8)) % 8;
+  const payloadOffset = metaEnd + padding;
+  const bytesPerSample = isF64 ? 8 : 4;
+  const columnBytes = sampleCount * bytesPerSample;
+  const expectedTotal = payloadOffset + signalCount * columnBytes;
+  if (expectedTotal > buffer.byteLength) {
+    throw new Error(
+      `Invalid GCKW binary payload: expected ${expectedTotal} bytes, received ${buffer.byteLength}`,
+    );
+  }
+
+  const data: Record<string, Float32Array | Float64Array> = {};
+  for (let i = 0; i < signalCount; i++) {
+    const colOffset = payloadOffset + i * columnBytes;
+    const name = signals[i]!;
+    if (HOST_IS_LITTLE_ENDIAN) {
+      data[name] = isF64
+        ? new Float64Array(buffer, colOffset, sampleCount)
+        : new Float32Array(buffer, colOffset, sampleCount);
+    } else if (isF64) {
+      const out = new Float64Array(sampleCount);
+      for (let j = 0; j < sampleCount; j++) {
+        out[j] = view.getFloat64(colOffset + j * 8, true);
+      }
+      data[name] = out;
+    } else {
+      const out = new Float32Array(sampleCount);
+      for (let j = 0; j < sampleCount; j++) {
+        out[j] = view.getFloat32(colOffset + j * 4, true);
+      }
+      data[name] = out;
+    }
+  }
+
+  return {
+    signals,
+    sampleCount,
+    originalSampleCount:
+      typeof manifest.originalSampleCount === 'number' ? manifest.originalSampleCount : sampleCount,
+    decimated,
+    precision,
+    data,
+  };
+}
+
+/**
+ * Retrieves calculated signal waveforms in compact GCKW v1 little-endian binary format.
+ *
+ * @param simulationId Simulation run ID
+ * @param options Optional signal filter, time window, maxPoints decimation, and precision
+ */
+export async function getSimulationResultsBinary(
+  simulationId: string,
+  options?: BinaryWaveformOptions,
+): Promise<BinaryWaveformResult> {
+  const params = new URLSearchParams();
+  if (options?.signals && options.signals.length > 0) {
+    params.set('signals', options.signals.join(','));
+  }
+  if (options?.tStart !== undefined) {
+    params.set('tStart', String(options.tStart));
+  }
+  if (options?.tEnd !== undefined) {
+    params.set('tEnd', String(options.tEnd));
+  }
+  if (options?.maxPoints !== undefined) {
+    params.set('maxPoints', String(options.maxPoints));
+  }
+  if (options?.precision) {
+    params.set('precision', options.precision);
+  }
+  const qs = params.toString();
+  const path = `/simulations/${simulationId}/results/binary${qs ? `?${qs}` : ''}`;
+  let response: Response;
+  try {
+    response = await fetch(apiBase() + path, {
+      headers: { Accept: 'application/octet-stream' },
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      const origin = backendOrigin() || 'this host';
+      throw new ApiError(
+        `${ENGINE_UNREACHABLE_PREFIX} at ${origin} (${err.message}). ` +
+          'The backend is not running or the connection was lost — start/restart the engine and try again. ' +
+          'Your circuit itself was not found to be faulty.',
+        0,
+        path,
+      );
+    }
+    throw err;
+  }
+  if (!response.ok) {
+    throw new ApiError(await errorMessage(response), response.status, path);
+  }
+  const buffer = await response.arrayBuffer();
+  return decodeBinaryWaveforms(buffer);
 }
 
 /**
