@@ -158,5 +158,57 @@ class GeckoClientTimeoutTest(unittest.TestCase):
             client.close()
 
 
+class GeckoClientJavaResolutionTest(unittest.TestCase):
+    """Unit tests verifying JAVA_HOME preference when resolving the Java binary."""
+
+    def test_prefers_java_home_over_path(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            exe_name = "java.exe" if os.name == "nt" else "java"
+            java_exe = bin_dir / exe_name
+            java_exe.write_bytes(b"")
+
+            fake_repo = tmp_path / "repo"
+            fake_repo.mkdir()
+            with (
+                patch("geckopy.client.find_repo_root", return_value=fake_repo),
+                patch.dict(os.environ, {"JAVA_HOME": str(tmp_path)}),
+                patch("geckopy.client.shutil.which", return_value="/usr/bin/java"),
+            ):
+                client = GeckoClient()
+                self.assertEqual(client.java_path, java_exe)
+
+    def test_falls_back_to_which_when_java_home_invalid(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            fake_repo = Path(tmp) / "repo"
+            fake_repo.mkdir()
+            with (
+                patch("geckopy.client.find_repo_root", return_value=fake_repo),
+                patch.dict(os.environ, {"JAVA_HOME": str(Path(tmp) / "missing-jdk")}),
+                patch("geckopy.client.shutil.which", return_value="/usr/bin/java"),
+            ):
+                client = GeckoClient()
+                self.assertEqual(client.java_path, Path("/usr/bin/java"))
+
+    def test_explicit_java_path_overrides_java_home(self):
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            bin_dir = tmp_path / "bin"
+            bin_dir.mkdir()
+            (bin_dir / ("java.exe" if os.name == "nt" else "java")).write_bytes(b"")
+            explicit = tmp_path / "custom-java"
+            with patch.dict(os.environ, {"JAVA_HOME": str(tmp_path)}):
+                client = GeckoClient(java_path=explicit)
+                self.assertEqual(client.java_path, explicit)
+
+
 if __name__ == "__main__":
     unittest.main()

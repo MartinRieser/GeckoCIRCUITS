@@ -20,6 +20,18 @@ DEFAULT_RPC_TIMEOUT: float = 60.0
 _UNSET: Any = object()
 
 
+def _resolve_java_home_executable() -> Optional[Path]:
+    """Returns ``$JAVA_HOME/bin/java[.exe]`` when ``JAVA_HOME`` is set and valid."""
+    java_home = os.environ.get("JAVA_HOME")
+    if not java_home:
+        return None
+    bin_dir = Path(java_home) / "bin"
+    for candidate in (bin_dir / "java.exe", bin_dir / "java"):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
 def find_repo_root() -> Path:
     """Finds the root of the GeckoCIRCUITS repository."""
     # Check environment variable first
@@ -69,8 +81,12 @@ class GeckoClient:
             elif bundled_nix.exists():
                 self.java_path = bundled_nix
             else:
-                sys_java = shutil.which("java")
-                self.java_path = Path(sys_java) if sys_java else Path("java")
+                java_home_exe = _resolve_java_home_executable()
+                if java_home_exe is not None:
+                    self.java_path = java_home_exe
+                else:
+                    sys_java = shutil.which("java")
+                    self.java_path = Path(sys_java) if sys_java else Path("java")
 
         # Determine JAR binary
         if jar_path:
