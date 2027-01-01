@@ -15,7 +15,9 @@ import {
   parseControlBlockConfig,
   resolvePortNames,
 } from '../model/controlBlockConfig';
-import { routeAvoidingObstacles, routingBlockedCells, densePoints, denseCellsOf, orthogonalizePolyline, simplifyCorners, translateWireSegment } from './WireRouter';
+import { routeAvoidingObstacles, routingBlockedCells, densePoints, denseCellsOf, simplifyCorners, translateWireSegment } from './WireRouter';
+import { CanvasGridLayer } from './CanvasGridLayer';
+import { WireLayer } from './WireLayer';
 import { isWireEndPointConnected, findWireGeometryWarnings, buildCircuitDiagnostics } from '../model/validation';
 import { ComponentSymbol } from './symbols';
 import { isScopeComponent, isScriptComponent } from '../simulation/scopes';
@@ -1953,6 +1955,119 @@ export function Sheet({
     return { x: midCorner[0], y: midCorner[1] };
   }, [selectedWireObj]);
 
+  const handleWireMouseEnter = useCallback((wireIndex: number) => {
+    setHoveredWireIndex(wireIndex);
+  }, []);
+
+  const handleWireMouseLeave = useCallback((wireIndex: number) => {
+    setHoveredWireIndex((cur) => (cur === wireIndex ? null : cur));
+  }, []);
+
+  const handleWireMouseDown = useCallback(
+    (wire: EditorWire, e: ReactMouseEvent<SVGPolylineElement>) => {
+      if (e.button === 0) {
+        e.stopPropagation();
+        if (e.altKey && state.mode === 'idle') {
+          handleCrossProbeWire(wire.index);
+          return;
+        }
+        if (state.mode === 'probing') {
+          handleProbeWireClick(wire.index, e);
+          return;
+        }
+        if (state.mode === 'wiring' && state.wireDraft) {
+          const end = toGrid(e);
+          const route = routeAvoidingObstacles(
+            state.wireDraft.start,
+            end,
+            routingBlockedCells(state.components),
+            state.wireDraft.preferHorizontal,
+          );
+          dispatch({ type: 'WIRE_DRAFT_END' });
+          actions.finishWire(densePoints(route).map((pt) => [pt.x, pt.y]));
+        } else {
+          dispatch({ type: 'SELECT_WIRE', index: wire.index });
+        }
+      }
+    },
+    [state.mode, state.wireDraft, state.components, handleCrossProbeWire, handleProbeWireClick, toGrid, dispatch, actions],
+  );
+
+  const handleWireDoubleClick = useCallback(
+    (wire: EditorWire, e: ReactMouseEvent<SVGPolylineElement>) => {
+      e.stopPropagation();
+      e.preventDefault();
+      dispatch({ type: 'SELECT_WIRE', index: wire.index });
+      setEditingWireIndex(wire.index);
+      setEditingWireText(wire.label && wire.label !== SENTINEL_UNSET ? wire.label : '');
+    },
+    [dispatch],
+  );
+
+  const handleWireContextMenu = useCallback(
+    (wire: EditorWire, e: ReactMouseEvent<SVGPolylineElement>) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const p = toGrid(e);
+      const wNet = netAnalysis.wireIndexToNet.get(wire.index);
+      dispatch({ type: 'SELECT_WIRE', index: wire.index });
+      setContextMenu({
+        x: e.clientX,
+        y: e.clientY,
+        target: {
+          type: 'wire',
+          wireIndex: wire.index,
+          wireLabel: wire.label,
+          resolvedNetName: wNet?.label || undefined,
+          connectedPins: wNet?.terminalKeys.size,
+          gridX: p.x,
+          gridY: p.y,
+        },
+      });
+    },
+    [toGrid, netAnalysis, dispatch],
+  );
+
+  const handleStartSegmentDrag = useCallback(
+    (
+      wireIndex: number,
+      segmentIndex: number,
+      corners: number[][],
+      e: ReactMouseEvent<SVGLineElement>,
+    ) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      const grid = toGrid(e);
+      setWireDrag({
+        wireIndex,
+        segmentIndex,
+        originalCorners: corners,
+        startGrid: grid,
+      });
+    },
+    [toGrid],
+  );
+
+  const handleStartEndpointDrag = useCallback(
+    (
+      wireIndex: number,
+      endpointIndex: 0 | 1,
+      corners: number[][],
+      e: ReactMouseEvent<SVGCircleElement>,
+    ) => {
+      if (e.button !== 0) return;
+      e.stopPropagation();
+      const grid = toGrid(e);
+      setWireDrag({
+        wireIndex,
+        endpointIndex,
+        originalCorners: corners,
+        startGrid: grid,
+      });
+    },
+    [toGrid],
+  );
+
   const wireDraftPoints = state.wireDraft
     ? routeAvoidingObstacles(
           state.wireDraft.start, state.wireDraft.cursor,
@@ -2468,234 +2583,31 @@ export function Sheet({
           </defs>
 
           {/* Grid Background */}
-          <rect
-            width={rawWidth}
-            height={rawHeight}
-            fill={showGrid ? 'url(#grid-dots)' : undefined}
-            style={showGrid ? undefined : { fill: 'var(--bg)' }}
+          <CanvasGridLayer
+            rawWidth={rawWidth}
+            rawHeight={rawHeight}
+            showGrid={showGrid}
           />
 
-          {/* Wires */}
-          <g className="wires">
-            {/* Energy View power-flow band underlay */}
-            {showEnergyView &&
-              overlayData &&
-              state.wires.map((wire) => {
-                const power = overlayData.wirePowerW.get(wire.index);
-                if (!power || power <= 0) return null;
-                const maxP = Math.max(1e-3, overlayData.energyLedger.maxAbsPowerW || power);
-                const bandWidth = 5 + (power / maxP) * 9;
-                const orthoPts = orthogonalizePolyline(wire.points);
-                const pointsStr = orthoPts.map((p) => `${p[0] * dpix},${p[1] * dpix}`).join(' ');
-                return (
-                  <polyline
-                    key={`energy-band-${wire.index}`}
-                    points={pointsStr}
-                    fill="none"
-                    className="energy-flow-band"
-                    strokeWidth={bandWidth}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                );
-              })}
-            {/* Casing pass: a sheet-colored underlay under every wire, so two
-                wires that do overlap read as a stroke/casing/stroke sandwich
-                instead of one line. Painted before all visible strokes. */}
-            {state.wires.map((wire) => {
-              const casingPts = orthogonalizePolyline(wire.points);
-              const casingStr = casingPts.map((p) => `${p[0] * dpix},${p[1] * dpix}`).join(' ');
-              const isNetHighlighted = activeNet?.wireIndices.has(wire.index) ?? false;
-              return (
-                <polyline
-                  key={`casing-${wire.index}`}
-                  points={casingStr}
-                  className={`wire-casing${isNetHighlighted ? ' net-highlighted' : ''}`}
-                />
-              );
-            })}
-            {state.wires.map((wire) => {
-              const orthoPts = orthogonalizePolyline(wire.points);
-              const pointsStr = orthoPts.map((p) => `${p[0] * dpix},${p[1] * dpix}`).join(' ');
-              const isSelected = wire.index === state.selectedWire;
-              const isNetHighlighted = activeNet?.wireIndices.has(wire.index) ?? false;
-              const corners = isSelected ? simplifyCorners(wire.points) : [];
-              return (
-                <g key={wire.index} className={`wire-group${isSelected ? ' selected' : ''}${isNetHighlighted ? ' net-highlighted' : ''}`}>
-                  <polyline
-                    points={pointsStr}
-                    className={`wire wire-${wire.type || 'LK'}${isSelected ? ' selected' : ''}${isNetHighlighted ? ' net-highlighted' : ''}`}
-                  />
-                  <polyline
-                    points={pointsStr}
-                    className="wire-hit"
-                    onMouseEnter={() => setHoveredWireIndex(wire.index)}
-                    onMouseLeave={() => setHoveredWireIndex((cur) => (cur === wire.index ? null : cur))}
-                    onMouseDown={(e) => {
-                      if (e.button === 0) {
-                        e.stopPropagation();
-                        if (e.altKey && state.mode === 'idle') {
-                          handleCrossProbeWire(wire.index);
-                          return;
-                        }
-                        if (state.mode === 'probing') {
-                          handleProbeWireClick(wire.index, e);
-                          return;
-                        }
-                        if (state.mode === 'wiring' && state.wireDraft) {
-                          const end = toGrid(e);
-                          const route = routeAvoidingObstacles(
-                            state.wireDraft.start, end,
-                            routingBlockedCells(state.components),
-                            state.wireDraft.preferHorizontal);
-                          dispatch({ type: 'WIRE_DRAFT_END' });
-                          actions.finishWire(densePoints(route).map((pt) => [pt.x, pt.y]));
-                        } else {
-                          dispatch({ type: 'SELECT_WIRE', index: wire.index });
-                        }
-                      }
-                    }}
-                    onDoubleClick={(e) => {
-                      e.stopPropagation();
-                      e.preventDefault();
-                      dispatch({ type: 'SELECT_WIRE', index: wire.index });
-                      setEditingWireIndex(wire.index);
-                      setEditingWireText(wire.label && wire.label !== SENTINEL_UNSET ? wire.label : '');
-                    }}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      e.stopPropagation();
-                      const p = toGrid(e);
-                      const wNet = netAnalysis.wireIndexToNet.get(wire.index);
-                      dispatch({ type: 'SELECT_WIRE', index: wire.index });
-                      setContextMenu({
-                        x: e.clientX,
-                        y: e.clientY,
-                        target: {
-                          type: 'wire',
-                          wireIndex: wire.index,
-                          wireLabel: wire.label,
-                          resolvedNetName: wNet?.label || undefined,
-                          connectedPins: wNet?.terminalKeys.size,
-                          gridX: p.x,
-                          gridY: p.y,
-                        },
-                      });
-                    }}
-                  />
-
-                  {/* Handles and Segment Drag Hit Bars for Selected Wire */}
-                  {isSelected && corners.length >= 2 && (
-                    <g className="wire-handles">
-                      {/* Segment hit bars for sliding orthogonal segments */}
-                      {corners.slice(0, -1).map((p1, segIdx) => {
-                        const p2 = corners[segIdx + 1];
-                        const isH = p1[1] === p2[1];
-                        return (
-                          <line
-                            key={`seg-${segIdx}`}
-                            x1={p1[0] * dpix}
-                            y1={p1[1] * dpix}
-                            x2={p2[0] * dpix}
-                            y2={p2[1] * dpix}
-                            className="wire-segment-drag-bar"
-                            stroke="transparent"
-                            strokeWidth={14}
-                            style={{ cursor: isH ? 'ns-resize' : 'ew-resize' }}
-                            onMouseDown={(e) => {
-                              if (e.button !== 0) return;
-                              e.stopPropagation();
-                              const grid = toGrid(e);
-                              setWireDrag({
-                                wireIndex: wire.index,
-                                segmentIndex: segIdx,
-                                originalCorners: corners,
-                                startGrid: grid,
-                              });
-                            }}
-                          />
-                        );
-                      })}
-
-                      {/* Start Endpoint handle */}
-                      <circle
-                        cx={corners[0][0] * dpix}
-                        cy={corners[0][1] * dpix}
-                        r={5.5}
-                        className="wire-handle wire-endpoint-handle"
-                        style={{ cursor: 'move' }}
-                        onMouseDown={(e) => {
-                          if (e.button !== 0) return;
-                          e.stopPropagation();
-                          const grid = toGrid(e);
-                          setWireDrag({
-                            wireIndex: wire.index,
-                            endpointIndex: 0,
-                            originalCorners: corners,
-                            startGrid: grid,
-                          });
-                        }}
-                      />
-
-                      {/* End Endpoint handle */}
-                      <circle
-                        cx={corners[corners.length - 1][0] * dpix}
-                        cy={corners[corners.length - 1][1] * dpix}
-                        r={5.5}
-                        className="wire-handle wire-endpoint-handle"
-                        style={{ cursor: 'move' }}
-                        onMouseDown={(e) => {
-                          if (e.button !== 0) return;
-                          e.stopPropagation();
-                          const grid = toGrid(e);
-                          setWireDrag({
-                            wireIndex: wire.index,
-                            endpointIndex: 1,
-                            originalCorners: corners,
-                            startGrid: grid,
-                          });
-                        }}
-                      />
-                    </g>
-                  )}
-                </g>
-              );
-            })}
-          </g>
-
-          {/* Wire Junction Connection Dots */}
-          <g className="junction-dots" pointerEvents="none">
-            {junctionDots.map((pt, i) => {
-              const isNetHighlighted = activeNet?.pointKeys.has(`${pt.x},${pt.y}`) ?? false;
-              return (
-                <circle
-                  key={i}
-                  cx={pt.x * dpix}
-                  cy={pt.y * dpix}
-                  r={isNetHighlighted ? 4.5 : 3.6}
-                  className={`junction-dot${isNetHighlighted ? ' net-highlighted' : ''}`}
-                />
-              );
-            })}
-          </g>
-
-          {/* Dangling (Unconnected Open-Circuit) Wire Endpoints */}
-          <g className="dangling-endpoints" pointerEvents="none">
-            {danglingEndpoints.map((pt, i) => (
-              <g key={`dangling-${i}`} transform={`translate(${pt.x * dpix}, ${pt.y * dpix})`}>
-                <rect
-                  x={-4}
-                  y={-4}
-                  width={8}
-                  height={8}
-                  rx={1.5}
-                  className="wire-dangling-box"
-                />
-                <line x1={-2.5} y1={-2.5} x2={2.5} y2={2.5} className="wire-dangling-cross" />
-                <line x1={-2.5} y1={2.5} x2={2.5} y2={-2.5} className="wire-dangling-cross" />
-              </g>
-            ))}
-          </g>
+          {/* Wires, Junction Dots, and Dangling Endpoints */}
+          <WireLayer
+            wires={state.wires}
+            dpix={dpix}
+            selectedWire={state.selectedWire}
+            activeNet={activeNet}
+            showEnergyView={showEnergyView}
+            wirePowerW={overlayData?.wirePowerW ?? null}
+            maxAbsPowerW={overlayData?.energyLedger.maxAbsPowerW ?? 0}
+            junctionDots={junctionDots}
+            danglingEndpoints={danglingEndpoints}
+            onWireMouseEnter={handleWireMouseEnter}
+            onWireMouseLeave={handleWireMouseLeave}
+            onWireMouseDown={handleWireMouseDown}
+            onWireDoubleClick={handleWireDoubleClick}
+            onWireContextMenu={handleWireContextMenu}
+            onStartSegmentDrag={handleStartSegmentDrag}
+            onStartEndpointDrag={handleStartEndpointDrag}
+          />
 
           {/* Mutual coupler (LK_M) ➔ coupled inductor guides. Always visible:
               the coupler is pinless by design (SPICE K-statement semantics),

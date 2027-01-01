@@ -569,13 +569,13 @@ export function ScopePropertiesPanel({
       {/* Scope Header */}
       <div className="properties-header-bar">
         {graphRegister ? (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, minWidth: 0 }}>
-            <span className="properties-title" style={{ whiteSpace: 'nowrap', fontSize: '12px' }}>
+          <div className="scope-header-register">
+            <span className="properties-title scope-header-register-label">
               Register:
             </span>
             <input
               type="text"
-              className="prop-input"
+              className="prop-input scope-header-register-input"
               value={nameDraft}
               onChange={(e) => {
                 const val = e.target.value;
@@ -589,7 +589,6 @@ export function ScopePropertiesPanel({
                   setNameDraft(graphRegister.name);
                 }
               }}
-              style={{ fontWeight: 600, fontSize: '12px', padding: '2px 6px', flex: 1, minWidth: 60 }}
               aria-label="Graph Register Name"
             />
             <span className="workspace-tab-badge" title="Number of signals in this register">
@@ -597,14 +596,14 @@ export function ScopePropertiesPanel({
             </span>
           </div>
         ) : (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div className="scope-header-legacy">
             <span className="properties-title">Scope Settings: {scopeComponent?.name}</span>
             <span className="workspace-tab-badge" title="Number of channels wired to this scope">
               {channels.length} ch
             </span>
           </div>
         )}
-        <div className="properties-header-actions" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+        <div className="properties-header-actions properties-header-actions-row">
           {onCollapse && (
             <button
               type="button"
@@ -699,24 +698,16 @@ export function ScopePropertiesPanel({
         {/* Labeled Signals Matrix for GraphRegister */}
         {graphRegister && (
           <div className="prop-section" data-testid="scope-signals-matrix">
-            <div
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                marginBottom: 6,
-              }}
-            >
-              <div className="prop-section-title" style={{ margin: 0 }}>
+            <div className="scope-matrix-header">
+              <div className="prop-section-title scope-section-title-flush">
                 Signals & Subplots
               </div>
               {effectiveNumGraphs > 1 && graphRegister.signals.length > 0 && (
                 <button
                   type="button"
-                  className="sim-mini-btn"
+                  className="sim-mini-btn scope-auto-group-btn"
                   onClick={handleAutoGroupSignals}
                   title="Auto-organize: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
-                  style={{ fontSize: '10px', padding: '1px 6px' }}
                 >
                   <IconAutoGroup size={11} /> Auto-Group
                 </button>
@@ -724,29 +715,22 @@ export function ScopePropertiesPanel({
             </div>
 
             {/* Search & Domain Filter Pills */}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
+            <div className="scope-signal-filters">
               <input
                 type="search"
-                className="prop-input"
+                className="prop-input scope-signal-search"
                 placeholder="Search labeled signals..."
                 value={signalSearch}
                 onChange={(e) => setSignalSearch(e.target.value)}
-                style={{ fontSize: '11px', padding: '3px 8px' }}
                 aria-label="Search signals"
               />
-              <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
+              <div className="scope-signal-filter-pills">
                 {(['all', 'electrical', 'control', ...(hasMotorSignals ? (['motor'] as const) : [])] as const).map((cat) => (
                   <button
                     key={cat}
                     type="button"
-                    className={`sim-mini-btn ${categoryFilter === cat ? 'active' : ''}`}
+                    className={`sim-mini-btn scope-signal-filter-pill ${categoryFilter === cat ? 'active' : ''}`}
                     onClick={() => setCategoryFilter(cat)}
-                    style={{
-                      flex: 1,
-                      fontSize: '10px',
-                      padding: '2px 4px',
-                      textAlign: 'center',
-                    }}
                   >
                     {cat === 'all'
                       ? 'All'
@@ -758,17 +742,9 @@ export function ScopePropertiesPanel({
                   </button>
                 ))}
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+              <div className="scope-signal-toggles-row">
                 <label
-                  style={{
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: 5,
-                    fontSize: '10px',
-                    color: 'var(--text-muted)',
-                    cursor: 'pointer',
-                    userSelect: 'none',
-                  }}
+                  className="scope-signal-toggle-label"
                   title="Include duplicate wire/probe aliases and unrecorded Ploss/Tj/Phi signals"
                 >
                   <input
@@ -781,15 +757,7 @@ export function ScopePropertiesPanel({
                 </label>
                 {results && (
                   <label
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 5,
-                      fontSize: '10px',
-                      color: 'var(--text-muted)',
-                      cursor: 'pointer',
-                      userSelect: 'none',
-                    }}
+                    className="scope-signal-toggle-label"
                     title="Hide unselected signals that remain flat zero throughout the simulation"
                   >
                     <input
@@ -806,25 +774,11 @@ export function ScopePropertiesPanel({
 
             {/* Available Signals Scrollable List */}
             <div
-              className="sim-signals-scroll"
-              style={{
-                height: signalsListHeight,
-                overflowY: 'auto',
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 4,
-                paddingRight: 2,
-              }}
+              className="sim-signals-scroll scope-signals-scroll-list"
+              style={{ height: signalsListHeight }}
             >
               {signalGroups.length === 0 ? (
-                <div
-                  style={{
-                    fontSize: '11px',
-                    color: 'var(--text-muted)',
-                    fontStyle: 'italic',
-                    padding: '8px 0',
-                  }}
-                >
+                <div className="scope-signals-empty">
                   No matching signals found.
                 </div>
               ) : (
@@ -1046,7 +1000,7 @@ export function ScopePropertiesPanel({
             </button>
           </div>
 
-          <div className="sim-btn-row" style={{ marginTop: 6 }}>
+          <div className="sim-btn-row sim-btn-row-spaced">
             <div className="sim-btn-group-2">
               <button
                 type="button"
@@ -1086,22 +1040,21 @@ export function ScopePropertiesPanel({
           </div>
 
           {/* Vertical & Scale */}
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 }}>
-            <div className="sim-sub-heading" style={{ margin: 0 }}>
+          <div className="scope-subheading-row">
+            <div className="sim-sub-heading scope-subheading-flush">
               Vertical (Scale)
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+          <div className="sim-control-row">
             <button
               type="button"
-              className={`sim-toggle-btn ${(graphRegister ? graphRegister.yScaleMode : scope.yScaleMode) === 'fixed' ? 'active' : ''}`}
+              className={`sim-toggle-btn sim-btn-flex ${(graphRegister ? graphRegister.yScaleMode : scope.yScaleMode) === 'fixed' ? 'active' : ''}`}
               onClick={handleYScaleToggle}
               title={
                 (graphRegister ? graphRegister.yScaleMode : scope.yScaleMode) === 'fixed'
                   ? 'Locked: Zooming time preserves voltage scale'
                   : 'Auto: Rescales voltage to fit visible points'
               }
-              style={{ flex: 1 }}
             >
               ↕ Scale: {(graphRegister ? graphRegister.yScaleMode : scope.yScaleMode) === 'fixed' ? 'Fixed' : 'Auto'}
             </button>
@@ -1110,24 +1063,23 @@ export function ScopePropertiesPanel({
           {/* Legacy Scope Component Channels List */}
           {!graphRegister && scopeComponent && (
             <>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 8 }}>
-                <div className="sim-sub-heading" style={{ margin: 0 }}>
+              <div className="scope-subheading-row-compact">
+                <div className="sim-sub-heading scope-subheading-flush">
                   Channels
                 </div>
                 {(displayLayout === '2-graphs' || displayLayout === '3-graphs') && channels.length > 0 && (
                   <button
                     type="button"
-                    className="sim-mini-btn"
+                    className="sim-mini-btn scope-auto-group-btn"
                     onClick={handleAutoGroupSignals}
                     title="Automatically organize: Voltages -> Graph 1, Currents -> Graph 2, Control -> Graph 3"
-                    style={{ fontSize: '10px', padding: '1px 6px' }}
                   >
                     <IconAutoGroup size={11} /> Auto-Group
                   </button>
                 )}
               </div>
               {channels.length === 0 ? (
-                <div style={{ fontSize: '11px', color: 'var(--text-muted)', padding: '6px 0', fontStyle: 'italic' }}>
+                <div className="scope-channels-empty">
                   No signals assigned to this scope.
                 </div>
               ) : (
@@ -1136,25 +1088,23 @@ export function ScopePropertiesPanel({
                     const color = scope.colorOf(name);
                     const isHidden = !!scope.hiddenSignals[name];
                     return (
-                      <div key={name} style={{ display: 'flex', alignItems: 'center', gap: 4, width: '100%' }}>
+                      <div key={name} className="scope-channel-row">
                         <button
                           type="button"
-                          className={`sim-channel-badge ${isHidden ? 'hidden' : 'active'}`}
+                          className={`sim-channel-badge scope-channel-badge-flex ${isHidden ? 'hidden' : 'active'}`}
                           onClick={() => handleToggleChannel(name)}
                           style={{
-                            flex: 1,
                             borderColor: color,
                             color: isHidden ? 'var(--text-dim)' : color,
-                            justifyContent: 'flex-start',
                           }}
                           title={isHidden ? `Show ${name}` : `Hide ${name}`}
                         >
                           <span className="sim-ch-led" style={{ backgroundColor: color }} />
-                          <span style={{ fontSize: '10px', opacity: 0.8, marginRight: 4 }}>CH{idx + 1}:</span>
+                          <span className="scope-channel-index">CH{idx + 1}:</span>
                           {name}
                         </button>
                         {(displayLayout === '2-graphs' || displayLayout === '3-graphs') && (
-                          <div style={{ display: 'inline-flex', gap: 2 }}>
+                          <div className="sim-signal-graph-btns">
                             {[1, 2, ...(displayLayout === '3-graphs' ? [3] : [])].map((g) => {
                               const currentG = resolveSignalGraph(name, displayLayout, signalGraphs);
                               const isSelected = currentG === g;
@@ -1162,18 +1112,9 @@ export function ScopePropertiesPanel({
                                 <button
                                   key={g}
                                   type="button"
+                                  className={`sim-signal-graph-btn ${isSelected ? 'active' : ''}`}
                                   onClick={() => handleMoveSignalToGraph(name, g)}
                                   title={`Move ${name} to Graph ${g}`}
-                                  style={{
-                                    border: isSelected ? '1px solid var(--accent, #38bdf8)' : '1px solid var(--border)',
-                                    background: isSelected ? 'var(--accent, #38bdf8)' : 'transparent',
-                                    color: isSelected ? '#ffffff' : 'var(--text-muted)',
-                                    borderRadius: '3px',
-                                    fontSize: '9px',
-                                    padding: '1px 3px',
-                                    cursor: 'pointer',
-                                    fontWeight: isSelected ? 700 : 500,
-                                  }}
                                 >
                                   G{g}
                                 </button>
@@ -1184,7 +1125,7 @@ export function ScopePropertiesPanel({
                         {onRemoveLabel && (
                           <button
                             type="button"
-                            className="action-icon-btn"
+                            className="action-icon-btn scope-channel-remove-btn"
                             onClick={() => {
                               const lblIdx = scopeComponent.inputLabels?.indexOf(name);
                               if (lblIdx !== undefined && lblIdx >= 0) {
@@ -1192,7 +1133,6 @@ export function ScopePropertiesPanel({
                               }
                             }}
                             title={`Remove ${name} from ${scopeComponent.name}`}
-                            style={{ fontSize: '11px', padding: '2px 6px', color: 'var(--text-muted)' }}
                           >
                             ✕
                           </button>
@@ -1204,11 +1144,10 @@ export function ScopePropertiesPanel({
               )}
 
               {/* Quick Signal Add & Probes */}
-              <div style={{ display: 'flex', gap: 6, marginTop: 8 }}>
+              <div className="scope-channel-add-row">
                 {availableUnaddedSignals.length > 0 && onSetLabel && (
                   <select
-                    className="prop-input"
-                    style={{ flex: 1, fontSize: '11px', padding: '3px 6px' }}
+                    className="prop-input scope-channel-add-select"
                     value=""
                     onChange={(e) => {
                       if (e.target.value) {
@@ -1226,10 +1165,9 @@ export function ScopePropertiesPanel({
                 {onSetLabel && (
                   <button
                     type="button"
-                    className="sim-mini-btn"
+                    className="sim-mini-btn scope-auto-probes-btn"
                     onClick={handleAutoAddProbes}
                     title="Auto-add all probes (voltmeters, ammeters) from the circuit"
-                    style={{ whiteSpace: 'nowrap', fontSize: '11px' }}
                   >
                     <IconAutoGroup size={11} /> Auto Probes
                   </button>
@@ -1239,15 +1177,14 @@ export function ScopePropertiesPanel({
           )}
 
           {/* Cursors & Measurements */}
-          <div className="sim-sub-heading" style={{ marginTop: 12 }}>
+          <div className="sim-sub-heading sim-sub-heading-spaced">
             Cursors & Measurement
           </div>
-          <div style={{ display: 'flex', gap: 6, marginBottom: 6 }}>
+          <div className="sim-control-row">
             <button
               type="button"
-              className={`sim-toggle-btn ${scope.cursorsEnabled ? 'active' : ''}`}
+              className={`sim-toggle-btn sim-btn-flex ${scope.cursorsEnabled ? 'active' : ''}`}
               onClick={handleToggleCursors}
-              style={{ flex: 1 }}
             >
               <IconCursors size={12} /> Cursors: {scope.cursorsEnabled ? 'ON' : 'OFF'}
             </button>
@@ -1255,21 +1192,19 @@ export function ScopePropertiesPanel({
 
           {scope.cursorsEnabled && (
             <div className="sim-cursor-controls-box">
-              <div style={{ display: 'flex', gap: 4, marginBottom: 8 }}>
+              <div className="sim-cursor-btn-row">
                 <button
                   type="button"
-                  className={`sim-mini-btn ${scope.activeCursor === 'A' ? 'active' : ''}`}
+                  className={`sim-mini-btn sim-btn-flex ${scope.activeCursor === 'A' ? 'active' : ''}`}
                   onClick={() => scope.setActiveCursor('A')}
-                  style={{ flex: 1 }}
                   title="Select Cursor A"
                 >
                   [A]
                 </button>
                 <button
                   type="button"
-                  className={`sim-mini-btn ${scope.activeCursor === 'B' ? 'active' : ''}`}
+                  className={`sim-mini-btn sim-btn-flex ${scope.activeCursor === 'B' ? 'active' : ''}`}
                   onClick={() => scope.setActiveCursor('B')}
-                  style={{ flex: 1 }}
                   title="Select Cursor B"
                 >
                   [B]
@@ -1352,7 +1287,7 @@ export function ScopePropertiesPanel({
                             const unit = inferSignalUnit(ch.name);
                             return (
                               <tr key={ch.name}>
-                                <td style={{ color: ch.color, fontWeight: 600 }}>
+                                <td className="sim-cursor-ch-cell" style={{ color: ch.color }}>
                                   <span
                                     className="sim-ch-led-mini"
                                     style={{ backgroundColor: ch.color }}
@@ -1379,7 +1314,7 @@ export function ScopePropertiesPanel({
           )}
 
           {/* Detailed Analysis Tools */}
-          <div className="sim-sub-heading" style={{ marginTop: 12 }}>
+          <div className="sim-sub-heading sim-sub-heading-spaced">
             Detailed Analysis
           </div>
           <div className="sim-tools-row">
@@ -1414,15 +1349,14 @@ export function ScopePropertiesPanel({
         {results && ((graphRegister ? graphRegister.signals.length : channels.length) > 0) && (
           <div className="prop-section">
             <div className="prop-section-title">Signals & Export</div>
-            <div style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: 8 }}>
+            <div className="sim-export-summary">
               {(graphRegister ? graphRegister.signals.length : channels.length)} channel
               {(graphRegister ? graphRegister.signals.length : channels.length) !== 1 ? 's' : ''} in {graphRegister?.name || scopeComponent?.name || 'Scope'}
             </div>
             <button
               type="button"
-              className="sim-btn export"
+              className="sim-btn export sim-btn-full-center"
               onClick={handleExportCsv}
-              style={{ width: '100%', justifyContent: 'center' }}
               title={`Export waveform data for ${graphRegister?.name || scopeComponent?.name || 'Scope'} to CSV`}
             >
               Export CSV File
