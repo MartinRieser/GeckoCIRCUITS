@@ -223,7 +223,11 @@ public abstract class AbstractDataContainer {
      *
      * @return the data array
      * @throws UnsupportedOperationException if this container does not expose a flat data array
+     * @deprecated No production caller uses this method and {@link DataContainerSimple}
+     *     stores 2D time-series data without a flat {@code float[]} representation.
+     *     Use {@link #getValue(int, int)} or {@link #getTimeSeries(int)} instead.
      */
+    @Deprecated(forRemoval = true)
     public abstract float[] getDataArray();
 
     /**
