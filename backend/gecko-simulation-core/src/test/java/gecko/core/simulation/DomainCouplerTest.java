@@ -226,4 +226,28 @@ class DomainCouplerTest {
         assertEquals(75.0, coupler.getThermTemperatures()[0], 1e-9,
             "In-range node temperature should be stored");
     }
+
+    @Test
+    void testSetLkPowerLossesReusesBufferAndDefensivelyCopies() {
+        coupler.configurePowerLossArray(2);
+        double[] input = {1.5, 2.5};
+        coupler.setLkPowerLosses(input);
+        input[0] = 99.0;
+        assertArrayEquals(new double[]{1.5, 2.5}, coupler.getLkPowerLosses(), 1e-12,
+            "Input mutation must not affect stored power losses");
+
+        // Same length update copies in place
+        coupler.setLkPowerLosses(new double[]{3.0, 4.0});
+        assertArrayEquals(new double[]{3.0, 4.0}, coupler.getLkPowerLosses(), 1e-12);
+
+        // Null leaves existing buffer untouched
+        coupler.setLkPowerLosses(null);
+        assertArrayEquals(new double[]{3.0, 4.0}, coupler.getLkPowerLosses(), 1e-12);
+
+        // Size change reallocates cleanly
+        double[] resized = {7.0, 8.0, 9.0};
+        coupler.setLkPowerLosses(resized);
+        resized[2] = -1.0;
+        assertArrayEquals(new double[]{7.0, 8.0, 9.0}, coupler.getLkPowerLosses(), 1e-12);
+    }
 }

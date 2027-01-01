@@ -26,6 +26,9 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
     private AbstractTimeSeries _timeSerieArray;
     private String[] _signalNames;
     private int _maximumIndex = -1;
+    private final float[] _minValues;
+    private final float[] _maxValues;
+    private final boolean[] _hasValue;
     private final HiLoData[] _abMinMaxValues;
     private ContainerStatus _containerStatus;
 
@@ -41,6 +44,9 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
     }
     public DataContainerSimple(final int rows, final int columns) {
         _data = new float[rows][columns];
+        _minValues = new float[rows];
+        _maxValues = new float[rows];
+        _hasValue = new boolean[rows];
         _abMinMaxValues = new HiLoData[rows];
         _signalNames = new String[rows];
     }
@@ -59,10 +65,25 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
     public final float getValue(final int row, final int column) {
         return _data[row][column];
     }
+    private void updateMinMax(final int row, final float value) {
+        if (!_hasValue[row] || _maxValues[row] != _maxValues[row] || _minValues[row] != _minValues[row]) {
+            _minValues[row] = value;
+            _maxValues[row] = value;
+            _hasValue[row] = true;
+            _abMinMaxValues[row] = null;
+        } else if (value < _minValues[row]) {
+            _minValues[row] = value;
+            _abMinMaxValues[row] = null;
+        } else if (value > _maxValues[row]) {
+            _maxValues[row] = value;
+            _abMinMaxValues[row] = null;
+        }
+    }
+
     public final void setValue(final float value, final int row, final int column) {
         assert row < _data.length : "size: " + _data.length + " " + row;
         assert row > 0;
-        _abMinMaxValues[row] = HiLoData.mergeFromValue(_abMinMaxValues[row], value);
+        updateMinMax(row, value);
         if (column >= _data[row].length || column < 0) {
             return;
         }
@@ -102,17 +123,25 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
         }
         _timeSerieArray.setValue(_maximumIndex, timeValue);
         for (int i = 0; i < values.length; i++) {
-            _data[i][_maximumIndex] = values[i];
-            _abMinMaxValues[i] = HiLoData.mergeFromValue(_abMinMaxValues[i], values[i]);
+            final float value = values[i];
+            _data[i][_maximumIndex] = value;
+            updateMinMax(i, value);
         }
     }
     @Override
     public final HiLoData getAbsoluteMinMaxValue(final int row) {
         try {
             HiLoData returnValue = _abMinMaxValues[row];
+            if (returnValue == null && _hasValue[row]) {
+                returnValue = HiLoData.hiLoDataFabric(_minValues[row], _maxValues[row]);
+                _abMinMaxValues[row] = returnValue;
+            }
             return returnValue;
         } catch (ArrayIndexOutOfBoundsException ex) {
             LOGGER.error("ArrayIndexOutOfBoundsException at index: " + row + ", _abMinMaxValues = " + _abMinMaxValues.length, ex);
+        }
+        if (_abMinMaxValues.length > 0 && _abMinMaxValues[0] == null && _hasValue[0]) {
+            _abMinMaxValues[0] = HiLoData.hiLoDataFabric(_minValues[0], _maxValues[0]);
         }
         return _abMinMaxValues[0];
     }
@@ -214,14 +243,14 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
         int newLength = 0;
         for (int row = 0; row < _data.length; row++) {
             float[] rowData = _data[row];
-            HiLoData minMax = null;
+            _hasValue[row] = false;
+            _abMinMaxValues[row] = null;
             int writeIdx = 0;
             for (int readIdx = 0; readIdx <= _maximumIndex; readIdx += stride) {
                 float value = rowData[readIdx];
                 rowData[writeIdx++] = value;
-                minMax = HiLoData.mergeFromValue(minMax, value);
+                updateMinMax(row, value);
             }
-            _abMinMaxValues[row] = minMax;
             newLength = writeIdx;
         }
         if (_data.length == 0) {

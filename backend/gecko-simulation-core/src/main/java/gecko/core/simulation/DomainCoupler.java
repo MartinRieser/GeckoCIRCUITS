@@ -236,8 +236,13 @@ public class DomainCoupler {
      * @param powerLosses array of component power losses in watts [W]
      */
     public void setLkPowerLosses(double[] powerLosses) {
-        if (powerLosses != null) {
+        if (powerLosses == null) {
+            return;
+        }
+        if (this.lkPowerLosses.length != powerLosses.length) {
             this.lkPowerLosses = powerLosses.clone();
+        } else {
+            System.arraycopy(powerLosses, 0, this.lkPowerLosses, 0, powerLosses.length);
         }
     }
 

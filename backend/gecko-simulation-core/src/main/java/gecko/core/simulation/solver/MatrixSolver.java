@@ -73,6 +73,18 @@ public class MatrixSolver implements MnaSolver {
     // behave as open circuits. Recorded so runs can surface what was skipped.
     private final java.util.List<String> skippedElements = new java.util.ArrayList<>();
 
+    private static final double TWO_PI = 2.0 * Math.PI;
+
+    // Pre-filtered active elements for buildVectorB and cached sinusoid constants
+    private INetList cachedBNetlist;
+    private int cachedBElementCount = -1;
+    private boolean bCacheDirty = true;
+    private int[] dynamicBElements = new int[0];
+    private double[] sinCachedFreq = new double[0];
+    private double[] sinCachedPhaseDeg = new double[0];
+    private double[] sinOmega = new double[0];
+    private double[] sinPhaseRad = new double[0];
+
     /**
      * Constructs a MatrixSolver with specified solver type.
      *
@@ -120,6 +132,14 @@ public class MatrixSolver implements MnaSolver {
         iALTALTALT = new double[elementCount];
 
         skippedElements.clear();
+        cachedBNetlist = null;
+        cachedBElementCount = -1;
+        bCacheDirty = true;
+        dynamicBElements = new int[0];
+        sinCachedFreq = new double[0];
+        sinCachedPhaseDeg = new double[0];
+        sinOmega = new double[0];
+        sinPhaseRad = new double[0];
         matrixSolverA = null;
         currentLU = null;
         matrixChanged = true;
@@ -432,6 +452,114 @@ public class MatrixSolver implements MnaSolver {
 
         // Mark matrix as changed so LU decomposition will be recalculated
         matrixChanged = true;
+        bCacheDirty = true;
+    }
+
+    private void ensureBElementCache(final INetList netlist) {
+        final int elementCount = netlist.getElementCount();
+        if (!bCacheDirty && cachedBNetlist == netlist && cachedBElementCount == elementCount) {
+            return;
+        }
+        cachedBNetlist = netlist;
+        cachedBElementCount = elementCount;
+        bCacheDirty = false;
+
+        int[] active = new int[elementCount];
+        int count = 0;
+        boolean hasSinSource = false;
+        for (int i = 0; i < elementCount; i++) {
+            if (!hasDynamicBContribution(netlist, i)) {
+                continue;
+            }
+            active[count++] = i;
+            if (isSinusoidalSource(netlist, i)) {
+                hasSinSource = true;
+            }
+        }
+        dynamicBElements = (count == elementCount) ? active : java.util.Arrays.copyOf(active, count);
+
+        if (hasSinSource) {
+            sinCachedFreq = new double[elementCount];
+            sinCachedPhaseDeg = new double[elementCount];
+            sinOmega = new double[elementCount];
+            sinPhaseRad = new double[elementCount];
+            java.util.Arrays.fill(sinCachedFreq, Double.NaN);
+            java.util.Arrays.fill(sinCachedPhaseDeg, Double.NaN);
+            for (int i = 0; i < count; i++) {
+                int idx = dynamicBElements[i];
+                if (isSinusoidalSource(netlist, idx)) {
+                    double[] params = netlist.getParameter(idx);
+                    double frequency = params[SourceParameters.INDEX_FREQUENCY];
+                    double phase = params[SourceParameters.INDEX_PHASE_DEG];
+                    sinCachedFreq[idx] = frequency;
+                    sinCachedPhaseDeg[idx] = phase;
+                    sinOmega[idx] = TWO_PI * frequency;
+                    sinPhaseRad[idx] = Math.toRadians(phase);
+                }
+            }
+        } else {
+            sinCachedFreq = new double[0];
+            sinCachedPhaseDeg = new double[0];
+            sinOmega = new double[0];
+            sinPhaseRad = new double[0];
+        }
+    }
+
+    private static boolean hasDynamicBContribution(final INetList netlist, final int elementIdx) {
+        final CircuitTypCore type = netlist.getType(elementIdx);
+        if (type == null) {
+            return false;
+        }
+        return switch (type) {
+            case LK_LKOP2, REL_INDUCTOR, LK_U, REL_MMF, TH_TEMP, TH_AMBIENT, TH_CTH -> true;
+            case NONLIN_REL, LK_MOSFET, LK_L, LK_C, LK_IGBT, LK_D, LK_THYR,
+                 LK_I, TH_FLOW, TH_PvCHIP -> {
+                int nx = netlist.getNodeX(elementIdx);
+                int ny = netlist.getNodeY(elementIdx);
+                yield nx >= 0 && ny >= 0 && nx != ny;
+            }
+            default -> false;
+        };
+    }
+
+    private static boolean isSinusoidalSource(final INetList netlist, final int elementIdx) {
+        final CircuitTypCore type = netlist.getType(elementIdx);
+        if (type != CircuitTypCore.LK_I && type != CircuitTypCore.TH_FLOW && type != CircuitTypCore.TH_PvCHIP
+                && type != CircuitTypCore.LK_U && type != CircuitTypCore.REL_MMF
+                && type != CircuitTypCore.TH_TEMP && type != CircuitTypCore.TH_AMBIENT) {
+            return false;
+        }
+        final double[] params = netlist.getParameter(elementIdx);
+        if (params == null || params.length <= SourceParameters.INDEX_AMPLITUDE_SIN) {
+            return false;
+        }
+        final int sourceType = (int) params[SourceParameters.INDEX_SOURCE_TYPE];
+        return sourceType == SourceType.QUELLE_SIN_NEW || sourceType == SourceType.QUELLE_SIN;
+    }
+
+    private double evalSinusoid(final int elementIdx, final double[] params, final double time) {
+        final double amplitude = params[SourceParameters.INDEX_AMPLITUDE_SIN];
+        final double frequency = params[SourceParameters.INDEX_FREQUENCY];
+        final double phase = params[SourceParameters.INDEX_PHASE_DEG];
+        final double offset = params[SourceParameters.INDEX_OFFSET];
+        final double omega;
+        final double phaseRad;
+        if (elementIdx < sinCachedFreq.length
+                && Double.doubleToRawLongBits(frequency) == Double.doubleToRawLongBits(sinCachedFreq[elementIdx])
+                && Double.doubleToRawLongBits(phase) == Double.doubleToRawLongBits(sinCachedPhaseDeg[elementIdx])) {
+            omega = sinOmega[elementIdx];
+            phaseRad = sinPhaseRad[elementIdx];
+        } else {
+            omega = TWO_PI * frequency;
+            phaseRad = Math.toRadians(phase);
+            if (elementIdx < sinCachedFreq.length) {
+                sinCachedFreq[elementIdx] = frequency;
+                sinCachedPhaseDeg[elementIdx] = phase;
+                sinOmega[elementIdx] = omega;
+                sinPhaseRad[elementIdx] = phaseRad;
+            }
+        }
+        return amplitude * Math.sin(omega * time - phaseRad) + offset;
     }
 
     /**
@@ -465,8 +593,11 @@ public class MatrixSolver implements MnaSolver {
             bVector[i] = 0.0;
         }
 
-        // Iterate through all circuit elements and stamp b-vector contributions
-        for (int elementIdx = 0; elementIdx < netlist.getElementCount(); elementIdx++) {
+        ensureBElementCache(netlist);
+
+        // Iterate through pre-filtered dynamic elements and stamp b-vector contributions
+        for (int activeIdx = 0; activeIdx < dynamicBElements.length; activeIdx++) {
+            final int elementIdx = dynamicBElements[activeIdx];
             CircuitTypCore componentType = netlist.getType(elementIdx);
             int nodeX = netlist.getNodeX(elementIdx);
             int nodeY = netlist.getNodeY(elementIdx);
@@ -615,10 +746,6 @@ public class MatrixSolver implements MnaSolver {
                 case LK_I, TH_FLOW, TH_PvCHIP -> {
                     double[] params = netlist.getParameter(elementIdx);
                     int sourceType = (int) params[SourceParameters.INDEX_SOURCE_TYPE];
-                    double amplitude;
-                    double frequency;
-                    double phase;
-                    double offset;
 
                     switch (sourceType) {
                         case SourceType.QUELLE_DC_NEW, SourceType.QUELLE_DC,
@@ -626,12 +753,8 @@ public class MatrixSolver implements MnaSolver {
                             bContribution = -params[SourceParameters.INDEX_VALUE_DC];
                         }
                         case SourceType.QUELLE_SIN_NEW, SourceType.QUELLE_SIN -> {
-                            // Sinusoidal source: amplitude * sin(2*pi*f*t - phase) + offset
-                            amplitude = params[SourceParameters.INDEX_AMPLITUDE_SIN];
-                            frequency = params[SourceParameters.INDEX_FREQUENCY];
-                            phase = params[SourceParameters.INDEX_PHASE_DEG];
-                            offset = params[SourceParameters.INDEX_OFFSET];
-                            bContribution = -(amplitude * Math.sin(2 * Math.PI * frequency * time - Math.toRadians(phase)) + offset);
+                            // Sinusoidal source: amplitude * sin(omega*t - phaseRad) + offset
+                            bContribution = -evalSinusoid(elementIdx, params, time);
                         }
                         case SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY_NEW,
                              SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY -> {
@@ -659,11 +782,7 @@ public class MatrixSolver implements MnaSolver {
                         }
                         case SourceType.QUELLE_SIN_NEW, SourceType.QUELLE_SIN -> {
                             // Sinusoidal voltage source
-                            double amplitude = params[SourceParameters.INDEX_AMPLITUDE_SIN];
-                            double frequency = params[SourceParameters.INDEX_FREQUENCY];
-                            double phase = params[SourceParameters.INDEX_PHASE_DEG];
-                            double offset = params[SourceParameters.INDEX_OFFSET];
-                            bVector[voltageSourceIdx] += amplitude * Math.sin(2 * Math.PI * frequency * time - Math.toRadians(phase)) + offset;
+                            bVector[voltageSourceIdx] += evalSinusoid(elementIdx, params, time);
                         }
                         case SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY_NEW,
                              SourceType.QUELLE_VOLTAGECONTROLLED_DIRECTLY -> {
