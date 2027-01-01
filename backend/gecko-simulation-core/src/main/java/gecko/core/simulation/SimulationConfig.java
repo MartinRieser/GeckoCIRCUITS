@@ -310,7 +310,8 @@ public final class SimulationConfig {
 
     /**
      * Gets the configured per-device (or wildcard) switching loss energy models.
-     * When empty, {@code SemiconductorLossEngine} uses its neutral default scaled-energy estimate.
+     * When empty, {@code SemiconductorLossEngine} defaults switching losses to {@code 0 W}
+     * ({@code "unconfigured"}) unless explicitly configured.
      *
      * @return immutable list of switching loss configs
      */

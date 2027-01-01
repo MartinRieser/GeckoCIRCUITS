@@ -1725,7 +1725,7 @@ public class HeadlessSimulationEngine {
                 .metadata("totalSwitchingLoss", lossEngine != null ? lossEngine.getTotalSwitchingLosses() : 0.0)
                 .metadata("totalLossEnergy", lossEngine != null ? lossEngine.getCumulativeEnergy() : 0.0)
                 .metadata("switchingLossMode",
-                        config.getSwitchingLossConfigs().isEmpty() ? "default_estimate" : "configured")
+                        config.getSwitchingLossConfigs().isEmpty() ? "unconfigured" : "configured")
                 .metadata("maxJunctionTemperature",
                         thermalCouplings.isEmpty() ? 0.0 : maxJunctionTemperature)
                 .metadata("peakFlux", magneticRuntimes.isEmpty() ? 0.0 : peakFlux)
