@@ -80,6 +80,57 @@
                 </plugins>
             </build>
         </profile>
+        <!-- Opt-in static-analysis profile (report-only, offline-verified plugins).
+             Note: spotbugs-maven-plugin:4.10.4.1 is intentionally omitted because its
+             transitive deps (org.codehaus.plexus:plexus-resources:1.4.0 and
+             org.checkerframework:checker-qual:4.2.2) are not cached offline.
+             Usage: mvn -o verify -Pstatic-analysis -pl backend/gecko-simulation-core -DskipTests -Djacoco.skip=true -->
+        <profile>
+            <id>static-analysis</id>
+            <build>
+                <plugins>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-pmd-plugin</artifactId>
+                        <version>3.28.0</version>
+                        <executions>
+                            <execution>
+                                <id>pmd-check</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>check</goal>
+                                </goals>
+                                <configuration>
+                                    <failOnViolation>false</failOnViolation>
+                                    <printFailingErrors>false</printFailingErrors>
+                                    <linkXRef>false</linkXRef>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                    <plugin>
+                        <groupId>org.apache.maven.plugins</groupId>
+                        <artifactId>maven-checkstyle-plugin</artifactId>
+                        <version>3.6.0</version>
+                        <executions>
+                            <execution>
+                                <id>checkstyle-check</id>
+                                <phase>verify</phase>
+                                <goals>
+                                    <goal>check</goal>
+                                </goals>
+                                <configuration>
+                                    <failOnViolation>false</failOnViolation>
+                                    <failsOnError>false</failsOnError>
+                                    <consoleOutput>false</consoleOutput>
+                                    <linkXRef>false</linkXRef>
+                                </configuration>
+                            </execution>
+                        </executions>
+                    </plugin>
+                </plugins>
+            </build>
+        </profile>
     </profiles>
 </project>
 
