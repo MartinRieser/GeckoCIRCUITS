@@ -42,7 +42,10 @@ import gecko.core.math.Matrix;
  */
 public class MatrixSolver implements MnaSolver {
     private int matrixSize;           // Matrix order (node count + voltage source count + 1)
-    private double[][] a;            // System matrix A for MNA
+    private double[][] a;            // Lazily materialized 2D view of system matrix A
+    private double[] aFlat;          // Flat contiguous row-major storage for dense MNA A
+    private boolean aDirtyFromFlat;  // True when aFlat has newer values than a[][]
+    private boolean flatDirtyFrom2D; // True when caller obtained a[][] and may mutate it directly
     private double[] bVector;         // Right-hand side vector b
     private double[] p;               // Current node potentials
     private double[] pALT;            // Previous time-step node potentials
@@ -115,7 +118,10 @@ public class MatrixSolver implements MnaSolver {
 
         // Allocate system matrix A storage and its stamp accumulator; the
         // sparse subclass replaces the dense storage with null
-        a = createSystemMatrixStorage(matrixSize);
+        a = null;
+        aFlat = null;
+        aDirtyFromFlat = false;
+        flatDirtyFrom2D = false;
         matrixAccumulator = createMatrixAccumulator(matrixSize);
         bVector = new double[matrixSize];
 
@@ -170,7 +176,8 @@ public class MatrixSolver implements MnaSolver {
      * @return accumulator receiving the component stamps
      */
     protected MatrixAccumulator createMatrixAccumulator(final int size) {
-        return new DenseMatrixAccumulator(a, size);
+        aFlat = new double[size * size];
+        return new DenseMatrixAccumulator(aFlat, size);
     }
 
     /** Warnings for elements skipped during stamping (no stamper for their type). */
@@ -190,6 +197,18 @@ public class MatrixSolver implements MnaSolver {
      *         keep the matrix in their accumulator
      */
     public double[][] getSystemMatrix() {
+        if (aFlat != null) {
+            if (a == null || a.length != matrixSize) {
+                a = new double[matrixSize][matrixSize];
+            }
+            if (aDirtyFromFlat) {
+                for (int i = 0; i < matrixSize; i++) {
+                    System.arraycopy(aFlat, i * matrixSize, a[i], 0, matrixSize);
+                }
+                aDirtyFromFlat = false;
+            }
+            flatDirtyFrom2D = true;
+        }
         return a;
     }
 
@@ -451,6 +470,10 @@ public class MatrixSolver implements MnaSolver {
         }
 
         // Mark matrix as changed so LU decomposition will be recalculated
+        if (aFlat != null) {
+            aDirtyFromFlat = true;
+            flatDirtyFrom2D = false;
+        }
         matrixChanged = true;
         bCacheDirty = true;
     }
@@ -891,8 +914,13 @@ public class MatrixSolver implements MnaSolver {
      * when {@code matrixChanged} is set.
      */
     protected void factorize() {
+        if (aFlat != null && !flatDirtyFrom2D) {
+            // Flat contiguous row-major LU factorization copies aFlat internally
+            currentLU = LUDecomposition.fromFlatRowMajor(aFlat, matrixSize);
+            return;
+        }
         if (matrixSolverA == null) {
-            // First time: create Matrix wrapper from a[][]
+            // Fallback when a caller mutated getSystemMatrix() directly
             matrixSolverA = new Matrix(a, matrixSize, matrixSize);
         }
         // LUDecomposition copies a[][] internally, so currentLU is an immutable snapshot

@@ -16,35 +16,57 @@ package gecko.core.circuit.matrix;
 import java.util.Arrays;
 
 /**
- * Dense {@code double[][]} implementation of {@link MatrixAccumulator}.
+ * Dense implementation of {@link MatrixAccumulator} supporting both flat
+ * contiguous row-major {@code double[]} storage (preferred for cache locality
+ * and {@link gecko.core.math.LUDecomposition#fromFlatRowMajor}) and legacy
+ * {@code double[][]} storage.
  *
- * <p>Wraps the solver's system-matrix storage so the dense reference solver
- * behaves exactly as before the accumulator seam: adds become {@code +=}
- * writes, {@link #reset()} and {@link #zeroRow(int)} clear the wrapped array.
+ * <p>Adds become {@code +=} writes; {@link #reset()} and {@link #zeroRow(int)}
+ * clear the wrapped array.
  *
  * @see MatrixAccumulator
  */
 public final class DenseMatrixAccumulator implements MatrixAccumulator {
 
-    /** The wrapped system-matrix storage. */
+    /** Wrapped 2D system-matrix storage, or {@code null} when using flat storage. */
     private final double[][] matrix;
+
+    /** Wrapped flat row-major system-matrix storage, or {@code null} when using 2D storage. */
+    private final double[] flatMatrix;
 
     /** Matrix order; bounds every row/column access. */
     private final int size;
 
     /**
-     * Creates a dense accumulator wrapping the given matrix storage.
+     * Creates a dense accumulator wrapping the given 2D matrix storage.
      *
      * @param matrix system-matrix storage to write through to
      * @param size matrix order (valid row/column range is [0, size))
      */
     public DenseMatrixAccumulator(final double[][] matrix, final int size) {
         this.matrix = matrix;
+        this.flatMatrix = null;
+        this.size = size;
+    }
+
+    /**
+     * Creates a dense accumulator wrapping flat contiguous row-major storage.
+     *
+     * @param flatMatrix row-major matrix storage of length {@code >= size * size}
+     * @param size matrix order (valid row/column range is [0, size))
+     */
+    public DenseMatrixAccumulator(final double[] flatMatrix, final int size) {
+        this.matrix = null;
+        this.flatMatrix = flatMatrix;
         this.size = size;
     }
 
     @Override
     public void reset() {
+        if (flatMatrix != null) {
+            Arrays.fill(flatMatrix, 0, size * size, 0.0);
+            return;
+        }
         for (int i = 0; i < size; i++) {
             Arrays.fill(matrix[i], 0.0);
         }
@@ -52,11 +74,20 @@ public final class DenseMatrixAccumulator implements MatrixAccumulator {
 
     @Override
     public void add(final int row, final int col, final double value) {
+        if (flatMatrix != null) {
+            flatMatrix[row * size + col] += value;
+            return;
+        }
         matrix[row][col] += value;
     }
 
     @Override
     public void zeroRow(final int row) {
+        if (flatMatrix != null) {
+            final int offset = row * size;
+            Arrays.fill(flatMatrix, offset, offset + size, 0.0);
+            return;
+        }
         Arrays.fill(matrix[row], 0.0);
     }
 }

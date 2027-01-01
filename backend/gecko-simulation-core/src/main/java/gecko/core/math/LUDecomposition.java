@@ -35,10 +35,15 @@ public class LUDecomposition implements java.io.Serializable {
    Class variables
  * ------------------------ */
 
-   /** Array for internal storage of decomposition.
+   /** Array for internal storage of decomposition (2D path).
    @serial internal array storage.
    */
    private double[][] LU;
+
+   /** Flat contiguous row-major storage for square decompositions created via
+    *  {@link #fromFlatRowMajor(double[], int)}. Null when {@link #LU} is used.
+    */
+   private double[] luFlat;
 
    /** Row and column dimensions, and pivot sign.
    @serial column dimension.
@@ -143,6 +148,120 @@ public class LUDecomposition implements java.io.Serializable {
       this.nonsingular = ns;
    }
 
+   /**
+    * Constructs a flat row-major LU decomposition for a square matrix.
+    */
+   private LUDecomposition (final double[] luFlat, final int n, final int[] piv,
+                            final int pivsign, final boolean nonsingular) {
+      this.LU = null;
+      this.luFlat = luFlat;
+      this.m = n;
+      this.n = n;
+      this.piv = piv;
+      this.pivsign = pivsign;
+      this.nonsingular = nonsingular;
+   }
+
+   /**
+    * Factorizes a square {@code n x n} matrix given in flat contiguous row-major
+    * {@code double[]} layout using the left-looking Crout/Doolittle algorithm
+    * with partial pivoting.
+    *
+    * <p>The input array is copied into an internal snapshot so subsequent
+    * mutations to {@code data} do not affect this factorization. Floating-point
+    * operation order matches {@link #LUDecomposition(Matrix)} exactly, giving
+    * bit-for-bit identical factors, pivots, determinant, and solutions while
+    * avoiding 2D row-pointer indirection.
+    *
+    * @param data row-major matrix entries ({@code data[i * n + j] = A[i][j]}),
+    *             length must be at least {@code n * n}
+    * @param n matrix order ({@code >= 0})
+    * @return immutable LU factorization backed by flat row-major storage
+    * @throws IllegalArgumentException if {@code data} is null, {@code n < 0},
+    *         or {@code data.length < n * n}
+    */
+   public static LUDecomposition fromFlatRowMajor (final double[] data, final int n) {
+      if (data == null) {
+         throw new IllegalArgumentException("Matrix data array cannot be null.");
+      }
+      if (n < 0) {
+         throw new IllegalArgumentException("Matrix dimension must be non-negative.");
+      }
+      final long required = (long) n * (long) n;
+      if (data.length < required) {
+         throw new IllegalArgumentException(
+               "Matrix data length " + data.length + " is smaller than " + n + "x" + n + ".");
+      }
+      final int total = (int) required;
+      final double[] lu = java.util.Arrays.copyOf(data, total);
+      final int[] piv = new int[n];
+      for (int i = 0; i < n; i++) {
+         piv[i] = i;
+      }
+      int pivsign = 1;
+      final double[] colj = new double[n];
+
+      // Outer loop (matches LUDecomposition(Matrix) operation order exactly).
+      for (int j = 0; j < n; j++) {
+         for (int i = 0; i < n; i++) {
+            colj[i] = lu[i * n + j];
+         }
+
+         for (int i = 0; i < n; i++) {
+            final int rowOffset = i * n;
+            final int kmax = Math.min(i, j);
+            double s = 0.0;
+            for (int k = 0; k < kmax; k++) {
+               s += lu[rowOffset + k] * colj[k];
+            }
+            final double v = colj[i] - s;
+            colj[i] = v;
+            lu[rowOffset + j] = v;
+         }
+
+         int p = j;
+         for (int i = j + 1; i < n; i++) {
+            if (Math.abs(colj[i]) > Math.abs(colj[p])) {
+               p = i;
+            }
+         }
+         if (p != j) {
+            final int pOffset = p * n;
+            final int jOffset = j * n;
+            for (int k = 0; k < n; k++) {
+               final double t = lu[pOffset + k];
+               lu[pOffset + k] = lu[jOffset + k];
+               lu[jOffset + k] = t;
+            }
+            final int k = piv[p];
+            piv[p] = piv[j];
+            piv[j] = k;
+            pivsign = -pivsign;
+         }
+
+         final double diag = lu[j * n + j];
+         if (diag != 0.0) {
+            for (int i = j + 1; i < n; i++) {
+               lu[i * n + j] /= diag;
+            }
+         }
+      }
+
+      boolean ns = true;
+      for (int j = 0; j < n; j++) {
+         if (lu[j * n + j] == 0.0) {
+            ns = false;
+            break;
+         }
+      }
+      return new LUDecomposition(lu, n, piv, pivsign, ns);
+   }
+
+   /** Returns {@code L/U[i][j]} from either backing store. */
+   private double luAt (final int i, final int j) {
+      return (luFlat != null) ? luFlat[i * n + j] : LU[i][j];
+   }
+
 /* ------------------------
    Temporary, experimental code.
    ------------------------ *\
@@ -231,7 +350,7 @@ public class LUDecomposition implements java.io.Serializable {
       for (int i = 0; i < m; i++) {
          for (int j = 0; j < n; j++) {
             if (i > j) {
-               L[i][j] = LU[i][j];
+               L[i][j] = luAt(i, j);
             } else if (i == j) {
                L[i][j] = 1.0;
             } else {
@@ -252,7 +371,7 @@ public class LUDecomposition implements java.io.Serializable {
       for (int i = 0; i < n; i++) {
          for (int j = 0; j < n; j++) {
             if (i <= j) {
-               U[i][j] = LU[i][j];
+               U[i][j] = luAt(i, j);
             } else {
                U[i][j] = 0.0;
             }
@@ -296,7 +415,7 @@ public class LUDecomposition implements java.io.Serializable {
       }
       double d = (double) pivsign;
       for (int j = 0; j < n; j++) {
-         d *= LU[j][j];
+         d *= luAt(j, j);
       }
       return d;
    }
@@ -324,19 +443,22 @@ public class LUDecomposition implements java.io.Serializable {
       // Solve L*Y = B(piv,:)
       for (int k = 0; k < n; k++) {
          for (int i = k+1; i < n; i++) {
+            final double lik = luAt(i, k);
             for (int j = 0; j < nx; j++) {
-               X[i][j] -= X[k][j]*LU[i][k];
+               X[i][j] -= X[k][j]*lik;
             }
          }
       }
       // Solve U*X = Y;
       for (int k = n-1; k >= 0; k--) {
+         final double ukk = luAt(k, k);
          for (int j = 0; j < nx; j++) {
-            X[k][j] /= LU[k][k];
+            X[k][j] /= ukk;
          }
          for (int i = 0; i < k; i++) {
+            final double uik = luAt(i, k);
             for (int j = 0; j < nx; j++) {
-               X[i][j] -= X[k][j]*LU[i][k];
+               X[i][j] -= X[k][j]*uik;
             }
          }
       }
@@ -369,6 +491,31 @@ public class LUDecomposition implements java.io.Serializable {
       // Copy right-hand side with pivoting
       for (int i = 0; i < m; i++) {
          x[i] = b[piv[i]];
+      }
+
+      if (luFlat != null) {
+         final double[] lu = luFlat;
+         final int size = n;
+         // Solve L * y = b(piv) (flat row-major)
+         for (int i = 1; i < size; i++) {
+            final int rowOffset = i * size;
+            double sum = x[i];
+            for (int k = 0; k < i; k++) {
+               sum -= lu[rowOffset + k] * x[k];
+            }
+            x[i] = sum;
+         }
+
+         // Solve U * x = y (flat row-major)
+         for (int i = size - 1; i >= 0; i--) {
+            final int rowOffset = i * size;
+            double sum = x[i];
+            for (int k = i + 1; k < size; k++) {
+               sum -= lu[rowOffset + k] * x[k];
+            }
+            x[i] = sum / lu[rowOffset + i];
+         }
+         return;
       }
 
       // Solve L * y = b(piv) (row-major)
