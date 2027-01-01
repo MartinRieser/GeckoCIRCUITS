@@ -19,6 +19,7 @@ import gecko.core.circuit.circuitcomponents.CircuitTypCore;
 import gecko.core.circuit.netlist.CircuitNetlist;
 import gecko.core.circuit.netlist.NetlistBuilder;
 import gecko.core.circuit.parameters.SourceParameters;
+import gecko.core.math.LUDecomposition;
 import gecko.core.simulation.solver.MnaSolver;
 import gecko.core.simulation.solver.MatrixSolver;
 import java.util.ArrayList;
@@ -92,7 +93,9 @@ public final class MagneticNetworkSolver {
     private CircuitNetlist netlist;
     private boolean matricesInitialized;
     private int maxNodeIndex = -1;
-    private double lastStepWidth;
+    private LUDecomposition tangentLU;
+    private double[] sensitivityRhs;
+    private double[] sensitivitySolution;
 
     /**
      * Creates a magnetic network solver.
@@ -280,10 +283,12 @@ public final class MagneticNetworkSolver {
      * @param dt accepted time step width in seconds
      */
     private void finalizeStep(final double dt) {
-        lastStepWidth = dt;
+        tangentLU = (matrixSolver.captureFactorization() instanceof LUDecomposition lu)
+                ? lu : null;
         for (final WindingRuntime winding : windings.values()) {
             winding.flux = -matrixSolver.getP()[winding.zRow];
             winding.inducedVoltage = winding.turns * (winding.flux - winding.previousFlux) / dt;
+            winding.differentialInductanceValid = false;
         }
     }
 
@@ -360,6 +365,8 @@ public final class MagneticNetworkSolver {
                 nodeY.stream().mapToInt(Integer::intValue).toArray()));
 
         matrixSolver.initializeMatrices(nodeMax, windings.size(), elementCount);
+        sensitivityRhs = new double[matrixSolver.getMatrixSize()];
+        sensitivitySolution = new double[matrixSolver.getMatrixSize()];
 
         // Winding element indices and z-rows for the flux readouts; the
         // winding elements start after the linear branches and the two
@@ -405,12 +412,14 @@ public final class MagneticNetworkSolver {
 
     /**
      * Gets the differential inductance of a winding at the operating point of
-     * the last step, {@code L_diff = N * dPhi/di}. The network sensitivity is
-     * evaluated by two extra solves of the tangent-permeance (linearized)
-     * network with winding MMFs {@code N} and {@code 0} - their difference
-     * cancels the Newton companion offsets - ; the converged potentials and
-     * the winding MMF are restored afterwards, so the readout has no side
-     * effects.
+     * the last step, {@code L_diff = N * dPhi/di}.
+     *
+     * <p>Reuses the already-factorized converged tangent matrix {@code A}
+     * directly: since {@code Phi_w = -x[z_w]} and {@code b[z_w] = N * i_w},
+     * {@code L_diff = -N^2 * (A^-1)[z_w, z_w]}. This performs at most a single
+     * allocation-free forward/back substitution per winding per step (cached
+     * until the next {@link #step(double, double)}) with no matrix rebuilds,
+     * no refactorization, and no side effects on the solved state or netlist.
      *
      * <p>For a winding coupled to an electrical inductor,
      * {@code N * dPhi/dt = L_diff * di/dt} - the induced EMF along the
@@ -425,33 +434,28 @@ public final class MagneticNetworkSolver {
      */
     public double getWindingDifferentialInductance(final String name) {
         final WindingRuntime winding = requireWinding(name);
-        if (!matricesInitialized) {
+        if (!matricesInitialized || tangentLU == null) {
             throw new IllegalStateException("Differential inductance requires a completed step");
         }
-        final double[] potentials = matrixSolver.getP();
-        final double[] saved = potentials.clone();
-
-        // tangent network response to a unit winding current: the nonlinear
-        // branch stamps still carry the converged tangent permeances and the
-        // Newton companion offsets, so the solve is the exact linearization
-        // at the operating point; the offset contribution is identical in
-        // both solves and cancels in the difference
-        final double[] fluxAtMMF = new double[2];
-        for (int solve = 0; solve < 2; solve++) {
-            final double mmfFactor = solve;
-            netlist.getParameter(winding.elementIndex)[SourceParameters.INDEX_VALUE_DC] =
-                    mmfFactor * winding.turns;
-            matrixSolver.buildMatrixA(netlist, lastStepWidth, 0.0, false);
-            matrixSolver.buildVectorB(netlist, lastStepWidth, 0.0, false);
-            matrixSolver.solve();
-            fluxAtMMF[solve] = -matrixSolver.getP()[winding.zRow];
+        if (winding.differentialInductanceValid) {
+            return winding.cachedDifferentialInductance;
         }
-
-        // restore the converged state and the winding MMF
-        System.arraycopy(saved, 0, potentials, 0, saved.length);
-        netlist.getParameter(winding.elementIndex)[SourceParameters.INDEX_VALUE_DC] =
-                winding.turns * winding.current;
-        return winding.turns * (fluxAtMMF[1] - fluxAtMMF[0]);
+        final double turns = winding.turns;
+        if (turns == 0.0) {
+            winding.cachedDifferentialInductance = 0.0;
+            winding.differentialInductanceValid = true;
+            return 0.0;
+        }
+        sensitivityRhs[winding.zRow] = 1.0;
+        try {
+            tangentLU.solveVector(sensitivityRhs, sensitivitySolution);
+        } finally {
+            sensitivityRhs[winding.zRow] = 0.0;
+        }
+        final double lDiff = -turns * turns * sensitivitySolution[winding.zRow];
+        winding.cachedDifferentialInductance = lDiff;
+        winding.differentialInductanceValid = true;
+        return lDiff;
     }
 
     /**
@@ -630,6 +634,8 @@ public final class MagneticNetworkSolver {
         private double previousFlux;
         private double flux;
         private double inducedVoltage;
+        private double cachedDifferentialInductance;
+        private boolean differentialInductanceValid;
 
         WindingRuntime(final MagneticWinding winding) {
             this.turns = winding.getTurns();

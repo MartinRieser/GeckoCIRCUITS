@@ -266,6 +266,76 @@ class MagneticNetworkSolverTest {
         assertTrue(solver.getNodeMmf(MagneticNode.of(1)) != 0.0);
     }
 
+    @Test
+    void differentialInductance_matchesAnalyticAndNonlinearFiniteDifferenceWithoutSideEffects() {
+        // Before any step -> IllegalStateException
+        final MagneticNetworkSolver unstepped = singleWindingLoop();
+        assertThrows(IllegalStateException.class,
+                () -> unstepped.getWindingDifferentialInductance("w1"));
+
+        // Linear air-gapped inductor: L_diff = N^2 / (R_core + R_gap)
+        final MagneticNetworkSolver linear = new MagneticNetworkSolver(SolverType.SOLVER_BE);
+        linear.addWinding(new MagneticWinding("w1", PRIMARY_TURNS,
+                MagneticNode.of(1), MagneticNode.REFERENCE));
+        final ReluctanceBranch core = ReluctanceBranch.ofCore(CORE_LENGTH, CORE_AREA,
+                CORE_PERMEABILITY);
+        final ReluctanceBranch gap = ReluctanceBranch.ofAirGap(GAP_LENGTH, CORE_AREA);
+        linear.addReluctance("core", MagneticNode.of(1), MagneticNode.of(2), core);
+        linear.addReluctance("gap", MagneticNode.of(2), MagneticNode.REFERENCE, gap);
+        linear.setWindingCurrent("w1", EXCITATION_CURRENT);
+        linear.step(1e-3, 0.0);
+
+        final double expectedL = PRIMARY_TURNS * PRIMARY_TURNS
+                / (core.getReluctance() + gap.getReluctance());
+        final double fluxBefore = linear.getWindingFlux("w1");
+        final double node1Before = linear.getNodeMmf(MagneticNode.of(1));
+        final double lDiff1 = linear.getWindingDifferentialInductance("w1");
+        final double lDiff2 = linear.getWindingDifferentialInductance("w1"); // cached
+        assertEquals(expectedL, lDiff1, ANALYTIC_TOLERANCE * expectedL);
+        assertEquals(lDiff1, lDiff2, 0.0);
+        assertEquals(fluxBefore, linear.getWindingFlux("w1"), 0.0);
+        assertEquals(node1Before, linear.getNodeMmf(MagneticNode.of(1)), 0.0);
+
+        // Two-winding transformer: L_diff for both windings matches N^2 / R
+        final MagneticNetworkSolver xfmr = transformerSolver();
+        final double rCore = 1.0 / 1e-3;
+        xfmr.setWindingCurrent("w1", 0.5);
+        xfmr.setWindingCurrent("w2", -0.2);
+        xfmr.step(1e-3, 0.0);
+        assertEquals(PRIMARY_TURNS * PRIMARY_TURNS / rCore,
+                xfmr.getWindingDifferentialInductance("w1"),
+                ANALYTIC_TOLERANCE * PRIMARY_TURNS * PRIMARY_TURNS / rCore);
+        assertEquals(SECONDARY_TURNS * SECONDARY_TURNS / rCore,
+                xfmr.getWindingDifferentialInductance("w2"),
+                ANALYTIC_TOLERANCE * SECONDARY_TURNS * SECONDARY_TURNS / rCore);
+
+        // Nonlinear core: L_diff matches central finite difference N * dPhi/di
+        final MagneticNetworkSolver nonlinear = new MagneticNetworkSolver(SolverType.SOLVER_BE);
+        nonlinear.addWinding(new MagneticWinding("w", 10, MagneticNode.of(1),
+                MagneticNode.REFERENCE));
+        nonlinear.addNonlinearReluctance("core", MagneticNode.of(1), MagneticNode.REFERENCE,
+                NonlinearReluctance.of(CurveKind.TANH, 1e-2, 1e-3));
+        final double i0 = 0.01;
+        final double di = 1e-5;
+        nonlinear.setWindingCurrent("w", i0);
+        nonlinear.step(1e-3, 0.0);
+        final double tangentL = nonlinear.getWindingDifferentialInductance("w");
+
+        nonlinear.setWindingCurrent("w", i0 + di);
+        nonlinear.step(1e-3, 1e-3);
+        final double phiPlus = nonlinear.getWindingFlux("w");
+        nonlinear.setWindingCurrent("w", i0 - di);
+        nonlinear.step(1e-3, 2e-3);
+        final double phiMinus = nonlinear.getWindingFlux("w");
+        final double fdL = 10.0 * (phiPlus - phiMinus) / (2.0 * di);
+        assertEquals(fdL, tangentL, 1e-5 * Math.abs(fdL));
+
+        // Cache invalidates after stepping into deeper saturation
+        nonlinear.setWindingCurrent("w", 0.2);
+        nonlinear.step(1e-3, 3e-3);
+        assertTrue(nonlinear.getWindingDifferentialInductance("w") < 0.05 * tangentL);
+    }
+
     /**
      * Creates a solver with one winding on a linear core in a single loop.
      *
