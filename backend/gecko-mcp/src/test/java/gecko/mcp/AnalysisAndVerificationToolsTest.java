@@ -292,4 +292,45 @@ class AnalysisAndVerificationToolsTest {
         assertEquals(Boolean.FALSE, results.get(0).get("passed"),
                 "Absent thermal coupling must NOT falsely pass max_tj_c: " + results);
     }
+
+    @Test
+    void unwrapPhaseAndStabilityMarginsHandleMinus180Wrap() {
+        double[] unwrapped = FrequencyAnalysis.unwrapPhaseDeg(new double[]{-150.0, -170.0, 170.0, 150.0});
+        assertArrayEquals(new double[]{-150.0, -170.0, -190.0, -210.0}, unwrapped, 1e-9);
+
+        List<Map<String, Object>> points = List.of(
+                Map.of("status", "OK", "frequency_hz", 100.0, "gain_db", 2.0, "phase_deg", -170.0),
+                Map.of("status", "OK", "frequency_hz", 200.0, "gain_db", -2.0, "phase_deg", 170.0));
+        Map<String, Object> margins = FrequencyAnalysis.computeStabilityMargins(points);
+        assertEquals(0.0, ((Number) margins.get("phase_margin_deg")).doubleValue(), 0.01,
+                "Midpoint crossing from -170 to +170 deg (-190 unwrapped) must yield 0 deg phase margin");
+        assertEquals(0.0, ((Number) margins.get("gain_margin_db")).doubleValue(), 0.01,
+                "Gain margin must detect the wrapped -180 deg crossing");
+    }
+
+    @Test
+    void compareTimeAlignedReportsL2AndLinfErrorsForPhaseShiftAndSpike() {
+        int n = 1000;
+        double[] ta = new double[n];
+        double[] tb = new double[n * 2];
+        float[] ref = new float[n];
+        float[] shifted = new float[n * 2];
+        for (int i = 0; i < n; i++) {
+            ta[i] = i / 1000.0;
+            ref[i] = (float) Math.sin(2.0 * Math.PI * 10.0 * ta[i]);
+        }
+        for (int i = 0; i < n * 2; i++) {
+            tb[i] = i / 2000.0;
+            shifted[i] = (float) Math.sin(2.0 * Math.PI * 10.0 * tb[i] + Math.PI / 2.0);
+        }
+        SimulationVerifier.ErrorMetrics same = SimulationVerifier.compareTimeAligned(ta, ref, ta, ref, n / 2, n);
+        assertEquals(0.0, same.l2ErrPct(), 1e-9);
+        assertEquals(0.0, same.linfErrPct(), 1e-9);
+
+        SimulationVerifier.ErrorMetrics quad = SimulationVerifier.compareTimeAligned(ta, ref, tb, shifted, n / 2, n);
+        assertTrue(quad.l2ErrPct() > 130.0 && quad.l2ErrPct() < 150.0,
+                "Expected ~141% L2 error for 90-deg phase shift, got: " + quad.l2ErrPct());
+        assertTrue(quad.linfErrPct() > 130.0 && quad.linfErrPct() < 150.0,
+                "Expected ~141% Linf error for 90-deg phase shift, got: " + quad.linfErrPct());
+    }
 }

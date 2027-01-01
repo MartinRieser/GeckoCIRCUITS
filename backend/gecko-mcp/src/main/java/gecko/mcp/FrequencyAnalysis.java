@@ -198,12 +198,15 @@ final class FrequencyAnalysis {
         String windowWarning = null;
 
         double winSum = 0;
+        double winSqSum = 0;
         for (int k = 0; k < nFft; k++) {
             double w = "hann".equals(effectiveWindow) ? 0.5 * (1.0 - Math.cos((2.0 * Math.PI * k) / nFft)) : 1.0;
             re[k] = centered[k] * w;
             im[k] = 0.0;
             winSum += w;
+            winSqSum += w * w;
         }
+        double enbw = winSum > 0.0 ? (nFft * winSqSum) / (winSum * winSum) : 1.0;
         radix2Fft(re, im);
 
         int half = nFft / 2;
@@ -254,13 +257,20 @@ final class FrequencyAnalysis {
             if ("hann".equals(effectiveWindow) && hannRadius > 0) {
                 int lo = Math.max(1, centerBin - hannRadius);
                 int hi = Math.min(half - 1, centerBin + hannRadius);
-                double pSum = 0;
-                for (int b = lo; b <= hi; b++) {
-                    pSum += mag[b] * mag[b];
-                }
-                hMag = Math.sqrt(pSum / 1.5);
-                if (h == 1) {
-                    fundMag = hMag;
+                if (hi > lo) {
+                    double pSum = 0;
+                    for (int b = lo; b <= hi; b++) {
+                        pSum += mag[b] * mag[b];
+                    }
+                    // For a Hann window (ENBW = 1.5), compensate only when summing sidelobes.
+                    // If a boundary bin clamps off one side, subtract that missing 0.25 sidelobe weight.
+                    double effEnbw = enbw;
+                    if (lo > centerBin - 1) effEnbw -= 0.25;
+                    if (hi < centerBin + 1) effEnbw -= 0.25;
+                    hMag = Math.sqrt(pSum / Math.max(1.0, effEnbw));
+                    if (h == 1) {
+                        fundMag = hMag;
+                    }
                 }
             }
             double hRms = hMag / SQRT2;
@@ -447,35 +457,7 @@ final class FrequencyAnalysis {
             }
         }
 
-        Double crossoverHz = null;
-        Double phaseMarginDeg = null;
-        Double gainMarginDb = null;
-        Double bw3dbHz = null;
-        double refGain = Double.NaN;
-        for (int i = 0; i < points.size(); i++) {
-            Map<String, Object> p = points.get(i);
-            if (!"OK".equals(p.get("status"))) continue;
-            double g = ((Number) p.get("gain_db")).doubleValue();
-            double ph = ((Number) p.get("phase_deg")).doubleValue();
-            double f = ((Number) p.get("frequency_hz")).doubleValue();
-            if (Double.isNaN(refGain)) refGain = g;
-            if (bw3dbHz == null && g <= refGain - 3.0) {
-                bw3dbHz = f;
-            }
-            if (i > 0 && "OK".equals(points.get(i - 1).get("status"))) {
-                double pg = ((Number) points.get(i - 1).get("gain_db")).doubleValue();
-                double pph = ((Number) points.get(i - 1).get("phase_deg")).doubleValue();
-                double pf = ((Number) points.get(i - 1).get("frequency_hz")).doubleValue();
-                if (crossoverHz == null && pg >= 0.0 && g < 0.0) {
-                    double frac = pg / Math.max(1e-9, pg - g);
-                    crossoverHz = pf * Math.pow(f / pf, frac);
-                    phaseMarginDeg = round2(180.0 + (pph + frac * (ph - pph)));
-                }
-                if (gainMarginDb == null && pph > -180.0 && ph <= -180.0) {
-                    gainMarginDb = round2(-g);
-                }
-            }
-        }
+        Map<String, Object> margins = computeStabilityMargins(points);
 
         long okCount = points.stream().filter(p -> "OK".equals(p.get("status"))).count();
         Map<String, Object> out = new LinkedHashMap<>();
@@ -485,6 +467,82 @@ final class FrequencyAnalysis {
         out.put("source_component", sourceComp);
         out.put("output_signal", outputSig);
         out.put("points", points);
+        out.putAll(margins);
+        return out;
+    }
+
+    /**
+     * Unwraps a sequence of phase angles (degrees) across ±180° discontinuities so
+     * interpolation and stability-margin checks operate on continuous phase curves.
+     */
+    static double[] unwrapPhaseDeg(double[] wrappedDeg) {
+        if (wrappedDeg.length == 0) {
+            return new double[0];
+        }
+        double[] out = new double[wrappedDeg.length];
+        out[0] = wrappedDeg[0];
+        for (int i = 1; i < wrappedDeg.length; i++) {
+            double delta = wrappedDeg[i] - wrappedDeg[i - 1];
+            while (delta > 180.0) {
+                delta -= 360.0;
+            }
+            while (delta < -180.0) {
+                delta += 360.0;
+            }
+            out[i] = out[i - 1] + delta;
+        }
+        return out;
+    }
+
+    /**
+     * Extracts crossover frequency, phase margin, gain margin, and -3 dB bandwidth
+     * from Bode sweep points after unwrapping phase across ±180°.
+     */
+    static Map<String, Object> computeStabilityMargins(List<Map<String, Object>> points) {
+        List<Map<String, Object>> okPts = new ArrayList<>();
+        for (Map<String, Object> p : points) {
+            if ("OK".equals(p.get("status"))) {
+                okPts.add(p);
+            }
+        }
+        double[] wrapped = new double[okPts.size()];
+        for (int i = 0; i < okPts.size(); i++) {
+            wrapped[i] = ((Number) okPts.get(i).get("phase_deg")).doubleValue();
+        }
+        double[] unwrapped = unwrapPhaseDeg(wrapped);
+
+        Double crossoverHz = null;
+        Double phaseMarginDeg = null;
+        Double gainMarginDb = null;
+        Double bw3dbHz = null;
+        double refGain = Double.NaN;
+        for (int i = 0; i < okPts.size(); i++) {
+            Map<String, Object> p = okPts.get(i);
+            double g = ((Number) p.get("gain_db")).doubleValue();
+            double ph = unwrapped[i];
+            double f = ((Number) p.get("frequency_hz")).doubleValue();
+            if (Double.isNaN(refGain)) refGain = g;
+            if (bw3dbHz == null && g <= refGain - 3.0) {
+                bw3dbHz = f;
+            }
+            if (i > 0) {
+                Map<String, Object> prev = okPts.get(i - 1);
+                double pg = ((Number) prev.get("gain_db")).doubleValue();
+                double pph = unwrapped[i - 1];
+                double pf = ((Number) prev.get("frequency_hz")).doubleValue();
+                if (crossoverHz == null && pg >= 0.0 && g < 0.0) {
+                    double frac = pg / Math.max(1e-9, pg - g);
+                    crossoverHz = pf * Math.pow(f / pf, frac);
+                    phaseMarginDeg = round2(180.0 + (pph + frac * (ph - pph)));
+                }
+                if (gainMarginDb == null && pph > -180.0 && ph <= -180.0) {
+                    double frac = (pph - (-180.0)) / Math.max(1e-9, pph - ph);
+                    double gAt180 = pg + frac * (g - pg);
+                    gainMarginDb = round2(-gAt180);
+                }
+            }
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
         if (crossoverHz != null) out.put("crossover_hz", round2(crossoverHz));
         if (phaseMarginDeg != null) out.put("phase_margin_deg", phaseMarginDeg);
         if (gainMarginDb != null) out.put("gain_margin_db", gainMarginDb);
