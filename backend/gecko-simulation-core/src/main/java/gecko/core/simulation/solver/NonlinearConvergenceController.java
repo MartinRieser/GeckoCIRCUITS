@@ -17,6 +17,7 @@ import gecko.core.circuit.circuitcomponents.CircuitTypCore;
 import gecko.core.circuit.parameters.DiodeParameters;
 import gecko.core.circuit.semiconductors.ShockleyDiodeModel;
 import gecko.core.circuit.netlist.INetList;
+import java.util.Arrays;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 
@@ -48,6 +49,12 @@ public final class NonlinearConvergenceController {
     /** Junction-voltage convergence tolerance in volts. */
     public static final double VOLTAGE_TOLERANCE_V = 1e-6;
 
+    /** Absolute current-consistency (KCL residual) tolerance in amperes. */
+    public static final double CURRENT_ABS_TOLERANCE_A = 1e-6;
+
+    /** Relative current-consistency (KCL residual) tolerance. */
+    public static final double CURRENT_REL_TOLERANCE = 1e-3;
+
     /** Thermal voltage kT/q at 25 degrees Celsius, in volts. */
     public static final double DEFAULT_THERMAL_VOLTAGE_V = 25.85e-3;
 
@@ -66,8 +73,13 @@ public final class NonlinearConvergenceController {
     /** Conductance ceiling bounding the on-state resistance from below. */
     public static final double MAX_CONDUCTANCE_S = 1.0e6;
 
+    private static final double SQRT_TWO = Math.sqrt(2.0);
+    private static final double EFFECTIVE_THERMAL_VOLTAGE_V =
+            DEFAULT_EMISSION_COEFFICIENT * DEFAULT_THERMAL_VOLTAGE_V;
+
     private final int[] diodeElements;
     private final ShockleyDiodeModel[] models;
+    private final double[] criticalVoltages;
     private final double[] previousVoltages;
     private int newtonIterations;
     private boolean fallbackToPiecewiseLinear;
@@ -77,7 +89,13 @@ public final class NonlinearConvergenceController {
                                            final ShockleyDiodeModel[] models) {
         this.diodeElements = diodeElements;
         this.models = models;
+        this.criticalVoltages = new double[diodeElements.length];
+        for (int k = 0; k < models.length; k++) {
+            this.criticalVoltages[k] = computeCriticalVoltage(
+                    models[k].getSaturationCurrent(), EFFECTIVE_THERMAL_VOLTAGE_V);
+        }
         this.previousVoltages = new double[diodeElements.length];
+        Arrays.fill(this.previousVoltages, Double.NaN);
     }
 
     /**
@@ -150,26 +168,98 @@ public final class NonlinearConvergenceController {
             return false;
         }
         double maxDeltaV = 0.0;
+        boolean stepLimited = false;
+        boolean currentsConsistent = true;
         for (int k = 0; k < diodeElements.length; k++) {
             final int element = diodeElements[k];
             final int nodeX = netlist.getNodeX(element);
             final int nodeY = netlist.getNodeY(element);
-            final double voltage = nodePotentials[nodeX] - nodePotentials[nodeY];
+            final double rawVoltage = nodePotentials[nodeX] - nodePotentials[nodeY];
+            final double prevVoltage = previousVoltages[k];
+            final double[] params = netlist.getParameter(element);
+
+            final double voltage;
+            if (Double.isNaN(prevVoltage)) {
+                voltage = rawVoltage;
+            } else {
+                // KCL/current-consistency guard: compare the linearized MNA diode current
+                // against the exact Shockley current at the raw solved junction voltage.
+                final double prevRd = params[DiodeParameters.INDEX_CURRENT_RESISTANCE];
+                final double prevUf = params[DiodeParameters.INDEX_FORWARD_VOLTAGE];
+                if (prevRd > 0.0 && Double.isFinite(prevRd) && Double.isFinite(prevUf)
+                        && Double.isFinite(rawVoltage)) {
+                    final double mnaCurrent = (rawVoltage - prevUf) / prevRd;
+                    final double exactCurrent = models[k].current(rawVoltage);
+                    final double currentResidual = Math.abs(mnaCurrent - exactCurrent);
+                    final double currentTol = CURRENT_ABS_TOLERANCE_A
+                            + CURRENT_REL_TOLERANCE * Math.max(Math.abs(mnaCurrent), Math.abs(exactCurrent));
+                    if (!(currentResidual <= currentTol)) {
+                        currentsConsistent = false;
+                    }
+                } else {
+                    currentsConsistent = false;
+                }
+
+                // SPICE-style pnjlim voltage-step limiting prevents exponential overflow
+                // and oscillation on large forward-bias jumps while leaving converged steps intact.
+                voltage = pnjlim(rawVoltage, prevVoltage, EFFECTIVE_THERMAL_VOLTAGE_V, criticalVoltages[k]);
+                if (voltage != rawVoltage) {
+                    stepLimited = true;
+                }
+            }
 
             final double conductance = clampConductance(models[k].conductance(voltage));
             final double current = models[k].current(voltage);
-            final double[] params = netlist.getParameter(element);
             params[DiodeParameters.INDEX_CURRENT_RESISTANCE] = 1.0 / conductance;
             params[DiodeParameters.INDEX_FORWARD_VOLTAGE] = voltage - current / conductance;
             params[DiodeParameters.INDEX_CURRENT] = current;
             params[DiodeParameters.INDEX_VOLTAGE] = voltage;
 
-            final double deltaV = Double.isNaN(previousVoltages[k])
-                    ? Double.POSITIVE_INFINITY : Math.abs(voltage - previousVoltages[k]);
+            final double deltaV = Double.isNaN(prevVoltage)
+                    ? Double.POSITIVE_INFINITY : Math.abs(voltage - prevVoltage);
             maxDeltaV = Math.max(maxDeltaV, deltaV);
             previousVoltages[k] = voltage;
         }
-        return maxDeltaV < VOLTAGE_TOLERANCE_V;
+        return !stepLimited && currentsConsistent && maxDeltaV < VOLTAGE_TOLERANCE_V;
+    }
+
+    /**
+     * Computes the SPICE critical junction voltage
+     * {@code v_crit = vte * ln(vte / (sqrt(2) * Is))}.
+     */
+    static double computeCriticalVoltage(final double saturationCurrent, final double vte) {
+        if (saturationCurrent <= 0.0 || !Double.isFinite(saturationCurrent) || vte <= 0.0) {
+            return Double.POSITIVE_INFINITY;
+        }
+        return vte * Math.log(vte / (SQRT_TWO * saturationCurrent));
+    }
+
+    /**
+     * SPICE {@code pnjlim} junction-voltage step limiter for Shockley diode Newton-Raphson updates.
+     * Steps at or below {@code vCrit} or within {@code 2 * vte} are returned unchanged so exact
+     * converged solutions are preserved.
+     *
+     * @param vNew proposed new junction voltage [V]
+     * @param vOld previous iteration junction voltage [V]
+     * @param vte effective thermal voltage {@code n * kT/q} [V]
+     * @param vCrit critical knee voltage [V]
+     * @return limited junction voltage [V]
+     */
+    static double pnjlim(final double vNew, final double vOld, final double vte, final double vCrit) {
+        if (!Double.isFinite(vNew) || !Double.isFinite(vOld)) {
+            return vNew;
+        }
+        if (vNew > vCrit && Math.abs(vNew - vOld) > 2.0 * vte) {
+            if (vOld > 0.0) {
+                final double arg = 1.0 + (vNew - vOld) / vte;
+                if (arg > 0.0) {
+                    return vOld + vte * Math.log(arg);
+                }
+                return vCrit;
+            }
+            return vte * Math.log(vNew / vte);
+        }
+        return vNew;
     }
 
     /**

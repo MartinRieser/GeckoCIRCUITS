@@ -110,6 +110,9 @@ public class HeadlessSimulationEngine {
 
     // Progress tracking
     private volatile double currentTime = 0;
+    // Neumaier compensated sum state for drift-free time accumulation
+    private double timeSum = 0;
+    private double timeComp = 0;
     private volatile double endTime = 0;
     private volatile long currentStep = 0L;
     private volatile long simulationStartTime = 0;
@@ -569,7 +572,7 @@ public class HeadlessSimulationEngine {
         validateSimulationSettings(dt, duration);
 
         endTime = duration;
-        currentTime = 0;
+        resetTimeAccumulator();
         currentStep = 0;
 
         // Calculate expected number of steps
@@ -1356,9 +1359,12 @@ public class HeadlessSimulationEngine {
                         }
                         boolean opAmpClampsChanged = errorCounter <= 20
                                 && updateClampedVcvsStates(circuitNetlist, matrixSolver.getP());
-                        boolean nonlinRelChanged = errorCounter <= 40
-                                && updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP());
-                        if (opAmpClampsChanged || nonlinRelChanged) {
+                        int nonlinRelStatus = errorCounter <= 40
+                                ? updateNonlinearReluctanceStates(circuitNetlist, matrixSolver.getP())
+                                : NONLIN_REL_UNCHANGED;
+                        boolean nonlinRelChanged = nonlinRelStatus != NONLIN_REL_UNCHANGED;
+                        boolean nonlinRelMatrixChanged = (nonlinRelStatus & NONLIN_REL_MATRIX_CHANGED) != 0;
+                        if (opAmpClampsChanged || nonlinRelMatrixChanged) {
                             attemptChangedNonSwitchA = true;
                         }
                         final boolean currTopologyChanged = statesChanged || !diodesConverged
@@ -1382,12 +1388,13 @@ public class HeadlessSimulationEngine {
                         if (errorCounter > 2) {
                             stoergroesse *= 0.99;
                         }
-                        if ((opAmpClampsChanged || nonlinRelChanged || nrController != null) && luCache != null) {
+                        if ((opAmpClampsChanged || nonlinRelMatrixChanged) && luCache != null) {
                             luCache.clear();
                         }
-                        // Companion voltage sources (machines / avg inverters) only affect RHS vector b.
+                        // Companion voltage sources (machines / avg inverters) and RHS-only
+                        // nonlinear reluctance flux updates only affect RHS vector b.
                         boolean subIterDirtyA = !matrixACacheEnabled || statesChanged || !diodesConverged
-                                || opAmpClampsChanged || nonlinRelChanged || nrController != null;
+                                || opAmpClampsChanged || nonlinRelMatrixChanged || nrController != null;
                         boolean subCaptured = false;
                         if (subIterDirtyA) {
                             if (luCache != null && matrixACacheEnabled) {
@@ -1649,7 +1656,7 @@ public class HeadlessSimulationEngine {
                 if (earlyStopped) {
                     s.lastCompletedTime = currentTime;
                     s.lastAttemptDt = attemptDt;
-                    currentTime += attemptDt;
+                    advanceTime(attemptDt);
                     currentStep++;
                     break;
                 }
@@ -1657,7 +1664,7 @@ public class HeadlessSimulationEngine {
 
             s.lastCompletedTime = currentTime;
             s.lastAttemptDt = attemptDt;
-            currentTime += attemptDt;
+            advanceTime(attemptDt);
             currentStep++;
 
             // Report progress: candidates every PROGRESS_TICK_STEPS steps, throttled
@@ -2501,11 +2508,38 @@ public class HeadlessSimulationEngine {
      * Newton-Raphson tangent permeance and companion flux update for schematic
      * {@code NONLIN_REL} (type 52) elements.
      */
-    private static boolean updateNonlinearReluctanceStates(final CircuitNetlist netlist, final double[] pVec) {
-        if (netlist == null || pVec == null) {
-            return false;
+    private void resetTimeAccumulator() {
+        timeSum = 0.0;
+        timeComp = 0.0;
+        currentTime = 0.0;
+    }
+
+    /**
+     * Advances simulation time using Neumaier compensated summation to prevent
+     * linear floating-point drift across {@code 10^6+} fixed or variable steps.
+     *
+     * @param delta positive time step increment [s]
+     */
+    private void advanceTime(final double delta) {
+        final double t = timeSum + delta;
+        if (Math.abs(timeSum) >= Math.abs(delta)) {
+            timeComp += (timeSum - t) + delta;
+        } else {
+            timeComp += (delta - t) + timeSum;
         }
-        boolean changed = false;
+        timeSum = t;
+        currentTime = timeSum + timeComp;
+    }
+
+    private static final int NONLIN_REL_UNCHANGED = 0;
+    private static final int NONLIN_REL_RHS_CHANGED = 1;
+    private static final int NONLIN_REL_MATRIX_CHANGED = 2;
+
+    private static int updateNonlinearReluctanceStates(final CircuitNetlist netlist, final double[] pVec) {
+        if (netlist == null || pVec == null) {
+            return NONLIN_REL_UNCHANGED;
+        }
+        int status = NONLIN_REL_UNCHANGED;
         final int count = netlist.getElementCount();
         for (int i = 0; i < count; i++) {
             if (netlist.getType(i) != CircuitTypCore.NONLIN_REL) {
@@ -2539,13 +2573,16 @@ public class HeadlessSimulationEngine {
             final boolean rConv = Math.abs(newReff - prevReff) <= 1e-9 * Math.max(1.0, Math.abs(newReff));
             final boolean iConv = Math.abs(newIcomp - prevIcomp) <= 1e-12 + 1e-9 * Math.abs(phi);
             if (!fConv || !rConv || !iConv) {
-                params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_EFF_RELUCTANCE] = newReff;
+                if (newReff != prevReff) {
+                    params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_EFF_RELUCTANCE] = newReff;
+                    status |= NONLIN_REL_MATRIX_CHANGED;
+                }
                 params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_COMPANION_FLUX] = newIcomp;
                 params[gecko.core.circuit.parameters.NonlinearReluctanceParameters.INDEX_LAST_MMF] = fDrop;
-                changed = true;
+                status |= NONLIN_REL_RHS_CHANGED;
             }
         }
-        return changed;
+        return status;
     }
 
     /**

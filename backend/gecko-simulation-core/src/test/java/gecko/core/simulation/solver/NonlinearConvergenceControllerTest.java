@@ -202,4 +202,53 @@ class NonlinearConvergenceControllerTest {
                 potentials(NonlinearConvergenceController.VOLTAGE_TOLERANCE_V), netlist),
                 "a change equal to the tolerance must not count as converged");
     }
+
+    @Test
+    void pnjlim_dampsLargeForwardAndBackwardJumps_andPreservesSmallSteps() {
+        final double vte = NonlinearConvergenceController.DEFAULT_THERMAL_VOLTAGE_V;
+        final double vCrit = NonlinearConvergenceController.computeCriticalVoltage(1.737e-12, vte);
+        assertTrue(vCrit > 0.5 && vCrit < 0.7, "expected silicon-like vCrit, got " + vCrit);
+
+        // Large forward jump from vOld > 0 is logarithmically damped
+        final double vLimPos = NonlinearConvergenceController.pnjlim(5.0, 0.7, vte, vCrit);
+        assertTrue(vLimPos > 0.7 && vLimPos < 1.0,
+                "expected logarithmic damping between 0.7 and 1.0 V, got " + vLimPos);
+        assertEquals(0.7 + vte * Math.log(1.0 + (5.0 - 0.7) / vte), vLimPos, 1e-12);
+
+        // Large forward jump from reverse/zero bias uses vte * ln(vNew / vte)
+        final double vLimNeg = NonlinearConvergenceController.pnjlim(10.0, -5.0, vte, vCrit);
+        assertEquals(vte * Math.log(10.0 / vte), vLimNeg, 1e-12);
+        assertTrue(Double.isFinite(vLimNeg) && vLimNeg > 0.0 && vLimNeg < vCrit);
+
+        // Large backward jump while still above vCrit pulls safely to vCrit (no NaN)
+        final double vLimBack = NonlinearConvergenceController.pnjlim(2.0, 5.0, vte, vCrit);
+        assertEquals(vCrit, vLimBack, 1e-12);
+
+        // Steps below vCrit or within 2*vte pass through unchanged
+        assertEquals(-3.0, NonlinearConvergenceController.pnjlim(-3.0, 0.5, vte, vCrit), 0.0);
+        assertEquals(0.72, NonlinearConvergenceController.pnjlim(0.72, 0.70, vte, vCrit), 0.0);
+    }
+
+    @Test
+    void updateDiodeStamps_limitsForwardJumpAndRejectsStaleMnaCurrent() {
+        final CircuitNetlist netlist = singleDiodeNetlist();
+        final NonlinearConvergenceController controller =
+                NonlinearConvergenceController.createFromNetlist(netlist);
+
+        controller.beginStep();
+        assertFalse(controller.updateDiodeStamps(potentials(0.65), netlist));
+
+        // Large jump to 100 V must be clamped by pnjlim and must not report convergence
+        assertFalse(controller.updateDiodeStamps(potentials(100.0), netlist));
+        final double stampedV = netlist.getParameter(0)[DiodeParameters.INDEX_VOLTAGE];
+        assertTrue(stampedV > 0.65 && stampedV < 1.0,
+                "pnjlim must prevent jumping directly to 100 V, got " + stampedV);
+
+        // Fresh step where voltage barely moves but stamped linearized current is inconsistent
+        controller.beginStep();
+        assertFalse(controller.updateDiodeStamps(potentials(0.65), netlist));
+        netlist.getParameter(0)[DiodeParameters.INDEX_FORWARD_VOLTAGE] = 0.0; // inject inconsistent MNA stamp
+        assertFalse(controller.updateDiodeStamps(potentials(0.65), netlist),
+                "current-consistency guard must reject convergence when MNA current != Shockley current");
+    }
 }
