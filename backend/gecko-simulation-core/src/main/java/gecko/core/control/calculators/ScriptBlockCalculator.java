@@ -171,6 +171,11 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     private volatile ScriptDebugHook debugHook;
     private volatile double lastDeltaT = 0.0;
 
+    // Reusable per-instance scratch context and multi-task output buffers (simulation thread only)
+    private ExecutionContext scratchCtx;
+    private double[] sharedOutputsScratch = new double[0];
+    private double[] emittedOutputsScratch = new double[0];
+
     public ScriptBlockCalculator(int numInputs, int numOutputs, String sourceCode) {
         this(numInputs, numOutputs, sourceCode, "", "");
     }
@@ -585,13 +590,30 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
             calculateMultiTask(deltaT);
             return;
         }
-        ExecutionContext ctx = new ExecutionContext(getSimulationTime(), deltaT);
-        ctx.hook = debugHook;
-        ctx.debugEnabled = true;
-        ctx.activeFunctions = sourceVisibleFunctions;
-        // Load persistent state
+        final ScriptDebugHook hook = debugHook;
+        final ExecutionContext ctx = acquireScratchContext(getSimulationTime(), deltaT, hook, true, sourceVisibleFunctions);
+        if (hook == null) {
+            synchronized (stateLock) {
+                loadStateLocked(ctx, false);
+                try {
+                    executeStatements(compiledStatements, ctx);
+                    for (int i = 0; i < numOutputs; i++) {
+                        _outputSignal[i][0] = ctx.outputs[i];
+                    }
+                    persistStateLocked(ctx, false);
+                } catch (Exception e) {
+                    if (!hasLoggedError) {
+                        LOGGER.error("Error executing script block: {}", e.getMessage(), e);
+                        hasLoggedError = true;
+                    }
+                }
+            }
+            return;
+        }
+
+        // Debug hook attached: avoid holding stateLock while hook may pause for watch/step requests
         synchronized (stateLock) {
-            loadStateLocked(ctx);
+            loadStateLocked(ctx, true);
         }
 
         try {
@@ -602,7 +624,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 _outputSignal[i][0] = ctx.outputs[i];
             }
 
-            persistState(ctx);
+            synchronized (stateLock) {
+                persistStateLocked(ctx, true);
+            }
         } catch (Exception e) {
             if (!hasLoggedError) {
                 LOGGER.error("Error executing script block: {}", e.getMessage(), e);
@@ -626,13 +650,21 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
 
         // Snapshot current emitted outputs as starting point for shared-output tasks
-        double[] sharedOutputs = new double[numOutputs];
+        if (sharedOutputsScratch.length != numOutputs) {
+            sharedOutputsScratch = new double[numOutputs];
+            emittedOutputsScratch = new double[numOutputs];
+        }
+        final double[] sharedOutputs = sharedOutputsScratch;
+        final double[] emitted = emittedOutputsScratch;
         for (int i = 0; i < numOutputs; i++) {
             if (_outputSignal != null && i < _outputSignal.length && _outputSignal[i] != null) {
                 sharedOutputs[i] = _outputSignal[i][0];
+            } else {
+                sharedOutputs[i] = 0.0;
             }
         }
 
+        final ScriptDebugHook hook = debugHook;
         try {
             for (ControlTaskScheduler.TaskSlot slot : scheduler.slots()) {
                 if (!due[slot.index]) {
@@ -640,27 +672,33 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 }
                 double taskDt = scheduler.markFiredAndComputeDt(slot, t, deltaT);
                 lastDeltaT = taskDt;
-                ExecutionContext ctx = new ExecutionContext(t, taskDt);
-                ctx.hook = debugHook;
-                ctx.debugEnabled = true;
-                ctx.activeFunctions = slot.index < taskVisibleFunctions.size()
+                Map<String, UserFunction> activeFns = slot.index < taskVisibleFunctions.size()
                         ? taskVisibleFunctions.get(slot.index)
                         : sharedFunctions;
+                ExecutionContext ctx = acquireScratchContext(t, taskDt, hook, true, activeFns);
                 // Preserve outputs written by earlier tasks on this same tick
                 System.arraycopy(sharedOutputs, 0, ctx.outputs, 0, numOutputs);
-                synchronized (stateLock) {
-                    loadStateLocked(ctx);
-                }
-
                 List<Statement> stmts = slot.index < compiledTaskStatements.size()
                         ? compiledTaskStatements.get(slot.index) : List.of();
-                executeStatements(stmts, ctx);
-                persistState(ctx);
+                if (hook == null) {
+                    synchronized (stateLock) {
+                        loadStateLocked(ctx, false);
+                        executeStatements(stmts, ctx);
+                        persistStateLocked(ctx, false);
+                    }
+                } else {
+                    synchronized (stateLock) {
+                        loadStateLocked(ctx, true);
+                    }
+                    executeStatements(stmts, ctx);
+                    synchronized (stateLock) {
+                        persistStateLocked(ctx, true);
+                    }
+                }
 
                 // Keep sharedOutputs updated for subsequent tasks on this same tick,
                 // then apply this task's shadow-register delay for externally emitted pins
                 System.arraycopy(ctx.outputs, 0, sharedOutputs, 0, numOutputs);
-                double[] emitted = new double[numOutputs];
                 scheduler.applyPipelineDelay(slot, ctx.outputs, emitted, blockConfig);
                 for (int i = 0; i < numOutputs; i++) {
                     _outputSignal[i][0] = emitted[i];
@@ -674,27 +712,41 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private void loadStateLocked(ExecutionContext ctx) {
+    private ExecutionContext acquireScratchContext(double time, double dt, ScriptDebugHook hook,
+                                                     boolean debugEnabled, Map<String, UserFunction> activeFunctions) {
+        ExecutionContext ctx = scratchCtx;
+        if (ctx == null) {
+            ctx = new ExecutionContext(time, dt);
+            scratchCtx = ctx;
+        } else {
+            ctx.reset(time, dt);
+        }
+        ctx.hook = hook;
+        ctx.debugEnabled = debugEnabled;
+        ctx.activeFunctions = activeFunctions;
+        return ctx;
+    }
+
+    private void loadStateLocked(ExecutionContext ctx, boolean cloneArrays) {
         System.arraycopy(persistentVarValues, 0, ctx.varValues, 0, persistentVarValues.length);
         System.arraycopy(persistentVarAssigned, 0, ctx.varAssigned, 0, persistentVarAssigned.length);
+        java.util.Arrays.fill(ctx.arrayDirty, false);
         for (int i = 0; i < persistentArrays.length; i++) {
             double[] arr = persistentArrays[i];
-            ctx.arrayValues[i] = arr != null ? arr.clone() : null;
+            ctx.arrayValues[i] = (arr != null && cloneArrays) ? arr.clone() : arr;
         }
     }
 
-    private void persistState(ExecutionContext ctx) {
-        synchronized (stateLock) {
-            for (int i = 0; i < persistentVarValues.length; i++) {
-                if (varSlotPersistable[i] && ctx.varAssigned[i]) {
-                    persistentVarValues[i] = ctx.varValues[i];
-                    persistentVarAssigned[i] = true;
-                }
+    private void persistStateLocked(ExecutionContext ctx, boolean cloneArrays) {
+        for (int i = 0; i < persistentVarValues.length; i++) {
+            if (varSlotPersistable[i] && ctx.varAssigned[i]) {
+                persistentVarValues[i] = ctx.varValues[i];
+                persistentVarAssigned[i] = true;
             }
-            for (int i = 0; i < persistentArrays.length; i++) {
-                if (arraySlotPersistable[i] && ctx.arrayValues[i] != null) {
-                    persistentArrays[i] = ctx.arrayValues[i].clone();
-                }
+        }
+        for (int i = 0; i < persistentArrays.length; i++) {
+            if (arraySlotPersistable[i] && ctx.arrayDirty[i] && ctx.arrayValues[i] != null) {
+                persistentArrays[i] = cloneArrays ? ctx.arrayValues[i].clone() : ctx.arrayValues[i];
             }
         }
     }
@@ -1612,13 +1664,14 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     // =========================================================================
 
     private class ExecutionContext implements ScriptDebugContext {
-        final double time;
-        final double dt;
+        double time;
+        double dt;
         final double[] inputs;
         final double[] outputs;
         final double[] varValues;
         final boolean[] varAssigned;
         final double[][] arrayValues;
+        final boolean[] arrayDirty;
         boolean breakRequested;
         boolean continueRequested;
         boolean returning;
@@ -1629,24 +1682,38 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         boolean debugEnabled;
 
         ExecutionContext(double time, double dt) {
+            this.inputs = new double[numInputs];
+            this.outputs = new double[numOutputs];
+            this.varValues = new double[varSlotNames.size()];
+            this.varAssigned = new boolean[varSlotNames.size()];
+            this.arrayValues = new double[arraySlotNames.size()][];
+            this.arrayDirty = new boolean[arraySlotNames.size()];
+            reset(time, dt);
+        }
+
+        void reset(double time, double dt) {
             this.time = time;
             this.dt = dt;
-            this.inputs = new double[numInputs];
             for (int i = 0; i < numInputs; i++) {
                 if (_inputSignal != null && i < _inputSignal.length && _inputSignal[i] != null) {
                     this.inputs[i] = _inputSignal[i][0];
+                } else {
+                    this.inputs[i] = 0.0;
                 }
             }
-            this.outputs = new double[numOutputs];
             // Initialize outputs from existing signals
             for (int i = 0; i < numOutputs; i++) {
                 if (_outputSignal != null && i < _outputSignal.length && _outputSignal[i] != null) {
                     this.outputs[i] = _outputSignal[i][0];
+                } else {
+                    this.outputs[i] = 0.0;
                 }
             }
-            this.varValues = new double[varSlotNames.size()];
-            this.varAssigned = new boolean[varSlotNames.size()];
-            this.arrayValues = new double[arraySlotNames.size()][];
+            this.breakRequested = false;
+            this.continueRequested = false;
+            this.returning = false;
+            this.returnValue = 0.0;
+            this.callDepth = 0;
         }
 
         void setVarSlot(int slot, double val) {
@@ -1659,6 +1726,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         void setArraySlot(int slot, double[] values) {
             if (slot >= 0) {
                 arrayValues[slot] = values != null ? values : new double[0];
+                arrayDirty[slot] = true;
             }
         }
 
@@ -1685,6 +1753,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 arrayValues[slot] = arr;
             }
             arr[idx] = val;
+            arrayDirty[slot] = true;
         }
 
         int getArraySlotLength(ArrayKind kind, int slot) {

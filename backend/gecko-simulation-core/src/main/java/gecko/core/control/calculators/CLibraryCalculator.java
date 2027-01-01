@@ -126,6 +126,9 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
     private double lastFastTime;
     private double lastSlowTime;
     private Deque<double[]> outputPipeline;
+    private double[] xScratch = new double[0];
+    private double[] yScratch = new double[0];
+    private double[] emittedScratch = new double[0];
 
     public CLibraryCalculator(final int noInputs, final int noOutputs, final String libraryPath) {
         this(noInputs, noOutputs, libraryPath, null, null, ScheduleConfig.everyStep());
@@ -635,10 +638,14 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
             return;
         }
 
+        final int nOut = _outputSignal.length;
+        ensureScratchArrays(nIn, nOut);
         for (int i = 0; i < nIn; i++) {
             final double[] in = _inputSignal[i];
-            xSegment.setAtIndex(ValueLayout.JAVA_DOUBLE, i,
-                    in != null && in.length > 0 ? in[0] : 0.0);
+            xScratch[i] = (in != null && in.length > 0) ? in[0] : 0.0;
+        }
+        if (nIn > 0) {
+            MemorySegment.copy(xScratch, 0, xSegment, ValueLayout.JAVA_DOUBLE, 0L, nIn);
         }
 
         // Slow outer-loop callback runs BEFORE fast inner-loop on shared ticks
@@ -647,7 +654,7 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
                     ? (t - lastSlowTime)
                     : defaultSlowPeriod(deltaT);
             try {
-                slowStepHandle.invokeExact(xSegment, nIn, ySegment, _outputSignal.length, t, dtSlow);
+                slowStepHandle.invokeExact(xSegment, nIn, ySegment, nOut, t, dtSlow);
             } catch (Throwable ex) {
                 LOGGER.warn("gecko_slow_step invocation failed: {}", ex.getMessage(), ex);
             }
@@ -660,7 +667,7 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
                     ? (t - lastFastTime)
                     : defaultFastPeriod(deltaT);
             try {
-                stepHandle.invokeExact(xSegment, nIn, ySegment, _outputSignal.length, t, dtFast);
+                stepHandle.invokeExact(xSegment, nIn, ySegment, nOut, t, dtFast);
             } catch (Throwable ex) {
                 LOGGER.warn("gecko_step invocation failed: {}", ex.getMessage(), ex);
                 return;
@@ -673,27 +680,43 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
         final int delay = Math.max(0, Math.min(64, schedule.pipelineDelaySteps()));
         if (delay > 0) {
             if (fastDue) {
-                final double[] nextVals = new double[outputPipeline.isEmpty() ? _outputSignal.length : outputPipeline.peekFirst().length];
-                final int count = Math.min(nextVals.length, _outputSignal.length);
-                for (int i = 0; i < count; i++) {
-                    nextVals[i] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
-                }
-                outputPipeline.addLast(nextVals);
-                final double[] emitted = outputPipeline.removeFirst();
-                for (int i = 0; i < _outputSignal.length && i < emitted.length; i++) {
+                final double[] recycled = outputPipeline.isEmpty()
+                        ? new double[nOut]
+                        : outputPipeline.removeFirst();
+                for (int i = 0; i < nOut && i < recycled.length; i++) {
                     final double[] out = _outputSignal[i];
                     if (out != null && out.length > 0) {
-                        out[0] = emitted[i];
+                        out[0] = recycled[i];
                     }
                 }
+                final int count = Math.min(recycled.length, nOut);
+                if (count > 0) {
+                    MemorySegment.copy(ySegment, ValueLayout.JAVA_DOUBLE, 0L, recycled, 0, count);
+                }
+                outputPipeline.addLast(recycled);
             }
         } else {
-            for (int i = 0; i < _outputSignal.length; i++) {
+            if (nOut > 0) {
+                MemorySegment.copy(ySegment, ValueLayout.JAVA_DOUBLE, 0L, yScratch, 0, nOut);
+            }
+            for (int i = 0; i < nOut; i++) {
                 final double[] out = _outputSignal[i];
                 if (out != null && out.length > 0) {
-                    out[0] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
+                    out[0] = yScratch[i];
                 }
             }
+        }
+    }
+
+    private void ensureScratchArrays(final int nIn, final int nOut) {
+        if (xScratch.length < nIn) {
+            xScratch = new double[nIn];
+        }
+        if (yScratch.length < nOut) {
+            yScratch = new double[nOut];
+            emittedScratch = new double[nOut];
+        } else if (emittedScratch.length < nOut) {
+            emittedScratch = new double[nOut];
         }
     }
 
@@ -713,20 +736,25 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
 
         final int nIn = _inputSignal.length;
         final int nOut = _outputSignal.length;
+        ensureScratchArrays(nIn, nOut);
         for (int i = 0; i < nIn; i++) {
             final double[] in = _inputSignal[i];
-            xSegment.setAtIndex(ValueLayout.JAVA_DOUBLE, i,
-                    in != null && in.length > 0 ? in[0] : 0.0);
+            xScratch[i] = (in != null && in.length > 0) ? in[0] : 0.0;
+        }
+        if (nIn > 0) {
+            MemorySegment.copy(xScratch, 0, xSegment, ValueLayout.JAVA_DOUBLE, 0L, nIn);
         }
         // Seed ySegment from current outputs so tasks preserve untouched channels
         for (int i = 0; i < nOut; i++) {
             final double[] out = _outputSignal[i];
-            ySegment.setAtIndex(ValueLayout.JAVA_DOUBLE, i,
-                    out != null && out.length > 0 ? out[0] : 0.0);
+            yScratch[i] = (out != null && out.length > 0) ? out[0] : 0.0;
+        }
+        if (nOut > 0) {
+            MemorySegment.copy(yScratch, 0, ySegment, ValueLayout.JAVA_DOUBLE, 0L, nOut);
         }
 
-        final double[] computed = new double[nOut];
-        final double[] emitted = new double[nOut];
+        final double[] computed = yScratch;
+        final double[] emitted = emittedScratch;
         for (ControlTaskScheduler.TaskSlot slot : scheduler.slots()) {
             if (!due[slot.index]) {
                 continue;
@@ -742,8 +770,8 @@ public final class CLibraryCalculator extends AbstractControlCalculatable
                 LOGGER.warn("NativeC task '{}' invocation failed: {}", slot.config.name(), ex.getMessage(), ex);
                 continue;
             }
-            for (int i = 0; i < nOut; i++) {
-                computed[i] = ySegment.getAtIndex(ValueLayout.JAVA_DOUBLE, i);
+            if (nOut > 0) {
+                MemorySegment.copy(ySegment, ValueLayout.JAVA_DOUBLE, 0L, computed, 0, nOut);
             }
             scheduler.applyPipelineDelay(slot, computed, emitted, blockConfig);
             for (int i = 0; i < nOut; i++) {

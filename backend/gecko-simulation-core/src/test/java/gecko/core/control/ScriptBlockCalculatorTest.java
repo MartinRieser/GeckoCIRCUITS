@@ -430,4 +430,39 @@ class ScriptBlockCalculatorTest {
         inf.calculateYOUT(1e-6);
         assertEquals(10_000.0, inf._outputSignal[0][0], 1e-12);
     }
+
+    @Test
+    void scratchContextReusesStateAndRespectsDebugHook() throws Exception {
+        String vars = "double[] buf = {1.0, 2.0};\ndouble acc = 0.0;";
+        String code = """
+                if (u1 > 0.0) {
+                    buf[0] = buf[0] + u1;
+                }
+                acc = buf[0] + buf[1];
+                yOUT[0] = acc;
+                """;
+        ScriptBlockCalculator calc = new ScriptBlockCalculator(1, 1, code, "", vars);
+        assertTrue(calc.isCompiled(), "Compile error: " + calc.getCompileError());
+        ConstantCalculator in = new ConstantCalculator(0.0);
+        calc.setInputSignal(0, in, 0);
+        calc.initializeAtSimulationStart(1e-6);
+
+        // Read-only array step (no hook)
+        calc.calculateYOUT(1e-6);
+        assertEquals(3.0, calc._outputSignal[0][0], 1e-12);
+
+        // Mutating array step (no hook)
+        calc._inputSignal[0][0] = 5.0;
+        calc.calculateYOUT(1e-6);
+        assertEquals(8.0, calc._outputSignal[0][0], 1e-12);
+
+        // Mutating array step with debug hook attached
+        int[] hookCalls = {0};
+        calc.setDebugHook((ctx, line) -> hookCalls[0]++);
+        calc._inputSignal[0][0] = 2.0;
+        calc.calculateYOUT(1e-6);
+        assertEquals(10.0, calc._outputSignal[0][0], 1e-12);
+        assertTrue(hookCalls[0] > 0);
+        assertEquals(10.0, calc.snapshot().variables().get("acc"), 1e-12);
+    }
 }
