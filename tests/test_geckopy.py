@@ -318,7 +318,7 @@ class GeckoRestClientTest(unittest.TestCase):
         parent = self
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, format, *args):  # noqa: A002
+            def log_message(self, fmt, *args):
                 return
 
             def _send_json(self, code: int, body: object, content_type: str = "application/json"):
