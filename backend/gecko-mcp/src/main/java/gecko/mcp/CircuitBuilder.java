@@ -2884,6 +2884,7 @@ public final class CircuitBuilder {
         return switch (code) {
             case 1 -> SolverType.SOLVER_TRZ;
             case 2 -> SolverType.SOLVER_GS;
+            case 3 -> SolverType.SOLVER_TRBDF2;
             default -> SolverType.SOLVER_BE;
         };
     }

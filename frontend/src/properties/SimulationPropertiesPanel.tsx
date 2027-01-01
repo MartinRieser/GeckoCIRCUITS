@@ -556,6 +556,7 @@ export function SimulationPropertiesPanel({
                 <option value="backward-euler">Backward Euler</option>
                 <option value="trapezoidal">Trapezoidal</option>
                 <option value="gear-shichman">Gear-Shichman</option>
+                <option value="tr-bdf2">TR-BDF2 (L-stable, 2nd-order)</option>
               </select>
             </div>
 

@@ -340,6 +340,7 @@ export function SimConfigModal({
                 <option value="backward-euler">Backward Euler (Stiff, Stable, Default)</option>
                 <option value="trapezoidal">Trapezoidal Rule (High Accuracy, Low Damping)</option>
                 <option value="gear-shichman">Gear / Shichman (Variable Order)</option>
+                <option value="tr-bdf2">TR-BDF2 (L-stable, 2nd-order)</option>
               </select>
             </div>
           </div>

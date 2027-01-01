@@ -36,6 +36,10 @@ export default defineConfig({
     },
   },
   server: {
+    fs: {
+      // Allow Vitest cross-layer contract tests to read backend/tests fixtures via ?raw
+      allow: [path.resolve(process.cwd(), '..')],
+    },
     proxy: {
       // Backend: Spring Boot app with context path /gecko on port 8080
       '/gecko': {

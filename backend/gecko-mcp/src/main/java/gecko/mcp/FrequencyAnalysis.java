@@ -218,6 +218,7 @@ final class FrequencyAnalysis {
                     + "); switched from Hann to rectangular window to avoid H1 mainlobe leakage into H2. "
                     + "Use >= 2 cycles (longer duration or smaller window_start_frac) for Hann-windowed FFT.";
             spectrum = SpectralAnalyzer.analyzeReal(centered, SpectralAnalyzer.Window.RECT);
+            enbw = spectrum.enbw();
             mag = spectrum.magnitudePeak();
             fundBin = 1;
             fundMag = 0;

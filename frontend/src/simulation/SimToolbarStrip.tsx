@@ -304,7 +304,9 @@ export function SimToolbarStrip({
       ? 'Trap'
       : resolved.solver === 'gear-shichman'
         ? 'Gear'
-        : 'BE';
+        : resolved.solver === 'tr-bdf2'
+          ? 'TR-BDF2'
+          : 'BE';
 
   const showActiveControls = isRunning || status === 'PAUSED';
   const isResumable =
@@ -526,6 +528,7 @@ export function SimToolbarStrip({
                       <option value="backward-euler">Backward Euler (BE)</option>
                       <option value="trapezoidal">Trapezoidal (Trap)</option>
                       <option value="gear-shichman">Gear-Shichman (Gear)</option>
+                      <option value="tr-bdf2">TR-BDF2 (L-stable)</option>
                     </select>
                     <button
                       type="button"

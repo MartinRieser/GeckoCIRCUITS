@@ -257,11 +257,12 @@ def build_aot_cache():
             return True
         except (subprocess.CalledProcessError, OSError) as exc:
             print(f"  AOT cache generation unsupported or failed ({exc}); skipping gracefully.")
-            if aot_tmp.exists():
-                try:
-                    aot_tmp.unlink()
-                except OSError:
-                    pass
+            for stale in (aot_tmp, aot_out):
+                if stale.exists():
+                    try:
+                        stale.unlink()
+                    except OSError:  # ALLOWED: best-effort cleanup of temporary/stale AOT files
+                        pass
             return False
 
 
@@ -317,7 +318,11 @@ def main():
     modules = derive_modules(jdk, jar)
     make_runtime(jdk, modules)
     bundle(jar, version)
-    if not args.skip_aot:
+    if args.skip_aot:
+        stale_aot = ENGINE_DIR / "gecko-rest-api.aot"
+        if stale_aot.exists():
+            stale_aot.unlink()
+    else:
         build_aot_cache()
     smoke_test()
     print("== Engine bundle OK ==")
