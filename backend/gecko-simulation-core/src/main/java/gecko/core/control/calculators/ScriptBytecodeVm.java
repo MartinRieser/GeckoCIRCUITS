@@ -425,6 +425,7 @@ final class ScriptBytecodeVm {
         private int loopCounterCount = 0;
         private int stackDepth = 0;
         private int maxStackDepth = 0;
+        private int maxJumpTarget = -1;
 
         private int emit(int op, int a, int b, int stackDelta) {
             if (size == ops.length) {
@@ -446,10 +447,16 @@ final class ScriptBytecodeVm {
 
         private void patchA(int pc, int target) {
             opA[pc] = target;
+            if (target > maxJumpTarget) {
+                maxJumpTarget = target;
+            }
         }
 
         private void patchB(int pc, int target) {
             opB[pc] = target;
+            if (target > maxJumpTarget) {
+                maxJumpTarget = target;
+            }
         }
 
         private int internConst(double value) {
@@ -503,6 +510,7 @@ final class ScriptBytecodeVm {
                         emit(OP_STORE_OUT, 0, 0, -1);
                     } else if (a.varSlot >= 0) {
                         if (size >= 3
+                                && maxJumpTarget <= size - 3
                                 && ops[size - 3] == OP_LOAD_VAR && opA[size - 3] == a.varSlot
                                 && ops[size - 2] == OP_PUSH_CONST
                                 && ops[size - 1] == OP_ADD) {
