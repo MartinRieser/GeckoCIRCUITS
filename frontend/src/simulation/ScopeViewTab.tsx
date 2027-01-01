@@ -46,6 +46,7 @@ import {
   IconClock,
   IconCurves,
   IconCursors,
+  IconExport,
   IconFft,
   IconFit,
   IconFocus,
@@ -663,6 +664,78 @@ export function ScopeViewTab({
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }, [effectiveResults, timeArray, visibleSignals, signalNames, filename]);
 
+  const handleExportPng = useCallback(() => {
+    const container = chartContainerRef.current;
+    if (!container) return;
+    const validCanvases = Array.from(container.querySelectorAll('canvas')).filter(
+      (c) => c.width > 0 && c.height > 0,
+    );
+    if (validCanvases.length === 0) return;
+
+    try {
+      const containerRect = container.getBoundingClientRect();
+      const scale = typeof window !== 'undefined' ? Math.max(1, window.devicePixelRatio || 1) : 1;
+      const hasContainerBox = containerRect.width > 0 && containerRect.height > 0;
+      const outW = hasContainerBox
+        ? Math.max(1, Math.round(containerRect.width * scale))
+        : Math.max(...validCanvases.map((c) => c.width));
+      const outH = hasContainerBox
+        ? Math.max(1, Math.round(containerRect.height * scale))
+        : Math.max(...validCanvases.map((c) => c.height));
+
+      const outCanvas = document.createElement('canvas');
+      outCanvas.width = outW;
+      outCanvas.height = outH;
+      const ctx = outCanvas.getContext?.('2d');
+      if (!ctx) return;
+
+      let bgColor = '';
+      if (typeof window !== 'undefined' && typeof getComputedStyle === 'function') {
+        const rootStyle = getComputedStyle(document.documentElement);
+        bgColor =
+          rootStyle.getPropertyValue('--chart-plot-bg').trim() ||
+          rootStyle.getPropertyValue('--chart-bg').trim() ||
+          rootStyle.getPropertyValue('--bg').trim() ||
+          getComputedStyle(container).backgroundColor ||
+          '';
+      }
+      if (bgColor && bgColor !== 'transparent') {
+        ctx.fillStyle = bgColor;
+        ctx.fillRect(0, 0, outW, outH);
+      }
+
+      for (const canvas of validCanvases) {
+        const cRect = canvas.getBoundingClientRect();
+        if (hasContainerBox && cRect.width > 0 && cRect.height > 0) {
+          ctx.drawImage(
+            canvas,
+            Math.round((cRect.left - containerRect.left) * scale),
+            Math.round((cRect.top - containerRect.top) * scale),
+            Math.round(cRect.width * scale),
+            Math.round(cRect.height * scale),
+          );
+        } else {
+          ctx.drawImage(canvas, 0, 0, outW, outH);
+        }
+      }
+
+      if (typeof outCanvas.toBlob === 'function') {
+        const baseName = (filename || 'gecko-scope').replace(/\s+/g, '_');
+        outCanvas.toBlob((blob) => {
+          if (!blob) return;
+          const url = URL.createObjectURL(blob);
+          const anchor = document.createElement('a');
+          anchor.href = url;
+          anchor.download = `${baseName}.png`;
+          anchor.click();
+          setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }, 'image/png');
+      }
+    } catch {
+      // Gracefully ignore canvas export failures (e.g. unsupported 2D context or tainted canvas)
+    }
+  }, [chartContainerRef, filename]);
+
   const handleOpenChartContextMenu = useCallback(
     (x: number, y: number, sampleIdx: number | null) => {
       setScopeContextMenu({ x, y, sampleIdx });
@@ -1097,6 +1170,18 @@ export function ScopeViewTab({
                 <option value="9">9</option>
               </select>
             </label>
+
+            {/* Export PNG */}
+            <button
+              type="button"
+              className="sim-mini-btn scope-ctrl-btn"
+              data-testid="scope-export-png-btn"
+              disabled={!effectiveResults || timeArray.length === 0}
+              onClick={handleExportPng}
+              title="Export active scope chart canvas as a PNG image"
+            >
+              <IconExport size={12} /> Export PNG
+            </button>
 
             {/* Focus Mode (Sidebar Collapse/Restore) */}
             {onToggleSidebar && (
@@ -1878,6 +1963,7 @@ export function ScopeViewTab({
           onOpenChannelManager={() => setIsChannelManagerOpen(true)}
           onSetDrawerTab={setDrawerTab}
           onExportCsv={handleExportCsv}
+          onExportPng={handleExportPng}
           onClose={() => setScopeContextMenu(null)}
         />
       )}

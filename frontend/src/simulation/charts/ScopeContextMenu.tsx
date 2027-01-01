@@ -41,6 +41,7 @@ export interface ScopeContextMenuProps {
   onOpenChannelManager: () => void;
   onSetDrawerTab: Dispatch<SetStateAction<'fft' | 'losses' | 'metrics' | null>>;
   onExportCsv: () => void;
+  onExportPng: () => void;
   onClose: () => void;
 }
 
@@ -69,6 +70,7 @@ export function ScopeContextMenu({
   onOpenChannelManager,
   onSetDrawerTab,
   onExportCsv,
+  onExportPng,
   onClose,
 }: ScopeContextMenuProps) {
   return (
@@ -284,6 +286,16 @@ export function ScopeContextMenu({
         }}
       >
         <IconExport size={12} /> <span>Export CSV...</span>
+      </button>
+      <button
+        type="button"
+        className="context-menu-item"
+        onClick={() => {
+          onExportPng();
+          onClose();
+        }}
+      >
+        <IconExport size={12} /> <span>Export PNG...</span>
       </button>
     </div>
   );
