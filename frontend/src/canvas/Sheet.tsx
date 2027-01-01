@@ -3,7 +3,7 @@
  * wire draft and rubber band, with pan/zoom, terminal snap indicators, wire junction
  * connection dots, context menu, and floating canvas controls.
  */
-import { useRef, useState, useMemo, useEffect, useCallback } from 'react';
+import { useRef, useState, useMemo, useEffect, useCallback, useDeferredValue } from 'react';
 import type { Dispatch, MouseEvent as ReactMouseEvent, WheelEvent as ReactWheelEvent, DragEvent as ReactDragEvent } from 'react';
 import type { EditorState, Action } from '../model/store';
 import { terminalPositions, terminalNear, findPlacementConflict } from '../model/geometry';
@@ -646,10 +646,14 @@ export function Sheet({
     setPan({ x: targetPanX, y: targetPanY });
   }, [focusTarget]);
 
+  // Defer non-blocking DRC recomputation so drag/pan/zoom stays responsive on large circuits
+  const deferredComponents = useDeferredValue(state.components);
+  const deferredWires = useDeferredValue(state.wires);
+
   // Per-component DRC warnings for on-canvas amber warning badges
   const componentWarnings = useMemo(() => {
     const map = new Map<string, string>();
-    const items = buildCircuitDiagnostics(state.components, state.wires);
+    const items = buildCircuitDiagnostics(deferredComponents, deferredWires);
     for (const item of items) {
       if (item.componentName && (item.severity === 'warning' || item.severity === 'error')) {
         const prev = map.get(item.componentName);
@@ -657,7 +661,7 @@ export function Sheet({
       }
     }
     return map;
-  }, [state.components, state.wires]);
+  }, [deferredComponents, deferredWires]);
 
   const activeScopeSignals = useMemo(
     () => (state.graphRegisters ?? [])[0]?.signals ?? [],
