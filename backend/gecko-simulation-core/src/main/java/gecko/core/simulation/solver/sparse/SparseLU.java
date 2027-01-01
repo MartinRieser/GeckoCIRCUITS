@@ -305,32 +305,62 @@ public final class SparseLU {
     }
 
     /**
-     * Solves A x = b using the factorization.
+     * Solves {@code A x = b} using the factorization, allocating a single
+     * temporary workspace vector. For allocation-free repeated solves, prefer
+     * {@link #solveInto(double[], double[], double[])}.
      *
      * @param b right-hand side vector (indexed by original row)
      * @param out destination vector receiving x (indexed by original row)
      */
     public void solve(final double[] b, final double[] out) {
+        solveInto(b, out, new double[size]);
+    }
+
+    /**
+     * Solves {@code A x = b} without heap allocations using a caller-supplied
+     * workspace buffer. Keeps {@code SparseLU} strictly immutable and
+     * thread-safe when each caller/thread owns its workspace.
+     *
+     * <p>{@code b} and {@code out} may alias each other safely because {@code b}
+     * is copied into {@code workspace} before {@code out} is written.
+     * {@code workspace} must not alias either {@code b} or {@code out}.
+     *
+     * @param b right-hand side vector (length {@code >= size})
+     * @param out destination vector receiving x (length {@code >= size})
+     * @param workspace reusable scratch vector (length {@code >= size})
+     * @throws IllegalArgumentException if any array is null, too short, or
+     *         {@code workspace} aliases {@code b} or {@code out}
+     */
+    public void solveInto(final double[] b, final double[] out, final double[] workspace) {
+        if (b == null || out == null || workspace == null
+                || b.length < size || out.length < size || workspace.length < size) {
+            throw new IllegalArgumentException(
+                    "Vector and workspace dimensions must be at least matrix size " + size);
+        }
+        if (workspace == b || workspace == out) {
+            throw new IllegalArgumentException(
+                    "Workspace must not alias input vector b or output vector out.");
+        }
+
         // Forward substitution L y = P b with y indexed by original row
-        final double[] y = new double[size];
-        System.arraycopy(b, 0, y, 0, size);
+        System.arraycopy(b, 0, workspace, 0, size);
         for (int k = 0; k < size; k++) {
             final int pivotRow = rowOfPos[k];
-            final double yk = y[pivotRow];
+            final double yk = workspace[pivotRow];
             if (yk == 0.0) {
                 continue;
             }
             final int[] rows = lowerRows[k];
             final double[] vals = lowerValues[k];
             for (int e = 0; e < rows.length; e++) {
-                y[rows[e]] -= vals[e] * yk;
+                workspace[rows[e]] -= vals[e] * yk;
             }
         }
 
         // Back substitution U x = y using O(1) cached diagonal pivots
         for (int k = size - 1; k >= 0; k--) {
             final int pivotRow = rowOfPos[k];
-            final double xk = y[pivotRow] / diag[k];
+            final double xk = workspace[pivotRow] / diag[k];
             out[k] = xk;
             if (xk == 0.0) {
                 continue;
@@ -338,7 +368,7 @@ public final class SparseLU {
             final int[] rows = upperRows[k];
             final double[] vals = upperValues[k];
             for (int e = 0; e < rows.length; e++) {
-                y[rows[e]] -= vals[e] * xk;
+                workspace[rows[e]] -= vals[e] * xk;
             }
         }
     }

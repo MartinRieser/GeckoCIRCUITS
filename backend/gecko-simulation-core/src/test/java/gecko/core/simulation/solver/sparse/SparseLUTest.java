@@ -333,4 +333,105 @@ class SparseLUTest {
         final double[] x = solveSparse(matrix, b);
         assertTrue(relativeResidual(matrix, x, b) < 1e-10);
     }
+
+    @Test
+    void updateValuesFromTriplets_updatesInPlaceAndDetectsPatternMismatch() {
+        final TripletMatrixAccumulator initial = new TripletMatrixAccumulator(3);
+        initial.add(0, 0, 2.0);
+        initial.add(0, 0, 1.0);
+        initial.add(1, 0, 4.0);
+        initial.add(1, 1, 5.0);
+        initial.add(2, 2, 6.0);
+        final SparseMatrix matrix = SparseMatrix.fromTriplets(3, initial);
+        final int[] origColPtr = matrix.getColumnPointers();
+        final int[] origRowIdx = matrix.getRowIndices();
+        final double[] origVals = matrix.getValues();
+
+        // Different triplet order, duplicate accumulation, and one omitted entry (-> 0.0)
+        final TripletMatrixAccumulator updated = new TripletMatrixAccumulator(3);
+        updated.add(2, 2, 10.0);
+        updated.add(0, 0, 3.0);
+        updated.add(1, 1, 7.0);
+        updated.add(0, 0, 2.0);
+        assertTrue(matrix.updateValuesFromTriplets(updated));
+        assertTrue(matrix.getColumnPointers() == origColPtr);
+        assertTrue(matrix.getRowIndices() == origRowIdx);
+        assertTrue(matrix.getValues() == origVals);
+
+        final double[][] dense = matrix.toDense();
+        assertEquals(5.0, dense[0][0], 0.0);
+        assertEquals(0.0, dense[1][0], 0.0, "omitted entry in existing pattern must zero out");
+        assertEquals(7.0, dense[1][1], 0.0);
+        assertEquals(10.0, dense[2][2], 0.0);
+
+        // New entry outside pattern -> false
+        final TripletMatrixAccumulator expanded = new TripletMatrixAccumulator(3);
+        expanded.add(0, 0, 1.0);
+        expanded.add(0, 2, 9.0);
+        assertEquals(false, matrix.updateValuesFromTriplets(expanded));
+
+        // Null / wrong size / out-of-bounds col -> false
+        assertEquals(false, matrix.updateValuesFromTriplets(null));
+        assertEquals(false, matrix.updateValuesFromTriplets(new TripletMatrixAccumulator(4)));
+        final TripletMatrixAccumulator badCol = new TripletMatrixAccumulator(3);
+        badCol.add(0, 3, 1.0);
+        assertEquals(false, matrix.updateValuesFromTriplets(badCol));
+    }
+
+    @Test
+    void updateValuesFromTriplets_wideColumnUsesBinarySearchPath() {
+        final int n = 24;
+        final TripletMatrixAccumulator t1 = new TripletMatrixAccumulator(n);
+        for (int r = 0; r < n; r++) {
+            t1.add(r, 0, 1.0);
+        }
+        final SparseMatrix matrix = SparseMatrix.fromTriplets(n, t1);
+
+        final TripletMatrixAccumulator t2 = new TripletMatrixAccumulator(n);
+        for (int r = n - 1; r >= 0; r--) {
+            t2.add(r, 0, 2.0 * (r + 1));
+        }
+        assertTrue(matrix.updateValuesFromTriplets(t2));
+        final double[][] dense = matrix.toDense();
+        for (int r = 0; r < n; r++) {
+            assertEquals(2.0 * (r + 1), dense[r][0], 0.0);
+        }
+
+        // Missing row in wide column returns false
+        final TripletMatrixAccumulator t3 = new TripletMatrixAccumulator(n);
+        t3.add(5, 1, 1.0);
+        assertEquals(false, matrix.updateValuesFromTriplets(t3));
+    }
+
+    @Test
+    void solveInto_matchesSolveSupportsAliasedOutputAndValidatesWorkspace() {
+        final SparseMatrix matrix = randomDominantSystem(99L);
+        final SparseLU lu = SparseLU.factorize(matrix);
+        final double[] b = new double[RANDOM_SYSTEM_SIZE];
+        for (int i = 0; i < b.length; i++) {
+            b[i] = Math.sin(i + 1.0);
+        }
+
+        final double[] expected = new double[RANDOM_SYSTEM_SIZE];
+        lu.solve(b, expected);
+
+        final double[] workspace = new double[RANDOM_SYSTEM_SIZE];
+        final double[] actual = new double[RANDOM_SYSTEM_SIZE];
+        lu.solveInto(b, actual, workspace);
+        assertArrayEquals(expected, actual, 0.0);
+
+        // b == out aliasing is safe
+        final double[] inPlace = b.clone();
+        lu.solveInto(inPlace, inPlace, workspace);
+        assertArrayEquals(expected, inPlace, 0.0);
+
+        // Invalid / aliased workspace rejected
+        assertThrows(IllegalArgumentException.class, () -> lu.solveInto(b, actual, actual));
+        assertThrows(IllegalArgumentException.class, () -> lu.solveInto(b, actual, b));
+        assertThrows(IllegalArgumentException.class, () -> lu.solveInto(null, actual, workspace));
+        assertThrows(IllegalArgumentException.class, () -> lu.solveInto(b, null, workspace));
+        assertThrows(IllegalArgumentException.class, () -> lu.solveInto(b, actual, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> lu.solveInto(b, actual, new double[RANDOM_SYSTEM_SIZE - 1]));
+    }
 }

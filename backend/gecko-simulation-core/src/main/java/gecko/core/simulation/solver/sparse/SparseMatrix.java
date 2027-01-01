@@ -28,6 +28,9 @@ import java.util.Arrays;
  */
 public final class SparseMatrix {
 
+    /** Column length above which {@link #updateValuesFromTriplets} switches to binary search. */
+    private static final int BINARY_SEARCH_THRESHOLD = 16;
+
     private final int size;
     private final int[] columnPointers;
     private final int[] rowIndices;
@@ -81,6 +84,67 @@ public final class SparseMatrix {
         sortAndSumDuplicatesPerColumn(size, columnPointers, rowIndices, values);
 
         return new SparseMatrix(size, columnPointers, rowIndices, values);
+    }
+
+    /**
+     * Updates this matrix's values in-place from accumulated triplets without
+     * allocating any arrays when every triplet position already exists in this
+     * CSC sparsity pattern.
+     *
+     * <p>Missing positions from the existing pattern become explicit zeros.
+     * If any triplet references a position outside the existing pattern (or
+     * dimensions mismatch), this method returns {@code false}; in that case
+     * {@code values} may have been partially modified and the caller must
+     * rebuild with {@link #fromTriplets(int, TripletMatrixAccumulator)}.
+     *
+     * @param triplets accumulated coordinate triplets for the updated matrix
+     * @return {@code true} if all values were updated in-place, {@code false}
+     *         if the sparsity pattern or size changed
+     */
+    public boolean updateValuesFromTriplets(final TripletMatrixAccumulator triplets) {
+        if (triplets == null || triplets.getSize() != size) {
+            return false;
+        }
+        final int nnz = columnPointers[size];
+        Arrays.fill(values, 0, nnz, 0.0);
+
+        final int tripletCount = triplets.getEntryCount();
+        final int[] tripletRows = triplets.getRowIndices();
+        final int[] tripletCols = triplets.getColumnIndices();
+        final double[] tripletVals = triplets.getValues();
+
+        for (int i = 0; i < tripletCount; i++) {
+            final int col = tripletCols[i];
+            if (col < 0 || col >= size) {
+                return false;
+            }
+            final int row = tripletRows[i];
+            final int start = columnPointers[col];
+            final int end = columnPointers[col + 1];
+            final int pos = findRowIndex(start, end, row);
+            if (pos < 0) {
+                return false;
+            }
+            values[pos] += tripletVals[i];
+        }
+        return true;
+    }
+
+    /** Finds {@code row} inside the sorted slice {@code rowIndices[start..end-1]}. */
+    private int findRowIndex(final int start, final int end, final int row) {
+        if (end - start <= BINARY_SEARCH_THRESHOLD) {
+            for (int p = start; p < end; p++) {
+                final int existing = rowIndices[p];
+                if (existing == row) {
+                    return p;
+                }
+                if (existing > row) {
+                    return -1;
+                }
+            }
+            return -1;
+        }
+        return Arrays.binarySearch(rowIndices, start, end, row);
     }
 
     /**
