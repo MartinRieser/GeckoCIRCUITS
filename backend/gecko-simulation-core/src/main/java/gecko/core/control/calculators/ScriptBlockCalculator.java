@@ -128,10 +128,10 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private enum VarKind { TIME, DT, INPUT_ALIAS, USER_SLOT }
-    private enum ArrayKind { USER_ARRAY, INPUT_ARRAY, OUTPUT_ARRAY }
-    private enum BinOp { ADD, SUB, MUL, DIV, MOD, POW, LT, LE, GT, GE, EQ, NE, AND, OR }
-    private enum BuiltinOp {
+    enum VarKind { TIME, DT, INPUT_ALIAS, USER_SLOT }
+    enum ArrayKind { USER_ARRAY, INPUT_ARRAY, OUTPUT_ARRAY }
+    enum BinOp { ADD, SUB, MUL, DIV, MOD, POW, LT, LE, GT, GE, EQ, NE, AND, OR }
+    enum BuiltinOp {
         ARRLEN, SIN, COS, TAN, ASIN, ACOS, ATAN, ATAN2,
         SINH, COSH, TANH, SQRT, CBRT, ABS, EXP, LOG, LOG10,
         POW, MIN, MAX, FLOOR, CEIL, ROUND, SIGNUM, USER_FN
@@ -139,6 +139,9 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
     private List<Statement> compiledStatements = new ArrayList<>();
     private List<Statement> compiledInitStatements = new ArrayList<>();
+    private ScriptBytecodeVm compiledVm;
+    private final List<ScriptBytecodeVm> compiledTaskVms = new ArrayList<>();
+    private volatile boolean bytecodeVmEnabled = true;
     private final Map<String, UserFunction> sharedFunctions = new HashMap<>();
     private final List<Map<String, UserFunction>> taskFunctions = new ArrayList<>();
     private final List<Map<String, UserFunction>> taskVisibleFunctions = new ArrayList<>();
@@ -274,6 +277,16 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
 
             // Build flat slot tables and bind every AST node to array indices once at compile time
             bindAllSlots();
+
+            // Compile hot-path statements to flat bytecode VM (null falls back to AST interpreter)
+            if (multiTaskMode) {
+                compiledTaskVms.clear();
+                for (List<Statement> taskStmts : compiledTaskStatements) {
+                    compiledTaskVms.add(ScriptBytecodeVm.compile(taskStmts, MAX_LOOP_ITERATIONS, MAX_ARRAY_SIZE));
+                }
+            } else {
+                compiledVm = ScriptBytecodeVm.compile(compiledStatements, MAX_LOOP_ITERATIONS, MAX_ARRAY_SIZE);
+            }
         } catch (Exception e) {
             compileError = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             LOGGER.error("Failed to compile script block, outputs stay at their initial value: {} -- source: {}",
@@ -470,6 +483,30 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         return compileError;
     }
 
+    /** True when the hot-path bytecode VM compiled cleanly for this script. */
+    public boolean isBytecodeCompiled() {
+        if (compileError != null) {
+            return false;
+        }
+        if (multiTaskMode) {
+            if (compiledTaskVms.isEmpty()) {
+                return false;
+            }
+            for (ScriptBytecodeVm vm : compiledTaskVms) {
+                if (vm == null) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return compiledVm != null;
+    }
+
+    /** Enables or disables the bytecode VM fast path (disabling forces AST interpretation). */
+    public void setBytecodeVmEnabled(boolean enabled) {
+        this.bytecodeVmEnabled = enabled;
+    }
+
     private static String abbreviateSource(String source) {
         if (source == null) {
             return "";
@@ -593,10 +630,15 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         final ScriptDebugHook hook = debugHook;
         final ExecutionContext ctx = acquireScratchContext(getSimulationTime(), deltaT, hook, true, sourceVisibleFunctions);
         if (hook == null) {
+            final ScriptBytecodeVm vm = bytecodeVmEnabled ? compiledVm : null;
             synchronized (stateLock) {
                 loadStateLocked(ctx, false);
                 try {
-                    executeStatements(compiledStatements, ctx);
+                    if (vm != null) {
+                        vm.execute(ctx);
+                    } else {
+                        executeStatements(compiledStatements, ctx);
+                    }
                     for (int i = 0; i < numOutputs; i++) {
                         _outputSignal[i][0] = ctx.outputs[i];
                     }
@@ -681,9 +723,15 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
                 List<Statement> stmts = slot.index < compiledTaskStatements.size()
                         ? compiledTaskStatements.get(slot.index) : List.of();
                 if (hook == null) {
+                    final ScriptBytecodeVm taskVm = (bytecodeVmEnabled && slot.index < compiledTaskVms.size())
+                            ? compiledTaskVms.get(slot.index) : null;
                     synchronized (stateLock) {
                         loadStateLocked(ctx, false);
-                        executeStatements(stmts, ctx);
+                        if (taskVm != null) {
+                            taskVm.execute(ctx);
+                        } else {
+                            executeStatements(stmts, ctx);
+                        }
                         persistStateLocked(ctx, false);
                     }
                 } else {
@@ -1663,7 +1711,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     // Execution Context
     // =========================================================================
 
-    private class ExecutionContext implements ScriptDebugContext {
+    class ExecutionContext implements ScriptDebugContext {
         double time;
         double dt;
         final double[] inputs;
@@ -1864,18 +1912,18 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     // AST Statements & Expressions
     // =========================================================================
 
-    private interface Statement {
+    interface Statement {
         void execute(ExecutionContext ctx);
 
         /** 1-based source line of the statement (0 for synthetic no-ops). */
         int line();
     }
 
-    private interface Expr {
+    interface Expr {
         double eval(ExecutionContext ctx);
     }
 
-    private static class AssignmentStatement implements Statement {
+    static class AssignmentStatement implements Statement {
         final String varName;
         final Expr indexExpr; // null for scalar variable
         final Expr valueExpr;
@@ -1924,7 +1972,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class PortAssignmentStatement implements Statement {
+    static class PortAssignmentStatement implements Statement {
         final String namespace;
         final String fieldName;
         final Expr valueExpr;
@@ -1958,7 +2006,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class PortAccessExpr implements Expr {
+    static class PortAccessExpr implements Expr {
         final String namespace;
         final String fieldName;
         boolean isInput;
@@ -1978,7 +2026,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class IfStatement implements Statement {
+    static class IfStatement implements Statement {
         final Expr condition;
         final List<Statement> thenBranch;
         final List<Statement> elseBranch;
@@ -2011,7 +2059,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class ArrayLiteralAssignmentStatement implements Statement {
+    static class ArrayLiteralAssignmentStatement implements Statement {
         final String varName;
         final List<Expr> elements;
         final int line;
@@ -2038,7 +2086,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class ArrayAllocStatement implements Statement {
+    static class ArrayAllocStatement implements Statement {
         final String varName;
         final Expr sizeExpr;
         final int line;
@@ -2063,7 +2111,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class ForStatement implements Statement {
+    static class ForStatement implements Statement {
         final Statement init;
         final Expr condition;
         final Statement update;
@@ -2116,7 +2164,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class WhileStatement implements Statement {
+    static class WhileStatement implements Statement {
         final Expr condition;
         final List<Statement> body;
         final int line;
@@ -2159,7 +2207,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class BreakStatement implements Statement {
+    static class BreakStatement implements Statement {
         final int line;
 
         BreakStatement(int line) {
@@ -2177,7 +2225,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class ContinueStatement implements Statement {
+    static class ContinueStatement implements Statement {
         final int line;
 
         ContinueStatement(int line) {
@@ -2195,7 +2243,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class ReturnStatement implements Statement {
+    static class ReturnStatement implements Statement {
         final Expr value;
         final int line;
 
@@ -2216,7 +2264,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class VoidCallStatement implements Statement {
+    static class VoidCallStatement implements Statement {
         final Expr expr;
         final int line;
 
@@ -2236,7 +2284,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class ExpressionStatement implements Statement {
+    static class ExpressionStatement implements Statement {
         final Expr expr;
         final int line;
 
@@ -2262,7 +2310,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     // Expression AST Nodes
     // =========================================================================
 
-    private static class NumberLiteral implements Expr {
+    static class NumberLiteral implements Expr {
         final double val;
 
         NumberLiteral(double val) {
@@ -2275,7 +2323,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class VariableExpr implements Expr {
+    static class VariableExpr implements Expr {
         final String name;
         VarKind kind = VarKind.USER_SLOT;
         int slotOrIndex = -1;
@@ -2296,7 +2344,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class ArrayAccessExpr implements Expr {
+    static class ArrayAccessExpr implements Expr {
         final String name;
         final Expr indexExpr;
         ArrayKind arrayKind = ArrayKind.USER_ARRAY;
@@ -2318,7 +2366,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class FunctionCallExpr implements Expr {
+    static class FunctionCallExpr implements Expr {
         final String originalName;
         final String funcName;
         final BuiltinOp op;
@@ -2415,7 +2463,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class UnaryOpExpr implements Expr {
+    static class UnaryOpExpr implements Expr {
         final char op;
         final Expr operand;
 
@@ -2431,7 +2479,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class BinaryOpExpr implements Expr {
+    static class BinaryOpExpr implements Expr {
         final BinOp op;
         final Expr left;
         final Expr right;
@@ -2486,7 +2534,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
         }
     }
 
-    private static class TernaryExpr implements Expr {
+    static class TernaryExpr implements Expr {
         final Expr condition;
         final Expr thenExpr;
         final Expr elseExpr;
@@ -2553,7 +2601,7 @@ public class ScriptBlockCalculator extends AbstractControlCalculatable implement
     }
 
     /** Synthetic no-op for stripped statements that must not clobber outputs. */
-    private static final class NoOpStatement implements Statement {
+    static final class NoOpStatement implements Statement {
         @Override
         public void execute(ExecutionContext ctx) {
         }
