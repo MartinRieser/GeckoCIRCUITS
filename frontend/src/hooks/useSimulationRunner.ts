@@ -115,7 +115,27 @@ export function useSimulationRunner(params: {
   /** Shared handler for COMPLETED and TIMED_OUT simulation responses. */
   const applyFinishedResponse = useCallback(
     async (simId: string, current: SimulationResponse) => {
-      const results = current.results || (await api.getSimulationResults(simId));
+      let results: Record<string, number[]>;
+      if (current.results) {
+        results = current.results;
+      } else {
+        try {
+          const binary = await api.getSimulationResultsBinary(simId, { precision: 'f32' });
+          results = {};
+          for (const signal of binary.signals) {
+            const col = binary.data[signal];
+            if (col) {
+              results[signal] = Array.from(col);
+            }
+          }
+        } catch (err) {
+          if (err instanceof api.ApiError && (err.status === 404 || err.status === 405 || err.status === 501)) {
+            results = await api.getSimulationResults(simId);
+          } else {
+            throw err;
+          }
+        }
+      }
       setSimResults(results);
       setSimWarnings(current.warnings || []);
       setSimCanContinue(current.canContinue === true);
@@ -162,7 +182,7 @@ export function useSimulationRunner(params: {
           return;
         }
         try {
-          const current = await api.getSimulation(simId);
+          const current = await api.getSimulation(simId, { includeResults: false });
           setSimStatus(current.status);
           if (current.progressDetails) {
             const { currentStep, totalSteps } = current.progressDetails;
@@ -204,7 +224,7 @@ export function useSimulationRunner(params: {
       setDebugPause(null);
       setDebugState(null);
       try {
-        const current = await api.getSimulation(simId);
+        const current = await api.getSimulation(simId, { includeResults: false });
         setSimStatus(current.status);
         if (current.status === 'COMPLETED' || current.status === 'TIMED_OUT') {
           await applyFinishedResponse(simId, current);
@@ -402,7 +422,7 @@ export function useSimulationRunner(params: {
         let restoredReached: number | null = null;
         let restoredTarget: number | null = null;
         try {
-          const current = await api.getSimulation(simId);
+          const current = await api.getSimulation(simId, { includeResults: false });
           restored = current.status;
           if (current.canContinue !== undefined) {
             setSimCanContinue(current.canContinue);

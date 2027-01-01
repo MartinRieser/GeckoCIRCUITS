@@ -13,6 +13,7 @@ vi.mock('../src/api/client', async (importOriginal) => {
     submitSimulation: vi.fn(),
     getSimulation: vi.fn(),
     getSimulationResults: vi.fn(),
+    getSimulationResultsBinary: vi.fn(),
     continueSimulation: vi.fn(),
     streamSimulationProgress: vi.fn(),
     cancelSimulation: vi.fn().mockResolvedValue(undefined),
@@ -76,6 +77,56 @@ describe('useSimulationRunner recovery & canContinue defaults', () => {
 
     expect(result.current.simState.status).toBe('COMPLETED');
     expect(result.current.simState.canContinue).toBe(false);
+    expect(api.getSimulation).toHaveBeenCalledWith('sim-1', { includeResults: false });
+  });
+
+  it('fetches binary waveforms when slim status response omits results', async () => {
+    const dispatch = vi.fn();
+    const stateRef = makeStateRef();
+    let completeCb: (() => void) | undefined;
+
+    vi.mocked(api.submitSimulation).mockResolvedValue({
+      simulationId: 'sim-bin-1',
+      status: 'RUNNING',
+    } as unknown as SimulationResponse);
+    vi.mocked(api.streamSimulationProgress).mockImplementation((_id, handlers) => {
+      completeCb = handlers.onComplete;
+      return () => {};
+    });
+    vi.mocked(api.getSimulation).mockResolvedValue({
+      simulationId: 'sim-bin-1',
+      status: 'COMPLETED',
+      warnings: [],
+      canContinue: true,
+    } as unknown as SimulationResponse);
+    vi.mocked(api.getSimulationResultsBinary).mockResolvedValue({
+      signals: ['time', 'v'],
+      sampleCount: 2,
+      originalSampleCount: 2,
+      decimated: false,
+      precision: 'f32',
+      data: {
+        time: new Float32Array([0, 1]),
+        v: new Float32Array([0, 5]),
+      },
+    });
+
+    const { result } = renderHook(() => useSimulationRunner({ stateRef, dispatch }));
+
+    await act(async () => {
+      await result.current.runSimulation({ simulationTime: 0.01, timeStep: 1e-6 });
+    });
+    await act(async () => {
+      completeCb?.();
+      await Promise.resolve();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(api.getSimulation).toHaveBeenCalledWith('sim-bin-1', { includeResults: false });
+    expect(api.getSimulationResultsBinary).toHaveBeenCalledWith('sim-bin-1', { precision: 'f32' });
+    expect(api.getSimulationResults).not.toHaveBeenCalled();
+    expect(result.current.simState.results).toEqual({ time: [0, 1], v: [0, 5] });
   });
 
   it('re-attaches SSE when continueSimulation errors but server is RUNNING', async () => {

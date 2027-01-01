@@ -254,6 +254,100 @@ describe('api client with injected backend origin', () => {
     expect(fetchMock.mock.calls[2][1].method).toBe('DELETE');
   });
 
+  it('appends includeResults=false query param on slim getSimulation requests', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ simulationId: 's1', status: 'RUNNING' }));
+    await client.getSimulation('s1', { includeResults: false });
+    expect(fetchMock.mock.calls[0][0]).toBe('/gecko/api/v1/simulations/s1?includeResults=false');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ simulationId: 's1', status: 'COMPLETED', results: {} }));
+    await client.getSimulation('s1');
+    expect(fetchMock.mock.calls[1][0]).toBe('/gecko/api/v1/simulations/s1');
+  });
+
+  it('decodes GCKW v1 binary waveforms (f32 and f64) and validates header integrity', async () => {
+    function buildGckw(
+      signals: string[],
+      columns: number[][],
+      precision: 'f32' | 'f64',
+      decimated: boolean,
+    ): ArrayBuffer {
+      const sampleCount = columns[0]?.length ?? 0;
+      const meta = JSON.stringify({
+        signals,
+        sampleCount,
+        originalSampleCount: decimated ? sampleCount * 2 : sampleCount,
+        decimated,
+        precision,
+      });
+      const metaBytes = new TextEncoder().encode(meta);
+      const unpadded = 24 + metaBytes.length;
+      const pad = (8 - (unpadded % 8)) % 8;
+      const payloadOffset = unpadded + pad;
+      const bps = precision === 'f64' ? 8 : 4;
+      const buf = new ArrayBuffer(payloadOffset + signals.length * sampleCount * bps);
+      const view = new DataView(buf);
+      view.setUint8(0, 'G'.charCodeAt(0));
+      view.setUint8(1, 'C'.charCodeAt(0));
+      view.setUint8(2, 'K'.charCodeAt(0));
+      view.setUint8(3, 'W'.charCodeAt(0));
+      view.setUint16(4, 1, true);
+      view.setUint8(6, precision === 'f64' ? 1 : 0);
+      view.setUint8(7, decimated ? 1 : 0);
+      view.setUint32(8, signals.length, true);
+      view.setUint32(12, sampleCount, true);
+      view.setUint32(16, metaBytes.length, true);
+      view.setUint32(20, 0, true);
+      new Uint8Array(buf, 24, metaBytes.length).set(metaBytes);
+      let off = payloadOffset;
+      for (const col of columns) {
+        for (const v of col) {
+          if (precision === 'f64') {
+            view.setFloat64(off, v, true);
+            off += 8;
+          } else {
+            view.setFloat32(off, v, true);
+            off += 4;
+          }
+        }
+      }
+      return buf;
+    }
+
+    const f32Buf = buildGckw(['time', 'V_out'], [[0, 0.5, 1.0], [10, 12.5, 15]], 'f32', true);
+    fetchMock.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-type': 'application/octet-stream' }),
+      arrayBuffer: () => Promise.resolve(f32Buf),
+    } as unknown as Response);
+
+    const decoded = await client.getSimulationResultsBinary('sim-bin', {
+      signals: ['time', 'V_out'],
+      tStart: 0,
+      tEnd: 1,
+      maxPoints: 3,
+      precision: 'f32',
+    });
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      '/gecko/api/v1/simulations/sim-bin/results/binary?signals=time%2CV_out&tStart=0&tEnd=1&maxPoints=3&precision=f32',
+    );
+    expect(decoded.precision).toBe('f32');
+    expect(decoded.decimated).toBe(true);
+    expect(decoded.originalSampleCount).toBe(6);
+    expect(decoded.data['time']).toBeInstanceOf(Float32Array);
+    expect(Array.from(decoded.data['V_out']!)).toEqual([10, 12.5, 15]);
+
+    const f64Buf = buildGckw(['V_out'], [[1.1234567890123, 2.5]], 'f64', false);
+    const decoded64 = client.decodeBinaryWaveforms(f64Buf);
+    expect(decoded64.precision).toBe('f64');
+    expect(decoded64.data['V_out']).toBeInstanceOf(Float64Array);
+    expect(decoded64.data['V_out']![0]).toBeCloseTo(1.1234567890123, 12);
+
+    expect(() => client.decodeBinaryWaveforms(new ArrayBuffer(8))).toThrow(/truncated header/);
+    const badMagic = new Uint8Array(24);
+    expect(() => client.decodeBinaryWaveforms(badMagic.buffer)).toThrow(/unexpected magic/);
+  });
+
   it('handles network TypeError, invalid JSON SyntaxError, text responses, and fallback error parsing', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'));
     await expect(client.getCatalog()).rejects.toThrow(client.ENGINE_UNREACHABLE_PREFIX);
