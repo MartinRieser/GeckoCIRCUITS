@@ -110,6 +110,13 @@ mvn -pl backend/gecko-rest-api test org.jacoco:jacoco-maven-plugin:0.8.16:check@
 mvn -Pmutation -pl backend/gecko-simulation-core test-compile org.pitest:pitest-maven:mutationCoverage
 npm --prefix frontend run test:mutation
 cargo mutants --manifest-path desktop/engine/Cargo.toml --no-config --jobs 4 --timeout 60
+
+# Opt-in benchmark suite (JUnit @Tag("bench"); excluded from default mvn test)
+mvn -o test -Pbench -pl backend/gecko-simulation-core
+
+# Opt-in static analysis (report-only, offline-verified: PMD 3.28.0 + Checkstyle 3.6.0;
+# SpotBugs 4.10.4.1 omitted until plexus-resources:1.4.0 and checker-qual:4.2.2 are cached)
+mvn -o verify -Pstatic-analysis -pl backend/gecko-simulation-core -DskipTests -Djacoco.skip=true
 ```
 
 ## 7. Ratchet workflow
