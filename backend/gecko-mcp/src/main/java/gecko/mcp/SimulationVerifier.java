@@ -125,14 +125,20 @@ final class SimulationVerifier {
         boolean dtOk = halfRes.isSuccess();
         Map<String, Double> dtDrifts = new LinkedHashMap<>();
         if (halfRes.isSuccess()) {
-            maxDtDrift = compareRms(baseRes, halfRes, dtDrifts);
+            ComparisonMetrics dtMetrics = compareWaveforms(baseRes, halfRes, dtDrifts);
+            maxDtDrift = dtMetrics.maxRmsDriftPct();
             dtOk = maxDtDrift <= tolPct;
-            checks.put("timestep_convergence", Map.of(
-                    "passed", dtOk,
-                    "dt_base", dt,
-                    "dt_refined", dt / 2.0,
-                    "max_drift_pct", round2(maxDtDrift),
-                    "per_signal_drift_pct", dtDrifts));
+            Map<String, Object> dtCheck = new LinkedHashMap<>();
+            dtCheck.put("passed", dtOk);
+            dtCheck.put("dt_base", dt);
+            dtCheck.put("dt_refined", dt / 2.0);
+            dtCheck.put("max_drift_pct", round2(maxDtDrift));
+            dtCheck.put("per_signal_drift_pct", dtDrifts);
+            dtCheck.put("max_l2_err_pct", round2(dtMetrics.maxL2ErrPct()));
+            dtCheck.put("max_linf_err_pct", round2(dtMetrics.maxLinfErrPct()));
+            dtCheck.put("per_signal_l2_err_pct", dtMetrics.perSignalL2ErrPct());
+            dtCheck.put("per_signal_linf_err_pct", dtMetrics.perSignalLinfErrPct());
+            checks.put("timestep_convergence", dtCheck);
             if (!dtOk) {
                 recommendations.add(String.format(Locale.ROOT,
                         "Timestep drift %.2f%% exceeds %.2f%% tolerance; reduce dt.", maxDtDrift, tolPct));
@@ -150,14 +156,20 @@ final class SimulationVerifier {
             SimulationResult altRes = RunOptions.runRaw(path, altArgs);
             if (altRes.isSuccess()) {
                 Map<String, Double> solverDrifts = new LinkedHashMap<>();
-                maxSolverDrift = compareRms(baseRes, altRes, solverDrifts);
+                ComparisonMetrics solverMetrics = compareWaveforms(baseRes, altRes, solverDrifts);
+                maxSolverDrift = solverMetrics.maxRmsDriftPct();
                 solverOk = maxSolverDrift <= tolPct * 1.5;
-                checks.put("solver_cross_check", Map.of(
-                        "passed", solverOk,
-                        "primary_solver", baseSolver,
-                        "alternate_solver", altSolver,
-                        "max_drift_pct", round2(maxSolverDrift),
-                        "per_signal_drift_pct", solverDrifts));
+                Map<String, Object> solverCheck = new LinkedHashMap<>();
+                solverCheck.put("passed", solverOk);
+                solverCheck.put("primary_solver", baseSolver);
+                solverCheck.put("alternate_solver", altSolver);
+                solverCheck.put("max_drift_pct", round2(maxSolverDrift));
+                solverCheck.put("per_signal_drift_pct", solverDrifts);
+                solverCheck.put("max_l2_err_pct", round2(solverMetrics.maxL2ErrPct()));
+                solverCheck.put("max_linf_err_pct", round2(solverMetrics.maxLinfErrPct()));
+                solverCheck.put("per_signal_l2_err_pct", solverMetrics.perSignalL2ErrPct());
+                solverCheck.put("per_signal_linf_err_pct", solverMetrics.perSignalLinfErrPct());
+                checks.put("solver_cross_check", solverCheck);
                 if (!solverOk) {
                     recommendations.add(String.format(Locale.ROOT,
                             "Solver mismatch %.2f%% between %s and %s; check for trapezoidal ringing or stiff switching.",
@@ -181,13 +193,34 @@ final class SimulationVerifier {
         return out;
     }
 
-    private static double compareRms(SimulationResult a, SimulationResult b, Map<String, Double> drifts) {
+    /** Relative RMS, L2 (RMSE), and L∞ (max pointwise) comparison metrics for a signal pair. */
+    record ErrorMetrics(double l2ErrPct, double linfErrPct) {
+    }
+
+    /** Aggregate comparison summary across all non-ground shared signals. */
+    private record ComparisonMetrics(
+            double maxRmsDriftPct,
+            double maxL2ErrPct,
+            double maxLinfErrPct,
+            Map<String, Double> perSignalL2ErrPct,
+            Map<String, Double> perSignalLinfErrPct) {
+    }
+
+    private static ComparisonMetrics compareWaveforms(
+            SimulationResult a, SimulationResult b, Map<String, Double> rmsDrifts) {
         Map<String, float[]> bMap = new LinkedHashMap<>();
         String[] bNames = b.getSignalNames();
         for (int i = 0; i < bNames.length; i++) {
             bMap.put(bNames[i], b.getSignalData(i));
         }
-        double maxDrift = 0.0;
+        double[] ta = a.getTimeArray();
+        double[] tb = b.getTimeArray();
+        double maxRmsDrift = 0.0;
+        double maxL2 = 0.0;
+        double maxLinf = 0.0;
+        Map<String, Double> l2Map = new LinkedHashMap<>();
+        Map<String, Double> linfMap = new LinkedHashMap<>();
+
         String[] aNames = a.getSignalNames();
         for (int i = 0; i < aNames.length; i++) {
             String name = aNames[i];
@@ -198,10 +231,78 @@ final class SimulationVerifier {
             double rmsA = rmsRange(da, da.length / 2, da.length);
             double rmsB = rmsRange(db, db.length / 2, db.length);
             double drift = relPctDiff(rmsA, rmsB);
-            drifts.put(name, round2(drift));
-            maxDrift = Math.max(maxDrift, drift);
+            rmsDrifts.put(name, round2(drift));
+            maxRmsDrift = Math.max(maxRmsDrift, drift);
+
+            if (ta != null && tb != null && ta.length == da.length && tb.length == db.length) {
+                ErrorMetrics err = compareTimeAligned(ta, da, tb, db, da.length / 2, da.length);
+                l2Map.put(name, round2(err.l2ErrPct()));
+                linfMap.put(name, round2(err.linfErrPct()));
+                maxL2 = Math.max(maxL2, err.l2ErrPct());
+                maxLinf = Math.max(maxLinf, err.linfErrPct());
+            }
         }
-        return maxDrift;
+        return new ComparisonMetrics(maxRmsDrift, maxL2, maxLinf, l2Map, linfMap);
+    }
+
+    /**
+     * Computes time-aligned relative L2 (RMSE) and L∞ (max pointwise) percentage error
+     * between reference {@code (ta, da)} and candidate {@code (tb, db)} waveforms over
+     * {@code da[from..to)} by linearly interpolating {@code db} onto {@code ta}.
+     */
+    static ErrorMetrics compareTimeAligned(
+            double[] ta, float[] da, double[] tb, float[] db, int from, int to) {
+        int nA = Math.min(ta.length, da.length);
+        int nB = Math.min(tb.length, db.length);
+        if (nA == 0 || nB == 0) {
+            return new ErrorMetrics(0.0, 0.0);
+        }
+        double tbMin = tb[0];
+        double tbMax = tb[nB - 1];
+        double sumSqErr = 0.0;
+        double sumSqA = 0.0;
+        double sumSqB = 0.0;
+        double maxAbsErr = 0.0;
+        double maxPeak = 0.0;
+        int cnt = 0;
+        int cursor = 0;
+
+        for (int i = Math.max(0, from); i < Math.min(nA, to); i++) {
+            double t = ta[i];
+            double va = da[i];
+            if (!Double.isFinite(t) || !Double.isFinite(va) || t < tbMin || t > tbMax) {
+                continue;
+            }
+            while (cursor < nB - 2 && tb[cursor + 1] < t) {
+                cursor++;
+            }
+            double vb;
+            if (nB == 1) {
+                vb = db[0];
+            } else {
+                double segDt = tb[cursor + 1] - tb[cursor];
+                double alpha = segDt > 0.0 ? Math.max(0.0, Math.min(1.0, (t - tb[cursor]) / segDt)) : 0.0;
+                vb = db[cursor] + alpha * (db[cursor + 1] - db[cursor]);
+            }
+            if (!Double.isFinite(vb)) {
+                continue;
+            }
+            double diff = Math.abs(va - vb);
+            sumSqErr += diff * diff;
+            sumSqA += va * va;
+            sumSqB += vb * vb;
+            if (diff > maxAbsErr) maxAbsErr = diff;
+            maxPeak = Math.max(maxPeak, Math.max(Math.abs(va), Math.abs(vb)));
+            cnt++;
+        }
+        if (cnt == 0) {
+            return new ErrorMetrics(0.0, 0.0);
+        }
+        double l2Abs = Math.sqrt(sumSqErr / cnt);
+        double rmsScale = Math.sqrt(Math.max(sumSqA, sumSqB) / cnt);
+        double l2Pct = rmsScale < 1e-3 ? 0.0 : (l2Abs / rmsScale) * 100.0;
+        double linfPct = maxPeak < 1e-3 ? 0.0 : (maxAbsErr / maxPeak) * 100.0;
+        return new ErrorMetrics(l2Pct, linfPct);
     }
 
     private static double rmsRange(float[] d, int from, int to) {

@@ -5,6 +5,7 @@
  * -2u, output right at +2u). Rotation by orientation code is applied
  * via an SVG transform.
  */
+import { memo } from 'react';
 import type { EditorComponent } from '../model/types';
 import { CTRL_TYPE, resolveComponentPinCounts, getComponentMeta } from '../model/componentSchema';
 import {
@@ -90,7 +91,7 @@ const LEAD = CANVAS_METRICS.LEAD_LENGTH;
  * Terminals are rendered separately by the sheet so wiring hit-targets
  * stay in sheet-space coordinates.
  */
-export function ComponentSymbol({
+export const ComponentSymbol = memo(function ComponentSymbol({
   component,
   dpix,
   showPinIndices = false,
@@ -194,7 +195,7 @@ export function ComponentSymbol({
       />
     </g>
   );
-}
+});
 
 /** Standalone SVG preview symbol for palette cards, dialogs, and headers. */
 export function SymbolPreview({

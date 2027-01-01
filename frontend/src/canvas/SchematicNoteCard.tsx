@@ -396,13 +396,13 @@ export function renderMarkdown(markdown: string): React.ReactNode {
 /**
  * Schematic Note Card component rendered in SVG foreignObject space.
  */
-export const SchematicNoteCard: React.FC<SchematicNoteCardProps> = ({
+export const SchematicNoteCard: React.FC<SchematicNoteCardProps> = React.memo(function SchematicNoteCard({
   name,
   text,
   selected = false,
   width,
   height,
-}) => {
+}) {
   return (
     <div
       className={`schematic-note-card ${selected ? 'is-selected' : ''}`}
@@ -429,4 +429,4 @@ export const SchematicNoteCard: React.FC<SchematicNoteCardProps> = ({
       </div>
     </div>
   );
-};
+});

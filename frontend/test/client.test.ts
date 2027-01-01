@@ -98,6 +98,30 @@ describe('api client', () => {
     await expect(client.getEditorModel('nope')).rejects.toThrow('Circuit not found: nope');
   });
 
+  it('surfaces RFC-7807 problem+json detail and errorCode and falls back to message', async () => {
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 400,
+      headers: new Headers({ 'content-type': 'application/problem+json' }),
+      json: () =>
+        Promise.resolve({
+          type: 'https://geckocircuits.org/problems/validation-failed',
+          title: 'Validation Failed',
+          status: 400,
+          detail: 'Invalid request parameters',
+          errorCode: 'VALIDATION_FAILED',
+        }),
+    } as unknown as Response);
+    await expect(client.getEditorModel('bad')).rejects.toThrow(
+      'Invalid request parameters [VALIDATION_FAILED]',
+    );
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ detail: '', message: 'Fallback legacy error' }, 500),
+    );
+    await expect(client.getEditorModel('err')).rejects.toThrow('Fallback legacy error');
+  });
+
   it('falls back to the HTTP status when the body is not JSON', async () => {
     fetchMock.mockResolvedValue({
       ok: false,

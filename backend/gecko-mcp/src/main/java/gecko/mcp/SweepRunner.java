@@ -35,6 +35,13 @@ final class SweepRunner {
     }
 
     /**
+     * Scales default sweep parallelism to host CPU count, clamped to {@code [2, 8]}.
+     */
+    static int defaultMaxParallel(int availableProcessors) {
+        return Math.min(8, Math.max(2, availableProcessors / 2));
+    }
+
+    /**
      * Executes a Cartesian grid of {@code parameter_overrides} in parallel using
      * bounded virtual threads and summarizes tail-window signal metrics per point.
      *
@@ -54,7 +61,9 @@ final class SweepRunner {
         }
 
         int maxRuns = args.get("max_runs") instanceof Number n ? Math.max(1, Math.min(256, n.intValue())) : 64;
-        int maxParallel = args.get("max_parallel") instanceof Number n ? Math.max(1, Math.min(16, n.intValue())) : 4;
+        int maxParallel = args.get("max_parallel") instanceof Number n
+                ? Math.max(1, Math.min(16, n.intValue()))
+                : defaultMaxParallel(Runtime.getRuntime().availableProcessors());
 
         List<String> keys = new ArrayList<>();
         List<List<Double>> valueLists = new ArrayList<>();
