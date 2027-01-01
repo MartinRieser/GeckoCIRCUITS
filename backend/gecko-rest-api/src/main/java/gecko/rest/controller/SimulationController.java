@@ -18,14 +18,24 @@ import org.springframework.web.bind.annotation.*;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import gecko.rest.model.BatchSimulationRequest;
 import gecko.rest.model.BatchSimulationResponse;
 import gecko.rest.model.BatchJobStatus;
+import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.json.JsonMapper;
 
 
 /**
@@ -39,6 +49,16 @@ import gecko.rest.model.BatchJobStatus;
 @RequestMapping("/api/v1/simulations")
 @Tag(name = "Simulations", description = "Circuit simulation endpoints")
 public class SimulationController {
+
+    /** Magic bytes identifying the GeckoCIRCUITS little-endian waveform wire format. */
+    static final byte[] BINARY_MAGIC = new byte[]{'G', 'C', 'K', 'W'};
+    static final short BINARY_FORMAT_VERSION = 1;
+    static final int BINARY_FIXED_HEADER_BYTES = 24;
+    static final byte BINARY_PRECISION_F32 = 0;
+    static final byte BINARY_PRECISION_F64 = 1;
+    static final byte BINARY_FLAG_DECIMATED = 1;
+
+    private static final ObjectMapper BINARY_HEADER_JSON = new JsonMapper();
 
     private final SimulationService simulationService;
 
@@ -82,27 +102,33 @@ public class SimulationController {
     }
 
     /**
-     * Get simulation status and results.
+     * Get simulation status and optionally results.
      *
      * @param simulationId ID of the simulation
-     * @return Simulation response with current status and results
+     * @param includeResults When {@code true} (default for backward compatibility),
+     *                       returns the full snapshot including waveform arrays.
+     *                       When {@code false}, returns a slim {@link SimulationResponse.SimulationSummary}
+     *                       with {@code signalNames} and {@code sampleCount} only.
+     * @return Simulation response or slim summary
      */
     @GetMapping("/{simulationId}")
-    @Operation(summary = "Get simulation", description = "Retrieve status and results of a simulation")
+    @Operation(summary = "Get simulation", description = "Retrieve status and optionally results of a simulation")
     @ApiResponses(value = {
             @ApiResponse(responseCode = "200", description = "Simulation found",
                     content = @Content(schema = @Schema(implementation = SimulationResponse.class))),
             @ApiResponse(responseCode = "404", description = "Simulation not found")
     })
-    public ResponseEntity<SimulationResponse> getSimulation(
+    public ResponseEntity<Object> getSimulation(
             @Parameter(description = "Simulation ID", example = "123e4567-e89b-12d3-a456-426614174000")
-            @PathVariable String simulationId) {
+            @PathVariable String simulationId,
+            @Parameter(description = "Include full waveform results arrays (default true)")
+            @RequestParam(defaultValue = "true") boolean includeResults) {
 
         SimulationResponse response = simulationService.getSimulation(simulationId);
         if (response == null) {
             return ResponseEntity.notFound().build();
         }
-        return ResponseEntity.ok(response.snapshot());
+        return ResponseEntity.ok(includeResults ? response.snapshot() : response.toSummary());
     }
 
     /**
@@ -133,6 +159,232 @@ public class SimulationController {
         }
 
         return ResponseEntity.ok(response.getResults());
+    }
+
+    /**
+     * Get simulation results in compact little-endian binary format ({@code GCKW} v1).
+     *
+     * <p>Wire layout (little-endian):
+     * <ul>
+     *   <li>Bytes 0..3: ASCII magic {@code "GCKW"}</li>
+     *   <li>Bytes 4..5: uint16 format version ({@code 1})</li>
+     *   <li>Byte 6: uint8 precision ({@code 0 = float32}, {@code 1 = float64})</li>
+     *   <li>Byte 7: uint8 flags (bit 0 = endpoint-preserving stride decimated)</li>
+     *   <li>Bytes 8..11: uint32 {@code signalCount}</li>
+     *   <li>Bytes 12..15: uint32 {@code sampleCount} (samples per column)</li>
+     *   <li>Bytes 16..19: uint32 UTF-8 JSON metadata byte length {@code M}</li>
+     *   <li>Bytes 20..23: uint32 reserved ({@code 0})</li>
+     *   <li>Bytes 24..24+M-1: UTF-8 JSON manifest ({@code signals}, {@code sampleCount},
+     *       {@code originalSampleCount}, {@code decimated}, {@code precision})</li>
+     *   <li>Padding zeros to the next 8-byte boundary</li>
+     *   <li>Column-major sample arrays: {@code signalCount * sampleCount} values of f32/f64</li>
+     * </ul>
+     */
+    @GetMapping(value = "/{simulationId}/results/binary", produces = MediaType.APPLICATION_OCTET_STREAM_VALUE)
+    @Operation(summary = "Get binary simulation results",
+            description = "Retrieve simulation waveforms in GCKW v1 little-endian binary format with optional windowing and decimation")
+    @ApiResponses(value = {
+            @ApiResponse(responseCode = "200", description = "Binary waveform payload"),
+            @ApiResponse(responseCode = "400", description = "Invalid query parameters"),
+            @ApiResponse(responseCode = "404", description = "Simulation or requested signals not found"),
+            @ApiResponse(responseCode = "425", description = "Simulation not yet complete")
+    })
+    public ResponseEntity<byte[]> getSimulationResultsBinary(
+            @Parameter(description = "Simulation ID") @PathVariable String simulationId,
+            @Parameter(description = "Comma-separated signal names (default: all, time first)")
+            @RequestParam(required = false) String signals,
+            @Parameter(description = "Optional inclusive start time filter in seconds")
+            @RequestParam(required = false) Double tStart,
+            @Parameter(description = "Optional inclusive end time filter in seconds")
+            @RequestParam(required = false) Double tEnd,
+            @Parameter(description = "Optional maximum samples per signal (endpoint-preserving stride decimation)")
+            @RequestParam(required = false) Integer maxPoints,
+            @Parameter(description = "Sample precision: f32 (default) or f64")
+            @RequestParam(defaultValue = "f32") String precision) {
+
+        boolean isF64 = switch (precision.toLowerCase(Locale.ROOT).trim()) {
+            case "f32" -> false;
+            case "f64" -> true;
+            default -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "precision must be 'f32' or 'f64'");
+        };
+        if (maxPoints != null && maxPoints <= 0) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "maxPoints must be > 0");
+        }
+        if (tStart != null && !Double.isFinite(tStart)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tStart must be finite");
+        }
+        if (tEnd != null && !Double.isFinite(tEnd)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tEnd must be finite");
+        }
+        if (tStart != null && tEnd != null && tStart > tEnd) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tStart must be <= tEnd");
+        }
+
+        SimulationResponse response = simulationService.getSimulation(simulationId);
+        if (response == null) {
+            return ResponseEntity.notFound().build();
+        }
+        if (response.getStatus() != SimulationResponse.SimulationStatus.COMPLETED
+                && response.getStatus() != SimulationResponse.SimulationStatus.TIMED_OUT) {
+            return ResponseEntity.status(HttpStatus.TOO_EARLY).build();
+        }
+
+        Map<String, double[]> results = response.getResults();
+        List<String> selectedSignals = selectBinarySignals(results, signals);
+        if (signals != null && !signals.isBlank() && selectedSignals.isEmpty()) {
+            return ResponseEntity.notFound().build();
+        }
+
+        int rawSampleCount = 0;
+        for (String name : selectedSignals) {
+            double[] arr = results.get(name);
+            if (arr != null && arr.length > rawSampleCount) {
+                rawSampleCount = arr.length;
+            }
+        }
+
+        int startIdx = 0;
+        int endIdxExclusive = rawSampleCount;
+        double[] timeArr = results.get("time");
+        if (timeArr != null && timeArr.length > 0 && (tStart != null || tEnd != null)) {
+            int limit = Math.min(rawSampleCount, timeArr.length);
+            int first = limit;
+            int last = -1;
+            for (int i = 0; i < limit; i++) {
+                double t = timeArr[i];
+                if (tStart != null && t < tStart) {
+                    continue;
+                }
+                if (tEnd != null && t > tEnd) {
+                    continue;
+                }
+                if (i < first) {
+                    first = i;
+                }
+                last = i;
+            }
+            if (last < first) {
+                startIdx = 0;
+                endIdxExclusive = 0;
+            } else {
+                startIdx = first;
+                endIdxExclusive = last + 1;
+            }
+        }
+
+        int windowedCount = Math.max(0, endIdxExclusive - startIdx);
+        boolean decimated = maxPoints != null && windowedCount > maxPoints;
+        int[] indices = buildSampleIndices(startIdx, endIdxExclusive, maxPoints);
+        int outputSampleCount = indices.length;
+
+        Map<String, Object> manifest = new LinkedHashMap<>();
+        manifest.put("signals", selectedSignals);
+        manifest.put("sampleCount", outputSampleCount);
+        manifest.put("originalSampleCount", windowedCount);
+        manifest.put("decimated", decimated);
+        manifest.put("precision", isF64 ? "f64" : "f32");
+
+        byte[] metaBytes;
+        try {
+            metaBytes = BINARY_HEADER_JSON.writeValueAsString(manifest).getBytes(StandardCharsets.UTF_8);
+        } catch (RuntimeException e) {
+            throw new ResponseStatusException(HttpStatus.INTERNAL_SERVER_ERROR,
+                    "Failed to encode binary waveform manifest", e);
+        }
+
+        int unpaddedEnd = BINARY_FIXED_HEADER_BYTES + metaBytes.length;
+        int padding = (8 - (unpaddedEnd % 8)) % 8;
+        int payloadOffset = unpaddedEnd + padding;
+        int bytesPerSample = isF64 ? 8 : 4;
+        long totalSize = (long) payloadOffset
+                + (long) selectedSignals.size() * outputSampleCount * bytesPerSample;
+        if (totalSize > Integer.MAX_VALUE) {
+            throw new ResponseStatusException(HttpStatus.CONTENT_TOO_LARGE,
+                    "Binary waveform payload exceeds maximum buffer size; specify maxPoints or filter signals");
+        }
+
+        ByteBuffer buffer = ByteBuffer.allocate((int) totalSize).order(ByteOrder.LITTLE_ENDIAN);
+        buffer.put(BINARY_MAGIC);
+        buffer.putShort(BINARY_FORMAT_VERSION);
+        buffer.put(isF64 ? BINARY_PRECISION_F64 : BINARY_PRECISION_F32);
+        buffer.put(decimated ? BINARY_FLAG_DECIMATED : (byte) 0);
+        buffer.putInt(selectedSignals.size());
+        buffer.putInt(outputSampleCount);
+        buffer.putInt(metaBytes.length);
+        buffer.putInt(0);
+        buffer.put(metaBytes);
+        for (int p = 0; p < padding; p++) {
+            buffer.put((byte) 0);
+        }
+
+        for (String name : selectedSignals) {
+            double[] arr = results.get(name);
+            int len = arr != null ? arr.length : 0;
+            if (isF64) {
+                for (int idx : indices) {
+                    buffer.putDouble(idx < len ? arr[idx] : Double.NaN);
+                }
+            } else {
+                for (int idx : indices) {
+                    buffer.putFloat(idx < len ? (float) arr[idx] : Float.NaN);
+                }
+            }
+        }
+
+        byte[] payload = buffer.array();
+        return ResponseEntity.ok()
+                .contentType(MediaType.APPLICATION_OCTET_STREAM)
+                .contentLength(payload.length)
+                .header("X-Gecko-Signal-Count", String.valueOf(selectedSignals.size()))
+                .header("X-Gecko-Sample-Count", String.valueOf(outputSampleCount))
+                .header("X-Gecko-Original-Sample-Count", String.valueOf(windowedCount))
+                .header("X-Gecko-Precision", isF64 ? "f64" : "f32")
+                .body(payload);
+    }
+
+    private static List<String> selectBinarySignals(Map<String, double[]> results, String signalsParam) {
+        if (results == null || results.isEmpty()) {
+            return List.of();
+        }
+        if (signalsParam == null || signalsParam.isBlank()) {
+            List<String> names = new ArrayList<>(results.keySet());
+            names.sort(Comparator.comparing((String col) -> !"time".equals(col))
+                    .thenComparing(Comparator.naturalOrder()));
+            return names;
+        }
+        Set<String> unique = new LinkedHashSet<>();
+        Arrays.stream(signalsParam.split(","))
+                .map(String::trim)
+                .filter(name -> !name.isEmpty() && results.containsKey(name))
+                .forEach(unique::add);
+        return new ArrayList<>(unique);
+    }
+
+    private static int[] buildSampleIndices(int startIdx, int endIdxExclusive, Integer maxPoints) {
+        int count = Math.max(0, endIdxExclusive - startIdx);
+        if (count == 0) {
+            return new int[0];
+        }
+        if (maxPoints == null || count <= maxPoints) {
+            int[] all = new int[count];
+            for (int i = 0; i < count; i++) {
+                all[i] = startIdx + i;
+            }
+            return all;
+        }
+        if (maxPoints == 1) {
+            return new int[]{startIdx};
+        }
+        int[] out = new int[maxPoints];
+        double span = (double) (count - 1);
+        int denom = maxPoints - 1;
+        for (int i = 0; i < maxPoints; i++) {
+            out[i] = startIdx + (int) Math.round((i * span) / denom);
+        }
+        out[0] = startIdx;
+        out[maxPoints - 1] = endIdxExclusive - 1;
+        return out;
     }
 
     /**
@@ -233,8 +485,10 @@ public class SimulationController {
 
     /**
      * List all simulations (with optional status filter).
+     * Omits full waveform {@code results} arrays by default for fast, lightweight listings.
      *
      * @param status Optional status filter
+     * @param includeResults Include full waveform arrays (default {@code false})
      * @return Map of all simulations
      */
     @GetMapping
@@ -242,21 +496,20 @@ public class SimulationController {
     @ApiResponse(responseCode = "200", description = "List of simulations")
     public ResponseEntity<Map<String, Object>> listSimulations(
             @Parameter(description = "Filter by status", example = "COMPLETED")
-            @RequestParam(required = false) String status) {
+            @RequestParam(required = false) String status,
+            @Parameter(description = "Include full waveform results arrays (default false)")
+            @RequestParam(defaultValue = "false") boolean includeResults) {
 
         Map<String, Object> response = new HashMap<>();
         Map<String, SimulationResponse> allSimulations = simulationService.getAllSimulations();
-        Map<String, SimulationResponse> filtered = new HashMap<>();
+        Map<String, Object> filtered = new HashMap<>();
 
-        if (status != null && !status.isEmpty()) {
-            allSimulations.forEach((key, value) -> {
-                if (value.getStatus().toString().equalsIgnoreCase(status)) {
-                    filtered.put(key, value);
-                }
-            });
-        } else {
-            filtered.putAll(allSimulations);
-        }
+        allSimulations.forEach((key, value) -> {
+            if (status == null || status.isEmpty()
+                    || value.getStatus().toString().equalsIgnoreCase(status)) {
+                filtered.put(key, includeResults ? value.snapshot() : value.toSummary());
+            }
+        });
 
         response.put("total", allSimulations.size());
         response.put("count", filtered.size());

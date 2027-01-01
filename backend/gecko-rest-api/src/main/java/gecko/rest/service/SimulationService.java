@@ -26,7 +26,6 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -1319,7 +1318,7 @@ public class SimulationService {
                     return sha256Hex(Files.readAllBytes(path));
                 }
             }
-        } catch (IllegalArgumentException | IOException | InvalidPathException | RuntimeException e) {
+        } catch (IOException | RuntimeException e) {
             logger.debug("Skipping circuit hash computation: {}", e.getMessage());
         }
         return null;

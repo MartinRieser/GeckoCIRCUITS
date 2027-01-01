@@ -43,6 +43,28 @@ public class SimulationResponse {
         Double tEnd
     ) {}
 
+    /**
+     * Slim simulation status/metadata view returned when {@code includeResults=false}.
+     * Omits the full waveform {@code results} map while exposing {@code signalNames}
+     * and {@code sampleCount} so polling and list calls stay lightweight.
+     */
+    public record SimulationSummary(
+        String simulationId,
+        SimulationStatus status,
+        Instant startTime,
+        Instant endTime,
+        String errorMessage,
+        ProgressDetails progressDetails,
+        List<String> warnings,
+        boolean canContinue,
+        Double simulatedTime,
+        Double targetTime,
+        long executionTimeMs,
+        SimulationMetadata metadata,
+        List<String> signalNames,
+        int sampleCount
+    ) {}
+
     private String simulationId;
     private volatile SimulationStatus status;
     private volatile Instant startTime;
@@ -115,6 +137,26 @@ public class SimulationResponse {
         copy.targetTime = this.targetTime;
         copy.metadata = this.metadata;
         return copy;
+    }
+
+    /** Returns a consistent slim snapshot omitting waveform arrays. */
+    public synchronized SimulationSummary toSummary() {
+        return new SimulationSummary(
+                this.simulationId,
+                this.status,
+                this.startTime,
+                this.endTime,
+                this.errorMessage,
+                this.progressDetails,
+                this.warnings,
+                this.canContinue,
+                this.simulatedTime,
+                this.targetTime,
+                getExecutionTimeMs(),
+                this.metadata,
+                getSignalNames(),
+                getSampleCount()
+        );
     }
 
     /**

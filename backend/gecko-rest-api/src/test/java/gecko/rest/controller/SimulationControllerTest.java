@@ -436,6 +436,151 @@ class SimulationControllerTest {
     }
 
     @Test
+    void getSimulation_includeResultsFalse_omitsResultsAndExposesCounts() throws Exception {
+        testResponse.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
+        testResponse.addResult("time", new double[]{0.0, 1e-6, 2e-6});
+        testResponse.addResult("V_out", new double[]{0.0, 1.5, 3.0});
+        testResponse.setMetadata(new SimulationResponse.SimulationMetadata(
+                "deadbeef", "52-2026", "25", "SOLVER_BE", 1e-6, 2e-6));
+
+        when(simulationService.getSimulation(testSimulationId))
+                .thenReturn(testResponse);
+
+        mockMvc.perform(get("/api/v1/simulations/{id}", testSimulationId)
+                        .param("includeResults", "false")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.simulationId").value(testSimulationId))
+                .andExpect(jsonPath("$.results").doesNotExist())
+                .andExpect(jsonPath("$.sampleCount").value(3))
+                .andExpect(jsonPath("$.signalNames[0]").value("time"))
+                .andExpect(jsonPath("$.signalNames[1]").value("V_out"))
+                .andExpect(jsonPath("$.metadata.circuitHash").value("deadbeef"));
+    }
+
+    @Test
+    void listSimulations_omitsResultsByDefaultAndSupportsOptIn() throws Exception {
+        testResponse.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
+        testResponse.addResult("time", new double[]{0.0, 1e-6});
+        testResponse.addResult("V_out", new double[]{0.0, 5.0});
+
+        Map<String, SimulationResponse> allSimulations = new HashMap<>();
+        allSimulations.put(testSimulationId, testResponse);
+
+        when(simulationService.getAllSimulations()).thenReturn(allSimulations);
+        when(simulationService.getStatistics()).thenReturn(Map.of(SimulationResponse.SimulationStatus.COMPLETED, 1L));
+
+        mockMvc.perform(get("/api/v1/simulations")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.simulations['" + testSimulationId + "'].results").doesNotExist())
+                .andExpect(jsonPath("$.simulations['" + testSimulationId + "'].sampleCount").value(2))
+                .andExpect(jsonPath("$.simulations['" + testSimulationId + "'].signalNames.length()").value(2));
+
+        mockMvc.perform(get("/api/v1/simulations")
+                        .param("includeResults", "true")
+                        .accept(MediaType.APPLICATION_JSON))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.simulations['" + testSimulationId + "'].results.V_out[1]").value(5.0));
+    }
+
+    @Test
+    void getSimulationResultsBinary_decodesF32AndF64WithWindowAndDecimation() throws Exception {
+        testResponse.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
+        Map<String, double[]> results = new LinkedHashMap<>();
+        results.put("V_out", new double[]{0.0, 1.0, 2.0, 3.0, 4.0});
+        results.put("time", new double[]{0.0, 0.25, 0.5, 0.75, 1.0});
+        results.put("I_L", new double[]{10.0, 11.0, 12.0, 13.0, 14.0});
+        testResponse.setResults(results);
+
+        when(simulationService.getSimulation(testSimulationId)).thenReturn(testResponse);
+
+        // Default f32, all signals (time ordered first)
+        byte[] bytes = mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("tStart", "0.25")
+                        .param("tEnd", "1.0")
+                        .param("maxPoints", "3")
+                        .param("precision", "f32"))
+                .andExpect(status().isOk())
+                .andExpect(content().contentType(MediaType.APPLICATION_OCTET_STREAM))
+                .andExpect(header().string("X-Gecko-Precision", "f32"))
+                .andExpect(header().string("X-Gecko-Sample-Count", "3"))
+                .andExpect(header().string("X-Gecko-Original-Sample-Count", "4"))
+                .andReturn().getResponse().getContentAsByteArray();
+
+        java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        byte[] magic = new byte[4];
+        buf.get(magic);
+        org.junit.jupiter.api.Assertions.assertEquals("GCKW", new String(magic, java.nio.charset.StandardCharsets.US_ASCII));
+        org.junit.jupiter.api.Assertions.assertEquals(1, buf.getShort());
+        org.junit.jupiter.api.Assertions.assertEquals(0, buf.get()); // f32
+        org.junit.jupiter.api.Assertions.assertEquals(1, buf.get()); // decimated
+        int sigCount = buf.getInt();
+        int sampleCount = buf.getInt();
+        int metaLen = buf.getInt();
+        buf.getInt(); // reserved
+        org.junit.jupiter.api.Assertions.assertEquals(3, sigCount);
+        org.junit.jupiter.api.Assertions.assertEquals(3, sampleCount);
+        int payloadOffset = 24 + metaLen + ((8 - ((24 + metaLen) % 8)) % 8);
+        org.junit.jupiter.api.Assertions.assertEquals(0, payloadOffset % 8);
+        buf.position(payloadOffset);
+        float t0 = buf.getFloat();
+        buf.getFloat();
+        float tLast = buf.getFloat();
+        org.junit.jupiter.api.Assertions.assertEquals(0.25f, t0, 1e-6f);
+        org.junit.jupiter.api.Assertions.assertEquals(1.0f, tLast, 1e-6f);
+
+        // f64 + explicit signal selection
+        byte[] f64Bytes = mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("signals", "V_out")
+                        .param("precision", "f64"))
+                .andExpect(status().isOk())
+                .andExpect(header().string("X-Gecko-Signal-Count", "1"))
+                .andExpect(header().string("X-Gecko-Precision", "f64"))
+                .andReturn().getResponse().getContentAsByteArray();
+
+        java.nio.ByteBuffer f64Buf = java.nio.ByteBuffer.wrap(f64Bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        f64Buf.position(6);
+        org.junit.jupiter.api.Assertions.assertEquals(1, f64Buf.get()); // f64
+        f64Buf.position(16);
+        int f64MetaLen = f64Buf.getInt();
+        int f64PayloadOffset = 24 + f64MetaLen + ((8 - ((24 + f64MetaLen) % 8)) % 8);
+        f64Buf.position(f64PayloadOffset);
+        org.junit.jupiter.api.Assertions.assertEquals(0.0, f64Buf.getDouble(), 1e-12);
+        org.junit.jupiter.api.Assertions.assertEquals(1.0, f64Buf.getDouble(), 1e-12);
+        org.junit.jupiter.api.Assertions.assertEquals(2.0, f64Buf.getDouble(), 1e-12);
+    }
+
+    @Test
+    void getSimulationResultsBinary_validatesStatusSignalsAndPrecision() throws Exception {
+        testResponse.setStatus(SimulationResponse.SimulationStatus.PENDING);
+        when(simulationService.getSimulation(testSimulationId)).thenReturn(testResponse);
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId))
+                .andExpect(status().isTooEarly());
+
+        testResponse.setStatus(SimulationResponse.SimulationStatus.COMPLETED);
+        testResponse.addResult("time", new double[]{0.0, 1.0});
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("precision", "f16"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("maxPoints", "0"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("tStart", "2.0")
+                        .param("tEnd", "1.0"))
+                .andExpect(status().isBadRequest());
+
+        mockMvc.perform(get("/api/v1/simulations/{id}/results/binary", testSimulationId)
+                        .param("signals", "does_not_exist"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void getSimulation_internalException_hidesExceptionDetails() throws Exception {
         String internalMessage = "db connection string leaked";
         when(simulationService.getSimulation(testSimulationId))
