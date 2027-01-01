@@ -475,8 +475,7 @@ export function PropertiesPanel({
         {onOpenScopeTab && isScopeComponent(component) && (
           <button
             type="button"
-            className="sim-btn run"
-            style={{ width: '100%', marginBottom: 12, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}
+            className="sim-btn run prop-scope-open-btn"
             onClick={() => onOpenScopeTab(component.name)}
           >
             📺 Open {component.name} Scope Tab ↗
@@ -715,13 +714,12 @@ export function PropertiesPanel({
                 <div className="prop-section-title">
                   <span>DC &amp; Universal Motor Presets</span>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                <div className="prop-preset-row">
                   {dcPresets.map((p) => (
                     <button
                       key={p.label}
                       type="button"
-                      className="btn-secondary"
-                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      className="btn-secondary prop-preset-btn"
                       onClick={() => {
                         for (const [k, v] of Object.entries(p.values)) {
                           onSetParameter(component.name, k, v);
@@ -786,13 +784,12 @@ export function PropertiesPanel({
                 <div className="prop-section-title">
                   <span>Induction Motor Presets &amp; Hybrid Coupling</span>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                <div className="prop-preset-row">
                   {imPresets.map((p) => (
                     <button
                       key={p.label}
                       type="button"
-                      className="btn-secondary"
-                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      className="btn-secondary prop-preset-btn"
                       onClick={() => {
                         for (const [k, v] of Object.entries(p.values)) {
                           onSetParameter(component.name, k, v);
@@ -859,13 +856,12 @@ export function PropertiesPanel({
               <div className="prop-section-title">
                 <span>Motor Presets &amp; Hybrid Coupling</span>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+              <div className="prop-preset-row">
                 {pmsmPresets.map((p) => (
                   <button
                     key={p.label}
                     type="button"
-                    className="btn-secondary"
-                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    className="btn-secondary prop-preset-btn"
                     onClick={() => {
                       for (const [k, v] of Object.entries(p.values)) {
                         onSetParameter(component.name, k, v);
@@ -900,12 +896,11 @@ export function PropertiesPanel({
               </div>
               {satMode === 2 && (
                 <div className="prop-field">
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
-                    <label className="prop-label" htmlFor="pmsm-lut-csv" style={{ margin: 0 }}>2D Flux/Inductance LUT (CSV)</label>
+                  <div className="prop-section-title-mb">
+                    <label className="prop-label prop-label-inline" htmlFor="pmsm-lut-csv">2D Flux/Inductance LUT (CSV)</label>
                     <button
                       type="button"
-                      className="btn-secondary"
-                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      className="btn-secondary prop-preset-btn"
                       onClick={() => setFemModalOpen(true)}
                     >
                       FEM Import &amp; Preview...
@@ -929,7 +924,7 @@ export function PropertiesPanel({
                   )}
                 </div>
               )}
-              <div className="prop-field" style={{ marginTop: 6 }}>
+              <div className="prop-field prop-field-mt-sm">
                 <label className="prop-label" htmlFor="pmsm-thermal-preset">3-Node Electro-Thermal Preset</label>
                 <select
                   id="pmsm-thermal-preset"
@@ -973,13 +968,12 @@ export function PropertiesPanel({
                 <div className="prop-section-title">
                   <span>Synchronous Machine Presets</span>
                 </div>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+                <div className="prop-preset-row">
                   {smPresets.map((p) => (
                     <button
                       key={p.label}
                       type="button"
-                      className="btn-secondary"
-                      style={{ fontSize: 11, padding: '2px 8px' }}
+                      className="btn-secondary prop-preset-btn"
                       onClick={() => {
                         for (const [k, v] of Object.entries(p.values)) {
                           onSetParameter(component.name, k, v);
@@ -1056,13 +1050,12 @@ export function PropertiesPanel({
               <div className="prop-section-title">
                 <span>Mechanical Load Presets &amp; Shaft Coupling</span>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 8 }}>
+              <div className="prop-preset-row">
                 {loadPresets.map((p) => (
                   <button
                     key={p.label}
                     type="button"
-                    className="btn-secondary"
-                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    className="btn-secondary prop-preset-btn"
                     onClick={() => {
                       for (const [k, v] of Object.entries(p.values)) {
                         onSetParameter(component.name, k, v);
@@ -1143,13 +1136,12 @@ export function PropertiesPanel({
               <div className="prop-section-title">
                 <span>Core Presets</span>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              <div className="prop-preset-row-tight">
                 {presets.map((p) => (
                   <button
                     key={p.label}
                     type="button"
-                    className="btn-secondary"
-                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    className="btn-secondary prop-preset-btn"
                     onClick={() => {
                       onSetParameter(component.name, 'param0', p.rm0);
                       onSetParameter(component.name, 'param1', p.phiSat);
@@ -1160,7 +1152,7 @@ export function PropertiesPanel({
                   </button>
                 ))}
               </div>
-              <div style={{ fontSize: 11, opacity: 0.85, marginTop: 6 }}>
+              <div className="prop-muted-meta-mt">
                 {p0 !== null ? `P0 = ${formatEngineeringValue(p0, 'H')}` : ''}
                 {fKnee !== null ? ` · F_knee = ${formatEngineeringValue(fKnee, 'A')}` : ' · Linear mode'}
               </div>
@@ -1181,20 +1173,19 @@ export function PropertiesPanel({
             <div className="prop-section coupling-section" data-testid="lisn-summary">
               <div className="prop-section-title">
                 <span>EMC Measurement Port</span>
-                <code style={{ fontSize: 11 }}>{component.name}_meas</code>
+                <code className="prop-code-sm">{component.name}_meas</code>
               </div>
               {active && (
-                <div style={{ fontSize: 11, opacity: 0.85, lineHeight: 1.5 }}>
+                <div className="prop-muted-meta-lh">
                   {active.label}: L={formatEngineeringValue(active.l, 'H')}, Cmeas={formatEngineeringValue(active.cm, 'F')}, Rmeas={formatEngineeringValue(active.rm, 'Ω')}, Cline={formatEngineeringValue(active.cl, 'F')}, Rdamp={formatEngineeringValue(active.rd, 'Ω')}
                 </div>
               )}
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 6 }}>
+              <div className="prop-preset-row-top">
                 {Object.entries(presetMap).map(([k, p]) => (
                   <button
                     key={k}
                     type="button"
-                    className="btn-secondary"
-                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    className="btn-secondary prop-preset-btn"
                     onClick={() => {
                       onSetParameter(component.name, 'param0', Number(k));
                       onSetParameter(component.name, 'param1', p.l);
@@ -1228,13 +1219,12 @@ export function PropertiesPanel({
               <div className="prop-section-title">
                 <span>Op-Amp Presets</span>
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              <div className="prop-preset-row-tight">
                 {presets.map((p) => (
                   <button
                     key={p.label}
                     type="button"
-                    className="btn-secondary"
-                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    className="btn-secondary prop-preset-btn"
                     onClick={() => {
                       onSetParameter(component.name, 'param0', p.rIn);
                       onSetParameter(component.name, 'param1', p.rOut);
@@ -1250,7 +1240,7 @@ export function PropertiesPanel({
                 ))}
               </div>
               {invalidRails && (
-                <div style={{ color: '#f87171', fontSize: 11, marginTop: 4 }}>
+                <div className="prop-error-hint">
                   Warning: U_max must be greater than U_min.
                 </div>
               )}
@@ -1274,18 +1264,17 @@ export function PropertiesPanel({
               <div className="prop-section-title">
                 <span>Package Presets</span>
                 {tau !== null && (
-                  <span style={{ fontSize: 11, opacity: 0.8 }}>
+                  <span className="prop-muted-meta">
                     τ = {formatEngineeringValue(tau, 's')}
                   </span>
                 )}
               </div>
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4 }}>
+              <div className="prop-preset-row-tight">
                 {presets.map((p) => (
                   <button
                     key={p.label}
                     type="button"
-                    className="btn-secondary"
-                    style={{ fontSize: 11, padding: '2px 8px' }}
+                    className="btn-secondary prop-preset-btn"
                     onClick={() => {
                       onSetParameter(component.name, 'param0', p.rth);
                       onSetParameter(component.name, 'param1', p.cth);
@@ -1382,16 +1371,16 @@ export function PropertiesPanel({
                   </span>
                 </div>
               ) : (
-                <div className="coupling-status-pill active" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <div className="coupling-status-pill active stacked">
+                  <div className="coupling-status-head">
                     <span className="coupling-status-dot" />
                     <span>
                       Measures branch current through <strong>{coupledTarget}</strong> (Signal: <code>{component.outputLabels?.[0] || 'i' + coupledTarget}</code>)
                     </span>
                   </div>
                   {currentDirectionHint && (
-                    <div style={{ fontSize: '11px', color: '#cbd5e1', paddingLeft: '14px', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                      <span style={{ color: '#f59e0b', fontWeight: 'bold' }}>➔ Reference:</span>
+                    <div className="coupling-status-sub">
+                      <span className="coupling-ref-label">➔ Reference:</span>
                       <span>
                         Positive when flowing <strong>{currentDirectionHint.directionText}</strong> (pin 1 → pin 2)
                       </span>
@@ -1428,21 +1417,10 @@ export function PropertiesPanel({
             </div>
 
             {/* Mode Toggle: Component vs Differential Nodes */}
-            <div style={{ display: 'flex', gap: '8px', marginBottom: '10px' }}>
+            <div className="voltmeter-mode-toggle">
               <button
                 type="button"
-                className={`secondary-btn ${!component.parameters?.nodeA && !component.parameters?.nodeB ? 'active' : ''}`}
-                style={{
-                  flex: 1,
-                  padding: '5px 8px',
-                  fontSize: '11px',
-                  background: (!component.parameters?.nodeA && !component.parameters?.nodeB) ? '#1e293b' : 'transparent',
-                  border: (!component.parameters?.nodeA && !component.parameters?.nodeB) ? '1px solid #38bdf8' : '1px solid #334155',
-                  color: (!component.parameters?.nodeA && !component.parameters?.nodeB) ? '#38bdf8' : '#94a3b8',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  fontWeight: (!component.parameters?.nodeA && !component.parameters?.nodeB) ? 'bold' : 'normal',
-                }}
+                className={`voltmeter-mode-btn ${!component.parameters?.nodeA && !component.parameters?.nodeB ? 'active' : ''}`}
                 onClick={() => {
                   onSetParameter(component.name, 'nodeA', '');
                   onSetParameter(component.name, 'nodeB', '');
@@ -1452,18 +1430,7 @@ export function PropertiesPanel({
               </button>
               <button
                 type="button"
-                className={`secondary-btn ${(component.parameters?.nodeA || component.parameters?.nodeB) ? 'active' : ''}`}
-                style={{
-                  flex: 1,
-                  padding: '5px 8px',
-                  fontSize: '11px',
-                  background: (component.parameters?.nodeA || component.parameters?.nodeB) ? '#1e293b' : 'transparent',
-                  border: (component.parameters?.nodeA || component.parameters?.nodeB) ? '1px solid #38bdf8' : '1px solid #334155',
-                  color: (component.parameters?.nodeA || component.parameters?.nodeB) ? '#38bdf8' : '#94a3b8',
-                  borderRadius: '4px',
-                  cursor: 'pointer',
-                  fontWeight: (component.parameters?.nodeA || component.parameters?.nodeB) ? 'bold' : 'normal',
-                }}
+                className={`voltmeter-mode-btn ${(component.parameters?.nodeA || component.parameters?.nodeB) ? 'active' : ''}`}
                 onClick={() => {
                   onSetParameter(component.name, 'coupledComponent', '');
                   if (!component.parameters?.nodeA) {
@@ -1511,31 +1478,31 @@ export function PropertiesPanel({
                 </div>
                 {coupledTarget ? (
                   coupledTargetMissing ? (
-                    <div className="coupling-status-pill warning" style={{ marginTop: '8px' }}>
+                    <div className="coupling-status-pill warning coupling-status-pill-mt">
                       <span>
                         ⚠️ Measured component <strong>{coupledTarget}</strong> is gone (deleted?) — exports 0
                       </span>
                     </div>
                   ) : (
-                    <div className="coupling-status-pill active" style={{ marginTop: '8px', display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: '4px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                    <div className="coupling-status-pill active stacked coupling-status-pill-mt">
+                      <div className="coupling-status-head">
                         <span className="coupling-status-dot" />
                         <span>
                           Measures voltage across <strong>{coupledTarget}</strong> (Signal: <code>{component.outputLabels?.[0] || 'u_' + coupledTarget}</code>)
                         </span>
                       </div>
                       {voltmeterTargetHint && (
-                        <div style={{ fontSize: '11px', color: '#cbd5e1', paddingLeft: '14px', display: 'flex', alignItems: 'center', gap: '5px' }}>
-                          <span style={{ color: '#f87171', fontWeight: 'bold' }}>+ at pin 1</span>
-                          <span style={{ color: '#94a3b8' }}>➔</span>
-                          <span style={{ color: '#cd7f32', fontWeight: 'bold' }}>− at pin 2</span>
-                          <span style={{ color: '#94a3b8' }}>({voltmeterTargetHint.directionText})</span>
+                        <div className="coupling-status-sub">
+                          <span className="coupling-pol-pos">+ at pin 1</span>
+                          <span className="coupling-pol-muted">➔</span>
+                          <span className="coupling-pol-neg">− at pin 2</span>
+                          <span className="coupling-pol-muted">({voltmeterTargetHint.directionText})</span>
                         </div>
                       )}
                     </div>
                   )
                 ) : (
-                  <div className="coupling-status-pill warning" style={{ marginTop: '8px' }}>
+                  <div className="coupling-status-pill warning coupling-status-pill-mt">
                     <span>⚠️ Select a circuit component (e.g. R.Last, C.1, D.1)</span>
                   </div>
                 )}
@@ -1543,9 +1510,9 @@ export function PropertiesPanel({
             ) : (
               /* Mode B: Between Nodes / Wire Labels */
               <>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
+                <div className="prop-grid-2">
                   <div className="prop-field">
-                    <label className="prop-label" style={{ fontSize: '11px' }}>Positive Node (+)</label>
+                    <label className="prop-label prop-label-sm">Positive Node (+)</label>
                     <input
                       type="text"
                       className="prop-input"
@@ -1565,7 +1532,7 @@ export function PropertiesPanel({
                     />
                   </div>
                   <div className="prop-field">
-                    <label className="prop-label" style={{ fontSize: '11px' }}>Negative Node (-)</label>
+                    <label className="prop-label prop-label-sm">Negative Node (-)</label>
                     <input
                       type="text"
                       className="prop-input"
@@ -1589,8 +1556,8 @@ export function PropertiesPanel({
             )}
 
             {/* Emitted Output Signal Name Field */}
-            <div className="prop-field" style={{ marginTop: '10px' }}>
-              <label className="prop-label" style={{ fontSize: '11px' }}>Emitted Signal Name</label>
+            <div className="prop-field prop-field-mt">
+              <label className="prop-label prop-label-sm">Emitted Signal Name</label>
               <input
                 type="text"
                 className="prop-input"
@@ -1624,7 +1591,7 @@ export function PropertiesPanel({
               onPick: (uid: number) => void,
             ) => (
               <div className="prop-field">
-                <label className="prop-label" style={{ fontSize: '11px' }}>{label}</label>
+                <label className="prop-label prop-label-sm">{label}</label>
                 <select
                   className="prop-input coupling-select"
                   value={selected > 0 ? String(selected) : ''}
@@ -1650,7 +1617,7 @@ export function PropertiesPanel({
                   Coupled Inductors by reference, not by wires. The sheet draws the link as
                   dashed violet lines.
                 </div>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '8px' }}>
+                <div className="prop-grid-2">
                   {inductorSelect('Inductor 1', uidA, (uid) =>
                     onSetParameter(component.name, 'param1', uid),
                   )}
@@ -1810,8 +1777,7 @@ export function PropertiesPanel({
         {isCircuitPower && (
           <div className="prop-section virtual-probes-section">
             <div
-              className="prop-section-title"
-              style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
+              className="prop-section-title prop-section-title-split"
             >
               <span>📈 Oscilloscope Probes</span>
               {onOpenScopeTab && (
@@ -1828,8 +1794,8 @@ export function PropertiesPanel({
             <div className="prop-desc-hint">
               Record and plot waveforms directly in the oscilloscope without canvas meters.
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 8 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+            <div className="prop-probe-list">
+              <label className="prop-probe-item">
                 <input
                   type="checkbox"
                   checked={isCurrentPlotted}
@@ -1837,10 +1803,10 @@ export function PropertiesPanel({
                 />
                 <span>Plot Current: <strong>{currentSigName}</strong></span>
                 {isCurrentPlotted && (
-                  <span className="type-badge" style={{ marginLeft: 'auto', fontSize: 10 }}>Graph {currentGraph}</span>
+                  <span className="type-badge prop-probe-badge">Graph {currentGraph}</span>
                 )}
               </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 13 }}>
+              <label className="prop-probe-item">
                 <input
                   type="checkbox"
                   checked={isVoltagePlotted}
@@ -1848,7 +1814,7 @@ export function PropertiesPanel({
                 />
                 <span>Plot Voltage: <strong>{voltageSigName}</strong></span>
                 {isVoltagePlotted && (
-                  <span className="type-badge" style={{ marginLeft: 'auto', fontSize: 10 }}>Graph {voltageGraph}</span>
+                  <span className="type-badge prop-probe-badge">Graph {voltageGraph}</span>
                 )}
               </label>
             </div>
@@ -1860,10 +1826,10 @@ export function PropertiesPanel({
           <div className="prop-section scope-channels-section">
             <div className="prop-section-title">
               <span>Scope Channels ({component.inputLabels.length})</span>
-              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+              <div className="prop-inline-row">
                 <button
                   type="button"
-                  className="sim-mini-btn"
+                  className="sim-mini-btn prop-auto-probes-btn"
                   onClick={() => {
                     const probeSignals: string[] = [];
                     allComponents?.forEach((comp) => {
@@ -1884,7 +1850,6 @@ export function PropertiesPanel({
                     });
                   }}
                   title="Auto-add all measurement probes to this scope"
-                  style={{ fontSize: '11px', padding: '2px 6px' }}
                 >
                   ⚡ Auto Probes
                 </button>
@@ -1932,38 +1897,14 @@ export function PropertiesPanel({
                       />
                       {isWired ? (
                         <span
-                          style={{
-                            fontSize: '9px',
-                            color: '#38bdf8',
-                            background: '#0f172a',
-                            border: '1px solid #0284c7',
-                            borderRadius: '3px',
-                            padding: '1px 5px',
-                            marginRight: '4px',
-                            whiteSpace: 'nowrap',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '2px',
-                          }}
+                          className="scope-channel-conn-badge wired"
                           title="Physically wired on the schematic"
                         >
                           ⚡ Wired
                         </span>
                       ) : lbl ? (
                         <span
-                          style={{
-                            fontSize: '9px',
-                            color: '#a78bfa',
-                            background: '#1e1b4b',
-                            border: '1px solid #6366f1',
-                            borderRadius: '3px',
-                            padding: '1px 5px',
-                            marginRight: '4px',
-                            whiteSpace: 'nowrap',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '2px',
-                          }}
+                          className="scope-channel-conn-badge virtual"
                           title="Virtual signal tap (no physical wire needed)"
                         >
                           📡 Virtual Tap
@@ -2267,7 +2208,7 @@ function SemanticParameterField({
           {(() => {
             const selected = def.options.find((opt) => opt.value === Number(value));
             return selected?.hint ? (
-              <div className="prop-desc-hint" style={{ margin: '2px 0 0 0' }}>
+              <div className="prop-desc-hint prop-desc-hint-compact">
                 {selected.hint}
               </div>
             ) : null;
@@ -2512,50 +2453,29 @@ function ScriptBlockEditor({
 
   return (
     <div className="prop-section script-block-editor">
-      <div className="prop-section-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="prop-section-title prop-section-title-split">
         <span>Script / Function Logic</span>
         <button
           type="button"
-          className="btn-script-syntax-help"
+          className="btn-script-syntax-help prop-cheatsheet-btn"
           onClick={() => setSyntaxOpen(!syntaxOpen)}
-          style={{
-            fontSize: '11px',
-            background: 'none',
-            border: '1px solid var(--border-subtle, #374151)',
-            borderRadius: '4px',
-            color: 'var(--accent-primary, #60a5fa)',
-            cursor: 'pointer',
-            padding: '2px 6px',
-          }}
         >
           {syntaxOpen ? 'Hide Help' : 'Cheat Sheet'}
         </button>
       </div>
 
       {syntaxOpen && (
-        <div
-          className="script-syntax-cheatsheet"
-          style={{
-            background: 'var(--surface-sunken, #1e293b)',
-            color: 'var(--text-primary, #f8fafc)',
-            padding: '10px 12px',
-            borderRadius: '6px',
-            fontSize: '11px',
-            marginBottom: '10px',
-            border: '1px solid var(--border-subtle, #334155)',
-            lineHeight: 1.6,
-          }}
-        >
-          <div style={{ color: 'var(--text-primary, #f8fafc)' }}><strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Inputs:</strong> <code style={{ color: '#fbbf24', background: 'rgba(251,191,36,0.1)', padding: '1px 4px', borderRadius: '3px' }}>xIN[0]</code>, <code style={{ color: '#fbbf24', background: 'rgba(251,191,36,0.1)', padding: '1px 4px', borderRadius: '3px' }}>u1</code></div>
-          <div style={{ color: 'var(--text-primary, #f8fafc)' }}><strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Outputs:</strong> <code style={{ color: '#4ade80', background: 'rgba(74,222,128,0.1)', padding: '1px 4px', borderRadius: '3px' }}>yOUT[0]</code>, <code style={{ color: '#4ade80', background: 'rgba(74,222,128,0.1)', padding: '1px 4px', borderRadius: '3px' }}>y1</code></div>
-          <div style={{ color: 'var(--text-primary, #f8fafc)' }}><strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Time:</strong> <code style={{ color: '#a78bfa', background: 'rgba(167,139,250,0.1)', padding: '1px 4px', borderRadius: '3px' }}>t</code> (s), <code style={{ color: '#a78bfa', background: 'rgba(167,139,250,0.1)', padding: '1px 4px', borderRadius: '3px' }}>dt</code> (step)</div>
-          <div style={{ color: 'var(--text-primary, #f8fafc)' }}><strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Math:</strong> <code style={{ color: '#38bdf8' }}>sin, cos, sqrt, abs, pow, min, max, PI</code></div>
-          <div style={{ color: 'var(--text-primary, #f8fafc)' }}><strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Logic:</strong> <code style={{ color: '#38bdf8' }}>if (cond) &#123; ... &#125; else &#123; ... &#125;</code>, <code style={{ color: '#38bdf8' }}>? :</code></div>
-          <div style={{ color: '#94a3b8', marginTop: '4px', fontStyle: 'italic' }}>State variables automatically persist across simulation time steps.</div>
+        <div className="script-syntax-cheatsheet prop-cheatsheet-box">
+          <div><strong>Inputs:</strong> <code className="prop-cheatsheet-code-in">xIN[0]</code>, <code className="prop-cheatsheet-code-in">u1</code></div>
+          <div><strong>Outputs:</strong> <code className="prop-cheatsheet-code-out">yOUT[0]</code>, <code className="prop-cheatsheet-code-out">y1</code></div>
+          <div><strong>Time:</strong> <code className="prop-cheatsheet-code-time">t</code> (s), <code className="prop-cheatsheet-code-time">dt</code> (step)</div>
+          <div><strong>Math:</strong> <code className="prop-cheatsheet-code-math">sin, cos, sqrt, abs, pow, min, max, PI</code></div>
+          <div><strong>Logic:</strong> <code className="prop-cheatsheet-code-math">if (cond) &#123; ... &#125; else &#123; ... &#125;</code>, <code className="prop-cheatsheet-code-math">? :</code></div>
+          <div className="prop-cheatsheet-note">State variables automatically persist across simulation time steps.</div>
         </div>
       )}
 
-      <div style={{ marginBottom: '10px' }}>
+      <div className="prop-mb-10">
         <ControlBlockPinsEditor
           compact
           component={component}
@@ -2642,22 +2562,11 @@ function ScriptBlockEditor({
         </div>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: '6px' }}>
+      <div className="prop-apply-row">
         <button
           type="button"
           onClick={handleApply}
-          className="action-btn"
-          style={{
-            fontSize: '12px',
-            padding: '4px 12px',
-            backgroundColor: isSaved ? '#16a34a' : 'var(--accent-primary, #3b82f6)',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontWeight: 500,
-            transition: 'background-color 0.2s',
-          }}
+          className={`action-btn prop-apply-btn${isSaved ? ' saved' : ''}`}
         >
           {isSaved ? '✓ Applied' : 'Apply Script'}
         </button>
@@ -2729,60 +2638,44 @@ export function TextboxEditor({
 
   return (
     <div className="prop-section textbox-editor-section">
-      <div
-        className="prop-section-title"
-        style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}
-      >
+      <div className="prop-section-title prop-section-title-split">
         <span>📝 Markdown Documentation Note</span>
         <button
           type="button"
-          className="link-action-btn"
+          className="link-action-btn prop-label-sm"
           onClick={() => setCheatsheetOpen(!cheatsheetOpen)}
-          style={{ fontSize: '11px' }}
         >
           {cheatsheetOpen ? 'Hide Help ▲' : 'Markdown Help ▼'}
         </button>
       </div>
 
       {cheatsheetOpen && (
-        <div
-          className="markdown-syntax-cheatsheet"
-          style={{
-            background: 'var(--surface-sunken, #1e293b)',
-            color: 'var(--text-primary, #f8fafc)',
-            padding: '10px 12px',
-            borderRadius: '6px',
-            fontSize: '11px',
-            marginBottom: '10px',
-            border: '1px solid var(--border-subtle, #334155)',
-            lineHeight: 1.6,
-          }}
-        >
+        <div className="markdown-syntax-cheatsheet prop-cheatsheet-box">
           <div>
-            <strong style={{ color: 'var(--accent-primary, #38bdf8)' }}># Headings:</strong>{' '}
+            <strong># Headings:</strong>{' '}
             <code># Title</code>, <code>## Section</code>, <code>### Subtitle</code>
           </div>
           <div>
-            <strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Formatting:</strong>{' '}
+            <strong>Formatting:</strong>{' '}
             <code>**bold**</code>, <code>*italic*</code>, <code>`code`</code>
           </div>
           <div>
-            <strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Lists:</strong>{' '}
+            <strong>Lists:</strong>{' '}
             <code>- Bullet point</code> or <code>1. Numbered item</code>
           </div>
           <div>
-            <strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Quotes & Rules:</strong>{' '}
+            <strong>Quotes & Rules:</strong>{' '}
             <code>&gt; Quote / Tip</code>, <code>---</code> for divider
           </div>
           <div>
-            <strong style={{ color: 'var(--accent-primary, #38bdf8)' }}>Tables:</strong>{' '}
+            <strong>Tables:</strong>{' '}
             <code>| Param | Value |</code> followed by <code>|---|---|</code>
           </div>
         </div>
       )}
 
       {/* Sizing Grid: Width & Height */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px', marginBottom: '10px' }}>
+      <div className="prop-grid-2-mb">
         <div className="prop-field">
           <label className="prop-label">Box Width (grid units)</label>
           <input
@@ -2816,11 +2709,10 @@ export function TextboxEditor({
       </div>
 
       {/* Quick Syntax Toolbar */}
-      <div style={{ display: 'flex', gap: '4px', flexWrap: 'wrap', marginBottom: '6px' }}>
+      <div className="prop-toolbar-row">
         <button
           type="button"
-          className="secondary-btn"
-          style={{ padding: '2px 6px', fontSize: '11px' }}
+          className="secondary-btn prop-toolbar-btn"
           onClick={() => insertSnippet('## ', '')}
           title="Insert Heading"
         >
@@ -2828,8 +2720,7 @@ export function TextboxEditor({
         </button>
         <button
           type="button"
-          className="secondary-btn"
-          style={{ padding: '2px 6px', fontSize: '11px' }}
+          className="secondary-btn prop-toolbar-btn"
           onClick={() => insertSnippet('**', '**')}
           title="Bold text"
         >
@@ -2837,8 +2728,7 @@ export function TextboxEditor({
         </button>
         <button
           type="button"
-          className="secondary-btn"
-          style={{ padding: '2px 6px', fontSize: '11px' }}
+          className="secondary-btn prop-toolbar-btn"
           onClick={() => insertSnippet('*', '*')}
           title="Italic text"
         >
@@ -2846,8 +2736,7 @@ export function TextboxEditor({
         </button>
         <button
           type="button"
-          className="secondary-btn"
-          style={{ padding: '2px 6px', fontSize: '11px' }}
+          className="secondary-btn prop-toolbar-btn"
           onClick={() => insertSnippet('`', '`')}
           title="Inline code"
         >
@@ -2855,8 +2744,7 @@ export function TextboxEditor({
         </button>
         <button
           type="button"
-          className="secondary-btn"
-          style={{ padding: '2px 6px', fontSize: '11px' }}
+          className="secondary-btn prop-toolbar-btn"
           onClick={() => insertSnippet('- ', '')}
           title="Bullet list"
         >
@@ -2864,8 +2752,7 @@ export function TextboxEditor({
         </button>
         <button
           type="button"
-          className="secondary-btn"
-          style={{ padding: '2px 6px', fontSize: '11px' }}
+          className="secondary-btn prop-toolbar-btn"
           onClick={() => insertSnippet('> ', '')}
           title="Blockquote / Note"
         >
@@ -2873,8 +2760,7 @@ export function TextboxEditor({
         </button>
         <button
           type="button"
-          className="secondary-btn"
-          style={{ padding: '2px 6px', fontSize: '11px' }}
+          className="secondary-btn prop-toolbar-btn"
           onClick={() => insertSnippet('| Param | Value |\n|---|---|\n| ', ' |')}
           title="Table"
         >
@@ -2888,16 +2774,7 @@ export function TextboxEditor({
         </label>
         <textarea
           id="textbox-markdown-area"
-          className="prop-input"
-          style={{
-            minHeight: '220px',
-            fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-            fontSize: '12px',
-            lineHeight: '1.5',
-            resize: 'vertical',
-            padding: '8px',
-            whiteSpace: 'pre-wrap',
-          }}
+          className="prop-input prop-markdown-textarea"
           value={text}
           onChange={(e) => {
             setText(e.target.value);
@@ -2908,25 +2785,14 @@ export function TextboxEditor({
         />
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px' }}>
-        <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+      <div className="prop-apply-row-split">
+        <span className="prop-footer-hint">
           Rendered directly on schematic sheet
         </span>
         <button
           type="button"
           onClick={handleApply}
-          className="action-btn"
-          style={{
-            fontSize: '12px',
-            padding: '4px 12px',
-            backgroundColor: isSaved ? '#16a34a' : 'var(--accent-primary, #3b82f6)',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontWeight: 500,
-            transition: 'background-color 0.2s',
-          }}
+          className={`action-btn prop-apply-btn${isSaved ? ' saved' : ''}`}
         >
           {isSaved ? '✓ Applied' : 'Apply Text'}
         </button>
@@ -2993,12 +2859,11 @@ function NativeCBlockEditor({
 
   return (
     <div className="prop-section">
-      <div className="prop-section-title" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+      <div className="prop-section-title prop-section-title-split">
         <span>Native C/C++ Shared Library</span>
         <button
           type="button"
-          className="btn-secondary"
-          style={{ fontSize: 11, padding: '2px 8px' }}
+          className="btn-secondary prop-preset-btn"
           onClick={() => setHeaderModalOpen(true)}
         >
           Generate .h...
@@ -3017,17 +2882,16 @@ function NativeCBlockEditor({
         />
       )}
 
-      <div className="prop-fields-list" style={{ marginBottom: '8px' }}>
+      <div className="prop-fields-list prop-mb-8">
         <div className="prop-field">
           <label className="prop-label" htmlFor="nativec-library-path">
             Library Path (.dll / .so / .dylib)
           </label>
-          <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+          <div className="prop-inline-row">
             <input
               id="nativec-library-path"
               type="text"
-              className="prop-input"
-              style={{ flex: 1 }}
+              className="prop-input prop-flex-1"
               value={libraryPath}
               placeholder="e.g. buck_ctrl.dll or C:/path/to/ctrl.dll"
               onChange={(e) => setLibraryPath(e.target.value)}
@@ -3042,8 +2906,7 @@ function NativeCBlockEditor({
               <>
                 <button
                   type="button"
-                  className="secondary-btn"
-                  style={{ whiteSpace: 'nowrap', fontSize: '11px', padding: '5px 8px' }}
+                  className="secondary-btn prop-attach-btn"
                   onClick={async () => {
                     setAttachError(null);
                     if (!canUseNativeLibraryDialog()) {
@@ -3105,7 +2968,7 @@ function NativeCBlockEditor({
             )}
           </div>
           {attachError && (
-            <span style={{ fontSize: 11, color: '#f87171' }} role="alert">
+            <span className="prop-attach-error" role="alert">
               {attachError}
             </span>
           )}
@@ -3136,7 +2999,7 @@ function NativeCBlockEditor({
       </div>
 
       {/* Multi-Rate Microcontroller SIL Scheduling */}
-      <div className="prop-fields-list" style={{ marginBottom: '8px', borderTop: '1px solid rgba(148,163,184,0.2)', paddingTop: '8px' }}>
+      <div className="prop-fields-list prop-divider-top">
         <div className="prop-field">
           <label className="prop-label" htmlFor="nativec-exec-mode">Fast ISR Trigger (gecko_step)</label>
           <select
@@ -3230,24 +3093,14 @@ function NativeCBlockEditor({
         )}
       </div>
 
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontSize: '11px', color: '#94a3b8' }}>
+      <div className="prop-apply-row-between">
+        <span className="prop-footer-hint">
           ABI: <code>gecko_init</code>, <code>gecko_step</code>, <code>gecko_slow_step</code> (opt), <code>gecko_deinit</code>
         </span>
         <button
           type="button"
           onClick={commitLibraryPath}
-          className="action-btn"
-          style={{
-            fontSize: '12px',
-            padding: '4px 12px',
-            backgroundColor: isSaved ? '#16a34a' : 'var(--accent-primary, #3b82f6)',
-            color: '#fff',
-            border: 'none',
-            borderRadius: '4px',
-            cursor: 'pointer',
-            fontWeight: 500,
-          }}
+          className={`action-btn prop-apply-btn${isSaved ? ' saved' : ''}`}
         >
           {isSaved ? '✓ Applied' : 'Apply Path'}
         </button>

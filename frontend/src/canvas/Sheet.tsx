@@ -778,7 +778,7 @@ export function Sheet({
         const useVolt = isAltDown;
         return {
           text: useVolt ? `+ V(${hoveredComponent.name}) [Alt]` : `+ I(${hoveredComponent.name})`,
-          color: useVolt ? '#38bdf8' : '#fb923c',
+          color: useVolt ? 'var(--accent)' : 'var(--color-therm)',
         };
       }
       if (hoveredComponent.family === 'CONTROL') {
@@ -786,7 +786,7 @@ export function Sheet({
         if (ctrlSig) {
           return {
             text: `+ ${ctrlSig} [Ctrl]`,
-            color: '#4ade80',
+            color: 'var(--color-control)',
           };
         }
       }
@@ -800,7 +800,7 @@ export function Sheet({
       if (isCtrlNet) {
         return {
           text: `+ ${label} [Ctrl]`,
-          color: '#4ade80',
+          color: 'var(--color-control)',
         };
       }
       if (probeFirstPoint || state.probeRefNet) {
@@ -808,29 +808,29 @@ export function Sheet({
         if (ref === label) {
           return {
             text: `Measure V(${label}) referenced to GND (0)`,
-            color: '#38bdf8',
+            color: 'var(--accent)',
           };
         }
         return {
           text: `Measure V(${ref}|${label}) [Diff]`,
-          color: '#38bdf8',
+          color: 'var(--accent)',
         };
       }
       return {
         text: `+ V(+) at '${label}' (Click to pick V+)`,
-        color: '#f87171',
+        color: 'var(--danger)',
       };
     }
     if (probeFirstPoint || state.probeRefNet) {
       const ref = probeFirstPoint?.net || state.probeRefNet!;
       return {
         text: `V(+) is '${ref}' — Click 2nd net for V(-), or press Enter for GND`,
-        color: '#a78bfa',
+        color: 'var(--purple)',
       };
     }
     return {
       text: 'Probe Tool: Click wire for V, or component for I',
-      color: '#38bdf8',
+      color: 'var(--accent)',
     };
   }, [state.mode, hoveredComponent, activeNet, isAltDown, probeFirstPoint, state.probeRefNet, state.wires, resolveControlComponentSignal]);
 
@@ -2496,7 +2496,7 @@ export function Sheet({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" style={{ fill: 'var(--accent)' }} />
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--accent)" />
             </marker>
             <marker
               id="mutual-coupling-arrow"
@@ -2507,7 +2507,7 @@ export function Sheet({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#a78bfa" />
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--purple)" />
             </marker>
             <marker
               id="coupling-dot"
@@ -2517,7 +2517,7 @@ export function Sheet({
               markerWidth="6"
               markerHeight="6"
             >
-              <circle cx="5" cy="5" r="4" style={{ fill: 'var(--accent)' }} />
+              <circle cx="5" cy="5" r="4" fill="var(--accent)" />
             </marker>
             <marker
               id="current-direction-arrow"
@@ -2528,7 +2528,7 @@ export function Sheet({
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#f59e0b" />
+              <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--wire)" />
             </marker>
           </defs>
 
@@ -2568,7 +2568,7 @@ export function Sheet({
             {mutualCouplingGuides.map((guide) => {
               const sx = guide.source.position[0] * dpix;
               const sy = guide.source.position[1] * dpix;
-              const stroke = guide.isHoveredOrSelected ? '#c084fc' : '#a78bfa';
+              const stroke = 'var(--purple)';
               const halo = guide.isHoveredOrSelected ? 'rgba(192, 132, 252, 0.28)' : 'rgba(167, 139, 250, 0.14)';
               const warn = !guide.isResolved;
 
@@ -2597,9 +2597,8 @@ export function Sheet({
                           stroke={stroke}
                           strokeWidth={guide.isHoveredOrSelected ? 2.5 : 1.8}
                           strokeDasharray="6 4"
-                          className="coupling-guideline"
+                          className={guide.isHoveredOrSelected ? 'coupling-guideline coupling-guideline-animated' : 'coupling-guideline'}
                           markerEnd="url(#mutual-coupling-arrow)"
-                          style={guide.isHoveredOrSelected ? { animation: 'couplingDashFlow 1s linear infinite' } : undefined}
                         />
                         <g transform={`translate(${tx}, ${ty - 12})`}>
                           <rect
@@ -2608,7 +2607,7 @@ export function Sheet({
                             width={pillW}
                             height={15}
                             rx={7}
-                            style={{ fill: 'var(--pill-bg)' }}
+                            fill="var(--pill-bg)"
                             stroke={stroke}
                             strokeWidth={1}
                           />
@@ -2636,7 +2635,7 @@ export function Sheet({
                         ? `k=${guide.k} · ⚠ assign inductors`
                         : `k=${guide.k}`;
                       const w = Math.max(text.length * 5.6 + 12, 40);
-                      const c = warn ? '#f59e0b' : stroke;
+                      const c = warn ? 'var(--wire)' : stroke;
                       return (
                         <>
                           <rect
@@ -2645,7 +2644,7 @@ export function Sheet({
                             width={w}
                             height={15}
                             rx={7}
-                            style={{ fill: 'var(--pill-bg)' }}
+                            fill="var(--pill-bg)"
                             stroke={c}
                             strokeWidth={1}
                           />
@@ -2732,7 +2731,7 @@ export function Sheet({
                   <path
                     d={pathD}
                     fill="none"
-                    stroke="#38bdf8"
+                    stroke="var(--accent)"
                     strokeWidth={2.5}
                     strokeDasharray="6 4"
                     className="coupling-guideline active"
@@ -2745,7 +2744,7 @@ export function Sheet({
                       width={badgeW}
                       height={20}
                       rx={4}
-                      style={{ fill: 'var(--pill-bg)' }}
+                      fill="var(--pill-bg)"
                       stroke="var(--accent)"
                       strokeWidth={1}
                     />
@@ -2793,7 +2792,7 @@ export function Sheet({
                     y1={y1}
                     x2={x2}
                     y2={y2}
-                    stroke="#f59e0b"
+                    stroke="var(--wire)"
                     strokeWidth={2.5}
                     markerEnd="url(#current-direction-arrow)"
                   />
@@ -2805,15 +2804,15 @@ export function Sheet({
                       width={badgeW}
                       height={16}
                       rx={3}
-                      style={{ fill: 'var(--pill-bg)' }}
-                      stroke="#f59e0b"
+                      fill="var(--pill-bg)"
+                      stroke="var(--wire)"
                       strokeWidth={1}
                     />
                     <text
                       x={0}
                       y={3.5}
                       textAnchor="middle"
-                      fill="#f59e0b"
+                      fill="var(--wire)"
                       fontSize={9}
                       fontWeight="bold"
                     >
@@ -2841,7 +2840,7 @@ export function Sheet({
                   const cx2 = x1 + dx * 0.6;
                   const cy2 = y2;
                   const pathD = `M ${x1} ${y1} C ${cx1} ${cy1}, ${cx2} ${cy2}, ${x2} ${y2}`;
-                  const stroke = p.polarity === 'pos' ? '#f87171' : '#cd7f32';
+                  const stroke = p.polarity === 'pos' ? 'var(--danger)' : 'var(--color-therm)';
                   const halo = p.polarity === 'pos' ? 'rgba(248, 113, 113, 0.25)' : 'rgba(205, 127, 50, 0.25)';
                   return (
                     <g key={`voltmeter-guide-${key}-${j}`}>
@@ -2862,7 +2861,7 @@ export function Sheet({
                       />
                       {/* Polarity + / − indicator badge at target terminal */}
                       <g transform={`translate(${x2}, ${y2})`}>
-                        <circle r={6.5} style={{ fill: 'var(--pill-bg)' }} stroke={stroke} strokeWidth={1.5} />
+                        <circle r={6.5} fill="var(--pill-bg)" stroke={stroke} strokeWidth={1.5} />
                         <text
                           x={0}
                           y={3.5}
@@ -2937,7 +2936,7 @@ export function Sheet({
                           width={pillW}
                           height={15}
                           rx={7}
-                          style={{ fill: 'var(--pill-bg)' }}
+                          fill="var(--pill-bg)"
                           stroke={color}
                           strokeWidth={1}
                         />
@@ -3056,16 +3055,16 @@ export function Sheet({
                     width={Math.max(64, Math.min(260, (hoveredTerminal.label?.length ?? 0) * 8 + (hoveredTerminal.desc ? hoveredTerminal.desc.length * 5.8 : 0) + 16))}
                     height={hoveredTerminal.desc ? 30 : 20}
                     rx={4}
-                    fill="#090d16"
-                    stroke="var(--accent, #4ade80)"
+                    fill="var(--bg)"
+                    stroke="var(--accent)"
                     strokeWidth={1.2}
                     filter="drop-shadow(0 3px 8px rgba(0,0,0,0.6))"
                   />
-                  <text x={4} y={-1} fill="#4ade80" fontSize={11} fontWeight="bold" fontFamily="monospace">
+                  <text x={4} y={-1} fill="var(--color-control)" fontSize={11} fontWeight="bold" fontFamily="monospace">
                     {hoveredTerminal.label}
                   </text>
                   {hoveredTerminal.desc && (
-                    <text x={4} y={11} fill="#94a3b8" fontSize={9.5} fontFamily="sans-serif">
+                    <text x={4} y={11} fill="var(--text-muted)" fontSize={9.5} fontFamily="sans-serif">
                       {hoveredTerminal.desc.length > 38 ? hoveredTerminal.desc.slice(0, 36) + '…' : hoveredTerminal.desc}
                     </text>
                   )}
@@ -3083,7 +3082,7 @@ export function Sheet({
             >
               <circle r={8} fill="none" stroke="var(--accent)" strokeWidth={2} strokeDasharray="3 2" />
               <circle r={3} fill="var(--accent)" />
-              <rect x={10} y={-8} width={24} height={15} rx={3} style={{ fill: 'var(--pill-bg)' }} stroke="var(--accent)" strokeWidth={1} />
+              <rect x={10} y={-8} width={24} height={15} rx={3} fill="var(--pill-bg)" stroke="var(--accent)" strokeWidth={1} />
               <text x={22} y={3} textAnchor="middle" fill="var(--accent)" fontSize={9} fontWeight="bold">
                 {state.focusedTerminal.label}
               </text>
@@ -3114,7 +3113,7 @@ export function Sheet({
                   height={14 * dpix}
                   rx={8}
                   fill="rgba(56, 189, 248, 0.15)"
-                  stroke="#38bdf8"
+                  stroke="var(--accent)"
                   strokeWidth={1.5}
                   strokeDasharray="4 3"
                 />
@@ -3242,11 +3241,11 @@ export function Sheet({
                         transform={`translate(${probe.refCoord.x * dpix}, ${probe.refCoord.y * dpix})`}
                         pointerEvents="none"
                       >
-                        <circle r={5} fill="#0f172a" stroke={probe.color} strokeWidth={2} />
+                        <circle r={5} fill="var(--pill-bg)" stroke={probe.color} strokeWidth={2} />
                         <text
                           y={3}
                           textAnchor="middle"
-                          fill="#ffffff"
+                          fill="var(--text)"
                           fontSize={8}
                           fontWeight="bold"
                           fontFamily="sans-serif"
@@ -3276,14 +3275,14 @@ export function Sheet({
                       <g transform={`translate(${px}, ${py})`}>
                         <circle
                           r={isCurr ? 6 : 5}
-                          fill={isCurr ? '#fb923c' : probe.color}
-                          stroke="#0f172a"
+                          fill={isCurr ? 'var(--color-therm)' : probe.color}
+                          stroke="var(--pill-bg)"
                           strokeWidth={1.5}
                         />
                         <text
                           y={isCurr ? 2.5 : 3}
                           textAnchor="middle"
-                          fill="#0f172a"
+                          fill="var(--pill-bg)"
                           fontSize={8}
                           fontWeight="bold"
                           fontFamily="sans-serif"
@@ -3296,7 +3295,6 @@ export function Sheet({
                       <g
                         transform={`translate(${badgeX}, ${badgeY})`}
                         className="schematic-probe-badge"
-                        style={{ cursor: 'pointer' }}
                       >
                         <rect
                           x={-2}
@@ -3329,8 +3327,8 @@ export function Sheet({
                       }}
                     >
                       <circle r={6} fill="rgba(244, 63, 94, 0.2)" />
-                      <line x1={-3} y1={-3} x2={3} y2={3} stroke="#fb7185" strokeWidth={1.5} strokeLinecap="round" />
-                      <line x1={-3} y1={3} x2={3} y2={-3} stroke="#fb7185" strokeWidth={1.5} strokeLinecap="round" />
+                      <line x1={-3} y1={-3} x2={3} y2={3} stroke="var(--danger)" strokeWidth={1.5} strokeLinecap="round" />
+                      <line x1={-3} y1={3} x2={3} y2={-3} stroke="var(--danger)" strokeWidth={1.5} strokeLinecap="round" />
                     </g>
                   </g>
                 </g>
@@ -3345,13 +3343,13 @@ export function Sheet({
               {/* Anchor (+) at 1st point */}
               <g transform={`translate(${probeFirstPoint.coord.x * dpix}, ${probeFirstPoint.coord.y * dpix})`}>
                 <circle r={9} fill="rgba(248, 113, 113, 0.2)" />
-                <circle r={6} fill="#f87171" stroke="#0f172a" strokeWidth={1.5} />
-                <text y={3} textAnchor="middle" fill="#0f172a" fontSize={9} fontWeight="bold">
+                <circle r={6} fill="var(--danger)" stroke="var(--pill-bg)" strokeWidth={1.5} />
+                <text y={3} textAnchor="middle" fill="var(--pill-bg)" fontSize={9} fontWeight="bold">
                   +
                 </text>
                 <g transform="translate(12, -10)">
-                  <rect x={-2} y={-10} width={Math.max(probeFirstPoint.net.length * 7 + 16, 50)} height={16} rx={3} fill="#0f172a" stroke="#f87171" strokeWidth={1} />
-                  <text x={4} y={2} fill="#f87171" fontSize={9} fontWeight="bold" fontFamily="monospace">
+                  <rect x={-2} y={-10} width={Math.max(probeFirstPoint.net.length * 7 + 16, 50)} height={16} rx={3} fill="var(--pill-bg)" stroke="var(--danger)" strokeWidth={1} />
+                  <text x={4} y={2} fill="var(--danger)" fontSize={9} fontWeight="bold" fontFamily="monospace">
                     V(+): {probeFirstPoint.net}
                   </text>
                 </g>
@@ -3364,7 +3362,7 @@ export function Sheet({
                   y1={probeFirstPoint.coord.y * dpix}
                   x2={cursorCoord.x * dpix}
                   y2={cursorCoord.y * dpix}
-                  stroke="#f87171"
+                  stroke="var(--danger)"
                   strokeWidth={2}
                   strokeDasharray="5 3"
                 />

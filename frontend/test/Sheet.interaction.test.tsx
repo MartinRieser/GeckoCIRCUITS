@@ -592,13 +592,13 @@ describe('direct pin-to-pin wiring and wire editing', () => {
     expect(unselectedRender.container.querySelectorAll('.coupling-guides-layer path')).toHaveLength(0);
     unselectedRender.unmount();
 
-    // Selected: draws 2 polarity-colored guidelines (pos: #f87171, neg: #cd7f32)
+    // Selected: draws 2 polarity-colored guidelines (pos: var(--danger), neg: var(--color-therm))
     const selectedRender = render(<VmWrapper selected={true} />);
     const guidePaths = selectedRender.container.querySelectorAll('g[class*="coupling-guide-group"] path.coupling-guideline');
     expect(guidePaths).toHaveLength(2);
     const strokes = [...guidePaths].map((p) => p.getAttribute('stroke'));
-    expect(strokes).toContain('#f87171');
-    expect(strokes).toContain('#cd7f32');
+    expect(strokes).toContain('var(--danger)');
+    expect(strokes).toContain('var(--color-therm)');
   });
 
   it('triggers openScopeTab and openScriptTab when double-clicking respective components', () => {
