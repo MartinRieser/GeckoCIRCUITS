@@ -161,12 +161,13 @@ public final class CharacteristicsCalculator {
     }
 
     private double[] checkCalculationBounds(final AbstractDataContainer worksheet, final double start, final double end) {
+        final int maxIndex = worksheet.getMaximumTimeIndex(0);
         final int startIndex = worksheet.findTimeIndex(start, 0);
         final int endIndex = worksheet.findTimeIndex(end, 0);
 
         final double[] bounderies = {start, end};
 
-        if (startIndex > endIndex) {
+        if (startIndex > endIndex || start > end) {
             throw new RuntimeException("Lower bound > Upper bound");
         }
         if (start < 0) {
@@ -174,11 +175,11 @@ public final class CharacteristicsCalculator {
             LOGGER.info("Changed startTime to: " + bounderies[0]);
         }
 
-        if (Math.abs(end - worksheet.getTimeValue(endIndex, 0)) > TIMETHRESHOLD) {
-            bounderies[1] = worksheet.getTimeValue(endIndex, 0);
+        final double maxTime = worksheet.getTimeValue(maxIndex, 0);
+        if (end > maxTime && Math.abs(end - maxTime) > TIMETHRESHOLD) {
+            bounderies[1] = maxTime;
             LOGGER.info("Changed endTime to: " + bounderies[1]);
-
-            LOGGER.info("Difference range: " + Math.abs(bounderies[1] - worksheet.getTimeValue(endIndex, 0)));
+            LOGGER.info("Difference range: " + Math.abs(bounderies[1] - maxTime));
         }
 
         if (start != bounderies[0] && end != bounderies[1]) {
@@ -192,7 +193,6 @@ public final class CharacteristicsCalculator {
             }
         }
 
-
         return bounderies;
     }
 
@@ -204,70 +204,144 @@ public final class CharacteristicsCalculator {
 
 
         final int dataRowLength = rows.length;
-
-        final double totalT = rng2 - rng1;
-
-        final int startIndex = worksheet.findTimeIndex(rng1, 0);
-
-        for (int i1 = startIndex; i1 < worksheet.getMaximumTimeIndex(0)
-                && worksheet.getTimeValue(i1 + 1, 0) > worksheet.getTimeValue(i1, 0)
-                && worksheet.getTimeValue(i1, 0) < rng2; i1++) {
-            final double deltaT = worksheet.getTimeValue(i1 + 1, 0) - worksheet.getTimeValue(i1, 0);
-            final double tAktuell = worksheet.getTimeValue(i1, 0);
-            final double omegaT = 2 * Math.PI / totalT * tAktuell;
-            final double sinOmegaT = Math.sin(omegaT);
-            final double cosOmegaT = Math.cos(omegaT);
-
-            for (int i2 = 0; i2 < dataRowLength; i2++) {
-                final double wert = worksheet.getValue(rows[i2], i1);
-                _avg[i2] += (wert * deltaT);
-                _rms2[i2] += (wert * wert * deltaT);
-                _min[i2] = Math.min(_min[i2], wert);
-                _max[i2] = Math.max(_max[i2], wert);
-                _gleichrichtwert[i2] += Math.abs(wert);
-                _gsA1[i2] += wert * cosOmegaT * deltaT;
-                _gsB1[i2] += wert * sinOmegaT * deltaT;
-            }
+        final int maxTimeIndex = worksheet.getMaximumTimeIndex(0);
+        int startIndex = worksheet.findTimeIndex(rng1, 0);
+        // Ensure startIndex covers rng1 when findTimeIndex returns the first index >= rng1
+        while (startIndex > 0 && worksheet.getTimeValue(startIndex, 0) > rng1) {
+            startIndex--;
         }
 
-        //-------------------
-        // Auswertung:
-        for (int i2 = 0; i2 < dataRowLength; i2++) {
-            _peakPeak[i2] = _max[i2] - _min[i2];
-            _avg[i2] /= totalT;
-            _rms2[i2] /= totalT;
-            _rms2[i2] = Math.sqrt(_rms2[i2]);  // ab hier ist rms2 nicht mehr der quadratische Wert!!
-            _gleichrichtwert[i2] /= totalT;
-            if (_gleichrichtwert[i2] > 0) {
-                _shape[i2] = _rms2[i2] / _gleichrichtwert[i2];
-            } else {
-                _shape[i2] = 0;
+        // First pass: determine actual covered integration span [actualStart, actualEnd]
+        // clamped to [rng1, rng2] so the fundamental Fourier frequency matches the
+        // integrated interval even when rng2 lies slightly beyond the last sample.
+        double actualStart = Double.NaN;
+        double actualEnd = Double.NaN;
+        double coveredT = 0.0;
+        for (int i1 = startIndex; i1 < maxTimeIndex; i1++) {
+            final double t0 = worksheet.getTimeValue(i1, 0);
+            final double t1 = worksheet.getTimeValue(i1 + 1, 0);
+            if (t1 <= t0) {
+                continue;
+            }
+            if (t0 >= rng2) {
+                break;
+            }
+            final double segStart = Math.max(t0, rng1);
+            final double segEnd = Math.min(t1, rng2);
+            if (segEnd <= segStart) {
+                continue;
+            }
+            if (Double.isNaN(actualStart)) {
+                actualStart = segStart;
+            }
+            actualEnd = segEnd;
+            coveredT += (segEnd - segStart);
+        }
+
+        if (coveredT <= 0.0 || Double.isNaN(actualStart) || Double.isNaN(actualEnd)) {
+            for (int i2 = 0; i2 < dataRowLength; i2++) {
+                _min[i2] = 0.0;
+                _max[i2] = 0.0;
+                _peakPeak[i2] = 0.0;
+            }
+        } else {
+            final double phaseScale = 2.0 * Math.PI / coveredT;
+
+            for (int i1 = startIndex; i1 < maxTimeIndex; i1++) {
+                final double t0 = worksheet.getTimeValue(i1, 0);
+                final double t1 = worksheet.getTimeValue(i1 + 1, 0);
+                if (t1 <= t0) {
+                    continue;
+                }
+                if (t0 >= rng2) {
+                    break;
+                }
+                final double segStart = Math.max(t0, rng1);
+                final double segEnd = Math.min(t1, rng2);
+                final double deltaT = segEnd - segStart;
+                if (deltaT <= 0.0) {
+                    continue;
+                }
+
+                final double rawDt = t1 - t0;
+                final double alpha0 = (segStart == t0) ? 0.0 : (segStart - t0) / rawDt;
+                final double alpha1 = (segEnd == t1) ? 1.0 : (segEnd - t0) / rawDt;
+
+                final double omegaT0 = phaseScale * (segStart - actualStart);
+                final double omegaT1 = phaseScale * (segEnd - actualStart);
+                final double sin0 = Math.sin(omegaT0);
+                final double cos0 = Math.cos(omegaT0);
+                final double sin1 = Math.sin(omegaT1);
+                final double cos1 = Math.cos(omegaT1);
+                final double halfDt = 0.5 * deltaT;
+
+                for (int i2 = 0; i2 < dataRowLength; i2++) {
+                    final int row = rows[i2];
+                    final double v0 = worksheet.getValue(row, i1);
+                    final double v1 = worksheet.getValue(row, i1 + 1);
+                    final double y0 = (alpha0 == 0.0) ? v0 : v0 + (v1 - v0) * alpha0;
+                    final double y1 = (alpha1 == 1.0) ? v1 : v0 + (v1 - v0) * alpha1;
+
+                    _avg[i2] += halfDt * (y0 + y1);
+                    _rms2[i2] += halfDt * (y0 * y0 + y1 * y1);
+                    _min[i2] = Math.min(_min[i2], Math.min(y0, y1));
+                    _max[i2] = Math.max(_max[i2], Math.max(y0, y1));
+                    // Exact integral of |y(t)| over a linear segment, weighted by deltaT
+                    // so _gleichrichtwert has the same units as _rms2 and _shape is dimensionless.
+                    final double abs0 = Math.abs(y0);
+                    final double abs1 = Math.abs(y1);
+                    if ((y0 < 0.0 && y1 > 0.0) || (y0 > 0.0 && y1 < 0.0)) {
+                        _gleichrichtwert[i2] += halfDt * (y0 * y0 + y1 * y1) / (abs0 + abs1);
+                    } else {
+                        _gleichrichtwert[i2] += halfDt * (abs0 + abs1);
+                    }
+                    _gsA1[i2] += halfDt * (y0 * cos0 + y1 * cos1);
+                    _gsB1[i2] += halfDt * (y0 * sin0 + y1 * sin1);
+                }
             }
 
-            _gsA1[i2] /= totalT / 2.0;
-            _gsB1[i2] /= totalT / 2.0;
-            final double sqrtHighHarm = Math.sqrt(_rms2[i2] * _rms2[i2]
-                    - (_gsA1[i2] * _gsA1[i2] + _gsB1[i2] * _gsB1[i2]) / 2.0 - (_avg[i2] * _avg[i2]));
+            //-------------------
+            // Auswertung:
+            for (int i2 = 0; i2 < dataRowLength; i2++) {
+                _peakPeak[i2] = _max[i2] - _min[i2];
+                _avg[i2] /= coveredT;
+                final double meanSq = Math.max(0.0, _rms2[i2] / coveredT);
+                _rms2[i2] = Math.sqrt(meanSq);  // ab hier ist rms2 nicht mehr der quadratische Wert!!
+                _gleichrichtwert[i2] /= coveredT;
+                if (_gleichrichtwert[i2] > 0.0) {
+                    _shape[i2] = _rms2[i2] / _gleichrichtwert[i2];
+                } else {
+                    _shape[i2] = 0.0;
+                }
 
-            if (_gsA1[i2] * _gsA1[i2] + _gsB1[i2] * _gsB1[i2] > 0) {
-                _thd[i2] = sqrtHighHarm / Math.sqrt((_gsA1[i2] * _gsA1[i2] + _gsB1[i2] * _gsB1[i2]) / 2.0);
-            } else {
-                _thd[i2] = 0;
+                _gsA1[i2] /= coveredT / 2.0;
+                _gsB1[i2] /= coveredT / 2.0;
+                final double fundamentalSq = (_gsA1[i2] * _gsA1[i2] + _gsB1[i2] * _gsB1[i2]) / 2.0;
+                final double cancelFloor = 1e-12 * meanSq;
+                final double rawHighHarmSq = meanSq - fundamentalSq - _avg[i2] * _avg[i2];
+                final double highHarmSq = rawHighHarmSq > cancelFloor ? rawHighHarmSq : 0.0;
+                final double sqrtHighHarm = Math.sqrt(Math.max(0.0, highHarmSq));
+
+                if (fundamentalSq > cancelFloor) {
+                    _thd[i2] = sqrtHighHarm / Math.sqrt(fundamentalSq);
+                } else {
+                    _thd[i2] = 0.0;
+                }
+
+                if (_rms2[i2] > 0.0) {
+                    _klirr[i2] = sqrtHighHarm / _rms2[i2];
+                } else {
+                    _klirr[i2] = 0.0;
+                }
+
+                if (_avg[i2] == 0.0) {
+                    _ripple[i2] = 0.0;
+                } else {
+                    final double rawAcSq = meanSq - _avg[i2] * _avg[i2];
+                    final double acSq = rawAcSq > cancelFloor ? rawAcSq : 0.0;
+                    _ripple[i2] = Math.sqrt(Math.max(0.0, acSq)) / Math.abs(_avg[i2]);
+                }
             }
-
-            if (_rms2[i2] > 0) {
-                _klirr[i2] = sqrtHighHarm / _rms2[i2];
-            } else {
-                _klirr[i2] = 0;
-            }
-
-            if (_avg[i2] == 0) {
-                _ripple[i2] = 0;
-            } else {
-                _ripple[i2] = Math.sqrt(_rms2[i2] * _rms2[i2] - _avg[i2] * _avg[i2]) / _avg[i2];
-            }
-
-
         }
 
         //Cache Object for further calculations
@@ -276,7 +350,7 @@ public final class CharacteristicsCalculator {
         _endTime = end;
         _rows = rows;
         _dataHashCode = worksheet.hashCode();
-        _maxTimeIndex = worksheet.getMaximumTimeIndex(0);
+        _maxTimeIndex = maxTimeIndex;
 
 
     }
