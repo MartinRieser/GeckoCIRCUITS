@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -29,6 +30,19 @@ public class SimulationResponse {
         Long estimatedRemainingMs
     ) {}
 
+    /**
+     * Reproducibility and solver provenance metadata attached to a simulation run.
+     * All fields are nullable/optional for backward compatibility with older callers and deserializers.
+     */
+    public record SimulationMetadata(
+        String circuitHash,
+        String engineVersion,
+        String jdkVersion,
+        String solverType,
+        Double dt,
+        Double tEnd
+    ) {}
+
     private String simulationId;
     private volatile SimulationStatus status;
     private volatile Instant startTime;
@@ -36,10 +50,11 @@ public class SimulationResponse {
     private volatile Map<String, double[]> results;
     private volatile String errorMessage;
     private volatile ProgressDetails progressDetails;
-    private volatile java.util.List<String> warnings = java.util.List.of();
+    private volatile List<String> warnings = List.of();
     private volatile boolean canContinue;
     private volatile Double simulatedTime;
     private volatile Double targetTime;
+    private volatile SimulationMetadata metadata;
 
     // Constructors
     public SimulationResponse() {
@@ -98,12 +113,17 @@ public class SimulationResponse {
         copy.canContinue = this.canContinue;
         copy.simulatedTime = this.simulatedTime;
         copy.targetTime = this.targetTime;
+        copy.metadata = this.metadata;
         return copy;
     }
 
+    /**
+     * Returns the unmodifiable results snapshot map without cloning signal arrays.
+     * Callers must treat returned arrays as read-only; use {@link #getResult(String)}
+     * when a mutable defensive copy is needed.
+     */
     public Map<String, double[]> getResults() {
-        Map<String, double[]> snapshot = this.results;
-        return Collections.unmodifiableMap(copyResults(snapshot));
+        return this.results;
     }
 
     public void setResults(Map<String, double[]> nextResults) {
@@ -174,6 +194,39 @@ public class SimulationResponse {
         this.targetTime = targetTime;
     }
 
+    /** Reproducibility and solver provenance metadata (may be null for legacy entries). */
+    public SimulationMetadata getMetadata() {
+        return metadata;
+    }
+
+    public void setMetadata(SimulationMetadata metadata) {
+        this.metadata = metadata;
+    }
+
+    /** Signal names currently stored in the results snapshot, preserving insertion order. */
+    public List<String> getSignalNames() {
+        Map<String, double[]> snapshot = this.results;
+        if (snapshot == null || snapshot.isEmpty()) {
+            return List.of();
+        }
+        return List.copyOf(snapshot.keySet());
+    }
+
+    /** Maximum sample count across stored signals, or 0 when no results exist yet. */
+    public int getSampleCount() {
+        Map<String, double[]> snapshot = this.results;
+        if (snapshot == null || snapshot.isEmpty()) {
+            return 0;
+        }
+        int max = 0;
+        for (double[] data : snapshot.values()) {
+            if (data != null && data.length > max) {
+                max = data.length;
+            }
+        }
+        return max;
+    }
+
     public void addResult(String signalName, double[] signalData) {
         if (signalName == null) {
             return;
@@ -211,13 +264,7 @@ public class SimulationResponse {
                 ", resultsCount=" + (results != null ? results.size() : 0) +
                 ", errorMessage='" + errorMessage + '\'' +
                 ", progressDetails=" + progressDetails +
+                ", metadata=" + metadata +
                 '}';
-    }
-
-    private static Map<String, double[]> copyResults(Map<String, double[]> source) {
-        Map<String, double[]> copy = new LinkedHashMap<>();
-        source.forEach((key, value) -> copy.put(key,
-                value == null ? new double[0] : Arrays.copyOf(value, value.length)));
-        return copy;
     }
 }
