@@ -4,6 +4,7 @@
 Produces the contents of desktop/app/engine/ that the Tauri shell ships as
 bundle resources:
   gecko-rest-api.jar   executable Spring Boot jar (embeds the built UI)
+  gecko-rest-api.aot   optional JDK 25 AOT class cache (speeds up startup)
   runtime/             jlink Java runtime image (module list derived from
                        jdeps plus a pinned safety list)
   VERSION              engine version string
@@ -217,6 +218,53 @@ def bundle(jar, version):
     (ENGINE_DIR / "VERSION").write_text(version + "\n")
 
 
+def build_aot_cache():
+    """Generates a JDK 25 AOT class cache (gecko-rest-api.aot) alongside the jar.
+
+    Uses the two-step JEP 483 workflow (-XX:AOTMode=record then -XX:AOTMode=create)
+    against the bundled jlink runtime. Gracefully skips when the host JDK does not
+    support AOT caching so older or custom builds continue unaffected.
+    """
+    import os
+    print("== Generating JDK 25 AOT cache ==")
+    java = ENGINE_DIR / "runtime" / "bin" / ("java.exe" if sys.platform == "win32" else "java")
+    jar = ENGINE_DIR / "gecko-rest-api.jar"
+    aot_out = ENGINE_DIR / "gecko-rest-api.aot"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        aot_conf = tmp_dir / "gecko-rest-api.aotconf"
+        aot_tmp = aot_out.with_name(aot_out.name + ".tmp")
+        smoke_out = tmp_dir / "aot-smoke.csv"
+        try:
+            run([java,
+                 f"-XX:AOTMode=record",
+                 f"-XX:AOTConfiguration={aot_conf}",
+                 "-Dloader.main=gecko.core.GeckoHeadless",
+                 "-cp", jar,
+                 "org.springframework.boot.loader.launch.PropertiesLauncher",
+                 "--circuit", SMOKE_CIRCUIT, "--output", smoke_out, "--quiet"])
+            if not aot_conf.is_file():
+                print("  AOT configuration file was not produced; skipping AOT cache.")
+                return False
+            run([java,
+                 "-XX:AOTMode=create",
+                 f"-XX:AOTConfiguration={aot_conf}",
+                 f"-XX:AOTCache={aot_tmp}",
+                 "-cp", jar])
+            os.replace(aot_tmp, aot_out)
+            size_mb = aot_out.stat().st_size / (1024 * 1024)
+            print(f"  Created {aot_out} ({size_mb:.1f} MiB)")
+            return True
+        except (subprocess.CalledProcessError, OSError) as exc:
+            print(f"  AOT cache generation unsupported or failed ({exc}); skipping gracefully.")
+            if aot_tmp.exists():
+                try:
+                    aot_tmp.unlink()
+                except OSError:
+                    pass
+            return False
+
+
 def smoke_test():
     print("== Smoke test: headless simulation through the bundled engine ==")
     java = ENGINE_DIR / "runtime" / "bin" / ("java.exe" if sys.platform == "win32" else "java")
@@ -250,6 +298,7 @@ def main():
                         help="engine version string (default: app.version from application.properties)")
     parser.add_argument("--skip-frontend", action="store_true", help="skip npm build")
     parser.add_argument("--skip-mvn", action="store_true", help="reuse existing jar")
+    parser.add_argument("--skip-aot", action="store_true", help="skip JDK 25 AOT cache generation")
     args = parser.parse_args()
 
     version = args.version or read_app_version()
@@ -268,6 +317,8 @@ def main():
     modules = derive_modules(jdk, jar)
     make_runtime(jdk, modules)
     bundle(jar, version)
+    if not args.skip_aot:
+        build_aot_cache()
     smoke_test()
     print("== Engine bundle OK ==")
 
