@@ -319,4 +319,86 @@ class LUDecompositionTest {
         assertFalse(wideLu.isNonsingular());
         assertThrows(IllegalArgumentException.class, () -> wideLu.solveVector(new double[2], new double[3]));
     }
+
+    @Test
+    void testSolveWithIterativeRefinement_improvesIllConditionedHilbertSystem() {
+        // Hilbert matrix H_8 scaled by lcm(1..15) = 360360 yields EXACT integer
+        // entries in IEEE-754 double with condition number ~1.5e10. Because both
+        // A and b = A * xTrue are exact in double, double-double iterative
+        // refinement recovers full precision well beyond the direct LU solve.
+        final int n = 8;
+        final long scale = 360360L;
+        final double[][] h = new double[n][n];
+        final double[] xTrue = new double[n];
+        final double[] b = new double[n];
+        for (int i = 0; i < n; i++) {
+            xTrue[i] = 1.0 + i;
+            double rowSum = 0.0;
+            for (int j = 0; j < n; j++) {
+                h[i][j] = (double) (scale / (i + j + 1));
+                rowSum += h[i][j] * (1.0 + j);
+            }
+            b[i] = rowSum;
+        }
+
+        final LUDecomposition lu = new LUDecomposition(new Matrix(h));
+        final double[] xDirect = new double[n];
+        lu.solveVector(b, xDirect);
+        final double[] xRefined = new double[n];
+        final int iterations = lu.solveWithIterativeRefinement(h, b, xRefined, 5);
+
+        double errDirect = 0.0;
+        double errRefined = 0.0;
+        for (int i = 0; i < n; i++) {
+            errDirect = Math.max(errDirect, Math.abs(xDirect[i] - xTrue[i]));
+            errRefined = Math.max(errRefined, Math.abs(xRefined[i] - xTrue[i]));
+        }
+
+        final double resDirect = exactResidualInfNorm(h, b, xDirect);
+        final double resRefined = exactResidualInfNorm(h, b, xRefined);
+
+        assertTrue(iterations >= 1, "Expected at least one refinement iteration to improve Hilbert solve");
+        assertTrue(resRefined < resDirect,
+                "Expected refined residual (" + resRefined + ") < direct residual (" + resDirect + ")");
+        assertTrue(errRefined <= errDirect * 1e-3,
+                "Expected refined forward error (" + errRefined + ") << direct error (" + errDirect + ")");
+        assertTrue(errRefined < 1e-12,
+                "Expected refined solution error < 1e-12, got " + errRefined);
+    }
+
+    /** Exact infinity-norm residual ||b - A*x||_inf computed in BigDecimal. */
+    private static double exactResidualInfNorm(final double[][] a, final double[] b, final double[] x) {
+        double maxNorm = 0.0;
+        for (int i = 0; i < a.length; i++) {
+            java.math.BigDecimal r = java.math.BigDecimal.valueOf(b[i]);
+            for (int j = 0; j < a[i].length; j++) {
+                r = r.subtract(java.math.BigDecimal.valueOf(a[i][j])
+                        .multiply(java.math.BigDecimal.valueOf(x[j])));
+            }
+            maxNorm = Math.max(maxNorm, r.abs().doubleValue());
+        }
+        return maxNorm;
+    }
+
+    @Test
+    void testSolveWithIterativeRefinement_validatesArgumentsAndHandlesZeroIterations() {
+        final double[][] a = {{4.0, 1.0}, {1.0, 3.0}};
+        final double[] b = {1.0, 2.0};
+        final double[] xDirect = new double[2];
+        final double[] xZero = new double[2];
+        final LUDecomposition lu = new LUDecomposition(new Matrix(a));
+
+        lu.solveVector(b, xDirect);
+        assertEquals(0, lu.solveWithIterativeRefinement(a, b, xZero, 0));
+        assertArrayEquals(xDirect, xZero, 0.0);
+
+        assertThrows(IllegalArgumentException.class,
+                () -> lu.solveWithIterativeRefinement(a, b, new double[2], -1));
+        assertThrows(IllegalArgumentException.class,
+                () -> lu.solveWithIterativeRefinement(null, b, new double[2], 3));
+        assertThrows(IllegalArgumentException.class,
+                () -> lu.solveWithIterativeRefinement(new double[][]{{1.0}}, b, new double[2], 3));
+        assertThrows(IllegalArgumentException.class,
+                () -> lu.solveWithIterativeRefinement(new double[][]{{1.0}, {1.0}}, b, new double[2], 3));
+    }
 }

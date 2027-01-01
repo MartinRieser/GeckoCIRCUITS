@@ -392,6 +392,126 @@ public class LUDecomposition implements java.io.Serializable {
       }
    }
 
+   /**
+    * Solves {@code A * x = b} and applies up to {@code maxIterations} steps of
+    * iterative refinement using extended-precision (double-double) residual
+    * evaluation against {@code originalA}.
+    *
+    * <p>The existing {@link #solve(Matrix)} and
+    * {@link #solveVector(double[], double[])} paths remain unchanged and
+    * allocation-free; call this helper only when refining ill-conditioned
+    * systems (e.g., high-ratio MNA matrices). A refinement step is accepted
+    * only when it strictly reduces the infinity-norm residual, so this method
+    * never degrades the initial direct solution.
+    *
+    * @param originalA original square matrix {@code A} (at least {@code n x n})
+    * @param b right-hand side vector (length {@code >= n})
+    * @param x output solution vector (length {@code >= n}; must not alias {@code b})
+    * @param maxIterations maximum number of refinement iterations ({@code >= 0})
+    * @return number of accepted refinement iterations
+    * @throws IllegalArgumentException if arguments are null, dimensions disagree,
+    *         {@code maxIterations < 0}, or {@code x} aliases {@code b}
+    * @throws RuntimeException if the matrix is singular
+    */
+   public int solveWithIterativeRefinement (final double[][] originalA, final double[] b,
+                                            final double[] x, final int maxIterations) {
+      if (maxIterations < 0) {
+         throw new IllegalArgumentException("maxIterations must be non-negative.");
+      }
+      if (originalA == null || originalA.length < n) {
+         throw new IllegalArgumentException("originalA row dimension must match matrix size.");
+      }
+      for (int i = 0; i < n; i++) {
+         if (originalA[i] == null || originalA[i].length < n) {
+            throw new IllegalArgumentException("originalA column dimension must match matrix size.");
+         }
+      }
+
+      solveVector(b, x);
+      if (maxIterations == 0) {
+         return 0;
+      }
+
+      final double[] residual = new double[n];
+      final double[] correction = new double[n];
+      final double[] candidate = new double[n];
+      double bestResidual = computeResidualDoubleDouble(originalA, b, x, residual);
+      if (bestResidual == 0.0 || !Double.isFinite(bestResidual)) {
+         return 0;
+      }
+
+      int accepted = 0;
+      for (int iter = 0; iter < maxIterations; iter++) {
+         solveVector(residual, correction);
+         double corrNorm = 0.0;
+         double xNorm = 0.0;
+         for (int i = 0; i < n; i++) {
+            final double xi = x[i] + correction[i];
+            candidate[i] = xi;
+            final double absCorr = Math.abs(correction[i]);
+            if (absCorr > corrNorm) {
+               corrNorm = absCorr;
+            }
+            final double absX = Math.abs(xi);
+            if (absX > xNorm) {
+               xNorm = absX;
+            }
+         }
+         final double candidateResidual = computeResidualDoubleDouble(originalA, b, candidate, residual);
+         if (!Double.isFinite(candidateResidual) || candidateResidual >= bestResidual) {
+            break;
+         }
+         System.arraycopy(candidate, 0, x, 0, n);
+         bestResidual = candidateResidual;
+         accepted++;
+         if (bestResidual == 0.0 || corrNorm <= 1e-16 * xNorm) {
+            break;
+         }
+      }
+      return accepted;
+   }
+
+   /**
+    * Computes {@code r = b - A * x} using error-free transformations
+    * (double-double accumulation via {@link Math#fma}) and returns
+    * {@code ||r||_inf}.
+    */
+   private double computeResidualDoubleDouble (final double[][] originalA, final double[] b,
+                                               final double[] x, final double[] residual) {
+      double maxNorm = 0.0;
+      for (int i = 0; i < n; i++) {
+         double sumHi = b[i];
+         double sumLo = 0.0;
+         final double[] row = originalA[i];
+         for (int j = 0; j < n; j++) {
+            final double aij = row[j];
+            final double xj = x[j];
+            if (aij == 0.0 || xj == 0.0) {
+               continue;
+            }
+            final double prodHi = -(aij * xj);
+            final double prodLo = Math.fma(-aij, xj, -prodHi);
+
+            final double s = sumHi + prodHi;
+            final double v = s - sumHi;
+            final double e = (sumHi - (s - v)) + (prodHi - v);
+
+            final double t = sumLo + e + prodLo;
+            final double newHi = s + t;
+            final double w = newHi - s;
+            sumLo = (s - (newHi - w)) + (t - w);
+            sumHi = newHi;
+         }
+         final double ri = sumHi + sumLo;
+         residual[i] = ri;
+         final double absRi = Math.abs(ri);
+         if (absRi > maxNorm || Double.isNaN(absRi)) {
+            maxNorm = absRi;
+         }
+      }
+      return maxNorm;
+   }
+
 
    
 }
