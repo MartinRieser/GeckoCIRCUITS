@@ -68,7 +68,7 @@ final class WaveformAnalysis {
 
         int totalRows = csv.rowCount();
         List<Double> rawTime = rawParsed.get("time");
-        boolean hasStartSlice = Double.isFinite(startTime) && startTime > 0.0
+        boolean hasStartSlice = Double.isFinite(startTime) && startTime >= 0.0
                 && rawTime != null && !rawTime.isEmpty();
         boolean hasEndSlice = Double.isFinite(endTime) && endTime > 0.0
                 && rawTime != null && !rawTime.isEmpty();
@@ -132,8 +132,10 @@ final class WaveformAnalysis {
             List<Double> vData = parsed.get(voutKey);
             int ssStart = hasStartSlice ? 0 : (int) (vData.size() * 0.8);
             List<Double> ssSlice = vData.subList(ssStart, vData.size());
+            List<Double> ssTime = (time != null && time.size() >= vData.size())
+                    ? time.subList(ssStart, vData.size()) : null;
             if (!ssSlice.isEmpty()) {
-                double vMean = mean(ssSlice);
+                double vMean = trapMean(ssTime, ssSlice);
                 double vMin = minOf(ssSlice);
                 double vMax = maxOf(ssSlice);
                 double ripplePp = vMax - vMin;
@@ -145,10 +147,10 @@ final class WaveformAnalysis {
                 String ioutKey = firstOf(parsed, "iOUT", "i_out", "I_out", "i_load", "I_load", "iout");
                 if (ioutKey != null && parsed.get(ioutKey).size() == vData.size()) {
                     List<Double> iSlice = parsed.get(ioutKey).subList(ssStart, vData.size());
-                    double iMean = mean(iSlice);
+                    double iMean = trapMean(ssTime, iSlice);
                     if (Math.abs(iMean) > 1e-6) {
                         iOutA = iMean;
-                        pOutW = sumProducts(ssSlice, iSlice) / ssSlice.size();
+                        pOutW = trapMeanProduct(ssTime, ssSlice, iSlice);
                         rLoad = Math.abs(vMean / iMean);
                     } else {
                         rLoad = resolveLoadResistance(circuitContent, paramOverrides);
@@ -180,15 +182,25 @@ final class WaveformAnalysis {
         }
 
         // Fixed load-step analysis windows (30-48 ms pre-step, 70-98 ms post-step)
-        // and 50 V target / 25 -> 12.5 Ohm loads: constants of the PFC reference
-        // project the Python tool was written against — ported unchanged.
-        if (voutKey != null && time != null) {
+        // and 50 V target / 25 -> 12.5 Ohm loads belong specifically to the PFC
+        // reference topology; keep them opt-in so unrelated circuits are unaffected.
+        String topology = extractTopologyOption(paramOverrides);
+        boolean allowHeuristics = Boolean.TRUE.equals(
+                paramOverrides != null ? paramOverrides.get("include_topology_heuristics") : null);
+        boolean enablePfcHeuristic = allowHeuristics
+                || "pfc".equals(topology) || "pfc_reference".equals(topology);
+        boolean enableLlcHeuristic = allowHeuristics
+                || "llc".equals(topology) || "llc_resonant".equals(topology);
+
+        if (enablePfcHeuristic && voutKey != null && time != null) {
             List<Double> vArr = parsed.get(voutKey);
+            List<Double> preT = window(time, time, 0.03, 0.048);
             List<Double> preV = window(time, vArr, 0.03, 0.048);
+            List<Double> postT = window(time, time, 0.07, 0.098);
             List<Double> postV = window(time, vArr, 0.07, 0.098);
             if (!preV.isEmpty() && !postV.isEmpty()) {
-                double vPreMean = mean(preV);
-                double vPostMean = mean(postV);
+                double vPreMean = trapMean(preT, preV);
+                double vPostMean = trapMean(postT, postV);
                 double ripPre = maxOf(preV) - minOf(preV);
                 double ripPost = maxOf(postV) - minOf(postV);
                 Map<String, Object> dynamicLoad = new LinkedHashMap<>();
@@ -213,10 +225,12 @@ final class WaveformAnalysis {
             int ssStart = (int) (vn.size() * 0.5);
             List<Double> vSs = vn.subList(ssStart, vn.size());
             List<Double> iSs = inn.subList(ssStart, inn.size());
+            List<Double> tSs = (time != null && time.size() >= vn.size())
+                    ? time.subList(ssStart, vn.size()) : null;
             if (!vSs.isEmpty() && vSs.size() == iSs.size()) {
-                double vRms = sqrt(meanSquares(vSs));
-                double iRms = sqrt(meanSquares(iSs));
-                double pActive = sumProducts(vSs, iSs) / vSs.size();
+                double vRms = trapRms(tSs, vSs);
+                double iRms = trapRms(tSs, iSs);
+                double pActive = trapMeanProduct(tSs, vSs, iSs);
                 double sApparent = vRms * iRms;
                 double pf = sApparent > 1e-4 ? pActive / sApparent : 0.0;
                 Map<String, Object> acGrid = new LinkedHashMap<>();
@@ -237,17 +251,18 @@ final class WaveformAnalysis {
             int ssStart = (int) (vn.size() * 0.5);
             if (ssStart < vn.size()) {
                 List<Double> vSs = vn.subList(ssStart, vn.size());
+                List<Double> tSs = (time != null && time.size() >= vn.size())
+                        ? time.subList(ssStart, vn.size()) : null;
                 if (!vSs.isEmpty()) {
                     Map<String, Object> acGrid = new LinkedHashMap<>();
-                    acGrid.put("v_rms", round(sqrt(meanSquares(vSs)), 2));
-                    acGrid.put("frequency_hz", 50.0);
+                    acGrid.put("v_rms", round(trapRms(tSs, vSs), 2));
                     acGrid.put("peak_voltage", round(maxOf(vSs), 2));
                     metrics.put("ac_grid", acGrid);
                 }
             }
         }
 
-        if (parsed.containsKey("sw") && parsed.containsKey("i_lr")) {
+        if (enableLlcHeuristic && parsed.containsKey("sw") && parsed.containsKey("i_lr")) {
             List<Double> sw = parsed.get("sw");
             List<Double> ilr = parsed.get("i_lr");
             int ssStart = (int) (sw.size() * 0.5);
@@ -277,7 +292,10 @@ final class WaveformAnalysis {
                 continue;
             }
             List<Double> values = column.getValue();
-            List<Double> ss = hasStartSlice ? values : values.subList(values.size() / 2, values.size());
+            int ssStart = hasStartSlice ? 0 : values.size() / 2;
+            List<Double> ss = values.subList(ssStart, values.size());
+            List<Double> tSs = (time != null && time.size() >= values.size())
+                    ? time.subList(ssStart, values.size()) : null;
             if (ss.isEmpty()) {
                 continue;
             }
@@ -286,8 +304,8 @@ final class WaveformAnalysis {
             Map<String, Object> stat = new LinkedHashMap<>();
             stat.put("min", round(min, 4));
             stat.put("max", round(max, 4));
-            stat.put("mean", round(mean(ss), 4));
-            stat.put("rms", round(sqrt(meanSquares(ss)), 4));
+            stat.put("mean", round(trapMean(tSs, ss), 4));
+            stat.put("rms", round(trapRms(tSs, ss), 4));
             stat.put("peak_to_peak", round(max - min, 4));
             signalStats.put(column.getKey(), stat);
         }
@@ -379,7 +397,29 @@ final class WaveformAnalysis {
         return null;
     }
 
-    private static double mean(List<Double> values) {
+    private static String extractTopologyOption(Map<String, Object> paramOverrides) {
+        if (paramOverrides == null || paramOverrides.isEmpty()) {
+            return "";
+        }
+        Object raw = paramOverrides.get("topology");
+        return raw == null ? "" : String.valueOf(raw).trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static double trapMean(List<Double> time, List<Double> values) {
+        if (time != null && time.size() >= values.size() && values.size() >= 2) {
+            double integral = 0.0;
+            double duration = 0.0;
+            for (int i = 0; i < values.size() - 1; i++) {
+                double dt = time.get(i + 1) - time.get(i);
+                if (dt > 0.0) {
+                    integral += 0.5 * (values.get(i) + values.get(i + 1)) * dt;
+                    duration += dt;
+                }
+            }
+            if (duration > 0.0) {
+                return integral / duration;
+            }
+        }
         return sum(values) / values.size();
     }
 
@@ -391,20 +431,51 @@ final class WaveformAnalysis {
         return total;
     }
 
-    private static double meanSquares(List<Double> values) {
-        return sumProducts(values, values) / values.size();
+    private static double trapRms(List<Double> time, List<Double> values) {
+        if (time != null && time.size() >= values.size() && values.size() >= 2) {
+            double integral = 0.0;
+            double duration = 0.0;
+            for (int i = 0; i < values.size() - 1; i++) {
+                double dt = time.get(i + 1) - time.get(i);
+                if (dt > 0.0) {
+                    double y0 = values.get(i);
+                    double y1 = values.get(i + 1);
+                    integral += 0.5 * (y0 * y0 + y1 * y1) * dt;
+                    duration += dt;
+                }
+            }
+            if (duration > 0.0) {
+                return Math.sqrt(Math.max(0.0, integral / duration));
+            }
+        }
+        return Math.sqrt(Math.max(0.0, sumProducts(values, values) / values.size()));
+    }
+
+    private static double trapMeanProduct(List<Double> time, List<Double> a, List<Double> b) {
+        int n = Math.min(a.size(), b.size());
+        if (time != null && time.size() >= n && n >= 2) {
+            double integral = 0.0;
+            double duration = 0.0;
+            for (int i = 0; i < n - 1; i++) {
+                double dt = time.get(i + 1) - time.get(i);
+                if (dt > 0.0) {
+                    integral += 0.5 * (a.get(i) * b.get(i) + a.get(i + 1) * b.get(i + 1)) * dt;
+                    duration += dt;
+                }
+            }
+            if (duration > 0.0) {
+                return integral / duration;
+            }
+        }
+        return sumProducts(a, b) / n;
     }
 
     private static double sumProducts(List<Double> a, List<Double> b) {
         double total = 0;
-        for (int i = 0; i < a.size(); i++) {
+        for (int i = 0; i < Math.min(a.size(), b.size()); i++) {
             total += a.get(i) * b.get(i);
         }
         return total;
-    }
-
-    private static double sqrt(double value) {
-        return Math.sqrt(value);
     }
 
     private static double minOf(List<Double> values) {
