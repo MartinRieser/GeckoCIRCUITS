@@ -271,6 +271,7 @@ public final class DataContainerGlobal extends AbstractDataContainer implements 
      * @deprecated Use {@link #getValue(int, int)} or {@link #getTimeSeries(int)} instead.
      */
     @Deprecated(forRemoval = true)
+    @SuppressWarnings("removal")
     @Override
     public float[] getDataArray() {
         if (_data == null) {

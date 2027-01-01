@@ -98,7 +98,7 @@ public final class GeckoMcpServer {
                         Key physics & modeling notes:
                         - Check `headless_executable` in `gecko_catalog` (all power-electronics and electric-machine components — including PMSM, SM, IM, DC/Universal motors, LISN, OPAMP, RELUCTANCE_COIL, NONLINEAR_RELUCTANCE, TH_AMBIENT, TH_PvCHIP, and TH_MODUL — run natively headlessly).
                         - `MOSFET` conducts bidirectionally when gated ON; set `u_forward > 0` (slot 1) to enable its reverse body diode during dead time.
-                        - `P_loss_*` / `P_cond_*` reflect piecewise-linear conduction losses (`r_on`, `u_forward`). `P_sw_*` uses a generic default switching-energy preset unless custom device loss models are configured — rely on `P_cond_*` and steady-state `P_out / P_in` for conduction-accurate efficiency.
+                        - `P_loss_*` / `P_cond_*` reflect piecewise-linear conduction losses (`r_on`, `u_forward`). `P_sw_*` defaults to `0 W` (`"unconfigured"`) unless custom device switching-loss models are configured — provide calibrated datasheet `e_on_j`/`e_off_j` to include switching losses.
                         - Native `control.blocks` support both explicit `wires` (auto-routed collision-free or manual `x`/`y`) and label-based `in_signals` matched to `output_label`.
                         - For digital PWM in `script_blocks`, use `dt <= 1 / (500 * f_sw)`. See `gecko://reference/script-blocks`.
                         - Every galvanically isolated or floating subcircuit needs a ground `'0'` reference (or `1 MOhm` bleed resistor to `'0'`). Never tie both AC neutral and DC-bus minus to `'0'` in bridgeless PFCs or full-bridge inverters.

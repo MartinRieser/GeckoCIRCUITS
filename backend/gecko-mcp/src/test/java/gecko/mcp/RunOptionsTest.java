@@ -473,11 +473,11 @@ class RunOptionsTest {
     void runOptions_switchingLossesConfigDisableCustomAndValidation() throws Exception {
         Path circuit = writeSemiconductorCircuit();
         try {
-            // Default run reports default_estimate metadata
+            // Default run reports unconfigured metadata
             RunOptions.RunResult defRun = RunOptions.run(circuit, Map.of(
                     "duration", 0.0005, "dt", DT,
                     "signals", List.of("P_cond_total", "P_sw_total")));
-            assertEquals("default_estimate", defRun.metadata().get("switchingLossMode"));
+            assertEquals("unconfigured", defRun.metadata().get("switchingLossMode"));
 
             // Disable switching losses globally
             Map<String, Object> offArgs = Map.of(

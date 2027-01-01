@@ -464,7 +464,7 @@ final class GeckoTools {
                         Map.of("switching_losses", objectOf("Per-device scaled switching losses: "
                                 + "{\"enabled\": false} to disable P_sw_*, or "
                                 + "{\"Q1\": {e_on_j, e_off_j, i_ref, v_ref, temp_coeff}, \"*\": {...}} "
-                                + "(defaults to generic 1 mJ @ 10 A / 600 V estimate when omitted)", null)),
+                                + "(defaults to 0 W / \"unconfigured\" when omitted)", null)),
                         Map.of("data_logging_interval", num("Log every Nth step (default 1)")),
                         Map.of("blowup_max_magnitude", num("Optional signal magnitude threshold for NUMERICAL_BLOWUP warnings (default 1e6)")),
                         Map.of("blowup_max_loss_w", num("Optional average loss power threshold in W for NUMERICAL_BLOWUP warnings (default 1e6)")),

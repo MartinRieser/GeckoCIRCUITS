@@ -264,6 +264,7 @@ public class DataContainerSimple extends AbstractDataContainer implements DataCo
      *     {@link #getValue(int, int)} or {@link #getTimeSeries(int)} instead.
      */
     @Deprecated(forRemoval = true)
+    @SuppressWarnings("removal")
     @Override
     public float[] getDataArray() {
         // ALLOWED: DataContainerSimple stores 2D time-series data; flat-array access is intentionally unsupported
