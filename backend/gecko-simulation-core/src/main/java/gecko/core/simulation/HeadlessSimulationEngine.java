@@ -1092,24 +1092,23 @@ public class HeadlessSimulationEngine {
     }
 
     /**
-     * Rounds a periodic-event remainder step onto a coarse quantization grid scaled to
-     * {@code fineDt} so recurring PWM cycles produce identical IEEE-754 {@code dt} cache
-     * keys. The small {@code -1e-9} grid slack snaps +1 ULP floating-point clock drift
-     * onto the exact periodic grid point instead of splitting it across adjacent keys.
+     * Rounds a periodic-event remainder step onto an unbiased nearest-grid quantization
+     * grid scaled to {@code fineDt} so recurring PWM cycles produce identical IEEE-754
+     * {@code dt} cache keys without systematic upward step-width bias.
      *
      * @param dist distance to the next periodic event [s]
      * @param minFloor minimum permitted event-snap step width [s]
      * @param fineDt configured fine switching step width [s]
      * @return quantized step width {@code >= minFloor} [s]
      */
-    private static double quantizePeriodicRemainder(final double dist,
-                                                    final double minFloor,
-                                                    final double fineDt) {
+    static double quantizePeriodicRemainder(final double dist,
+                                            final double minFloor,
+                                            final double fineDt) {
         final double qStep = Math.min(1e-10, fineDt * 1e-3);
         if (qStep <= 0.0) {
             return Math.max(dist, minFloor);
         }
-        final double q = Math.ceil(dist / qStep - 1e-9) * qStep;
+        final double q = Math.rint(dist / qStep) * qStep;
         return Math.max(q, minFloor);
     }
 
