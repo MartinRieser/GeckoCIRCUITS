@@ -181,4 +181,59 @@ class SparseMatrixSolverTest {
         assertTrue(sparse.getSystemMatrix() == null,
                 "sparse backend must not allocate dense N x N storage");
     }
+
+    @Test
+    void sparsePatternReuse_handlesValueUpdatesAndTopologyExpansion() {
+        final CircuitNetlist netlist = dividerNetlist();
+        final SparseMatrixSolver sparse = new SparseMatrixSolver(SolverType.SOLVER_BE);
+        final MatrixSolver dense = new MatrixSolver(SolverType.SOLVER_BE);
+        sparse.initializeMatrices(netlist.getNodeMax(), netlist.getVoltageSourceMax(),
+                netlist.getElementCount());
+        dense.initializeMatrices(netlist.getNodeMax(), netlist.getVoltageSourceMax(),
+                netlist.getElementCount());
+
+        // Step 1: initial build
+        sparse.buildMatrixA(netlist, TIME_STEP, 0.0, false);
+        sparse.buildVectorB(netlist, TIME_STEP, 0.0, false);
+        sparse.solve();
+        dense.buildMatrixA(netlist, TIME_STEP, 0.0, false);
+        dense.buildVectorB(netlist, TIME_STEP, 0.0, false);
+        dense.solve();
+        assertArrayEquals(dense.getP(), sparse.getP(), PARITY_TOLERANCE);
+
+        // Step 2: same sparsity pattern, changed resistor value (in-place CSC update path)
+        netlist.getParameter(2)[0] = 900.0;
+        sparse.buildMatrixA(netlist, TIME_STEP, 0.0, false);
+        sparse.buildVectorB(netlist, TIME_STEP, 0.0, false);
+        sparse.solve();
+        dense.buildMatrixA(netlist, TIME_STEP, 0.0, false);
+        dense.buildVectorB(netlist, TIME_STEP, 0.0, false);
+        dense.solve();
+        assertArrayEquals(dense.getP(), sparse.getP(), PARITY_TOLERANCE);
+        assertEquals(SUPPLY_VOLTAGE * 900.0 / (R1 + 900.0), sparse.getP()[2], PARITY_TOLERANCE);
+
+        // Step 3: new topology with additional branch/node (pattern rebuild path)
+        final CircuitNetlist expanded = new CircuitNetlist();
+        expanded.initNetlist(
+                new CircuitTypCore[]{CircuitTypCore.LK_U, CircuitTypCore.LK_R,
+                        CircuitTypCore.LK_R, CircuitTypCore.LK_R},
+                new int[]{1, 1, 2, 2},
+                new int[]{0, 2, 3, 0},
+                new int[]{1, -1, -1, -1},
+                new double[][]{
+                        {SourceType.QUELLE_DC_NEW, SUPPLY_VOLTAGE},
+                        {R1}, {R2}, {600.0}},
+                3, 1, 4);
+        sparse.initializeMatrices(expanded.getNodeMax(), expanded.getVoltageSourceMax(),
+                expanded.getElementCount());
+        dense.initializeMatrices(expanded.getNodeMax(), expanded.getVoltageSourceMax(),
+                expanded.getElementCount());
+        sparse.buildMatrixA(expanded, TIME_STEP, 0.0, false);
+        sparse.buildVectorB(expanded, TIME_STEP, 0.0, false);
+        sparse.solve();
+        dense.buildMatrixA(expanded, TIME_STEP, 0.0, false);
+        dense.buildVectorB(expanded, TIME_STEP, 0.0, false);
+        dense.solve();
+        assertArrayEquals(dense.getP(), sparse.getP(), PARITY_TOLERANCE);
+    }
 }

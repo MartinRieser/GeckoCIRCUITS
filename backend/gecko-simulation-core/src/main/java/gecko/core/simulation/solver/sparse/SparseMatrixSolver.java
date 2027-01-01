@@ -37,8 +37,14 @@ public class SparseMatrixSolver extends MatrixSolver {
     /** Accumulator collecting this build's stamps as triplets. */
     private TripletMatrixAccumulator tripletAccumulator;
 
+    /** Cached CSC sparsity pattern reused across refactorizations with identical topology. */
+    private SparseMatrix cachedMatrix;
+
     /** Factorization of the current system matrix. */
     private SparseLU factorization;
+
+    /** Reusable scratch vector for allocation-free {@link SparseLU#solveInto} calls. */
+    private double[] solveWorkspace;
 
     /**
      * Constructs a sparse matrix solver with the given solver type.
@@ -64,18 +70,22 @@ public class SparseMatrixSolver extends MatrixSolver {
     @Override
     public void initializeMatrices(final int nodeCount, final int voltageSourceCount, final int elementCount) {
         super.initializeMatrices(nodeCount, voltageSourceCount, elementCount);
+        cachedMatrix = null;
         factorization = null;
+        solveWorkspace = new double[getMatrixSize()];
     }
 
     @Override
     protected void factorize() {
-        factorization = SparseLU.factorize(
-                SparseMatrix.fromTriplets(getMatrixSize(), tripletAccumulator));
+        if (cachedMatrix == null || !cachedMatrix.updateValuesFromTriplets(tripletAccumulator)) {
+            cachedMatrix = SparseMatrix.fromTriplets(getMatrixSize(), tripletAccumulator);
+        }
+        factorization = SparseLU.factorize(cachedMatrix);
     }
 
     @Override
     protected void substitute() {
-        factorization.solve(getb(), getP());
+        factorization.solveInto(getb(), getP(), solveWorkspace);
     }
 
     @Override
