@@ -16,10 +16,15 @@ package gecko.core.simulation;
 import gecko.core.allg.SolverType;
 import gecko.core.circuit.ComponentTerminals;
 import gecko.core.circuit.SourceType;
+import gecko.core.circuit.netlist.CircuitNetlist;
+import gecko.core.circuit.netlist.NetlistBuilder;
 import gecko.core.datacontainer.DataContainerGlobal;
 import gecko.core.datacontainer.DataContainerSimple;
 import gecko.core.io.CircuitModel;
 import gecko.core.signal.CharacteristicsCalculator;
+import gecko.core.simulation.solver.ComponentCurrentCalculator;
+import gecko.core.simulation.solver.InitialConditionSolver;
+import gecko.core.simulation.solver.MatrixSolver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -450,5 +455,76 @@ class Tier1AnalyticalAccuracyTest {
         CharacteristicsCalculator pulseCalc = CharacteristicsCalculator.calculateFabric(pulse, 0.0, 1.0);
         assertEquals(2.0, pulseCalc.getAVGValue(0), 0.01);
         assertEquals(Math.sqrt(20.0), pulseCalc.getRMS2Value(0), 0.02);
+    }
+
+    @Test
+    @DisplayName("Variable-step BDF2 (SOLVER_GS) preserves exact fixed-step collapse and achieves 2nd-order convergence")
+    void variableStepBdf2SecondOrderConvergence() {
+        // Fixed-step collapse check (exact bit-identity)
+        assertEquals(1.5, MatrixSolver.bdf2A0(1.0));
+        assertEquals(2.0, MatrixSolver.bdf2A1(1.0));
+        assertEquals(0.5, MatrixSolver.bdf2A2(1.0));
+
+        // Consistency check for arbitrary ratio r = 1.7
+        double r = 1.7;
+        assertEquals(0.0, MatrixSolver.bdf2A0(r) - MatrixSolver.bdf2A1(r) + MatrixSolver.bdf2A2(r), 1e-15);
+
+        double rOhm = 100.0;
+        double cFarad = 1e-6;
+        double tau = rOhm * cFarad;
+        double vSrc = 10.0;
+        double tEnd = 5.0 * tau;
+
+        double errCoarse = runVariableStepRcBdf2Error(rOhm, cFarad, vSrc, tEnd, 20);
+        double errFine = runVariableStepRcBdf2Error(rOhm, cFarad, vSrc, tEnd, 40);
+        double order = Math.log(errCoarse / errFine) / Math.log(2.0);
+        assertTrue(order >= 1.85 && order <= 2.15,
+                String.format("Variable-step BDF2 convergence order %.4f outside [1.85, 2.15] (err=%.3e, %.3e)",
+                        order, errCoarse, errFine));
+    }
+
+    private static double runVariableStepRcBdf2Error(double rOhm, double cFarad, double vSrc,
+                                                     double tEnd, int pairs) {
+        double[] srcParams = new double[]{SourceType.QUELLE_DC, vSrc, 0.0, 0.0, 0.0, 0.0};
+        CircuitModel model = buildRcCircuit(SourceType.QUELLE_DC, srcParams, rOhm, cFarad);
+        CircuitNetlist netlist = NetlistBuilder.buildFromCircuitModel(model);
+        MatrixSolver solver = new MatrixSolver(SolverType.SOLVER_GS);
+        solver.initializeMatrices(netlist.getNodeMax(), netlist.getVoltageSourceMax(), netlist.getElementCount());
+        InitialConditionSolver ics = new InitialConditionSolver(SolverType.SOLVER_GS);
+        ics.setInitialConditions(solver, netlist, SolverType.SOLVER_GS);
+        ComponentCurrentCalculator calc = new ComponentCurrentCalculator();
+
+        int vOutNode = netlist.getLabelResolver().getIndex("n_out");
+        double tau = rOhm * cFarad;
+        double h = tEnd / pairs;
+        double dtShort = 0.35 * h;
+        double dtLong = 0.65 * h;
+        double t = 0.0;
+        double maxErr = 0.0;
+
+        // First step: seed with exact solution at dtShort so startup error doesn't mask BDF2 order
+        t = dtShort;
+        double v1Exact = vSrc * (1.0 - Math.exp(-t / tau));
+        double i1Exact = (vSrc - v1Exact) / rOhm;
+        solver.getP()[vOutNode] = v1Exact;
+        solver.getICurrent()[2] = i1Exact;
+        solver.updateNodePotentials(dtShort, t);
+
+        for (int k = 1; k < 2 * pairs; k++) {
+            double stepDt = (k % 2 == 1) ? dtLong : dtShort;
+            t += stepDt;
+            solver.buildMatrixA(netlist, stepDt, t, false);
+            solver.buildVectorB(netlist, stepDt, t, false);
+            solver.solve();
+            calc.calculateComponentCurrents(solver, netlist, 1.0, stepDt, t, false, 0);
+            solver.updateNodePotentials(stepDt, t);
+
+            double exact = vSrc * (1.0 - Math.exp(-t / tau));
+            double err = Math.abs(solver.getP()[vOutNode] - exact);
+            if (err > maxErr) {
+                maxErr = err;
+            }
+        }
+        return maxErr / vSrc;
     }
 }

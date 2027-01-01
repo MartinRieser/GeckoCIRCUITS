@@ -50,6 +50,28 @@ public final class CoupledInductorStamper implements IMatrixStamper {
     @Override
     public void stampMatrixA(final MatrixAccumulator a, final int nodeX, final int nodeY, final int nodeZ,
                              final double[] parameter, final double dt) {
+        final double factor = switch (solverType) {
+            case SOLVER_TRZ -> 2.0;
+            case SOLVER_GS -> 1.5;
+            default -> 1.0;
+        };
+        stampMatrixA(a, nodeX, nodeY, nodeZ, parameter, dt, factor);
+    }
+
+    /**
+     * Stamps the coupled inductor branch into matrix {@code A} using an explicit
+     * companion factor {@code -factor * L / dt} (for variable-step BDF2).
+     *
+     * @param a matrix accumulator
+     * @param nodeX first terminal node index
+     * @param nodeY second terminal node index
+     * @param nodeZ branch-current MNA variable index
+     * @param parameter component parameter array
+     * @param dt time step size
+     * @param factor positive companion factor multiplying {@code L / dt}
+     */
+    public void stampMatrixA(final MatrixAccumulator a, final int nodeX, final int nodeY, final int nodeZ,
+                             final double[] parameter, final double dt, final double factor) {
         final double inductance = parameter[InductorParameters.INDEX_INDUCTANCE];
         parameter[InductorParameters.INDEX_EFFECTIVE_L] = inductance;
 
@@ -59,12 +81,7 @@ public final class CoupledInductorStamper implements IMatrixStamper {
         a.add(nodeZ, nodeX, 1.0);
         a.add(nodeZ, nodeY, -(1.0));
 
-        final double companion = switch (solverType) {
-            case SOLVER_TRZ -> -2.0 * inductance / dt;
-            case SOLVER_GS -> -1.5 * inductance / dt;
-            default -> -inductance / dt;
-        };
-        a.add(nodeZ, nodeZ, companion);
+        a.add(nodeZ, nodeZ, -factor * inductance / dt);
     }
 
     @Override

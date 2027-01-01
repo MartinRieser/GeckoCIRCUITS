@@ -16,8 +16,11 @@ package gecko.core.simulation.solver;
 import gecko.core.allg.SolverType;
 import gecko.core.circuit.SourceType;
 import gecko.core.circuit.circuitcomponents.CircuitTypCore;
+import gecko.core.circuit.matrix.CapacitorStamper;
+import gecko.core.circuit.matrix.CoupledInductorStamper;
 import gecko.core.circuit.matrix.DenseMatrixAccumulator;
 import gecko.core.circuit.matrix.IMatrixStamper;
+import gecko.core.circuit.matrix.InductorStamper;
 import gecko.core.circuit.matrix.MatrixAccumulator;
 import gecko.core.circuit.matrix.StamperRegistry;
 import gecko.core.circuit.netlist.INetList;
@@ -56,6 +59,7 @@ public class MatrixSolver implements MnaSolver {
     private double[] iALTALTALT;      // Three steps back component currents
     private double[] iCurrent;        // This step's component currents (promoted to iALT on shift)
     private SolverType solverType;
+    private double prevDt = -1.0;     // Previous accepted time step for variable-step BDF2
 
     // Rows pinned as island reference potentials (v = 0); b-entries must stay 0
     private int[] pinnedRows = new int[]{0};
@@ -137,6 +141,7 @@ public class MatrixSolver implements MnaSolver {
         iALTALT = new double[elementCount];
         iALTALTALT = new double[elementCount];
 
+        prevDt = -1.0;
         skippedElements.clear();
         cachedBNetlist = null;
         cachedBElementCount = -1;
@@ -257,6 +262,63 @@ public class MatrixSolver implements MnaSolver {
     }
 
     /**
+     * Gets the previous accepted time step used for variable-step BDF2 ratios.
+     *
+     * @return previous time step in seconds, or a non-positive value if unset
+     */
+    public double getPreviousDt() {
+        return prevDt;
+    }
+
+    /**
+     * Sets the previous accepted time step used for variable-step BDF2 ratios.
+     *
+     * @param prevDt previous time step in seconds
+     */
+    public void setPreviousDt(final double prevDt) {
+        this.prevDt = prevDt;
+    }
+
+    /**
+     * Computes the step-size ratio {@code r = dt_n / dt_{n-1}} for variable-step BDF2.
+     * Returns {@code 1.0} when no prior step is recorded or when the step size is unchanged,
+     * preserving bit-identical fixed-step coefficients.
+     *
+     * @param dt current time step {@code dt_n}
+     * @return step ratio {@code r}
+     */
+    public double bdf2Ratio(final double dt) {
+        if (prevDt <= 0.0 || dt <= 0.0 || prevDt == dt) {
+            return 1.0;
+        }
+        return dt / prevDt;
+    }
+
+    /**
+     * Variable-step BDF2 coefficient for {@code y_n}: {@code (1 + 2r) / (1 + r)}.
+     * Collapses identically to {@code 1.5} when {@code r == 1.0}.
+     */
+    public static double bdf2A0(final double r) {
+        return r == 1.0 ? 1.5 : (1.0 + 2.0 * r) / (1.0 + r);
+    }
+
+    /**
+     * Variable-step BDF2 coefficient magnitude for {@code y_{n-1}}: {@code 1 + r}.
+     * Collapses identically to {@code 2.0} when {@code r == 1.0}.
+     */
+    public static double bdf2A1(final double r) {
+        return r == 1.0 ? 2.0 : 1.0 + r;
+    }
+
+    /**
+     * Variable-step BDF2 coefficient for {@code y_{n-2}}: {@code r^2 / (1 + r)}.
+     * Collapses identically to {@code 0.5} when {@code r == 1.0}.
+     */
+    public static double bdf2A2(final double r) {
+        return r == 1.0 ? 0.5 : (r * r) / (1.0 + r);
+    }
+
+    /**
      * Updates node potentials by shifting history for time-stepping methods.
      *
      * Implements the history shifting mechanism for multi-step integration methods:
@@ -288,6 +350,8 @@ public class MatrixSolver implements MnaSolver {
         // Promote this step's currents (computed by ComponentCurrentCalculator,
         // legacy: iALT[i] = element._currentInAmps) to one-step-back
         System.arraycopy(iCurrent, 0, iALT, 0, iALT.length);
+
+        prevDt = dt;
     }
 
     /**
@@ -348,6 +412,9 @@ public class MatrixSolver implements MnaSolver {
         matrixAccumulator.reset();
 
         StamperRegistry registry = this.stamperRegistry;
+        final double gsRatio = solverType == SolverType.SOLVER_GS ? bdf2Ratio(dt) : 1.0;
+        final double gsA0 = bdf2A0(gsRatio);
+        final boolean variableGs = solverType == SolverType.SOLVER_GS && gsRatio != 1.0;
 
         int elementCount = netlist.getElementCount();
         for (int elementIndex = 0; elementIndex < elementCount; elementIndex++) {
@@ -360,7 +427,15 @@ public class MatrixSolver implements MnaSolver {
 
             IMatrixStamper stamper = registry.getStamper(componentType);
             if (stamper != null) {
-                stamper.stampMatrixA(matrixAccumulator, nodeX, nodeY, nodeZ, parameters, dt);
+                if (variableGs && stamper instanceof CapacitorStamper cs) {
+                    cs.stampMatrixA(matrixAccumulator, nodeX, nodeY, nodeZ, parameters, dt, gsA0);
+                } else if (variableGs && stamper instanceof InductorStamper ls) {
+                    ls.stampMatrixA(matrixAccumulator, nodeX, nodeY, nodeZ, parameters, dt, 1.0 / gsA0);
+                } else if (variableGs && stamper instanceof CoupledInductorStamper cis) {
+                    cis.stampMatrixA(matrixAccumulator, nodeX, nodeY, nodeZ, parameters, dt, gsA0);
+                } else {
+                    stamper.stampMatrixA(matrixAccumulator, nodeX, nodeY, nodeZ, parameters, dt);
+                }
             } else {
                 skippedElements.add(componentType + " (element " + elementIndex
                         + ") has no simulation model and is treated as an open circuit");
@@ -427,7 +502,7 @@ public class MatrixSolver implements MnaSolver {
         // (port of the legacy zuLKOP2gehoerigeM coupling stamps).
         double couplingFactor = switch (solverType) {
             case SOLVER_TRZ -> 2.0;
-            case SOLVER_GS -> 1.5;
+            case SOLVER_GS -> gsA0;
             default -> 1.0;
         };
         for (gecko.core.circuit.netlist.MutualCouplingRegistry.Coupling c : netlist.getAllCouplings()) {
@@ -599,7 +674,7 @@ public class MatrixSolver implements MnaSolver {
      * The method uses different formulations based on the solver type:
      * - SOLVER_BE (Backward Euler): First-order accurate, stable
      * - SOLVER_TRZ (Trapezoidal): Second-order accurate, oscillation-prone
-     * - SOLVER_GS (Gear-Shichman): Third-order accurate for stiff problems
+     * - SOLVER_GS (Gear-Shichman): Second-order A-stable BDF2 (variable-step capable)
      *
      * Extracted from LKMatrices.schreibeMatrix_B() (lines 368-595).
      *
@@ -617,6 +692,13 @@ public class MatrixSolver implements MnaSolver {
         }
 
         ensureBElementCache(netlist);
+
+        final double gsRatio = solverType == SolverType.SOLVER_GS ? bdf2Ratio(dt) : 1.0;
+        final double gsA0 = bdf2A0(gsRatio);
+        final double gsA1 = bdf2A1(gsRatio);
+        final double gsA2 = bdf2A2(gsRatio);
+        final double gsL1 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_4_3 : (gsA1 / gsA0);
+        final double gsL2 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_1_3 : (gsA2 / gsA0);
 
         // Iterate through pre-filtered dynamic elements and stamp b-vector contributions
         for (int activeIdx = 0; activeIdx < dynamicBElements.length; activeIdx++) {
@@ -674,8 +756,7 @@ public class MatrixSolver implements MnaSolver {
                         } else if (solverType == SolverType.SOLVER_TRZ) {
                             bContribution = -iALT[elementIdx] - dt * (pALT[nodeX] - pALT[nodeY]) / (2 * FAST_NULL_L);
                         } else if (solverType == SolverType.SOLVER_GS) {
-                            bContribution = -SolverConstants.GEAR_SHICHMAN_COEFF_4_3 * iALT[elementIdx]
-                                    + SolverConstants.GEAR_SHICHMAN_COEFF_1_3 * iALTALT[elementIdx];
+                            bContribution = -gsL1 * iALT[elementIdx] + gsL2 * iALTALT[elementIdx];
                         }
                     } else {
                         // Standard inductor history term
@@ -684,8 +765,7 @@ public class MatrixSolver implements MnaSolver {
                         } else if (solverType == SolverType.SOLVER_TRZ) {
                             bContribution = -iALT[elementIdx] - dt * (pALT[nodeX] - pALT[nodeY]) / (2 * inductance);
                         } else if (solverType == SolverType.SOLVER_GS) {
-                            bContribution = -SolverConstants.GEAR_SHICHMAN_COEFF_4_3 * iALT[elementIdx]
-                                    + SolverConstants.GEAR_SHICHMAN_COEFF_1_3 * iALTALT[elementIdx];
+                            bContribution = -gsL1 * iALT[elementIdx] + gsL2 * iALTALT[elementIdx];
                         }
                     }
                     bVector[nodeX] += bContribution;
@@ -702,16 +782,14 @@ public class MatrixSolver implements MnaSolver {
                     } else if (solverType == SolverType.SOLVER_TRZ) {
                         bContribution = -(pALT[nodeX] - pALT[nodeY]) - iALT[elementIdx] * (2 * inductanceInAMatrix / dt);
                     } else if (solverType == SolverType.SOLVER_GS) {
-                        bContribution = (-2.0 * iALT[elementIdx] + 0.5 * iALTALT[elementIdx]) * (inductanceInAMatrix / dt);
+                        bContribution = (-gsA1 * iALT[elementIdx] + gsA2 * iALTALT[elementIdx]) * (inductanceInAMatrix / dt);
                     }
 
                     bVector[voltageSourceIdx] += bContribution;
 
                     // Mutual inductance: partner's previous-step current is
                     // history here; its same-step coefficient went into A.
-                    // GS history must mirror the self-term's BDF2 pair
-                    // (-2, +0.5) as in the legacy LKMatrices port source;
-                    // the 1.5 factor belongs to the A matrix only.
+                    // GS history mirrors the self-term's BDF2 pair (-a1, +a2).
                     for (gecko.core.circuit.netlist.MutualCouplingRegistry.Coupling c
                             : netlist.getCouplingsFor(elementIdx)) {
                         int partner = c.involves(elementIdx)
@@ -722,8 +800,8 @@ public class MatrixSolver implements MnaSolver {
                             continue;
                         }
                         if (solverType == SolverType.SOLVER_GS) {
-                            bVector[voltageSourceIdx] -= (2.0 * iALT[partner]
-                                    - 0.5 * iALTALT[partner]) * (c.getMutualInductance() / dt);
+                            bVector[voltageSourceIdx] -= (gsA1 * iALT[partner]
+                                    - gsA2 * iALTALT[partner]) * (c.getMutualInductance() / dt);
                         } else {
                             double couplingFactorB = solverType == SolverType.SOLVER_TRZ ? 2.0 : 1.0;
                             bVector[voltageSourceIdx] -= couplingFactorB
@@ -748,7 +826,7 @@ public class MatrixSolver implements MnaSolver {
                     } else if (solverType == SolverType.SOLVER_TRZ) {
                         bContribution = 2 * capacitance / dt * (pALT[nodeX] - pALT[nodeY]) + iALT[elementIdx] + fac * params[CapacitorParameters.INDEX_COMPANION_CURRENT];
                     } else if (solverType == SolverType.SOLVER_GS) {
-                        bContribution = capacitance / dt * (2 * (pALT[nodeX] - pALT[nodeY]) - 0.5 * (pALTALT[nodeX] - pALTALT[nodeY])) + fac * params[CapacitorParameters.INDEX_COMPANION_CURRENT];
+                        bContribution = capacitance / dt * (gsA1 * (pALT[nodeX] - pALT[nodeY]) - gsA2 * (pALTALT[nodeX] - pALTALT[nodeY])) + fac * params[CapacitorParameters.INDEX_COMPANION_CURRENT];
                     }
                     bVector[nodeX] += bContribution;
                     bVector[nodeY] -= bContribution;

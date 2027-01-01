@@ -227,6 +227,15 @@ public class ComponentCurrentCalculator {
         double[] iCurrent = matrixSolver.getICurrent();
         SolverType solverType = matrixSolver.getSolverType();
 
+        final double gsRatio = (solverType == SolverType.SOLVER_GS && matrixSolver instanceof MatrixSolver ms)
+                ? ms.bdf2Ratio(dt) : 1.0;
+        final double gsA0 = MatrixSolver.bdf2A0(gsRatio);
+        final double gsA1 = MatrixSolver.bdf2A1(gsRatio);
+        final double gsA2 = MatrixSolver.bdf2A2(gsRatio);
+        final double gsL0 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_2_3 : (1.0 / gsA0);
+        final double gsL1 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_4_3 : (gsA1 / gsA0);
+        final double gsL2 = gsRatio == 1.0 ? SolverConstants.GEAR_SHICHMAN_COEFF_1_3 : (gsA2 / gsA0);
+
         ensureElementCaches(netlist);
 
         for (int activeIdx = 0; activeIdx < activeElementIndices.length; activeIdx++) {
@@ -322,8 +331,8 @@ public class ComponentCurrentCalculator {
                             parameters[InductorParameters.INDEX_INITIAL_CURRENT] = iALT[elementIdx] + dt / (2 * FAST_NULL_L) *
                                     (voltage + (pALT[nodeX] - pALT[nodeY]));
                         } else if (solverType == SolverType.SOLVER_GS) {
-                            parameters[InductorParameters.INDEX_INITIAL_CURRENT] = SolverConstants.GEAR_SHICHMAN_COEFF_2_3 * dt / FAST_NULL_L * voltage +
-                                    SolverConstants.GEAR_SHICHMAN_COEFF_4_3 * iALT[elementIdx] - SolverConstants.GEAR_SHICHMAN_COEFF_1_3 * iALTALT[elementIdx];
+                            parameters[InductorParameters.INDEX_INITIAL_CURRENT] = gsL0 * dt / FAST_NULL_L * voltage +
+                                    gsL1 * iALT[elementIdx] - gsL2 * iALTALT[elementIdx];
                         }
                     } else {
                         if (solverType == SolverType.SOLVER_BE) {
@@ -332,8 +341,8 @@ public class ComponentCurrentCalculator {
                             parameters[InductorParameters.INDEX_INITIAL_CURRENT] = iALT[elementIdx] + dt / (2 * inductance) *
                                     (voltage + (pALT[nodeX] - pALT[nodeY]));
                         } else if (solverType == SolverType.SOLVER_GS) {
-                            parameters[InductorParameters.INDEX_INITIAL_CURRENT] = SolverConstants.GEAR_SHICHMAN_COEFF_2_3 * dt / inductance * voltage +
-                                    SolverConstants.GEAR_SHICHMAN_COEFF_4_3 * iALT[elementIdx] - SolverConstants.GEAR_SHICHMAN_COEFF_1_3 * iALTALT[elementIdx];
+                            parameters[InductorParameters.INDEX_INITIAL_CURRENT] = gsL0 * dt / inductance * voltage +
+                                    gsL1 * iALT[elementIdx] - gsL2 * iALTALT[elementIdx];
                         }
                     }
                 }
@@ -357,7 +366,7 @@ public class ComponentCurrentCalculator {
                         parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] = 2 * capacitance / dt * (voltage - previousVoltage) - iALT[elementIdx];
                     } else if (solverType == SolverType.SOLVER_GS) {
                         double twoStepsBack = pALTALT[nodeX] - pALTALT[nodeY];
-                        parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] = capacitance / dt * (1.5 * voltage - 2 * previousVoltage + 0.5 * twoStepsBack);
+                        parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] = capacitance / dt * (gsA0 * voltage - gsA1 * previousVoltage + gsA2 * twoStepsBack);
                     }
                     parameters[CapacitorParameters.INDEX_COMPANION_CURRENT] = parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE];
                     parameters[CapacitorParameters.INDEX_INITIAL_VOLTAGE] += nonLinearCorrectionCurrent;

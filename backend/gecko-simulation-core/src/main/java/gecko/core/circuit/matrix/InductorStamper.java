@@ -88,7 +88,25 @@ public class InductorStamper implements IMatrixStamper {
     @Override
     public void stampMatrixA(MatrixAccumulator a, int nodeX, int nodeY, int nodeZ,
                              double[] parameter, double dt) {
-        double conductance = getAdmittanceWeight(parameter[PARAM_INDUCTANCE], dt);
+        stampMatrixA(a, nodeX, nodeY, nodeZ, parameter, dt, companionFactor);
+    }
+
+    /**
+     * Stamps the inductor conductance into matrix {@code A} using an explicit
+     * companion-model factor {@code G = factor * dt / L} (for variable-step BDF2).
+     *
+     * @param a matrix accumulator
+     * @param nodeX first node index
+     * @param nodeY second node index
+     * @param nodeZ auxiliary node index (unused)
+     * @param parameter component parameter array
+     * @param dt time step size
+     * @param factor companion-model factor multiplying {@code dt / L}
+     */
+    public void stampMatrixA(MatrixAccumulator a, int nodeX, int nodeY, int nodeZ,
+                             double[] parameter, double dt, double factor) {
+        double safeInductance = Math.max(parameter[PARAM_INDUCTANCE], MIN_INDUCTANCE);
+        double conductance = factor * dt / safeInductance;
 
         // Stamp the standard two-terminal conductance pattern
         a.add(nodeX, nodeX, conductance);
