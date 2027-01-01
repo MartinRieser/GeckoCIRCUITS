@@ -16,10 +16,15 @@ package gecko.core.simulation;
 import gecko.core.allg.SolverType;
 import gecko.core.circuit.ComponentTerminals;
 import gecko.core.circuit.SourceType;
+import gecko.core.circuit.netlist.CircuitNetlist;
+import gecko.core.circuit.netlist.NetlistBuilder;
 import gecko.core.datacontainer.DataContainerGlobal;
 import gecko.core.datacontainer.DataContainerSimple;
 import gecko.core.io.CircuitModel;
 import gecko.core.signal.CharacteristicsCalculator;
+import gecko.core.simulation.solver.ComponentCurrentCalculator;
+import gecko.core.simulation.solver.InitialConditionSolver;
+import gecko.core.simulation.solver.MatrixSolver;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -450,5 +455,244 @@ class Tier1AnalyticalAccuracyTest {
         CharacteristicsCalculator pulseCalc = CharacteristicsCalculator.calculateFabric(pulse, 0.0, 1.0);
         assertEquals(2.0, pulseCalc.getAVGValue(0), 0.01);
         assertEquals(Math.sqrt(20.0), pulseCalc.getRMS2Value(0), 0.02);
+    }
+
+    @Test
+    @DisplayName("Variable-step BDF2 (SOLVER_GS) preserves exact fixed-step collapse and achieves 2nd-order convergence")
+    void variableStepBdf2SecondOrderConvergence() {
+        // Fixed-step collapse check (exact bit-identity)
+        assertEquals(1.5, MatrixSolver.bdf2A0(1.0));
+        assertEquals(2.0, MatrixSolver.bdf2A1(1.0));
+        assertEquals(0.5, MatrixSolver.bdf2A2(1.0));
+
+        // Consistency check for arbitrary ratio r = 1.7
+        double r = 1.7;
+        assertEquals(0.0, MatrixSolver.bdf2A0(r) - MatrixSolver.bdf2A1(r) + MatrixSolver.bdf2A2(r), 1e-15);
+
+        double rOhm = 100.0;
+        double cFarad = 1e-6;
+        double tau = rOhm * cFarad;
+        double vSrc = 10.0;
+        double tEnd = 5.0 * tau;
+
+        double errCoarse = runVariableStepRcBdf2Error(rOhm, cFarad, vSrc, tEnd, 20);
+        double errFine = runVariableStepRcBdf2Error(rOhm, cFarad, vSrc, tEnd, 40);
+        double order = Math.log(errCoarse / errFine) / Math.log(2.0);
+        assertTrue(order >= 1.85 && order <= 2.15,
+                String.format("Variable-step BDF2 convergence order %.4f outside [1.85, 2.15] (err=%.3e, %.3e)",
+                        order, errCoarse, errFine));
+    }
+
+    private static double runVariableStepRcBdf2Error(double rOhm, double cFarad, double vSrc,
+                                                     double tEnd, int pairs) {
+        double[] srcParams = new double[]{SourceType.QUELLE_DC, vSrc, 0.0, 0.0, 0.0, 0.0};
+        CircuitModel model = buildRcCircuit(SourceType.QUELLE_DC, srcParams, rOhm, cFarad);
+        CircuitNetlist netlist = NetlistBuilder.buildFromCircuitModel(model);
+        MatrixSolver solver = new MatrixSolver(SolverType.SOLVER_GS);
+        solver.initializeMatrices(netlist.getNodeMax(), netlist.getVoltageSourceMax(), netlist.getElementCount());
+        InitialConditionSolver ics = new InitialConditionSolver(SolverType.SOLVER_GS);
+        ics.setInitialConditions(solver, netlist, SolverType.SOLVER_GS);
+        ComponentCurrentCalculator calc = new ComponentCurrentCalculator();
+
+        int vOutNode = netlist.getLabelResolver().getIndex("n_out");
+        double tau = rOhm * cFarad;
+        double h = tEnd / pairs;
+        double dtShort = 0.35 * h;
+        double dtLong = 0.65 * h;
+        double t = 0.0;
+        double maxErr = 0.0;
+
+        // First step: seed with exact solution at dtShort so startup error doesn't mask BDF2 order
+        t = dtShort;
+        double v1Exact = vSrc * (1.0 - Math.exp(-t / tau));
+        double i1Exact = (vSrc - v1Exact) / rOhm;
+        solver.getP()[vOutNode] = v1Exact;
+        solver.getICurrent()[2] = i1Exact;
+        solver.updateNodePotentials(dtShort, t);
+
+        for (int k = 1; k < 2 * pairs; k++) {
+            double stepDt = (k % 2 == 1) ? dtLong : dtShort;
+            t += stepDt;
+            solver.buildMatrixA(netlist, stepDt, t, false);
+            solver.buildVectorB(netlist, stepDt, t, false);
+            solver.solve();
+            calc.calculateComponentCurrents(solver, netlist, 1.0, stepDt, t, false, 0);
+            solver.updateNodePotentials(stepDt, t);
+
+            double exact = vSrc * (1.0 - Math.exp(-t / tau));
+            double err = Math.abs(solver.getP()[vOutNode] - exact);
+            if (err > maxErr) {
+                maxErr = err;
+            }
+        }
+        return maxErr / vSrc;
+    }
+
+    @Test
+    @DisplayName("TR-BDF2 (SOLVER_TRBDF2) achieves 2nd-order convergence on RC, RL, and RLC")
+    void trBdf2SecondOrderConvergenceRcRlRlc() {
+        assertEquals(3, SolverType.SOLVER_TRBDF2.getOldGeckoIndex());
+        assertEquals("tr-bdf2", SolverType.SOLVER_TRBDF2.toString());
+        assertEquals(SolverType.SOLVER_TRBDF2, SolverType.fromOldGeckoIndex(3));
+        assertEquals(MatrixSolver.TRBDF2_CAP_FACTOR,
+                MatrixSolver.TRBDF2_BDF2_A0 / MatrixSolver.TRBDF2_ONE_MINUS_GAMMA, 1e-14);
+        assertEquals(MatrixSolver.TRBDF2_IND_FACTOR,
+                MatrixSolver.TRBDF2_ONE_MINUS_GAMMA / MatrixSolver.TRBDF2_BDF2_A0, 1e-14);
+
+        final HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        final double amp = 10.0;
+        final double freq = 200.0;
+        final double omega = 2.0 * Math.PI * freq;
+        final double[] sinParams = {SourceType.QUELLE_SIN_NEW, amp, freq, 0.0, 0.0, 0.0};
+
+        // 1. RC sinusoidal response
+        final double rcR = 10.0;
+        final double rcC = 100e-6;
+        final double rcTau = rcR * rcC;
+        final double rcDenom = 1.0 + Math.pow(omega * rcTau, 2);
+        final java.util.function.DoubleUnaryOperator rcExact = t ->
+                (amp / rcDenom) * (Math.sin(omega * t) - omega * rcTau * Math.cos(omega * t)
+                        + omega * rcTau * Math.exp(-t / rcTau));
+        double rcOrder = measureConvergenceOrder(engine, SolverType.SOLVER_TRBDF2,
+                () -> buildRcCircuit(SourceType.QUELLE_SIN_NEW, sinParams, rcR, rcC),
+                "n_out", 5.0e-5, 5.0e-3, rcExact);
+        assertTrue(rcOrder >= 1.85 && rcOrder <= 2.15,
+                "RC TR-BDF2 convergence order expected in [1.85, 2.15], got " + rcOrder);
+
+        // 2. RL sinusoidal response (node n_mid voltage = v_L(t) = v_in(t) - R*i_L(t))
+        final double rlR = 10.0;
+        final double rlL = 10e-3;
+        final double rlTau = rlL / rlR;
+        final double rlDenom = 1.0 + Math.pow(omega * rlTau, 2);
+        final java.util.function.DoubleUnaryOperator rlExact = t ->
+                amp * Math.sin(omega * t) - (amp / rlDenom) * (Math.sin(omega * t)
+                        - omega * rlTau * Math.cos(omega * t) + omega * rlTau * Math.exp(-t / rlTau));
+        double rlOrder = measureConvergenceOrder(engine, SolverType.SOLVER_TRBDF2,
+                () -> buildRlCircuit(sinParams, rlR, rlL),
+                "n_mid", 5.0e-5, 5.0e-3, rlExact);
+        assertTrue(rlOrder >= 1.85 && rlOrder <= 2.15,
+                "RL TR-BDF2 convergence order expected in [1.85, 2.15], got " + rlOrder);
+
+        // 3. Underdamped RLC sinusoidal response (continuous start at t = 0)
+        final double rlcFreq = 1000.0;
+        final double rlcOmega = 2.0 * Math.PI * rlcFreq;
+        final double[] rlcSinParams = {SourceType.QUELLE_SIN_NEW, amp, rlcFreq, 0.0, 0.0, 0.0};
+        final double rlcR = 2.0;
+        final double rlcL = 1.0e-3;
+        final double rlcC = 10.0e-6;
+        final double alpha = rlcR / (2.0 * rlcL);
+        final double w0Sq = 1.0 / (rlcL * rlcC);
+        final double wd = Math.sqrt(w0Sq - alpha * alpha);
+        final double diff = w0Sq - rlcOmega * rlcOmega;
+        final double damp = 2.0 * alpha * rlcOmega;
+        final double rlcDenom = diff * diff + damp * damp;
+        final double pCoeff = w0Sq * amp * diff / rlcDenom;
+        final double qCoeff = -w0Sq * amp * damp / rlcDenom;
+        final double c1 = -qCoeff;
+        final double c2 = (alpha * c1 - pCoeff * rlcOmega) / wd;
+        final java.util.function.DoubleUnaryOperator rlcExact = t ->
+                pCoeff * Math.sin(rlcOmega * t) + qCoeff * Math.cos(rlcOmega * t)
+                        + Math.exp(-alpha * t) * (c1 * Math.cos(wd * t) + c2 * Math.sin(wd * t));
+        double rlcOrder = measureConvergenceOrder(engine, SolverType.SOLVER_TRBDF2,
+                () -> buildRlcCircuit(rlcSinParams, rlcR, rlcL, rlcC),
+                "n_out", 2.5e-6, 1.5e-3, rlcExact);
+        assertTrue(rlcOrder >= 1.85 && rlcOrder <= 2.15,
+                "RLC TR-BDF2 convergence order expected in [1.85, 2.15], got " + rlcOrder);
+    }
+
+    private static double measureConvergenceOrder(
+            HeadlessSimulationEngine engine,
+            SolverType solverType,
+            java.util.function.Supplier<CircuitModel> modelFactory,
+            String signalName,
+            double dtCoarse,
+            double duration,
+            java.util.function.DoubleUnaryOperator exact) {
+        SimulationResult coarse = engine.runSimulation(SimulationConfig.builder()
+                .circuitFile("tier1_trbdf2_coarse.ipes")
+                .circuitModel(modelFactory.get())
+                .solverType(solverType)
+                .stepWidth(dtCoarse)
+                .simulationDuration(duration)
+                .signals(List.of(signalName))
+                .build());
+        assertTrue(coarse.isSuccess(), coarse.getErrorMessage());
+
+        double dtFine = dtCoarse / 2.0;
+        SimulationResult fine = engine.runSimulation(SimulationConfig.builder()
+                .circuitFile("tier1_trbdf2_fine.ipes")
+                .circuitModel(modelFactory.get())
+                .solverType(solverType)
+                .stepWidth(dtFine)
+                .simulationDuration(duration)
+                .signals(List.of(signalName))
+                .build());
+        assertTrue(fine.isSuccess(), fine.getErrorMessage());
+
+        double eCoarse = l2ErrorOnGrid(extractSignal(coarse, signalName), dtCoarse, 1, exact);
+        double eFine = l2ErrorOnGrid(extractSignal(fine, signalName), dtFine, 2, exact);
+        return log2Ratio(eCoarse, eFine);
+    }
+
+    @Test
+    @DisplayName("TR-BDF2 suppresses post-switch TRZ numerical ringing on a stiff transient")
+    void trBdf2SuppressesPostSwitchRinging() {
+        // Stiff RC step transient (tau = 1e-6 s, dt = 2e-5 s -> dt/tau = 20).
+        // Under TRZ, R(z) -> -1 as z -> -inf, causing persistent sign-alternating ringing.
+        // Under L-stable TR-BDF2, R(z) -> 0 as z -> -inf, rapidly damping the post-step oscillation.
+        final double vSrc = 10.0;
+        final double r = 1.0;
+        final double c = 1.0e-6;
+        final double dt = 2.0e-5;
+        final double duration = 2.0e-4;
+        final double[] dcParams = {SourceType.QUELLE_DC_NEW, vSrc};
+
+        final HeadlessSimulationEngine engine = new HeadlessSimulationEngine();
+        SimulationResult trzRes = engine.runSimulation(SimulationConfig.builder()
+                .circuitFile("tier1_ringing_trz.ipes")
+                .circuitModel(buildRcCircuit(SourceType.QUELLE_DC_NEW, dcParams, r, c))
+                .solverType(SolverType.SOLVER_TRZ)
+                .stepWidth(dt)
+                .simulationDuration(duration)
+                .signals(List.of("n_out"))
+                .build());
+        assertTrue(trzRes.isSuccess(), trzRes.getErrorMessage());
+
+        SimulationResult trBdf2Res = engine.runSimulation(SimulationConfig.builder()
+                .circuitFile("tier1_ringing_trbdf2.ipes")
+                .circuitModel(buildRcCircuit(SourceType.QUELLE_DC_NEW, dcParams, r, c))
+                .solverType(SolverType.SOLVER_TRBDF2)
+                .stepWidth(dt)
+                .simulationDuration(duration)
+                .signals(List.of("n_out"))
+                .build());
+        assertTrue(trBdf2Res.isSuccess(), trBdf2Res.getErrorMessage());
+
+        float[] vTrz = extractSignal(trzRes, "n_out");
+        float[] vTrBdf2 = extractSignal(trBdf2Res, "n_out");
+        assertEquals(vTrz.length, vTrBdf2.length);
+
+        double maxErrTrz = 0.0;
+        double maxErrTrBdf2 = 0.0;
+        for (int i = 3; i < vTrz.length; i++) {
+            maxErrTrz = Math.max(maxErrTrz, Math.abs(vTrz[i] - vSrc));
+            maxErrTrBdf2 = Math.max(maxErrTrBdf2, Math.abs(vTrBdf2[i] - vSrc));
+        }
+        // Check sign-alternating ringing count after initial step
+        int signFlipsTrz = 0;
+        for (int i = 2; i < vTrz.length; i++) {
+            if (Math.signum(vTrz[i] - vSrc) * Math.signum(vTrz[i - 1] - vSrc) < 0.0) {
+                signFlipsTrz++;
+            }
+        }
+
+        // TRZ rings persistently with alternating sign; L-stable TR-BDF2 damps the error by > 100x
+        assertTrue(maxErrTrz > 0.4, "Expected TRZ ringing > 0.4 V, got " + maxErrTrz);
+        assertTrue(signFlipsTrz >= 5, "Expected persistent TRZ sign flips >= 5, got " + signFlipsTrz);
+        assertTrue(maxErrTrBdf2 < 0.01,
+                "Expected TR-BDF2 L-stable damping < 0.01 V, got " + maxErrTrBdf2);
+        assertTrue(maxErrTrBdf2 * 100.0 < maxErrTrz,
+                String.format("Expected TR-BDF2 error (%.4e) < 0.01 * TRZ error (%.4e)",
+                        maxErrTrBdf2, maxErrTrz));
     }
 }

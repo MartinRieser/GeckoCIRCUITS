@@ -28,6 +28,8 @@ import gecko.core.circuit.parameters.SourceParameters;
  */
 public class InitialConditionSolver {
 
+    private static final double TRBDF2_GAMMA = 2.0 - Math.sqrt(2.0);
+
     private final SolverType solverType;
 
     /**
@@ -246,6 +248,7 @@ public class InitialConditionSolver {
             case SOLVER_BE -> timeStep / effectiveL;
             case SOLVER_TRZ -> SolverConstants.TRAPEZOIDAL_INTEGRATION_FACTOR * timeStep / effectiveL;
             case SOLVER_GS -> SolverConstants.GEAR_SHICHMAN_MAIN_COEFF * (timeStep / effectiveL);
+            case SOLVER_TRBDF2 -> (0.5 * TRBDF2_GAMMA) * (timeStep / effectiveL);
             default -> timeStep / effectiveL;
         };
     }

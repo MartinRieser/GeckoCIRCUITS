@@ -624,6 +624,7 @@ public class CircuitFileService {
             case SOLVER_BE -> "backward-euler";
             case SOLVER_TRZ -> "trapezoidal";
             case SOLVER_GS -> "gear-shichman";
+            case SOLVER_TRBDF2 -> "tr-bdf2";
         };
     }
 
@@ -635,6 +636,7 @@ public class CircuitFileService {
         return switch (solverType.toLowerCase()) {
             case "trapezoidal", "trz" -> gecko.core.allg.SolverType.SOLVER_TRZ;
             case "gear-shichman", "gs" -> gecko.core.allg.SolverType.SOLVER_GS;
+            case "tr-bdf2", "trbdf2", "3" -> gecko.core.allg.SolverType.SOLVER_TRBDF2;
             default -> gecko.core.allg.SolverType.SOLVER_BE;
         };
     }

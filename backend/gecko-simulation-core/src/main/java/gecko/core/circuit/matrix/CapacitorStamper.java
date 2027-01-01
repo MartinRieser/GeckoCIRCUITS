@@ -46,6 +46,9 @@ public class CapacitorStamper implements IMatrixStamper {
     /** Index for previous voltage in previousValues array */
     private static final int PREV_VOLTAGE = 0;
 
+    /** TR-BDF2 stage split parameter gamma = 2 - sqrt(2). */
+    private static final double TRBDF2_GAMMA = 2.0 - Math.sqrt(2.0);
+
     /** Companion-model factor of the configured integration method (G = factor * C/dt). */
     private final double companionFactor;
 
@@ -65,6 +68,7 @@ public class CapacitorStamper implements IMatrixStamper {
         this.companionFactor = switch (solverType) {
             case SOLVER_TRZ -> 2.0;
             case SOLVER_GS -> 1.5;
+            case SOLVER_TRBDF2 -> 2.0 / TRBDF2_GAMMA;
             default -> 1.0;
         };
     }
@@ -72,7 +76,25 @@ public class CapacitorStamper implements IMatrixStamper {
     @Override
     public void stampMatrixA(MatrixAccumulator a, int nodeX, int nodeY, int nodeZ,
                              double[] parameter, double dt) {
-        double conductance = getAdmittanceWeight(parameter[PARAM_CAPACITANCE], dt);
+        stampMatrixA(a, nodeX, nodeY, nodeZ, parameter, dt, companionFactor);
+    }
+
+    /**
+     * Stamps the capacitor conductance into matrix {@code A} using an explicit
+     * companion-model factor {@code G = factor * C / dt} (for variable-step BDF2).
+     *
+     * @param a matrix accumulator
+     * @param nodeX first node index
+     * @param nodeY second node index
+     * @param nodeZ auxiliary node index (unused)
+     * @param parameter component parameter array
+     * @param dt time step size
+     * @param factor companion-model factor multiplying {@code C / dt}
+     */
+    public void stampMatrixA(MatrixAccumulator a, int nodeX, int nodeY, int nodeZ,
+                             double[] parameter, double dt, double factor) {
+        double safeCapacitance = Math.max(parameter[PARAM_CAPACITANCE], MIN_CAPACITANCE);
+        double conductance = factor * safeCapacitance / dt;
 
         // Stamp the standard two-terminal conductance pattern
         a.add(nodeX, nodeX, conductance);

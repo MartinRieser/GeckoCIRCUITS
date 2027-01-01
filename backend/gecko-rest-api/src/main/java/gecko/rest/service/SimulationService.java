@@ -1100,7 +1100,7 @@ public class SimulationService {
 
     /**
      * Parse solver type string to SolverType enum.
-     * Supports: "backward-euler", "be", "trapezoidal", "trz", "gear-shichman", "gear", "gs"
+     * Supports: "backward-euler", "be", "trapezoidal", "trz", "gear-shichman", "gear", "gs", "tr-bdf2", "trbdf2", "3"
      * Defaults to SOLVER_BE if string is null or unrecognized.
      *
      * @param solverTypeStr solver type string (case-insensitive)
@@ -1113,6 +1113,7 @@ public class SimulationService {
         return switch (solverTypeStr.toLowerCase().trim()) {
             case "trapezoidal", "trz" -> SolverType.SOLVER_TRZ;
             case "gear-shichman", "gear", "gs" -> SolverType.SOLVER_GS;
+            case "tr-bdf2", "trbdf2", "3" -> SolverType.SOLVER_TRBDF2;
             default -> SolverType.SOLVER_BE;
         };
     }
