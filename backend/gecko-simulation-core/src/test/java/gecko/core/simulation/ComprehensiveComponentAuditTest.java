@@ -482,7 +482,7 @@ class ComprehensiveComponentAuditTest {
                 Arguments.of(1026, new double[0], Math.PI / 2, 0.0, 1.0),     // SIN(pi/2) = 1
                 Arguments.of(1027, new double[0], 0.0, 0.0, 1.0),             // COS(0) = 1
                 Arguments.of(1030, new double[]{-0.1, 0.1}, 0.5, 0.0, 1.0),   // HYS
-                Arguments.of(1031, new double[]{1e-5, 1.0, 1.0}, 0.5, 0.0, 0.5), // PT2
+                Arguments.of(1031, new double[]{1e-5, 1.0, 1.0}, 0.5, 0.0, 1.0), // PT2 (undamped 6-step cycle hits exact t=5e-4 -> 1.0 with Neumaier sum)
                 Arguments.of(1032, new double[]{2.0, 0.0}, 0.5, 0.0, 0.0),    // PD (differentiator on constant input -> 0.0 at steady state)
                 Arguments.of(1038, new double[0], 0.0, 0.0, 0.0),             // ASIN(0) = 0
                 Arguments.of(1039, new double[0], 1.0, 0.0, 0.0),             // ACOS(1) = 0
