@@ -410,6 +410,34 @@ class RunOptionsTest {
     }
 
     @Test
+    void runRawWithTemplateModel_doesNotMutateTemplate() throws Exception {
+        Path circuit = writeDividerCircuit(10.0);
+        try {
+            gecko.core.io.CircuitModel template = new gecko.core.io.CircuitFileParser().parse(circuit.toString());
+            double origR = template.getCircuitComponents().stream()
+                    .filter(c -> "R.load".equals(c.getName()))
+                    .findFirst().orElseThrow()
+                    .getRawParameters()[0];
+            gecko.core.simulation.SimulationResult res = RunOptions.runRaw(
+                    template, circuit, Map.of(
+                            "duration", 0.0002,
+                            "dt", DT,
+                            "signals", List.of("vmid"),
+                            "parameter_overrides", Map.of("R.load.resistance", 22.0)));
+            assertTrue(res.isSuccess(), res.getErrorMessage());
+            float[] v = res.getSignalData(0);
+            assertEquals(22.0, v[v.length - 1], 0.05);
+            double afterR = template.getCircuitComponents().stream()
+                    .filter(c -> "R.load".equals(c.getName()))
+                    .findFirst().orElseThrow()
+                    .getRawParameters()[0];
+            assertEquals(origR, afterR, 0.0, "runRaw(template, ...) must not mutate template model");
+        } finally {
+            Files.deleteIfExists(circuit);
+        }
+    }
+
+    @Test
     void sweepRunner_failsFastOnUnknownComponent() throws Exception {
         Path circuit = writeDividerCircuit(10.0);
         try {

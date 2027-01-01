@@ -160,7 +160,7 @@ final class SweepRunner {
                         Map<String, Object> overrides = new LinkedHashMap<>(existingOverrides);
                         overrides.putAll(combo);
                         runArgs.put("parameter_overrides", overrides);
-                        return executePoint(path, combo, runArgs, requestedSignals);
+                        return executePoint(parsedModel, path, combo, runArgs, requestedSignals);
                     } finally {
                         sem.release();
                     }
@@ -237,12 +237,13 @@ final class SweepRunner {
     }
 
     private static Map<String, Object> executePoint(
+            gecko.core.io.CircuitModel templateModel,
             Path path, Map<String, Object> combo, Map<String, Object> runArgs,
             java.util.Set<String> requestedSignals) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("parameters", combo);
         try {
-            SimulationResult res = RunOptions.runRaw(path, runArgs);
+            SimulationResult res = RunOptions.runRaw(templateModel, path, runArgs);
             if (!res.isSuccess()) {
                 row.put("status", "FAILED");
                 row.put("error", res.getErrorMessage());
